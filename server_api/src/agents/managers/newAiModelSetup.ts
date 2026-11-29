@@ -20,6 +20,33 @@ import {
 import log from "../../utils/loggerTs.js";
 import { openAiGpt6Models } from "./openAiGpt6Models.js";
 
+const claude52Models = [
+  { name: "Anthropic Fable 5.2", model: "claude-fable-5-2", requiresVerification: false },
+  // Anthropic enables Mythos only for verified organizations.
+  { name: "Anthropic Mythos 5.2", model: "claude-mythos-5-2", requiresVerification: true },
+];
+
+// Standard paid-tier rates per million tokens, using the post-introductory rates.
+// https://aistudio.google.com/docs/pricing
+const gemini4Models = [
+  {
+    name: "Gemini 4 Argon", model: "gemini-4-argon", modelSize: PsAiModelSize.Large,
+    input: 4, cached: 0.2, output: 20,
+  },
+  {
+    name: "Gemini 4 Carbon", model: "gemini-4-carbon", modelSize: PsAiModelSize.Large,
+    input: 4, cached: 0.2, output: 20,
+  },
+  {
+    name: "Gemini 4 Neon", model: "gemini-4-neon", modelSize: PsAiModelSize.Large,
+    input: 3, cached: 0.15, output: 15,
+  },
+  {
+    name: "Gemini 4 Hydrogen", model: "gemini-4-hydrogen", modelSize: PsAiModelSize.Medium,
+    input: 1.5, cached: 0.075, output: 7.5,
+  },
+];
+
 // List of models that need to be initialized/associated
 const psModels: { [key: string]: any } = {
   PsAgentClass,
@@ -35,6 +62,28 @@ const psModels: { [key: string]: any } = {
 };
 
 export class NewAiModelSetup {
+  private static async seedCatalogModel(
+    userId: number,
+    name: string,
+    configuration: PsAiModelConfiguration,
+  ): Promise<void> {
+    const where = { name, organization_id: 1 };
+    await psSequelize.transaction(async (transaction) => {
+      // Names have no unique index. Serialize simultaneous startup seeds for this row.
+      await psSequelize.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", {
+        bind: ["ps_ai_models:1", name],
+        transaction,
+      });
+      const existingModel = await PsAiModel.findOne({ where, transaction });
+      if (existingModel) {
+        await existingModel.update({ configuration }, { transaction });
+      } else {
+        await PsAiModel.create({ ...where, user_id: userId, configuration }, { transaction });
+        log.info(`Created AI model: ${name}`);
+      }
+    });
+  }
+
   /**
    * Initializes all models by calling their associate methods (if present).
    */
@@ -328,8 +377,23 @@ export class NewAiModelSetup {
       name: string;
       model: string;
       modelSize: PsAiModelSize;
+      active?: boolean;
       prices: PsAiModelConfiguration["prices"];
     }[] = [
+      ...claude52Models.map(({ name, model, requiresVerification }) => ({
+        name,
+        model,
+        modelSize: PsAiModelSize.Large,
+        active: !requiresVerification || process.env.ENABLE_CLAUDE_MYTHOS_5_2 === "true",
+        prices: {
+          costPerThousandWebSearches: 10,
+          costInTokensPerMillion: 8,
+          costOutTokensPerMillion: 40,
+          costInCachedContextTokensPerMillion: 0.2,
+          cacheWriteInputCostMultiplier: 1.25,
+          currency: "USD",
+        },
+      })),
       {
         name: "Anthropic Fable 5.1",
         model: "claude-fable-5-1",
@@ -376,10 +440,7 @@ export class NewAiModelSetup {
     ];
 
     for (const model of currentAnthropicModels) {
-      const existingModel = await PsAiModel.findOne({
-        where: { name: model.name },
-      });
-      const configuration: PsAiModelConfiguration = {
+      await this.seedCatalogModel(userId, model.name, {
         type: PsAiModelType.TextReasoning,
         modelSize: model.modelSize,
         provider: "anthropic",
@@ -388,23 +449,8 @@ export class NewAiModelSetup {
         maxContextTokens: 1000000,
         defaultTemperature: 1,
         model: model.model,
-        active: true,
-      };
-
-      if (!existingModel) {
-        await PsAiModel.create({
-          name: model.name,
-          organization_id: 1,
-          user_id: userId,
-          configuration,
-        });
-        log.info(`Created Anthropic model: ${model.name}`);
-      } else {
-        existingModel.set("configuration", configuration);
-        existingModel.changed("configuration", true);
-        await existingModel.save();
-        log.debug(`Anthropic model already exists: ${model.name}`);
-      }
+        active: model.active ?? true,
+      });
     }
   }
 
@@ -412,7 +458,7 @@ export class NewAiModelSetup {
    * Seeds OpenAI models.
    * This currently creates several models including GPT-4o, GPT-4o Mini, o1 Mini,
    * o1 Preview, o1 24, o3 mini, GPT-5.4 variants, GPT-5.5,
-   * GPT-5.5 tier variants, GPT-5.6 tier variants, and GPT-6 / GPT-6.1 tier variants.
+   * GPT-5.5 tier variants, GPT-5.6 tier variants, and GPT-6 family tier variants.
    */
   static async seedOpenAiModels(userId: number): Promise<void> {
     // GPT-4o
@@ -1374,21 +1420,22 @@ export class NewAiModelSetup {
       maxContextTokens: number;
       prices: PsAiModelConfiguration["prices"];
     }[] = [
+      // Post-promotion Sol rates: https://openai.com/index/gpt-5-6/
       {
         name: "GPT-5.6 Sol",
         model: "gpt-5.6-sol",
         modelSize: PsAiModelSize.Large,
         maxContextTokens: 1050000,
         prices: {
-          costPerThousandWebSearches: 0.1,
-          costInTokensPerMillion: 4.0,
-          costOutTokensPerMillion: 20.0,
-          costInCachedContextTokensPerMillion: 0.4,
+          costPerThousandWebSearches: 10,
+          costInTokensPerMillion: 5,
+          costOutTokensPerMillion: 30,
+          costInCachedContextTokensPerMillion: 0.5,
           cacheWriteInputCostMultiplier: 1.25,
-          longContextTokenThreshold: 272_000,
-          longContextCostInTokensPerMillion: 8.0,
-          longContextCostInCachedContextTokensPerMillion: 0.8,
-          longContextCostOutTokensPerMillion: 30.0,
+          longContextTokenThreshold: 272_001,
+          longContextCostInTokensPerMillion: 10,
+          longContextCostInCachedContextTokensPerMillion: 1,
+          longContextCostOutTokensPerMillion: 45,
           regionalProcessingMargin: 10,
           currency: "USD",
         },
@@ -1401,15 +1448,15 @@ export class NewAiModelSetup {
         modelSize: PsAiModelSize.Large,
         maxContextTokens: 1050000,
         prices: {
-          costPerThousandWebSearches: 0.1,
-          costInTokensPerMillion: 8.0,
-          costOutTokensPerMillion: 40.0,
-          costInCachedContextTokensPerMillion: 0.8,
+          costPerThousandWebSearches: 10,
+          costInTokensPerMillion: 10,
+          costOutTokensPerMillion: 60,
+          costInCachedContextTokensPerMillion: 1,
           cacheWriteInputCostMultiplier: 1.25,
-          longContextTokenThreshold: 272_000,
-          longContextCostInTokensPerMillion: 16.0,
-          longContextCostInCachedContextTokensPerMillion: 1.6,
-          longContextCostOutTokensPerMillion: 60.0,
+          longContextTokenThreshold: 272_001,
+          longContextCostInTokensPerMillion: 20,
+          longContextCostInCachedContextTokensPerMillion: 2,
+          longContextCostOutTokensPerMillion: 90,
           regionalProcessingMargin: 10,
           currency: "USD",
         },
@@ -1422,15 +1469,15 @@ export class NewAiModelSetup {
         modelSize: PsAiModelSize.Large,
         maxContextTokens: 1050000,
         prices: {
-          costPerThousandWebSearches: 0.1,
-          costInTokensPerMillion: 2.0,
-          costOutTokensPerMillion: 10.0,
-          costInCachedContextTokensPerMillion: 0.2,
+          costPerThousandWebSearches: 10,
+          costInTokensPerMillion: 2.5,
+          costOutTokensPerMillion: 15,
+          costInCachedContextTokensPerMillion: 0.25,
           cacheWriteInputCostMultiplier: 1.25,
-          longContextTokenThreshold: 272_000,
-          longContextCostInTokensPerMillion: 4.0,
-          longContextCostInCachedContextTokensPerMillion: 0.4,
-          longContextCostOutTokensPerMillion: 15.0,
+          longContextTokenThreshold: 272_001,
+          longContextCostInTokensPerMillion: 5,
+          longContextCostInCachedContextTokensPerMillion: 0.5,
+          longContextCostOutTokensPerMillion: 22.5,
           regionalProcessingMargin: 10,
           currency: "USD",
         },
@@ -1589,21 +1636,7 @@ export class NewAiModelSetup {
     }
 
     for (const { name, configuration } of openAiGpt6Models()) {
-      const existingModel = await PsAiModel.findOne({ where: { name } });
-      if (!existingModel) {
-        await PsAiModel.create({
-          name,
-          organization_id: 1,
-          user_id: userId,
-          configuration,
-        });
-        log.info(`Created OpenAI model: ${name}`);
-      } else {
-        existingModel.set("configuration", configuration);
-        existingModel.changed("configuration", true);
-        await existingModel.save();
-        log.debug(`OpenAI model already exists: ${name}`);
-      }
+      await this.seedCatalogModel(userId, name, configuration);
     }
   }
 
@@ -2004,11 +2037,11 @@ export class NewAiModelSetup {
       provider: "google",
       prices: {
         costPerThousandWebSearches: 14,
-        // Introductory prices through 2026-12-31; then 1.5 / 7.5 / 0.15.
+        // Published post-introductory rates.
         // https://ai.google.dev/gemini-api/docs/pricing#gemini-3.7-flash
-        costInTokensPerMillion: 0.75,
-        costOutTokensPerMillion: 3.75,
-        costInCachedContextTokensPerMillion: 0.075,
+        costInTokensPerMillion: 1.5,
+        costOutTokensPerMillion: 7.5,
+        costInCachedContextTokensPerMillion: 0.15,
         currency: "USD",
       },
       model: "gemini-3.7-flash",
@@ -2043,11 +2076,11 @@ export class NewAiModelSetup {
       provider: "google",
       prices: {
         costPerThousandWebSearches: 14,
-        // Introductory prices through 2026-12-31; then 1.5 / 7.5 / 0.15.
+        // Published post-introductory rates.
         // https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash
-        costInTokensPerMillion: 0.75,
-        costOutTokensPerMillion: 3.75,
-        costInCachedContextTokensPerMillion: 0.075,
+        costInTokensPerMillion: 1.5,
+        costOutTokensPerMillion: 7.5,
+        costInCachedContextTokensPerMillion: 0.15,
         currency: "USD",
       },
       model: "gemini-3.8-flash",
@@ -2072,45 +2105,26 @@ export class NewAiModelSetup {
       log.debug("Google model already exists: Gemini 3.8 Flash");
     }
 
-    const gemini4Argon = await PsAiModel.findOne({
-      where: { name: "Gemini 4 Argon" },
-    });
-    // Re-evaluate introductory pricing on each seed; it ends on 2026-11-30 UTC.
-    // https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
-    const gemini4IntroductoryPricing = Date.now() < Date.UTC(2026, 11, 1);
-    const gemini4ArgonConfig: PsAiModelConfiguration = {
-      type: PsAiModelType.TextReasoning,
-      modelSize: PsAiModelSize.Large,
-      provider: "google",
-      prices: {
-        costPerThousandWebSearches: 14,
-        costInTokensPerMillion: gemini4IntroductoryPricing ? 2 : 4,
-        costOutTokensPerMillion: gemini4IntroductoryPricing ? 10 : 20,
-        costInCachedContextTokensPerMillion: gemini4IntroductoryPricing ? 0.1 : 0.2,
-        currency: "USD",
-      },
-      model: "gemini-4-argon",
-      active: true,
-      // The synchronous API supports 64K output within the unified 1M window.
-      maxTokensOut: 65536,
-      maxContextTokens: 1048576,
-      defaultTemperature: 1,
-      timeoutMs: 15 * 60 * 1000,
-    };
-
-    if (!gemini4Argon) {
-      await PsAiModel.create({
-        name: "Gemini 4 Argon",
-        organization_id: 1,
-        user_id: userId,
-        configuration: gemini4ArgonConfig,
+    for (const model of gemini4Models) {
+      await this.seedCatalogModel(userId, model.name, {
+        type: PsAiModelType.TextReasoning,
+        modelSize: model.modelSize,
+        provider: "google",
+        prices: {
+          costPerThousandWebSearches: 14,
+          costInTokensPerMillion: model.input,
+          costOutTokensPerMillion: model.output,
+          costInCachedContextTokensPerMillion: model.cached,
+          currency: "USD",
+        },
+        model: model.model,
+        active: true,
+        // Synchronous generation shares one context window between input and output.
+        maxTokensOut: 65_536,
+        maxContextTokens: 1_048_576,
+        defaultTemperature: 1,
+        timeoutMs: 15 * 60 * 1000,
       });
-      log.info("Created Google model: Gemini 4 Argon");
-    } else {
-      gemini4Argon.set("configuration", gemini4ArgonConfig);
-      gemini4Argon.changed("configuration", true);
-      await gemini4Argon.save();
-      log.debug("Google model already exists: Gemini 4 Argon");
     }
 
     const gemini35FlashLite = await PsAiModel.findOne({
@@ -2283,6 +2297,7 @@ export class NewAiModelSetup {
       return await PsAiModel.findOne({
         where: {
           name,
+          organization_id: 1,
           configuration: { active: true },
         },
         order: [["created_at", "DESC"]],
@@ -2311,6 +2326,7 @@ export class NewAiModelSetup {
       { name: "Anthropic Opus 5.5", envKey: "ANTHROPIC_CLAUDE_API_KEY" },
       { name: "Anthropic Fable 5", envKey: "ANTHROPIC_CLAUDE_API_KEY" },
       { name: "Anthropic Fable 5.1", envKey: "ANTHROPIC_CLAUDE_API_KEY" },
+      ...claude52Models.map(({ name }) => ({ name, envKey: "ANTHROPIC_CLAUDE_API_KEY" as const })),
       { name: "Anthropic Sonnet 5.5", envKey: "ANTHROPIC_CLAUDE_API_KEY" },
       { name: "Anthropic Haiku 5.5", envKey: "ANTHROPIC_CLAUDE_API_KEY" },
       { name: "GPT-4o", envKey: "OPENAI_API_KEY" },
@@ -2350,18 +2366,7 @@ export class NewAiModelSetup {
       { name: "GPT-5.6 Luna", envKey: "OPENAI_API_KEY" },
       { name: "GPT-5.6 Luna Priority", envKey: "OPENAI_API_KEY" },
       { name: "GPT-5.6 Luna Flex", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Astra", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Astra Priority", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Astra Flex", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Sol", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Sol Priority", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Sol Flex", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6.1 Sol", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6.1 Sol Priority", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6.1 Sol Flex", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Luna", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Luna Priority", envKey: "OPENAI_API_KEY" },
-      { name: "GPT-6 Luna Flex", envKey: "OPENAI_API_KEY" },
+      ...openAiGpt6Models().map(({ name }) => ({ name, envKey: "OPENAI_API_KEY" as const })),
       { name: "Gemini 3 Pro Preview", envKey: "GEMINI_API_KEY" },
       { name: "Gemini 3.1 Pro Preview", envKey: "GEMINI_API_KEY" },
       { name: "Gemini 3.1 Flash Lite", envKey: "GEMINI_API_KEY" },
@@ -2370,7 +2375,7 @@ export class NewAiModelSetup {
       { name: "Gemini 3.6 Flash", envKey: "GEMINI_API_KEY" },
       { name: "Gemini 3.7 Flash", envKey: "GEMINI_API_KEY" },
       { name: "Gemini 3.8 Flash", envKey: "GEMINI_API_KEY" },
-      { name: "Gemini 4 Argon", envKey: "GEMINI_API_KEY" },
+      ...gemini4Models.map(({ name }) => ({ name, envKey: "GEMINI_API_KEY" as const })),
       { name: "Gemini 3.5 Flash Lite", envKey: "GEMINI_API_KEY" },
       { name: "Gemini 3.0 Flash", envKey: "GEMINI_API_KEY" },
     ];

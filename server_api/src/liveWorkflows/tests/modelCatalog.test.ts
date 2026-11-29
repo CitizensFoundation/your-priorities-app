@@ -12,11 +12,11 @@ import { fixtureModelsJson } from "./modelFixture.js";
 
 test("workflow models use backend seeding prices and stay below its long-context price threshold", () => {
   const catalog = builtinProcessingModels("all");
-  assert.equal(catalog.length, 12);
-  assert.equal(builtinProcessingModels().length, 4);
+  assert.equal(catalog.length, 19);
+  assert.equal(builtinProcessingModels().length, 7);
   assert.equal(new Set(catalog.map((model) => model.id)).size, catalog.length);
   const seeded = openAiGpt6Models();
-  assert.equal(seeded.length, 12); // Database seeding retains standard, priority and flex.
+  assert.equal(seeded.length, catalog.length);
   for (const model of catalog) {
     const { configuration } = seeded.find(
       (entry) => entry.configuration.model === model.id,
@@ -77,10 +77,14 @@ test("the default catalog exposes seeded OpenAI tiers and custom tiers need comp
     if (previous === undefined) delete process.env.YP_LIVE_WORKFLOW_MODELS;
     else process.env.YP_LIVE_WORKFLOW_MODELS = previous;
   });
-  assert.equal(processingModelDefinitions().length, 12);
+  assert.equal(processingModelDefinitions().length, 19);
   for (const tier of ["fast", "flex"] as const) {
     const catalog = builtinProcessingModels(tier);
-    assert.equal(catalog.length, 4);
+    assert.equal(catalog.length, tier === "fast" ? 7 : 5);
+    assert.ok(catalog.some((model) => model.apiModel === "gpt-6.1-terra"));
+    for (const apiModel of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+      assert.equal(catalog.some((model) => model.apiModel === apiModel), tier === "fast");
+    }
     for (const model of catalog) {
       assert.equal(model.provider, "openai");
       assert.equal(model.inferenceType, tier === "fast" ? "priority" : "flex");

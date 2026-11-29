@@ -13,7 +13,7 @@ import log from "../../utils/loggerTs.js";
 
   if (!domainIdArg || !agentClassIdArg) {
     log.error(
-      "Usage: ts-node generateAgentWorkflowTemplateFromAgentClass.ts <domainId> <psAgentClassId>"
+      "Usage: npx tsx generateAgentWorkflowTemplateFromAgentClass.ts <domainId> <psAgentClassId>"
     );
     process.exit(1);
   }

@@ -19,7 +19,7 @@ This script is intended for administrative or migration purposes. It allows you 
 ## Usage
 
 ```bash
-ts-node setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
+npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
 ```
 
 - `<agentProductId>`: The numeric ID of the agent product to update.
@@ -105,7 +105,7 @@ Agent Product with ID 123 not found.
 
 **Error (invalid arguments):**
 ```
-Usage: ts-node setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
+Usage: npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
 ```
 
 ---

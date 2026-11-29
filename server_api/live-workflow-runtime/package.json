@@ -22,8 +22,8 @@
     "simple-git": "4.0.2",
     "syllable": "5.0.1",
     "tsx": "4.23.15",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "ws": "8.22.0",
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   }
 }

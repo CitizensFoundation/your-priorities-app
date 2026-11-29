@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import ts from "typescript";
+import { transformSync } from "esbuild";
 import { writeWorkflowCli } from "../vm/workflowCli.js";
 
 test("the materialized Codex CLI loads with all dependencies in an isolated workspace", async () => {
@@ -14,7 +14,7 @@ test("the materialized Codex CLI loads with all dependencies in an isolated work
     await writeWorkflowCli(
       directory,
       async (name) =>
-        ts.transpileModule(
+        transformSync(
           await readFile(
             new URL(
               `../runner/${name.replace(/\.js$/, ".ts")}`,
@@ -22,13 +22,8 @@ test("the materialized Codex CLI loads with all dependencies in an isolated work
             ),
             "utf8",
           ),
-          {
-            compilerOptions: {
-              module: ts.ModuleKind.ESNext,
-              target: ts.ScriptTarget.ES2022,
-            },
-          },
-        ).outputText,
+          { loader: "ts", format: "esm", target: "es2022" },
+        ).code,
     );
     // Argument validation must load every import before it can reject this command.
     // No socket, container, credentials or paid provider is involved.

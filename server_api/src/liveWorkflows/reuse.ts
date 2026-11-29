@@ -1,5 +1,6 @@
 import path from "node:path";
-import ts from "typescript";
+import { parse } from "@babel/parser";
+import * as t from "@babel/types";
 import { z } from "zod";
 import { fingerprint, identifier } from "./schemas.js";
 import { orderedAgents } from "./graph.js";
@@ -26,12 +27,18 @@ function dependencies(files: Record<string, string>, entrypoint: string) {
       return;
     }
     found.add(name);
-    const source = ts.createSourceFile(
-      name,
-      files[name],
-      ts.ScriptTarget.Latest,
-      true,
-    );
+    if (name.endsWith(".json")) return;
+    let source: t.File;
+    try {
+      source = parse(files[name], {
+        sourceType: "module",
+        plugins: [["typescript", { dts: name.endsWith(".d.ts") }]],
+      });
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      opaque = true;
+      return;
+    }
     const resolve = (specifier: string) => {
       if (!specifier.startsWith(".")) {
         if (["node:crypto", "flesch-kincaid", "syllable"].includes(specifier))
@@ -54,10 +61,11 @@ function dependencies(files: Record<string, string>, entrypoint: string) {
       if (target) visit(target);
       else opaque = true;
     };
-    const walk = (node: ts.Node) => {
-      if (ts.isImportEqualsDeclaration(node)) opaque = true;
+    t.traverse(source, (node, ancestors) => {
+      if (t.isTSImportEqualsDeclaration(node) || t.isImportExpression(node))
+        opaque = true;
       if (
-        ts.isIdentifier(node) &&
+        t.isIdentifier(node) &&
         [
           "process",
           "module",
@@ -66,56 +74,45 @@ function dependencies(files: Record<string, string>, entrypoint: string) {
           "__dirname",
           "__filename",
           "Function",
-        ].includes(node.text) &&
-        !ts.findAncestor(
-          node,
-          (scope) =>
-            ts.isFunctionLike(scope) &&
-            scope.parameters.some(
-              (parameter) =>
-                ts.isIdentifier(parameter.name) &&
-                parameter.name.text === node.text,
+        ].includes(node.name) &&
+        !ancestors.some(
+          ({ node: scope }) =>
+            t.isFunction(scope) &&
+            scope.params.some((param) =>
+              t.isIdentifier(param, { name: node.name }),
             ),
         )
       )
         opaque = true;
       if (
-        (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
-        node.moduleSpecifier
+        (t.isImportDeclaration(node) ||
+          t.isExportNamedDeclaration(node) ||
+          t.isExportAllDeclaration(node)) &&
+        node.source
       ) {
-        if (ts.isStringLiteral(node.moduleSpecifier))
-          resolve(node.moduleSpecifier.text);
-        else opaque = true;
+        resolve(node.source.value);
       }
-      if (ts.isCallExpression(node)) {
-        const localRequire = ts.findAncestor(
-          node,
-          (scope) =>
-            ts.isBlock(scope) &&
-            scope.statements.some(
-              (statement) =>
-                ts.isVariableStatement(statement) &&
-                statement.declarationList.declarations.some(
-                  (decl) =>
-                    ts.isIdentifier(decl.name) &&
-                    decl.name.text === "require" &&
-                    decl.initializer &&
-                    (ts.isArrowFunction(decl.initializer) ||
-                      ts.isFunctionExpression(decl.initializer)),
-                ),
-            ),
-        );
-        if (
-          node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-          (ts.isIdentifier(node.expression) &&
-            (node.expression.text === "eval" ||
-              (node.expression.text === "require" && !localRequire)))
-        )
-          opaque = true;
+      if (t.isCallExpression(node) || t.isOptionalCallExpression(node)) {
+        if (t.isIdentifier(node.callee, { name: "eval" })) opaque = true;
+        if (t.isIdentifier(node.callee, { name: "require" })) {
+          const localRequire = ancestors.some(
+            ({ node: scope }) =>
+              t.isBlockStatement(scope) &&
+              scope.body.some(
+                (statement) =>
+                  t.isVariableDeclaration(statement) &&
+                  statement.declarations.some(
+                    (decl) =>
+                      t.isIdentifier(decl.id, { name: "require" }) &&
+                      (t.isArrowFunctionExpression(decl.init) ||
+                        t.isFunctionExpression(decl.init)),
+                  ),
+              ),
+          );
+          if (!localRequire) opaque = true;
+        }
       }
-      ts.forEachChild(node, walk);
-    };
-    walk(source);
+    });
   };
   visit(entrypoint);
   return Object.fromEntries(

@@ -65,6 +65,24 @@ test("reuse fingerprints track upstream code, helpers, graph, data, models and r
   }
 });
 
+test("workflow reuse tracks the whole package when imports cannot be determined", async () => {
+  const snapshot = await skillsFirstPackage();
+  const settings = { assets: [], models: [], connectors: [], concurrency: 1 };
+  const entry = "source/normalize.ts";
+  const unrelated = "source/other.ts";
+  for (const source of [
+    "export const load = (name: string) => import(name)",
+    "export const load = (name: string) => require(name)",
+    "export const value =",
+  ]) {
+    snapshot.files[entry] = source;
+    snapshot.files[unrelated] = "export const value = 1";
+    const before = stageFingerprints(snapshot, settings).normalize;
+    snapshot.files[unrelated] = "export const value = 2";
+    assert.notEqual(stageFingerprints(snapshot, settings).normalize, before, source);
+  }
+});
+
 test("stage chunks preserve Unicode and reject corrupted, missing and reordered bytes", () => {
   const value = { text: "😀".repeat(300_000), records: [1, 2, 3] };
   const { chunks, checksum } = stageChunks(value);

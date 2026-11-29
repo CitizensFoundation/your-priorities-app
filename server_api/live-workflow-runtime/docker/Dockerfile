@@ -139,7 +139,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=codex-builder /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=codex-builder /opt/yp-live-workflow/codex-patches.json /opt/yp-live-workflow/codex-patches.json
 RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
-  && npm install -g typescript@5.9.3 tsx@4.23.15 \
+  && npm install -g typescript@7.0.2 tsx@4.23.15 \
   && npm cache clean --force
 # Resolve package imports and ambient Node types from any /workspace package.
 # These are fixed development dependencies; no install is needed during a run.

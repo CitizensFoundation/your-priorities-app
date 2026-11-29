@@ -410,7 +410,7 @@ export class SubscriptionManager {
       }
 
       const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-        apiVersion: "2026-08-26.dahlia",
+        apiVersion: "2026-11-18.endive",
       });
 
       // Create a PaymentIntent with Stripe
@@ -420,7 +420,7 @@ export class SubscriptionManager {
         payment_method: paymentMethodId ?? undefined,
         confirmation_method: "manual",
         confirm: false,
-        payment_method_types: ["card"],
+        allowed_payment_method_types: ["card"],
         description: "Subscription Purchase",
         metadata: {
           userId: userId.toString(),
@@ -450,7 +450,7 @@ export class SubscriptionManager {
   ): Promise<YpSubscription[]> {
     try {
       const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!, {
-        apiVersion: "2026-08-26.dahlia",
+        apiVersion: "2026-11-18.endive",
       });
 
       const paymentIntent = await stripe.paymentIntents.retrieve(

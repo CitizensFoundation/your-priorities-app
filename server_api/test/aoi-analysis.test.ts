@@ -3,16 +3,10 @@ import { readFileSync } from "node:fs";
 import crypto from "node:crypto";
 import { test } from "node:test";
 import vm from "node:vm";
-import ts from "typescript";
+import { transformSync } from "esbuild";
 
 const source = readFileSync(new URL("../src/controllers/allOurIdeas.ts", import.meta.url), "utf8");
-const output = ts.transpileModule(source, {
-  compilerOptions: {
-    module: ts.ModuleKind.CommonJS,
-    target: ts.ScriptTarget.ES2021,
-    esModuleInterop: true,
-  },
-}).outputText;
+const { code: output } = transformSync(source, { loader: "ts", format: "cjs" });
 
 async function requestAnalysis({ range = 3, questionStatus = 200, choicesStatus = 200,
   activeChoices = 9, cached = true, requestId = undefined as unknown } = {}) {

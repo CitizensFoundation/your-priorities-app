@@ -6,7 +6,6 @@
     "module": "NodeNext",
     "esModuleInterop": true,
     "allowSyntheticDefaultImports": true,
-    "baseUrl": ".",
     "skipLibCheck": true,
     "outDir": "./ts-out",
     "rootDir": "./src",

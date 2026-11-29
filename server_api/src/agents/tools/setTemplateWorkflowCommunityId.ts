@@ -6,7 +6,7 @@ import log from "../../utils/loggerTs.js";
  * Updates the templateWorkflowCommunityId in the   configuration of a specific agent product.
  *
  * Usage:
- *    ts-node setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
+ *    npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>
  */
 async function setTemplateWorkflowCommunityId(
   agentProductId: number,
@@ -48,7 +48,7 @@ async function setTemplateWorkflowCommunityId(
 const args = process.argv.slice(2);
 if (args.length !== 2) {
   log.error(
-    "Usage: ts-node setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>"
+    "Usage: npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>"
   );
   process.exit(1);
 }

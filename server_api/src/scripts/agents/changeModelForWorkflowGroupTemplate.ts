@@ -16,7 +16,7 @@ import log from "../../utils/loggerTs.js";
 
   if (!groupIdArg || !sizeArg || !typeArg || !modelNameArg) {
     log.error(
-      "Usage: ts-node changeModelForWorkflowGroupTemplate.ts <groupId> <modelSize (small, medium, large)> <modeltype: text, textReasoning> <model_name>"
+      "Usage: npx tsx changeModelForWorkflowGroupTemplate.ts <groupId> <modelSize (small, medium, large)> <modeltype: text, textReasoning> <model_name>"
     );
     process.exit(1);
   }

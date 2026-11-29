@@ -9,6 +9,7 @@ await promisify(execFile)(
   process.execPath,
   [
     "/opt/yp-workflow/node_modules/typescript/bin/tsc",
+    "--ignoreConfig",
     "--noEmit",
     "--strict",
     "--skipLibCheck",
@@ -18,6 +19,8 @@ await promisify(execFile)(
     "NodeNext",
     "--moduleResolution",
     "NodeNext",
+    "--types",
+    "node",
     ...Object.keys(files)
       .filter((file) => file.startsWith("source/") && file.endsWith(".ts"))
       .map((file) => `/package/${file}`),

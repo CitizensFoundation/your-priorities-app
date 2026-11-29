@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const Module = require("node:module");
-const ts = require("typescript");
+const { transformSync } = require("esbuild");
 
 const servicePath = path.resolve(
   __dirname,
@@ -27,14 +27,11 @@ const voiceAssistantBasePath = path.resolve(
 
 const loadAccessService = ({ findRun, findSubscription } = {}) => {
   const source = fs.readFileSync(servicePath, "utf8");
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-    },
-    fileName: servicePath,
-  }).outputText;
+  const { code: output } = transformSync(source, {
+    loader: "ts",
+    format: "cjs",
+    sourcefile: servicePath,
+  });
 
   const transaction = { id: "test-transaction" };
   const sequelize = {
@@ -84,14 +81,11 @@ const loadAccessService = ({ findRun, findSubscription } = {}) => {
 
 const loadWorkflowConversationManager = (findOne) => {
   const source = fs.readFileSync(workflowManagerPath, "utf8");
-  const output = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2020,
-      esModuleInterop: true,
-    },
-    fileName: workflowManagerPath,
-  }).outputText;
+  const { code: output } = transformSync(source, {
+    loader: "ts",
+    format: "cjs",
+    sourcefile: workflowManagerPath,
+  });
   const module = { exports: {} };
   const mockedRequire = (request) => {
     if (request === "../models/workflowConversation.js") {
