@@ -11,8 +11,7 @@ RUN apt-get update && apt-get install -y \
     wget \
     git \
     build-essential \
-    libpcre3 \
-    libpcre3-dev \
+    libpcre2-dev \
     zlib1g-dev \
     cron \
     && rm -rf /var/lib/apt/lists/*
@@ -21,7 +20,7 @@ RUN apt-get update && apt-get install -y \
 RUN git clone https://github.com/leev/ngx_http_geoip2_module.git
 
 # Get Nginx source (matching the version of the base image)
-RUN wget http://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz \
+RUN wget https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz \
     && tar zxvf nginx-${NGINX_VERSION}.tar.gz
 
 # Compile Nginx with GeoIP2 module
