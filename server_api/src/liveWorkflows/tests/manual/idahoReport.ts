@@ -4,7 +4,7 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { renderWorkbook } from "../../workbooks.js";
 import type { UsageReservation } from "../../budget.js";
-import { estimateFromTrial } from "../../budget.js";
+import { estimateFromTrial, hasBlockingReservations } from "../../budget.js";
 import { stableRequestId } from "../../runner/socketClient.js";
 import { analysisNames } from "./verification.js";
 import type { ManualHarness } from "./harness.js";
@@ -12,11 +12,14 @@ import { redactManualText } from "./environment.js";
 import { summarizeIdahoFirecrawl } from "./idahoResearch.js";
 
 /** Cost arithmetic only. Failed-record trials remain ineligible for product bulk approval. */
-export function informationalIdahoProjection(trial: YpWorkflowRun | undefined) {
+export function informationalIdahoProjection(
+  trial: YpWorkflowRun | undefined,
+  populationCount = trial?.sample?.populationCount ?? 100,
+) {
   if (
     !trial ||
     trial.status !== "completed" ||
-    trial.reservedMicros ||
+    hasBlockingReservations(trial) ||
     trial.reuse
   )
     return null;
@@ -25,7 +28,7 @@ export function informationalIdahoProjection(trial: YpWorkflowRun | undefined) {
     ...Object.values(trial.nodeStates).map((node) => node.failedRecords ?? 0),
   );
   return {
-    ...estimateFromTrial(trial, 100),
+    ...estimateFromTrial(trial, populationCount),
     approvalEligible: false,
     failedRecords,
     basis: failedRecords
@@ -61,6 +64,12 @@ export function idahoQuality(records: Record<string, unknown>[]) {
       ),
       rewriteAccepted:
         review?.allChecksPassed === true && Boolean(row.rewrittenText),
+      originalForReview:
+        analysis.rewriteDisposition === "original_for_review" &&
+        review?.allChecksPassed === false &&
+        Boolean(review.feedback?.trim()) &&
+        review.checks?.some((check) => check.passed === false) === true &&
+        !row.rewrittenText && typeof row.text === "string" && row.text.trim().length > 0,
       feedback: review?.feedback ?? null,
       failedChecks: review?.checks?.filter((check) => !check.passed) ?? [],
       researchChecks: research.length,
@@ -73,6 +82,7 @@ export function idahoQuality(records: Record<string, unknown>[]) {
     records: rows.length,
     analyzed: rows.filter((row) => row.allSevenAnalysesPresent).length,
     acceptedRewrites: rows.filter((row) => row.rewriteAccepted).length,
+    flaggedOriginals: rows.filter((row) => row.originalForReview).length,
     needsReview: rows.filter((row) => !row.rewriteAccepted).length,
     researchChecks: rows.reduce((total, row) => total + row.researchChecks, 0),
     unresolvedResearchChecks: rows.reduce(
@@ -91,7 +101,9 @@ export function idahoCosts(
   runs: Pick<YpWorkflowRun, "id" | "mode" | "nodeIds" | "graph">[],
   usage: UsageReservation[],
   resultIds: string[] = [],
+  calls: Pick<ManualHarness["processingCalls"][number], "id" | "role">[] = [],
 ) {
+  const observedRoles = new Map(calls.map((call) => [call.id, call.role]));
   assert.equal(
     new Set(usage.map((item) => item.id)).size,
     usage.length,
@@ -146,41 +158,66 @@ export function idahoCosts(
       0,
     ),
   });
-  const agents = runs
-    .filter((run) => run.mode === "trial")
-    .flatMap((run) =>
-      run.nodeIds.map((nodeId) => {
-        const node = run.graph.nodes.find((node) => node.id === nodeId)!;
-        return {
-          runId: run.id,
-          nodeId,
-          agent: node.label,
-          models: node.models,
-          reasoningEffort: node.reasoningEffort ?? null,
-          ...sum(
-            usage.filter(
-              (item) => item.runId === run.id && item.nodeId === nodeId,
-            ),
+  const agents = runs.flatMap((run) =>
+    run.nodeIds.map((nodeId) => {
+      const node = run.graph.nodes.find((node) => node.id === nodeId)!;
+      return {
+        runId: run.id,
+        mode: run.mode,
+        nodeId,
+        agent: node.label,
+        models: node.models,
+        reasoningEffort: node.reasoningEffort ?? null,
+        ...sum(
+          usage.filter(
+            (item) => item.runId === run.id && item.nodeId === nodeId,
           ),
-        };
-      }),
-    );
-  const tasks = runs
-    .filter((run) => run.mode === "trial")
-    .flatMap((run) =>
-      analysisNames.map((task) => {
-        const ids = new Set(
-          resultIds.map((id) =>
-            stableRequestId(`${run.id}:analyze:${id}:${task}`),
+        ),
+      };
+    }),
+  );
+  const tasks = runs.flatMap((run) =>
+    analysisNames.map((task) => {
+      const ids = new Set(
+        resultIds.map((id) =>
+          stableRequestId(`${run.id}:analyze:${id}:${task}`),
+        ),
+      );
+      return {
+        runId: run.id,
+        mode: run.mode,
+        task,
+        ...sum(
+          usage.filter(
+            (item) =>
+              item.runId === run.id &&
+              item.nodeId === "analyze" &&
+              (observedRoles.get(item.id) === task || ids.has(item.id)),
           ),
-        );
-        return {
-          runId: run.id,
-          task,
-          ...sum(usage.filter((item) => ids.has(item.id))),
-        };
-      }),
-    );
+        ),
+      };
+    }),
+  );
+  const groups = new Map<string, UsageReservation[]>();
+  for (const item of usage) {
+    if (!item.description.startsWith("Model ")) continue;
+    const key = JSON.stringify([
+      item.runId,
+      item.nodeId,
+      observedRoles.get(item.id) ?? "unobserved",
+      item.description,
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+  const modelCalls = [...groups.values()].map((group) => ({
+    runId: group[0].runId,
+    nodeId: group[0].nodeId,
+    role: observedRoles.get(group[0].id) ?? "unobserved",
+    model: group[0].description.replace(/^Model /, ""),
+    ...sum(group),
+  }));
   const totals = sum(usage);
   assert.equal(
     agents.reduce((total, agent) => total + agent.settledMicros, 0),
@@ -191,6 +228,7 @@ export function idahoCosts(
     currency: "USD",
     agents,
     analysisTasks: tasks,
+    modelCalls,
     totals,
     firecrawl: summarizeIdahoFirecrawl(usage),
     taskNote:
@@ -224,7 +262,12 @@ export async function saveIdahoCosts(
 ) {
   const snapshot = await harness.request<YpWorkflowSnapshot>("");
   const usage = await harness.request<UsageReservation[]>("/usage");
-  const processing = idahoCosts(snapshot.runs, usage, resultIds);
+  const processing = idahoCosts(
+    snapshot.runs,
+    usage,
+    resultIds,
+    harness.processingCalls,
+  );
   assert.equal(processing.totals.settledMicros, snapshot.workspace.spentMicros);
   assert.equal(
     processing.totals.reservedMicros,
@@ -257,7 +300,7 @@ export async function saveIdahoCosts(
     bulkApproved: snapshot.runs.some(
       (run) => run.mode === "bulk" && run.approvedAt,
     ),
-    note: "Processing includes settled model charges at backend catalog prices and Firecrawl credits allocated at the frozen binding rate. Firecrawl costs are included, not added again. Codex is a separate estimate at the requested tier. Infrastructure is excluded. A 100-record estimate is not spending approval.",
+    note: "Processing includes settled model charges at backend catalog prices and Firecrawl credits allocated at the frozen binding rate. Codex is estimated separately at the requested tier. Infrastructure is excluded.",
   };
   await writeFile(
     path.join(output, "costs.json"),
@@ -265,11 +308,12 @@ export async function saveIdahoCosts(
     { mode: 0o600 },
   );
   const rows = [
-    "Agent,Run ID,Requests,Settled USD,Unresolved reserved USD,Input tokens,Output tokens,Model USD,Firecrawl USD,Firecrawl credits,Reserved credits",
+    "Agent,Run ID,Run mode,Requests,Settled USD,Unresolved reserved USD,Input tokens,Output tokens,Model USD,Firecrawl USD,Firecrawl credits,Reserved credits",
     ...report.agents.map((agent) =>
       [
         `"${(/^[=+@\-\t\r]/.test(agent.agent) ? "'" : "") + agent.agent.replaceAll('"', '""')}"`,
         agent.runId,
+        agent.mode,
         agent.requests,
         (agent.settledMicros / 1e6).toFixed(6),
         (agent.reservedMicros / 1e6).toFixed(6),

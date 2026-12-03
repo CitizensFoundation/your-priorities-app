@@ -42,12 +42,32 @@ export const connectorRequestSchema = z
     input: z.record(z.string(), json),
   })
   .strict();
+class FirecrawlDeadlineError extends Error {}
+class FirecrawlHttpTimeout extends Error {}
+const documentTimeoutStatuses = new Set([408, 504, 522, 524]);
+function transportTimeout(error: unknown) {
+  const code =
+    error instanceof Error &&
+    error.cause &&
+    typeof error.cause === "object" &&
+    "code" in error.cause
+      ? error.cause.code
+      : undefined;
+  return (
+    code === "ETIMEDOUT" ||
+    code === "UND_ERR_CONNECT_TIMEOUT" ||
+    code === "UND_ERR_HEADERS_TIMEOUT" ||
+    code === "UND_ERR_BODY_TIMEOUT"
+  );
+}
 export class ConnectorService {
   readonly budget: BudgetService;
   constructor(
     private readonly store: WorkflowStore,
     private readonly secrets: SecretBox,
     private readonly firecrawlFetch: typeof fetch = fetch,
+    private readonly allowFollowupSearchTimeouts = false,
+    private readonly restoredDocumentTimeoutRun?: string,
   ) {
     this.budget = new BudgetService(store);
   }
@@ -229,6 +249,33 @@ export class ConnectorService {
       if (request.operation === "write" && !access.admin)
         throw new ForbiddenError("Output group administrator access required");
     }
+    const optionalFollowup =
+      this.allowFollowupSearchTimeouts &&
+      connector.binding.kind === "firecrawl" &&
+      request.operation === "search" &&
+      typeof request.input.followUpTo === "string" &&
+      run.graph.nodes.find((n) => n.id === request.nodeId)?.configuration
+        .onFollowupSearchTimeout === "record_gap";
+    if (optionalFollowup) {
+      const prior = await this.store.transact(groupId, (tx) =>
+        tx.get<UsageReservation>("usage", String(request.input.followUpTo)),
+      );
+      if (
+        !request.recordId ||
+        !prior ||
+        prior.status !== "settled" ||
+        prior.evidenceGap ||
+        prior.runId !== run.id ||
+        prior.nodeId !== request.nodeId ||
+        prior.recordId !== request.recordId ||
+        prior.creditUsage?.bindingId !== request.binding ||
+        prior.creditUsage.operation !== "search"
+      )
+        throw new ValidationError(
+          "A follow-up needs an earlier completed search for this record and binding",
+        );
+    }
+    let supplementalDocument: Record<string, YpWorkflowJson> | undefined;
     let requestLimit: { key: string; maximum: number } | undefined;
     if (
       connector.binding.kind === "firecrawl" &&
@@ -249,6 +296,40 @@ export class ConnectorService {
       const configuration = run.graph.nodes.find(
         (n) => n.id === request.nodeId,
       )!.configuration;
+      if (
+        request.recordId &&
+        (configuration.onSupplementalDocumentTimeout === "record_gap" ||
+          run.id === this.restoredDocumentTimeoutRun)
+      ) {
+        // The separately settled search excerpt may remain usable if the full document times out.
+        const result = source!.result as Record<string, YpWorkflowJson>;
+        const excerpt = Array.isArray(result.pages)
+          ? result.pages.find(
+              (p): p is Record<string, YpWorkflowJson> =>
+                !!p &&
+                typeof p === "object" &&
+                !Array.isArray(p) &&
+                p.url === input.url,
+            )
+          : undefined;
+        supplementalDocument = {
+          url: input.url,
+          requestId: request.id,
+          evidenceGap: "supplemental_document_timeout",
+          markdown:
+            typeof excerpt?.markdown === "string" ? excerpt.markdown.slice(0, input.maxChars) : "",
+          truncated: true,
+          retrievedAt: excerpt ? (result.retrievedAt ?? "unknown") : "unknown",
+          coverage: {
+            reasons: ["supplemental-document-timeout"],
+            evidenceGap: "supplemental_document_timeout",
+            url: input.url,
+            requestId: request.id,
+            sourceRequestId: input.sourceRequestId,
+            textSource: excerpt ? "earlier-search" : "none",
+          },
+        };
+      }
       const perRecord = z
         .number()
         .int()
@@ -309,7 +390,21 @@ export class ConnectorService {
           }
         : {}),
     });
-    if (cached) return reservation.result ?? null;
+    const timeoutGap = {
+      evidenceGap: "followup_search_timeout",
+      requestId: request.id,
+    };
+    if (cached && reservation.evidenceGap === "supplemental_document_timeout") {
+      if (!supplementalDocument)
+        throw new ConflictError(
+          "The supplemental document timeout policy is required to resume",
+        );
+      return supplementalDocument;
+    }
+    if (cached)
+      return reservation.evidenceGap
+        ? timeoutGap
+        : (reservation.result ?? null);
     try {
       let result =
         request.operation === "read"
@@ -335,10 +430,55 @@ export class ConnectorService {
         actual = money.parse(
           credits * Number(connector.binding.settings.creditMicros),
         );
+        // Firecrawl may finish and report usage even when the target website times out.
+        const page = result as Record<string, YpWorkflowJson>;
+        const coverage = page.coverage as
+          Record<string, YpWorkflowJson> | undefined;
+        if (
+          supplementalDocument &&
+          typeof coverage?.statusCode === "number" &&
+          documentTimeoutStatuses.has(coverage.statusCode)
+        ) {
+          result = {
+            ...supplementalDocument,
+            binding: request.binding,
+            creditsUsed: credits,
+            coverage: {
+              ...(supplementalDocument.coverage as Record<
+                string,
+                YpWorkflowJson
+              >),
+              statusCode: coverage.statusCode,
+            },
+          };
+        }
       }
       await this.budget.settle(groupId, request.id, actual, result);
       return result;
     } catch (error) {
+      if (
+        supplementalDocument &&
+        (error instanceof FirecrawlDeadlineError ||
+          error instanceof FirecrawlHttpTimeout)
+      ) {
+        const gap = await this.budget.unknown(
+          groupId,
+          request.id,
+          "supplemental_document_timeout",
+        );
+        if (gap === "supplemental_document_timeout")
+          return supplementalDocument;
+        throw error;
+      }
+      if (optionalFollowup && error instanceof FirecrawlDeadlineError) {
+        const recordedGap = await this.budget.unknown(
+          groupId,
+          request.id,
+          "followup_search_timeout",
+        );
+        if (recordedGap) return timeoutGap;
+        throw error;
+      }
       // Even a free external write can have an ambiguous outcome. Do not duplicate it.
       await this.budget.unknown(groupId, request.id);
       throw error;
@@ -404,8 +544,7 @@ export class ConnectorService {
           const name = document.name.slice(0, 250),
             description = document.rewrittenText ?? document.text;
           const configuration = access.group.get("configuration") as
-            | Record<string, unknown>
-            | undefined;
+            Record<string, unknown> | undefined;
           const post = await models.Post.create(
             {
               group_id: Number(binding.resourceId),
@@ -616,23 +755,51 @@ export class ConnectorService {
     input: Record<string, YpWorkflowJson>,
   ): Promise<YpWorkflowJson> {
     const body = firecrawlBody(binding, operation, input);
-    const response = await this.firecrawlFetch(
-      `https://api.firecrawl.dev/v2/${operation}`,
-      {
-        method: "POST",
-        signal: AbortSignal.timeout(90_000),
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          "content-type": "application/json",
+    const signal = AbortSignal.timeout(90_000);
+    try {
+      const response = await this.firecrawlFetch(
+        `https://api.firecrawl.dev/v2/${operation}`,
+        {
+          method: "POST",
+          signal,
+          headers: {
+            authorization: `Bearer ${apiKey}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
         },
-        body: JSON.stringify(body),
-      },
-    );
-    return normalizeFirecrawl(
-      await boundedFirecrawlJson(response),
-      operation,
-      input,
-    );
+      );
+      if (
+        operation === "scrape" &&
+        documentTimeoutStatuses.has(response.status)
+      ) {
+        await response.body?.cancel().catch(() => {});
+        throw new FirecrawlHttpTimeout(
+          `Firecrawl document request timed out (HTTP ${response.status})`,
+        );
+      }
+      return normalizeFirecrawl(
+        await boundedFirecrawlJson(response),
+        operation,
+        input,
+      );
+    } catch (error) {
+      if (operation === "scrape" && transportTimeout(error))
+        throw new FirecrawlHttpTimeout(
+          "Firecrawl document transport timed out",
+          { cause: error },
+        );
+      if (
+        signal.aborted &&
+        (error === signal.reason ||
+          (error instanceof Error && error.name === "AbortError"))
+      )
+        throw new FirecrawlDeadlineError(
+          `Firecrawl ${operation} exceeded the 90-second deadline`,
+          { cause: error },
+        );
+      throw error;
+    }
   }
 
   /** Admin-only HTTP caller. Account totals may include other groups/applications. */

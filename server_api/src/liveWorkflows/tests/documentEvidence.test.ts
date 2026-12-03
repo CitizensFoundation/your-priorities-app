@@ -133,7 +133,7 @@ test("all analysis tasks bind nested quotations, preserve unknown decisions and 
         raw.findings.degreePreferenceEvidenceId = null;
       }
       if (task === "licenses") {
-        raw.findings.isLicenseRequired = null;
+        raw.findings.isLicenseRequired = true;
         raw.findings.licenseType = "Drivers License";
         raw.findings.licenseDescription = license.text;
       }
@@ -204,6 +204,49 @@ test("all analysis tasks bind nested quotations, preserve unknown decisions and 
   assert.equal(documents.rows[1][9], "not_stated");
   assert.equal(documents.rows[1][11], "conditional");
   assert.match(documents.rows[1][13], /Supplied description only/);
+  const master = spec.sheets.find((s: any) => s.name === "Master sheet old");
+  const licenseColumn = master.rows[1].indexOf("isLicenseRequired");
+  assert.ok(licenseColumn >= 0);
+  assert.equal(master.rows[2][licenseColumn], null);
+});
+
+test("at-hire license decisions distinguish supported yes and no from unresolved scope", async () => {
+  const analyze = await loadAgent("analysis");
+  for (const [statement, description, answer, expected] of [
+    ["required", "Every applicant must already hold a license at hire.", true, true],
+    ["explicitly_not_required", "Applicants can be hired without a license.", false, false],
+    ["conditional", "Only certain unspecified assignments require a license.", false, null],
+    ["unclear", "Licensing details will be supplied separately.", true, null],
+    ["not_stated", "Experience in public speaking is required.", false, null],
+    ["not_stated", "Experience in public speaking is required.", true, null],
+  ] as const) {
+    const licenseResponse = {
+      status: "known",
+      evidenceIds: statement === "not_stated" ? [] : ["p0"],
+      findings: {
+        isLicenseRequired: answer,
+        includesDegreeRequirement: null,
+        licenseType: null,
+        licenseDescription: null,
+        issuingAuthority: null,
+        documentStatement: statement,
+        documentStatementExplanation: description,
+      },
+    };
+    const [row] = (await analyze(
+      context(async () => licenseResponse, ["licenses"]),
+      [{ ...job, text: description }],
+    )) as any[];
+    assert.deepEqual(row.errors, []);
+    assert.equal(row.analysis.licenses.licenseDecisionScope, "at_hire_for_this_job");
+    assert.equal(row.analysis.licenses.findings.isLicenseRequired, expected, statement);
+    assert.equal(
+      row.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired,
+      expected,
+      statement,
+    );
+    assert.equal(row.analysis.documentRequirements.license.statement, statement);
+  }
 });
 
 test("nested degree/preference passage selections cannot introduce a retyped quote", async () => {

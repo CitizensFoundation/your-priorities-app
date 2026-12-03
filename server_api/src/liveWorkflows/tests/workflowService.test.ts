@@ -1145,6 +1145,27 @@ test("an unavailable VM cannot silently commit graph settings that were never wr
   );
   assert.deepEqual(await store.transact(1, async (tx) => tx.state), before);
 });
+test("completion releases the active run with only optional search holds, while other outstanding requests keep it paused", async () => {
+  for (const blocking of [false, true]) {
+    const { store, service } = await setup();
+    await store.transact(1, async (tx) => {
+      const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+      run.followupTimeoutReservedMicros = 11880;
+      run.reservedMicros = 11880 + (blocking ? 1000 : 0);
+      tx.state.activeRunId = runId;
+      tx.state.reservedMicros = run.reservedMicros;
+      await tx.put("run", runId, run);
+    });
+    await service.runnerEvent(1, hostId, runId, "run.completed", {}, "finish");
+    await store.transact(1, async (tx) => {
+      const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+      assert.equal(run.status, blocking ? "paused" : "completed");
+      assert.equal(tx.state.activeRunId, blocking ? runId : null);
+      assert.equal(tx.state.reservedMicros, run.reservedMicros);
+    });
+  }
+});
+
 test("old container exits and duplicate events cannot corrupt a resumed run", async () => {
   const { store, service } = await setup();
   await store.transact(1, async (tx) => {

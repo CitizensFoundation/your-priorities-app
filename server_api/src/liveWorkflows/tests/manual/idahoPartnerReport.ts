@@ -212,6 +212,7 @@ export async function writePartnerBundle(options: {
   run?: YpWorkflowRun;
   records: Record<string, unknown>[];
   costs?: Awaited<ReturnType<typeof saveIdahoCosts>>;
+  processingCapMicros?: number;
   executionPassed: boolean;
   error?: unknown;
 }) {
@@ -225,7 +226,10 @@ export async function writePartnerBundle(options: {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   };
-  await copy("input/idaho-first-10.csv", "idaho-first-10-input.csv");
+  await copy(
+    `input/idaho-first-${data.rows.length}.csv`,
+    `idaho-first-${data.rows.length}-input.csv`,
+  );
   await copy("input/selection.json", "input-selection.json");
   await copy("input/source-profile.json", "input-source-profile.json");
   for (const filename of [
@@ -234,12 +238,45 @@ export async function writePartnerBundle(options: {
     "skills-first-memory.json",
     "last-run-results.json",
     "agent-costs.csv",
+    "bulk-estimate.json",
+    "pilot-quality.json",
+    "model-profile.json",
     "value-verification.json",
     "research-verification.json",
     "partial-recovery.json",
     "export-delivery.json",
   ])
     await copy(filename);
+  if (costs) {
+    await writeFile(
+      path.join(directory, "task-model-costs.csv"),
+      csvTable([
+        [
+          "Run ID",
+          "Agent",
+          "Task / model role",
+          "Model",
+          "Requests",
+          "Input tokens",
+          "Output tokens",
+          "Settled USD",
+          "Reserved USD",
+        ],
+        ...costs.modelCalls.map((call) => [
+          call.runId,
+          call.nodeId,
+          call.role,
+          call.model,
+          call.requests,
+          call.tokensIn,
+          call.tokensOut,
+          (call.settledMicros / 1e6).toFixed(6),
+          (call.reservedMicros / 1e6).toFixed(6),
+        ]),
+      ]),
+      { mode: 0o600 },
+    );
+  }
   const productionFiles = await readdir(
     path.join(output, "production-exports"),
   ).catch(() => [] as string[]);
@@ -272,6 +309,19 @@ export async function writePartnerBundle(options: {
   } | null;
   const coverage = run ? partnerStageCoverage(run, records) : [];
   const quality = idahoQuality(records);
+  if (data.rows.length === 50) {
+    await writeFile(
+      path.join(directory, "flagged-originals.csv"),
+      csvTable([
+        ["Record ID", "Job title", "Failed review checks", "Reviewer feedback"],
+        ...quality.rows.filter((row) => row.originalForReview).map((row) => [
+          row.id, row.name, row.failedChecks.map((check) => check.name).join(", "),
+          row.feedback ?? "",
+        ]),
+      ]),
+      { mode: 0o600 },
+    );
+  }
   await writeFile(
     path.join(directory, "IDAHO-INPUT-ANALYSIS.md"),
     idahoInputReport({
@@ -289,13 +339,15 @@ export async function writePartnerBundle(options: {
     runId: run?.id ?? null,
     executionPassed: options.executionPassed,
     filterReady: audit?.filterReady ?? false,
-    selectedSourceRecords: 10,
+    selectedSourceRecords: data.rows.length,
+    runMode: run?.mode ?? null,
+    runInputRecords: run?.inputCount ?? 0,
     resultRecords: records.length,
     exportedRows: audit?.exportedRows ?? 0,
     allAgentsCompleted:
       coverage.length > 0 &&
       coverage.every((stage) => stage.status === "completed"),
-    bulkRun: false,
+    bulkRun: run?.mode === "bulk",
     referenceDatasetProvided: false,
     exportDelivery: delivery,
     quality,
@@ -304,6 +356,7 @@ export async function writePartnerBundle(options: {
       ? {
           agents: costs.agents,
           analysisTasks: costs.analysisTasks,
+          modelCalls: costs.modelCalls,
           totals: costs.totals,
           firecrawl: costs.firecrawl,
           codexEstimatedMicros: costs.totalCodexEstimatedMicros,
@@ -316,6 +369,20 @@ export async function writePartnerBundle(options: {
       ? { error: redactManualText(String(options.error)) }
       : {}),
   };
+  const unansweredSearches = coverage.flatMap((stage) =>
+    stage.records.flatMap((row) =>
+      (row.unansweredFollowups ?? []).map(
+        (search) => `- ${row.name} (${stage.nodeId}): ${String(search.query)}`,
+      ),
+    ),
+  );
+  const unavailableDocuments = coverage.flatMap((stage) =>
+    stage.records.flatMap((row) =>
+      row.unavailableDocuments.map(
+        (doc) => `- ${row.name} (${stage.nodeId}) · ${doc.url}`,
+      ),
+    ),
+  );
   const save = (filename: string, value: unknown) =>
     writeFile(
       path.join(directory, filename),
@@ -376,7 +443,7 @@ export async function writePartnerBundle(options: {
       : delivery?.consolidated
         ? "idaho-trial-results.xlsx and .csv consolidate all production parts using the production formatter. Unchanged browser-downloaded originals are in production-exports/; see export-delivery.json. The consolidated files have"
         : "idaho-trial-results.xlsx and .csv are the exact production artifacts downloaded in the browser, with";
-  const readme = `Idaho Skills First — first ten records\n\n${options.mode === "offline" ? "OFFLINE REHEARSAL: MODEL RESULTS AND COSTS ARE SIMULATED.\n\n" : "Live model and Firecrawl run.\n\n"}Execution: ${options.executionPassed ? "passed" : "incomplete / failed"}. Partner filter compatibility: ${audit?.filterReady ? "passed the supplied checks" : "NEEDS REVIEW — see contract-issues.csv"}.\n\nInput: exactly the first ten CSV data records, preserving original order and repeated class codes. These contain ${new Set(data.rows.map((row: IdahoRow) => row["Class Code"])).size} distinct class codes; repeated codes are distinct source rows, not duplicates to discard. Levels may create additional output records. Research/license joins may create additional spreadsheet rows.\n\nScope: adaptation, normalization, level splitting/verification, all seven analysis tasks, license research, education/statute research, rewriting with independent review, dataset comparison, license/education comparison, and export. stage-coverage.json records what actually completed and each job's missing evidence. Running a stage does not establish a legal conclusion.\n\nThe original Idaho CSV has only Class Code, Class Title, Pay Schedule, Pay Grade, FLSA Code, Summary, Duties and Responsibilities, and Qualifications. It does not supply work week, bargaining unit, department, source URL, CSC revisions, occupational categories or manual notes. Pay grade is not a dollar salary range. No WVU/manual reference dataset was supplied: comparison stages may report missing evidence. Unknown booleans have NOT been replaced with FALSE, and unresolved consistency checks have NOT been relabelled n/a. Those are filter-contract issues requiring resolution before import.\n\nOutputs: ${exportDescription}${csv ? " 75 master columns (Unique ID first, then the original 74 columns) and two header rows (descriptions, then field names)." : ""} JSON retains original texts, findings, reviews, citations and research gaps. field-completeness.csv covers all 75 columns; contract-issues.csv lists disallowed values and blank required booleans. The workbook includes Documents, legal research and review/provenance sheets. Screenshots record the UI states reached during this run.\n\nCosts: settled processing ${usd(costs?.totals.settledMicros)}; unresolved reservations ${usd(costs?.totals.reservedMicros)}; Codex estimated ${usd(costs?.totalCodexEstimatedMicros)}. Firecrawl credits ${costs?.firecrawl.credits ?? "unavailable"}; their allocated plan cost is included in processing, not an additional charge. Agent breakdown: agent-costs.csv. Hard processing cap $5; no bulk run or automatic paid retry.\n\n${options.error ? `Run issue: ${redactManualText(String(options.error))}\n\n` : ""}Share this for-partners folder. Private harness diagnostics and the resumable run archive are kept in its parent directory. SHA256SUMS.json lists every included artifact.\n`;
+  const readme = `Idaho Skills First — first ${data.rows.length} records\n\n${options.mode === "offline" ? "OFFLINE REHEARSAL: MODEL RESULTS AND COSTS ARE SIMULATED.\n\n" : "Live model and Firecrawl run.\n\n"}Execution: ${options.executionPassed ? "passed" : "incomplete / failed"}. Partner filter compatibility: ${audit?.filterReady ? "passed the supplied checks" : "NEEDS REVIEW — see contract-issues.csv"}.\n\nInput: exactly the first ${data.rows.length} CSV data records, preserving original order and repeated class codes. These contain ${new Set(data.rows.map((row: IdahoRow) => row["Class Code"])).size} distinct class codes; repeated codes are distinct source rows, not duplicates to discard. Levels may create additional output records. Research/license joins may create additional spreadsheet rows.\n\nScope: adaptation, normalization, level splitting/verification, all seven analysis tasks, license research, education/statute research, rewriting with independent review, dataset comparison, license/education comparison, and export. stage-coverage.json records what actually completed and each job's missing evidence. Running a stage does not establish a legal conclusion.\n\nThe original Idaho CSV has only Class Code, Class Title, Pay Schedule, Pay Grade, FLSA Code, Summary, Duties and Responsibilities, and Qualifications. It does not supply work week, bargaining unit, department, source URL, CSC revisions, occupational categories or manual notes. Pay grade is not a dollar salary range. No WVU/manual reference dataset was supplied: comparison stages may report missing evidence. Unknown booleans have NOT been replaced with FALSE, and unresolved consistency checks have NOT been relabelled n/a. Those are filter-contract issues requiring resolution before import.\n\nOutputs: ${exportDescription}${csv ? " 75 master columns (Unique ID first, then the original 74 columns) and two header rows (descriptions, then field names)." : ""} JSON retains original texts, findings, reviews, citations and research gaps. field-completeness.csv covers all 75 columns; contract-issues.csv lists disallowed values and blank required booleans. The workbook includes Documents, legal research and review/provenance sheets. Screenshots record the UI states reached during this run.\n\nCosts: settled processing ${usd(costs?.totals.settledMicros)}; unresolved reservations ${usd(costs?.totals.reservedMicros)}; Codex estimated ${usd(costs?.totalCodexEstimatedMicros)}. Firecrawl credits ${costs?.firecrawl.credits ?? "unavailable"}; their allocated plan cost is included in processing, not an additional charge. Agent breakdown: agent-costs.csv. Processing cap ${usd(options.processingCapMicros ?? 5_000_000)}. Run mode: ${run?.mode ?? "unstarted"}.\n\n${options.error ? `Run issue: ${redactManualText(String(options.error))}\n\n` : ""}Share this for-partners folder. Private harness diagnostics and the resumable run archive are kept in its parent directory. SHA256SUMS.json lists every included artifact.\n`;
   const clarifiedReadme =
     summary.allAgentsCompleted && !options.executionPassed
       ? readme.replace(
@@ -386,7 +453,19 @@ export async function writePartnerBundle(options: {
       : readme;
   await writeFile(
     path.join(directory, "README.txt"),
-    clarifiedReadme +
+    (run?.mode === "trial" && run.inputCount < data.rows.length
+      ? `PILOT RESULTS ONLY. The upload contains ${data.rows.length} jobs. These results cover the ${run.inputCount} sampled jobs. The full batch was not approved.\n\n`
+      : "") +
+      clarifiedReadme +
+      (unavailableDocuments.length ? "\nSupplemental documents that timed out\n" + unavailableDocuments.join("\n") + "\n" : "") +
+      (unansweredSearches.length
+        ? "\nUnanswered follow-up searches\nThe following searches timed out. Earlier evidence remains available for each job.\n" +
+          unansweredSearches.join("\n") +
+          "\n"
+        : "") +
+      (data.rows.length === 50
+        ? `\nRewrite review: ${quality.acceptedRewrites} accepted rewrites and ${quality.flaggedOriginals} flagged originals. See flagged-originals.csv for reviewer feedback. On the Documents sheet, a flagged job retains its original description and has a blank Accepted rewrite cell.\n`
+        : "") +
       "\nInput-data assessment: IDAHO-INPUT-ANALYSIS.md documents source completeness, missing context and the distinction between description findings and external requirements.\n",
     { mode: 0o600 },
   );

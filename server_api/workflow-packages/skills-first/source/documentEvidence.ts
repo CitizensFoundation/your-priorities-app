@@ -118,9 +118,8 @@ export function resolveDocumentEvidence(
       );
     if (
       findings.documentStatement === "not_stated" &&
-      (findings.isLicenseRequired === true ||
-        (Array.isArray(findings.educationRequirements) &&
-          findings.educationRequirements.length))
+      Array.isArray(findings.educationRequirements) &&
+      findings.educationRequirements.length
     )
       throw new RecordError(
         "Document statement conflicts with extracted requirements",

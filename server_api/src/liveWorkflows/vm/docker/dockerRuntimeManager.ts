@@ -256,6 +256,7 @@ export type DockerRuntimeManagerOptions = {
   registryCredentials?: DockerRegistryCredentials | null;
   appServerStderrLogMaxBytes?: number;
   auxTerminalShellProbeTimeoutMs?: number;
+  startInnerDocker?: boolean;
   dropAllCapabilities?: boolean;
   noNewPrivileges?: boolean;
   maxCodexSessions?: number;
@@ -354,6 +355,7 @@ export class DockerRuntimeManager {
   private readonly registryCredentials: DockerRegistryCredentials | null;
   private readonly appServerStderrLogMaxBytes: number;
   private readonly auxTerminalShellProbeTimeoutMs: number;
+  private readonly startInnerDocker: boolean;
   private readonly dropAllCapabilities: boolean;
   private readonly noNewPrivileges: boolean;
   private readonly maxCodexSessions: number;
@@ -412,6 +414,7 @@ export class DockerRuntimeManager {
       100,
       options.auxTerminalShellProbeTimeoutMs ?? DefaultAuxTerminalShellProbeTimeoutMs
     );
+    this.startInnerDocker = options.startInnerDocker ?? true;
     this.dropAllCapabilities = options.dropAllCapabilities ?? DefaultDropAllCapabilities;
     this.noNewPrivileges = options.noNewPrivileges ?? DefaultNoNewPrivileges;
     this.maxCodexSessions = positiveIntegerOrDefault(options.maxCodexSessions, DefaultMaxCodexSessions, "maxCodexSessions");
@@ -640,7 +643,7 @@ export class DockerRuntimeManager {
       "--env",
       `ARTIFACTS_DIR=${ContainerArtifactsPath}`,
       "--env",
-      "YP_LIVE_WORKFLOW_START_INNER_DOCKER=1",
+      `YP_LIVE_WORKFLOW_START_INNER_DOCKER=${this.startInnerDocker ? 1 : 0}`,
       ...containerLdLibraryPathArgs(this.containerLdLibraryPath),
       ...envArgs(input.env, this.containerLdLibraryPath ? new Set(["LD_LIBRARY_PATH"]) : undefined),
       ...resourceArgs,

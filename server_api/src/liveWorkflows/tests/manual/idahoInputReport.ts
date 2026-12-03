@@ -62,7 +62,7 @@ export function idahoInputReport(options: {
     "",
     options.mode === "offline"
       ? "**Offline rehearsal: model results and costs are simulated.**"
-      : "This report accompanies the live first-ten-record test.",
+      : `This report accompanies the live ${data.rows.length}-record test.`,
     "",
     "## Scope and provenance",
     "",
@@ -78,7 +78,7 @@ export function idahoInputReport(options: {
     "- Selected CSV SHA-256: " + data.selection.fixtureSha256 + ".",
     "- Run ID: " + (run?.id ?? "No processing run started") + ".",
     "- This source audit is computed directly from the CSV. It does not infer legal requirements from missing text.",
-    "- Ten consecutive records are a functional test, not a representative sample of all Idaho occupations.",
+    "- Consecutive records are a functional test, not a representative sample of all Idaho occupations.",
     "",
     "## Completeness of the supplied CSV",
     "",
@@ -99,7 +99,7 @@ export function idahoInputReport(options: {
     "",
     "Original fields, including Pay Schedule, Pay Grade and FLSA Code, are preserved in input metadata and the exported original documents. A pay grade is not a salary range; a dated pay table would be needed to derive salary amounts.",
     "",
-    "## Ambiguity in the first ten records",
+    `## Ambiguity in the first ${data.rows.length === 10 ? "ten" : data.rows.length} records`,
     "",
     "The selected records contain " +
       new Set(data.rows.map((row) => row["Class Code"])).size +

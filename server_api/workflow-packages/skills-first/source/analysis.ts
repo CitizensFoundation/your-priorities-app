@@ -38,7 +38,7 @@ const tasks = [
   ],
   [
     "licenses",
-    "Identify explicit professional license requirements. In findings report isLicenseRequired and includesDegreeRequirement (boolean|null), licenseType, licenseDescription and issuingAuthority (string|null). licenseType is the concise license name; use Driver's license for an ordinary driver's license. licenseDescription retains scope and conditions. Do not infer a license's educational prerequisites or issuing authority from general knowledge. Unstated requirements are null, not false. External verification belongs to the optional research stages. Separately report documentStatement (required|preferred|alternative|conditional|explicitly_not_required|not_stated|unclear) and documentStatementExplanation (string), describing ONLY the supplied text. not_stated means no license requirement appears in the description, not that no external rule applies. Conditional specialty licenses must be described as conditional.",
+    "Identify explicit professional license requirements. In findings report isLicenseRequired and includesDegreeRequirement (boolean|null), licenseType, licenseDescription and issuingAuthority (string|null). isLicenseRequired asks whether every applicant for this specific job must already hold a license at hire. Use true only with evidence of that prerequisite. Use false only with evidence that hiring without a license is allowed. Use null if the description leaves this unresolved. State the overall at-hire scope in documentStatement (required|preferred|alternative|conditional|explicitly_not_required|not_stated|unclear) and explain it in documentStatementExplanation. Use conditional when the specialty or assignment determines the answer and this record does not identify which applies. If all hires need a license, use required even if some specialties need additional licenses. A deadline after hire alone does not establish a prerequisite at hire. Preserve specialty, timing and eligibility alternatives in licenseDescription and quote their evidence. licenseType is the concise name; use Driver's license for an ordinary driver's license. Do not infer a license's educational prerequisites or issuing authority from general knowledge. External verification belongs to the optional research stages.",
   ],
   [
     "barriers",
@@ -128,6 +128,7 @@ export const run: Agent = async (context, input) => {
             educationTypes: EducationTypes,
             sourcePassages: documentPassages(job.text),
           }),
+          name,
         );
         const result = object(
           asJson(resolveDocumentEvidence(object(response), job.text, name)),
@@ -144,6 +145,18 @@ export const run: Agent = async (context, input) => {
         if (!result.evidence.length) result.status = "unknown";
         const findings = object(result.findings);
         validateFindings(name, findings, job.text);
+        if (
+          name === "licenses" &&
+          typeof findings.documentStatement === "string"
+        ) {
+          result.licenseDecisionScope = "at_hire_for_this_job";
+          if (
+            ["conditional", "unclear", "not_stated"].includes(
+              findings.documentStatement,
+            )
+          )
+            findings.isLicenseRequired = null;
+        }
         job.analysis[name] = result;
         projectFindings(job, name, findings);
         if (name === "consistency") enforceConsistencyRules(job);

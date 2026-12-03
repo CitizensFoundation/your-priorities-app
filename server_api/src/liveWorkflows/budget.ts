@@ -9,6 +9,9 @@ export interface UsageReservation extends YpWorkflowUsage {
   result?: YpWorkflowJson;
   createdAt: string;
 }
+export function hasBlockingReservations(run: YpWorkflowRun) {
+  return run.reservedMicros !== (run.followupTimeoutReservedMicros ?? 0);
+}
 export class BudgetService {
   constructor(private readonly store: WorkflowStore) {}
   async reserve(
@@ -38,7 +41,10 @@ export class BudgetService {
           throw new ConflictError(
             "Request ID was reused with different contents",
           );
-        if (existing.status !== "settled")
+        if (
+          existing.status !== "settled" &&
+          !(existing.status === "unknown" && existing.evidenceGap !== undefined)
+        )
           throw new ConflictError(
             "Request outcome is pending or unknown; reconcile it before retrying",
             "usage_unknown",
@@ -195,6 +201,9 @@ export class BudgetService {
       item.actualMicros = actualMicros;
       item.result = result;
       run.reservedMicros -= item.maximumMicros;
+      if (item.evidenceGap)
+        run.followupTimeoutReservedMicros =
+          (run.followupTimeoutReservedMicros ?? 0) - item.maximumMicros;
       run.spentMicros += actualMicros;
       if (
         run.mode === "trial" &&
@@ -224,7 +233,9 @@ export class BudgetService {
         tx.state.trialSpentMicros += actualMicros;
       }
       if (actualMicros > item.maximumMicros) {
-        run.status = "paused";
+        // A late receipt can arrive after the runner finished and released its lock.
+        if (!["completed", "cancelled", "failed"].includes(run.status))
+          run.status = "paused";
         run.error =
           "Provider exceeded its configured price bound; pricing must be reconciled";
       }
@@ -238,18 +249,40 @@ export class BudgetService {
       });
     });
   }
-  async unknown(groupId: number, id: string) {
-    await this.store.transact(groupId, async (tx) => {
+  async unknown(
+    groupId: number,
+    id: string,
+    evidenceGap?: YpWorkflowUsage["evidenceGap"],
+  ) {
+    return this.store.transact(groupId, async (tx) => {
       const item = await tx.get<UsageReservation>("usage", id);
-      if (!item || item.status === "settled") return;
+      if (!item || item.status !== "reserved") return item?.evidenceGap;
+      const run = (await tx.get<YpWorkflowRun>("run", item.runId))!;
+      if (
+        (evidenceGap === "followup_search_timeout" &&
+          item.creditUsage?.operation === "search") ||
+        (evidenceGap === "supplemental_document_timeout" &&
+          item.creditUsage?.operation === "scrape")
+      ) {
+        item.evidenceGap = evidenceGap;
+        run.followupTimeoutReservedMicros =
+          (run.followupTimeoutReservedMicros ?? 0) + item.maximumMicros;
+      } else {
+        if (run.status === "running") run.status = "paused";
+        run.error =
+          "A paid request has an unknown outcome. Its reservation is retained until reconciled.";
+      }
       item.status = "unknown";
       await tx.put("usage", id, item);
-      const run = (await tx.get<YpWorkflowRun>("run", item.runId))!;
-      if (run.status === "running") run.status = "paused";
-      run.error =
-        "A paid request has an unknown outcome. Its reservation is retained until reconciled.";
       await tx.put("run", run.id, run);
-      await tx.emit("usage.unknown", { runId: run.id, requestId: id });
+      await tx.emit("usage.unknown", {
+        runId: run.id,
+        requestId: id,
+        ...(item.evidenceGap
+          ? { nodeId: item.nodeId, evidenceGap: item.evidenceGap }
+          : {}),
+      });
+      return item.evidenceGap;
     });
   }
   /** After restart, never resend a request which may already have been billed. */
@@ -277,26 +310,35 @@ export function estimateFromTrial(
     trial.reuse ||
     trial.status !== "completed" ||
     trial.inputCount < 1 ||
-    trial.reservedMicros
+    hasBlockingReservations(trial)
   )
     throw new ConflictError("A completed and reconciled trial is required");
+  const sampleMicros = trial.spentMicros + trial.reservedMicros;
   const expectedMicros = safeMicros(
-    Math.ceil((trial.spentMicros * populationCount) / trial.inputCount),
+    Math.ceil((sampleMicros * populationCount) / trial.inputCount),
   );
   const ids = trial.sample?.recordIds ?? [];
-  const attributed = ids.reduce(
-    (sum, id) => sum + (trial.recordCosts?.[id] ?? 0),
-    0,
+  const recordCosts = ids.map(
+    (id) =>
+      (trial.recordCosts?.[id] ?? 0) +
+      (trial.reservedMicros
+        ? trial.nodeIds.reduce(
+            (sum, nodeId) =>
+              sum +
+              (trial.recordNodeCosts?.[fingerprint([nodeId, id])]
+                ?.reservedMicros ?? 0),
+            0,
+          )
+        : 0),
   );
+  const attributed = recordCosts.reduce((sum, cost) => sum + cost, 0);
   const coverage = Math.min(1, trial.inputCount / populationCount);
-  const attributedCostFraction = trial.spentMicros
-    ? attributed / trial.spentMicros
-    : 1;
+  const attributedCostFraction = sampleMicros ? attributed / sampleMicros : 1;
   const overhead = ids.length
-    ? Math.max(0, trial.spentMicros - attributed) / ids.length
+    ? Math.max(0, sampleMicros - attributed) / ids.length
     : 0;
-  const costs = ids.map((id) => (trial.recordCosts?.[id] ?? 0) + overhead);
-  const mean = trial.spentMicros / trial.inputCount;
+  const costs = recordCosts.map((cost) => cost + overhead);
+  const mean = sampleMicros / trial.inputCount;
   const variance =
     costs.length > 1
       ? costs.reduce((sum, cost) => sum + (cost - mean) ** 2, 0) /
@@ -339,7 +381,9 @@ export function estimateFromTrial(
     ...(trial.nodeCosts
       ? {
           agents: trial.nodeIds.map((nodeId) => {
-            const sampleMicros = trial.nodeCosts?.[nodeId]?.spentMicros ?? 0;
+            const cost = trial.nodeCosts?.[nodeId];
+            const sampleMicros =
+              (cost?.spentMicros ?? 0) + (cost?.reservedMicros ?? 0);
             const expectedMicros = safeMicros(
               Math.ceil((sampleMicros * populationCount) / trial.inputCount),
             );
@@ -353,6 +397,11 @@ export function estimateFromTrial(
         }
       : {}),
     notes: [
+      ...(trial.reservedMicros
+        ? [
+            "The estimate includes the maximum reserved cost for timed-out follow-up searches. Their final charges are unknown.",
+          ]
+        : []),
       "Stratified sample by input length; web fanout and retries can vary.",
       ...(needsMoreEvidence
         ? [
@@ -424,6 +473,8 @@ export function estimateRemainingStages(
       "Per-agent trial costs are required to estimate a bulk rerun",
     );
   const evidence = structuredClone(trial);
+  if (hasBlockingReservations(trial))
+    throw new ConflictError("A completed and reconciled trial is required");
   evidence.nodeIds = remaining;
   evidence.nodeCosts = Object.fromEntries(
     remaining.map((id) => [
@@ -439,6 +490,11 @@ export function estimateRemainingStages(
     (sum, cost) => sum + cost.spentMicros,
     0,
   );
+  evidence.reservedMicros = Object.values(evidence.nodeCosts).reduce(
+    (sum, cost) => sum + cost.reservedMicros,
+    0,
+  );
+  evidence.followupTimeoutReservedMicros = evidence.reservedMicros;
   evidence.recordCosts = Object.fromEntries(
     (trial.sample?.recordIds ?? []).map((recordId) => [
       recordId,

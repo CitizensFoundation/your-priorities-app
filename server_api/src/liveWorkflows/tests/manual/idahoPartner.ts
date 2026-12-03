@@ -19,6 +19,8 @@ import type { ManualHarness } from "./harness.js";
 import type { BrowserObservation } from "./interactiveBrowser.js";
 import { profileIdahoInput } from "./idahoInputReport.js";
 
+import { configureIdaho100Nodes } from "./idaho100Models.js";
+
 export const partnerRecords = 10;
 export const partnerFirecrawlLimit = 160;
 export const partnerExperiment = idahoResearchExperiment.replace(
@@ -30,6 +32,7 @@ export const partnerInstructions = `<details><summary>First ten Idaho records â€
 export async function preparePartnerData(
   directory: string,
   source = idahoSource,
+  count: 10 | 50 | 100 = partnerRecords,
 ) {
   const original = await readFile(source);
   const parsed: IdahoRow[] = parse(original, {
@@ -39,11 +42,11 @@ export async function preparePartnerData(
     max_record_size: 1_000_000,
   });
   assert.ok(
-    parsed.length >= partnerRecords,
-    "Need at least ten Idaho source records",
+    parsed.length >= count,
+    `Need at least ${count} Idaho source records`,
   );
   assert.deepEqual(Object.keys(parsed[0]), [...idahoHeaders]);
-  const rows = parsed.slice(0, partnerRecords);
+  const rows = parsed.slice(0, count);
   for (const row of rows) {
     assert.ok(row["Class Code"].trim() && row["Class Title"].trim());
     assert.ok(row.Summary.trim() || row.Qualifications.trim());
@@ -55,15 +58,14 @@ export async function preparePartnerData(
       )
       .join("\r\n") + "\r\n";
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const fixture = path.join(directory, "idaho-first-10.csv");
+  const fixture = path.join(directory, `idaho-first-${count}.csv`);
   await writeFile(fixture, csv, { mode: 0o600 });
   const selection = {
     originalRecords: parsed.length,
     sourceSha256: sha256(original),
-    selectedRecords: partnerRecords,
+    selectedRecords: count,
     fixtureSha256: sha256(csv),
-    selection:
-      "First ten parsed data records in original file order; no deduplication or length sampling outside these ten",
+    selection: `First ${count} parsed data records in original file order, preserving repeated codes`,
     rows: rows.map((row, index) => ({
       sourceRow: index + 1,
       classCode: row["Class Code"],
@@ -84,13 +86,24 @@ export async function preparePartnerData(
 export type PartnerData = Awaited<ReturnType<typeof preparePartnerData>>;
 
 /** Fixture settings only. The live assistant still writes its own adapter and starts the trial. */
-export async function configurePartnerGraph(harness: ManualHarness) {
+export async function configurePartnerGraph(
+  harness: ManualHarness,
+  profiled = false,
+  idaho50 = false,
+) {
   const { workspace } = await harness.request<YpWorkflowSnapshot>("");
   for (const node of workspace.graph.nodes) {
     if (node.id === "normalize")
       node.configuration.fields = { classCode: "Class Code" };
     if (node.id === "export") node.configuration.agentId = "skills-first";
+    if (node.id === "rewrite" && idaho50)
+      node.configuration.onRejectedRewrite = "keep_original_for_review";
+    if (idaho50 && ["education", "licenses"].includes(node.id)) {
+      node.configuration.onFollowupSearchTimeout = "record_gap";
+      node.configuration.onSupplementalDocumentTimeout = "record_gap";
+    }
   }
+  if (profiled) configureIdaho100Nodes(workspace.graph.nodes);
   await harness.request("/graph", "PUT", {
     graph: workspace.graph,
     revision: workspace.revision,
@@ -158,7 +171,7 @@ export const run: Agent = async (context, input) => {
     String(partnerRecords),
     asset.id,
   );
-  return `Offline rehearsal: all ten Idaho records started through all agents in trial ${run.id}. Missing reference data remains unknown. No bulk run.`;
+  return `Offline rehearsal: started all agents on a ten-record sample in trial ${run.id}. Missing reference data remains unknown.`;
 }
 
 export function verifyPartnerSelection(
@@ -171,14 +184,16 @@ export function verifyPartnerSelection(
   const expected = new Map(
     data.rows.map((row, index) => [`${uploadId}:${index + 1}`, row]),
   );
-  assert.equal(run.inputCount, partnerRecords);
-  assert.equal(run.sample?.populationCount, partnerRecords);
-  assert.deepEqual(new Set(run.sample.recordIds), new Set(expected.keys()));
+  assert.equal(run.inputCount, expected.size);
+  if (run.mode === "trial") {
+    assert.equal(run.sample?.populationCount, expected.size);
+    assert.deepEqual(new Set(run.sample.recordIds), new Set(expected.keys()));
+  }
   assert.deepEqual(run.nodeIds, idahoResearchStages);
   for (const id of idahoResearchStages)
     assert.equal(run.nodeStates[id]?.status, "completed");
   assert.ok(Array.isArray(adapted));
-  assert.equal(adapted.length, partnerRecords);
+  assert.equal(adapted.length, expected.size);
   assert.deepEqual(
     new Set(adapted.map((row) => row.id)),
     new Set(expected.keys()),
@@ -230,8 +245,28 @@ export function partnerStageCoverage(
         ...(nodeId === "analyze"
           ? { missingTasks: analysisNames.filter((task) => !analysis[task]) }
           : {}),
+        unavailableDocuments: Array.isArray(result.sources)
+          ? result.sources
+              .map(object)
+              .filter(
+                (s) =>
+                  object(s.coverage).evidenceGap ===
+                  "supplemental_document_timeout",
+              )
+              .map((s) => ({
+                url: s.url,
+                requestId: object(s.coverage).requestId,
+              }))
+          : [],
         status: result.status ?? null,
         missingEvidence: result.missingEvidence ?? result.gaps ?? [],
+        ...(Array.isArray(result.unansweredFollowups)
+          ? {
+              unansweredFollowups: result.unansweredFollowups
+                .map(object)
+                .filter((search) => typeof search.query === "string"),
+            }
+          : {}),
       };
     }),
   }));
@@ -240,6 +275,7 @@ export function partnerStageCoverage(
 export function verifyPartnerBrowserActions(
   requests: BrowserObservation[],
   downloads: string[],
+  bulkId?: string,
 ) {
   const successful = requests.filter((item) => item.status === 200);
   const posts = successful.filter((item) => item.method === "POST");
@@ -251,11 +287,13 @@ export function verifyPartnerBrowserActions(
     posts.filter((item) => item.route.endsWith("/account/api-key")).length,
     1,
   );
-  assert.ok(
-    !posts.some((item) =>
-      /\/runs(?:$|\/[^/]+\/(start|resume)$)/.test(item.route),
-    ),
-    "No bulk approval or retry",
+  const mutations = posts.filter((item) =>
+    /\/runs(?:$|\/[^/]+\/(start|resume)$)/.test(item.route),
+  );
+  assert.deepEqual(
+    mutations.map((item) => item.route.slice(item.route.lastIndexOf("/runs"))),
+    bulkId ? ["/runs", `/runs/${bulkId}/start`] : [],
+    "Unexpected run approval or retry",
   );
   assert.ok(
     successful.some(
@@ -270,7 +308,10 @@ export function verifyPartnerBrowserActions(
     );
 }
 
-export function boundedPartnerFirecrawl(request: typeof fetch = fetch) {
+export function boundedPartnerFirecrawl(
+  request: typeof fetch = fetch,
+  limit = partnerFirecrawlLimit,
+) {
   let paid = 0;
   const firecrawlFetch: typeof fetch = async (url, init) => {
     const address = String(url);
@@ -282,7 +323,7 @@ export function boundedPartnerFirecrawl(request: typeof fetch = fetch) {
     if (!address.endsWith("/credit-usage")) {
       assert.equal(init?.method, "POST");
       assert.ok(
-        paid < partnerFirecrawlLimit,
+        paid < limit,
         "Partner test reached its Firecrawl request cap; no automatic retry",
       );
       paid++;

@@ -4,8 +4,16 @@ import { offlineProcessing } from "../manual/offlineProviders.js";
 
 export const researchUrl = "https://example.gov/licensing/records-officer";
 export const researchQuote = "A license is required.";
-export function connectorFixtures() {
+export function connectorFixtures(
+  simulateFollowupTimeout = false,
+  simulateDocumentTimeout = false,
+) {
   const calls: { operation: string; body: Record<string, unknown> }[] = [];
+  const slowQuery = "Idaho occupation-specific education exception fixture";
+  const documentQuery = "Idaho supplemental classification document fixture";
+  const timeoutUrl = "https://example.gov/classification/optional.pdf";
+  let documentJobId: string | undefined;
+  let affectedJobId: string | undefined;
   let remainingCredits = 100000;
   let hold: (() => Promise<void>) | undefined;
   const firecrawlFetch: typeof fetch = async (url, init) => {
@@ -31,6 +39,26 @@ export function connectorFixtures() {
     const operation = address.endsWith("/search") ? "search" : "scrape";
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     calls.push({ operation, body });
+    if (
+      simulateFollowupTimeout &&
+      operation === "search" &&
+      body.query === slowQuery
+    ) {
+      const signal = init?.signal;
+      assert.ok(signal);
+      signal.throwIfAborted();
+      return new Promise<Response>((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      );
+    }
+    if (
+      simulateDocumentTimeout &&
+      operation === "scrape" &&
+      body.url === timeoutUrl
+    )
+      return new Response("", { status: 408 });
     if (operation === "search" && hold) {
       const wait = hold;
       hold = undefined;
@@ -38,12 +66,16 @@ export function connectorFixtures() {
     }
     const creditsUsed = operation === "search" ? 2 : 1;
     remainingCredits -= creditsUsed;
+    const sourceUrl =
+      simulateDocumentTimeout && body.query === documentQuery
+        ? timeoutUrl
+        : researchUrl;
     const document = {
-      url: researchUrl,
+      url: sourceUrl,
       title: "Fixture licensing authority",
       markdown: researchQuote,
       metadata: {
-        sourceURL: researchUrl,
+        sourceURL: sourceUrl,
         statusCode: 200,
         contentType: "text/html",
       },
@@ -57,6 +89,47 @@ export function connectorFixtures() {
   };
   const processing: typeof offlineProcessing = async (...args) => {
     const system = args[1];
+    if (
+      simulateDocumentTimeout &&
+      system.startsWith("Plan authoritative research")
+    ) {
+      const input = JSON.parse(args[2]);
+      if (input.topic === "professional license and degree requirements") {
+        documentJobId ??= input.job.id;
+        if (input.job.id === documentJobId)
+          return {
+            content: JSON.stringify({ queries: [documentQuery] }),
+            tokensIn: 100,
+            tokensOut: 100,
+          };
+      }
+    }
+    if (
+      simulateFollowupTimeout &&
+      system.includes("Synthesize only the extracted evidence")
+    ) {
+      const input = JSON.parse(args[2]);
+      if (
+        input.topic === "statutory education requirements and barriers" &&
+        input.followupRoundsRemaining > 0
+      ) {
+        affectedJobId ??= input.job.id;
+        if (input.job.id === affectedJobId)
+          return {
+            content: JSON.stringify({
+              ...(researchResponse(system, input) as Record<
+                string,
+                YpWorkflowJson
+              >),
+              status: "unknown",
+              gaps: ["Occupation-specific exception needs a follow-up"],
+              followUpQueries: [slowQuery],
+            }),
+            tokensIn: 100,
+            tokensOut: 100,
+          };
+      }
+    }
     if (system.startsWith("Compare INPUT.job")) {
       const input = JSON.parse(args[2]);
       const education = input.reference.education[0];

@@ -32,6 +32,7 @@ interface YpWorkflowUsage {
   maximumMicros: number;
   actualMicros?: number;
   creditUsage?: YpWorkflowCreditUsage;
+  evidenceGap?: "followup_search_timeout" | "supplemental_document_timeout";
 }
 interface YpWorkflowFirecrawlBalance {
   remainingCredits: number;
@@ -235,6 +236,8 @@ interface YpWorkflowRun {
   budgetMicros: number;
   spentMicros: number;
   reservedMicros: number;
+  /** Portion of reservedMicros held for optional research searches and supplemental documents that timed out. */
+  followupTimeoutReservedMicros?: number;
   nodeStates: Record<
     string,
     {

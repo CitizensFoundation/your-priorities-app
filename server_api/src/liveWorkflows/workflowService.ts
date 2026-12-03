@@ -32,6 +32,7 @@ import { packageManifest } from "./runner/packageContract.js";
 import { codexAuthMaterialFingerprintSha256 } from "./vm/codex/codexAuthMaterial.js";
 import {
   estimateFromTrial,
+  hasBlockingReservations,
   estimateRemainingStages,
   remainingForecast,
   requireRun,
@@ -1415,7 +1416,7 @@ export class WorkflowService {
             r.status === "completed" &&
             !r.reuse &&
             r.fingerprint === hash &&
-            !r.reservedMicros &&
+            !hasBlockingReservations(r) &&
             !Object.values(r.nodeStates).some((n) => n.failedRecords),
         )
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1615,8 +1616,14 @@ export class WorkflowService {
         throw new ConflictError("Only the active run can be controlled");
       if (
         operation === "resume" &&
-        (await tx.list<{ runId: string; status: string }>("usage")).some(
-          (u) => u.runId === id && u.status !== "settled",
+        (await tx.list<YpWorkflowUsage>("usage")).some(
+          (u) =>
+            u.runId === id &&
+            u.status !== "settled" &&
+            !(
+              u.status === "unknown" &&
+              u.evidenceGap !== undefined
+            ),
         )
       )
         throw new ConflictError("Reconcile outstanding usage before resuming");
@@ -1916,7 +1923,7 @@ export class WorkflowService {
       if (type === "run.completed" || type === "run.failed") {
         if (run.status !== "cancelled" && run.status !== "paused")
           run.status =
-            type === "run.completed" && !run.reservedMicros
+            type === "run.completed" && !hasBlockingReservations(run)
               ? "completed"
               : "paused";
         // Preserve the active-run lock and immutable snapshot on recoverable

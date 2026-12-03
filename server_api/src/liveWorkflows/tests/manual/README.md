@@ -123,6 +123,53 @@ Execution success and partner-filter compatibility are separate results. The con
 
 The share folder also includes `IDAHO-INPUT-ANALYSIS.md` and `input-source-profile.json`. The report profiles all source CSV records, identifies repeated qualifications in the ten selected rows, lists missing inputs that would improve analysis, and distinguishes those gaps from processing defects and unresolved research. Results and the workbook's Documents sheet separately show what the uploaded description states about degrees and licenses; "not stated" does not establish that an external requirement is absent. Evidence IDs preserve exact source quotations, while label normalization standardizes only reading-level and driver-license category spellings.
 
+## First 50 Idaho jobs
+
+Run `npm run test:live-workflows:browser-idaho-50 -- --offline --drive` from `server_api` to rehearse. The live command accepts `--live --drive --pilot-cap-usd AMOUNT --total-cap-usd AMOUNT` with `YP_WORKFLOW_MANUAL_LIVE=1`. Use `--app-server-only` on the local runc host.
+
+Chromium uploads the first 50 records, requests a ten-record trial across input lengths, and checks the trial output before requesting the full estimate. The total cap covers both processing runs, including Firecrawl and the estimated cost of the completed Codex setup turn. Bulk approval requires the expected cost to fit the remaining balance. The browser rounds the available balance down to whole cents and submits it as a hard ledger limit. The upper forecast and submitted allowance are recorded in `bulk-estimate.json`; reservations can pause a run at its limit. The processing-only option `--processing-cap-usd` retains the upper-forecast check and accounts for Codex separately.
+
+The first-50 profile accepts a reviewed original when all rewrite attempts end in a valid independent rejection. The Documents sheet retains the original, a blank accepted rewrite and the reviewer’s feedback. `flagged-originals.csv` identifies those cases. Malformed reviews and processing failures still block approval.
+
+The zip-ready `for-partners/` folder under the printed `/tmp/skills-first-idaho-50/` run directory contains the consolidated workbook, original downloads, input CSV, results, research and quality checks, model costs, screenshots and SHA-256 manifest.
+
+The Idaho 50 development rehearsal records a timed-out Firecrawl follow-up as an evidence gap on the affected job. The partner README lists the job and query. On the same research nodes, `onSupplementalDocumentTimeout: "record_gap"` applies to every observed supplemental document in either round. The output lists the URL, request ID and any earlier search evidence. Unanswered documents leave an explicit gap. A confirmed provider receipt settles its reported credits. An ambiguous timeout retains its full reservation. The ledger holds the maximum possible charge until the provider charge can be reconciled. To exercise both the pilot and bulk paths with local provider fixtures, run `npm run test:live-workflows:browser-idaho-50 -- --offline --drive --simulate-followup-timeout`. This uses the connector’s 90-second deadline once in each run. Use `--simulate-document-timeout` for an HTTP 408 on the same supplemental PDF in the pilot and bulk runs.
+
+## Idaho first 100 with per-call model selection
+
+Run from `server_api`. The fixture contains the first 100 parsed rows of the Idaho CSV in source order, including repeated class codes. Chromium uploads that file and sends one request to the Skills First Assistant. A ten-parent trial samples the upload by description length. The browser then requests a production bulk estimate for the same input, graph, model configuration and source revision. The bulk run processes **all 100** parents, including the ten sampled earlier. Allow for 110 parent executions, plus any legitimate level splits.
+
+```sh
+npm run test:live-workflows:browser-idaho-100 -- --prepare
+npm run test:live-workflows:browser-idaho-100 -- --offline --drive
+```
+
+For a paid test, set `YP_WORKFLOW_MANUAL_LIVE=1`, use `--live --drive`, and supply both `--pilot-cap-usd <amount>` and `--processing-cap-usd <amount>`. The latter covers pilot and bulk combined, including Firecrawl's allocated cost. The browser approves the full run only when the pilot is eligible and its upper projection fits the remaining cap. Codex chat usage is estimated separately. The two research agents each have an $8 per-parent ceiling to accommodate the gateway's up-front token reservation. Firecrawl shares a ceiling of 1,760 search/scrape requests across the two runs. Use the printed directory under `/tmp/skills-first-idaho-100/` for screenshots, `bulk-estimate.json` and the `for-partners/` bundle. The partner workbook uses the existing delivery filename `idaho-trial-results.xlsx`. Check run mode and execution status in `summary.json`.
+
+For a paid comparison on exactly the original ten rows, use `YP_WORKFLOW_MANUAL_LIVE=1 npm run test:live-workflows:browser-idaho-model-pilot -- --live --drive --pilot-cap-usd AMOUNT`. This runs one trial with the same per-call profile and saves receipts under `/tmp/skills-first-idaho-model-pilot/`.
+
+If Sysbox cannot start on the test host, the pricing pilot also supports `--app-server-only`. This runs the same live Codex image with standard runc, the current non-root UID/GID, all capabilities dropped, no new privileges and inner Docker disabled. The processing and Firecrawl paths are identical. The report records the Codex runtime used.
+
+### Recommended starting profile
+
+| Call | Model and effort | Reason for this assignment |
+| --- | --- | --- |
+| Codex chat, CSV adapter, graph configuration and trial request | GPT-6.2 Sol **high** | One tool-using coding turn can affect every record. Verify row identity, source fidelity and graph configuration after the turn. |
+| Detect job levels | GPT-6.1 Terra **high** | The task is to identify named levels and exact supporting passages. |
+| Verify a proposed level split | GPT-6.2 Sol **xhigh** | A missed exception or a duty assigned to the wrong child would propagate through every subsequent stage. |
+| Extract education, degree evidence, stated licenses and barriers (four analysis calls) | GPT-6.1 Terra **high** | Each call has a narrow schema anchored to the uploaded text. Check exact evidence and explicitly missing values. |
+| Decide mandatory degrees, substitutions and alternative paths; run the consistency checks | GPT-6.2 Sol **xhigh** | These two calls reconcile several earlier findings. A wrong mandatory/alternative decision changes partner filters. |
+| Classify reading level; shorten overlong search queries when needed | GPT-6 Luna **max** | Both are bounded transformations. The Flesch–Kincaid grade itself is calculated locally. |
+| Plan research, choose follow-up or gap queries, synthesize the findings | GPT-6.2 Sol **xhigh** | For both license and education/statute research, job and jurisdiction matching determine what conclusions the evidence supports. |
+| Rank sources; extract exact passages from each retrieved source | GPT-6.1 Terra **high** | These calls repeat per round or page. Retain citation checks and escalate this role if the pilot misses relevant official sources or exceptions. |
+| Independently review license and education/statute findings | GPT-6.2 Astra **xhigh** | Spend the highest rate at the decision most exposed to indirect title matches, proposed laws and unofficial summaries. Preserve uncertainty where evidence is incomplete. |
+| Draft or revise a skills-first rewrite; independently verify each attempt | GPT-6.2 Astra **xhigh** for drafting and revisions, GPT-6.2 Sol **xhigh** for independent review | Compare the candidate with the original duties, exceptions and cited requirements each time. A rejected candidate includes its review feedback in the next attempt. |
+| Compare with reference data; compare license and education research | GPT-6.2 Sol **xhigh** | Resolve disagreements across sources while retaining the underlying evidence. Each comparison runs only when its required evidence is present. |
+
+The processing profile uses standard service and prices from the shared database seed. At ordinary context lengths the configured input/output dollars per million tokens are Luna $0.10/$0.50, Terra $1/$5, Sol $2/$10 and Astra $8/$40. Reasoning tokens share the output allowance. Different models can use different token counts, so a rate multiplier alone does not predict cost per job. Adapter execution, normalization, arithmetic scoring, export and spreadsheet joins are deterministic. Firecrawl has a separate credit ledger.
+
+Evaluate the new profile against the earlier Luna-max run on matching source jobs with equivalent reference and retrieval evidence. For a clean comparison with the original ten, replay those same ten rows separately: the length-stratified pilot from the 100 can select different jobs. Review wrong degree/license decisions, invalid or missing citations, correctly preserved unknowns, split coverage, accepted rewrites, latency and settled cost per source parent. Use `model-profile.json` for the requested mapping, the per-role model costs in `summary.json`, and `agent-costs.csv` for trial versus bulk spending. Treat the profile as a starting hypothesis until evaluated against human-reviewed cases.
+
 ## Interactive browser test (run on command)
 
 ### Research rerun with saved analysis

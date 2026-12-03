@@ -101,9 +101,15 @@ export async function startManualHarness(
     browserLogin?: boolean;
     browserBatch?: boolean;
     groupCreation?: boolean;
+    appServerOnly?: boolean;
+    workspaceBudgetMicros?: number;
+    quotaBytes?: number;
+    additionalModels?: ManualConfig["processingModel"][];
     offlineProcessingDelayMs?: number;
     connectors?: {
       firecrawlFetch: typeof fetch;
+      allowFollowupSearchTimeouts?: boolean;
+      restoredDocumentTimeoutRun?: string;
       live?: boolean;
       processing?: typeof offlineProcessing;
     };
@@ -124,6 +130,7 @@ export async function startManualHarness(
   );
   const processingModels = [
     config.processingModel,
+    ...(options.additionalModels ?? []),
     ...(config.comparisonProcessingModel
       ? [config.comparisonProcessingModel]
       : []),
@@ -141,8 +148,14 @@ export async function startManualHarness(
     const runtimes = JSON.parse(
       await docker(["info", "--format", "{{json .Runtimes}}"]),
     );
-    if (!runtimes["sysbox-runc"])
-      throw new Error("Live Codex manual tests require sysbox-runc");
+    const runtime = options.appServerOnly ? "runc" : "sysbox-runc";
+    if (!runtimes[runtime])
+      throw new Error(`Live Codex manual test requires ${runtime}`);
+    if (options.appServerOnly)
+      assert.ok(
+        process.getuid?.() && process.getgid?.(),
+        "The app-server-only test must run as a non-root user",
+      );
   }
   const temp = await mkdtemp(path.join(os.tmpdir(), "yp-skills-first-manual-"));
   const codexUsage = new ManualCodexUsage(config, mode, options.usageDirectory);
@@ -305,6 +318,8 @@ export async function startManualHarness(
           store,
           secrets,
           options.connectors.firecrawlFetch,
+          options.connectors.allowFollowupSearchTimeouts,
+          options.connectors.restoredDocumentTimeoutRun,
         )
       : (new Proxy(
           {},
@@ -387,6 +402,7 @@ export async function startManualHarness(
     // Record only capability names/statuses: never request bodies, credentials or provider payloads.
     const codexCalls: { operation: string; status: number }[] = [];
     const processingCalls: {
+      role: string;
       runId: string;
       nodeId: string;
       id: string;
@@ -411,6 +427,7 @@ export async function startManualHarness(
       )
         res.once("finish", () =>
           processingCalls.push({
+            role: String(req.body?.role ?? "default"),
             runId: processing[2],
             nodeId: String(req.body?.nodeId),
             id: String(req.body?.id),
@@ -484,7 +501,7 @@ export async function startManualHarness(
           res
             .type("html")
             .send(
-              `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skills First manual test</title><style>body{margin:24px;font-family:system-ui}pre{white-space:pre-wrap}summary{cursor:pointer}</style><h1>Skills First manual test</h1><p>${mode === "offline" ? "Offline rehearsal — fixture model responses." : mode === "api-key" ? "Isolated test — Codex uses API-key authentication. This does not test ChatGPT sign-in." : "Real ChatGPT sign-in and API-backed processing."} Total processing cap: $${config.trialBudgetMicros / 1e6}. Codex cost is separate. ${options.connectors ? (options.connectors.live ? "Live Firecrawl research is enabled and included in the processing cap." : "Firecrawl uses offline fixtures.") : "No external connectors."}</p>${options.manualPage?.instructions ?? ""}${options.browserLogin ? browserKeyImportButton : ""}<yp-live-workflow groupid="1"></yp-live-workflow><script type="module" src="/ui.js"></script>`,
+              `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skills First manual test</title><style>body{margin:24px;font-family:system-ui}pre{white-space:pre-wrap}summary{cursor:pointer}</style><h1>Skills First manual test</h1><p>${mode === "offline" ? "Offline rehearsal — fixture model responses." : mode === "api-key" ? "Isolated test — Codex uses API-key authentication. This does not test ChatGPT sign-in." : "Real ChatGPT sign-in and API-backed processing."} Total processing cap: $${(options.workspaceBudgetMicros ?? config.trialBudgetMicros) / 1e6}. Codex cost is separate. ${options.connectors ? (options.connectors.live ? "Live Firecrawl research is enabled and included in the processing cap." : "Firecrawl uses offline fixtures.") : "No external connectors."}</p>${options.manualPage?.instructions ?? ""}${options.browserLogin ? browserKeyImportButton : ""}<yp-live-workflow groupid="1"></yp-live-workflow><script type="module" src="/ui.js"></script>`,
             ),
         );
     }
@@ -521,8 +538,17 @@ export async function startManualHarness(
       defaultImage: codexImage,
       allowedImages: [codexImage],
       defaultNetworkMode: "bridge",
-      containerRuntime: "sysbox-runc",
-      runUser: "0:0",
+      containerRuntime: options.appServerOnly ? "runc" : "sysbox-runc",
+      runUser: options.appServerOnly
+        ? `${process.getuid!()}:${process.getgid!()}`
+        : "0:0",
+      ...(options.appServerOnly
+        ? {
+            startInnerDocker: false,
+            dropAllCapabilities: true,
+            noNewPrivileges: true,
+          }
+        : {}),
       archiveRoot: vmConfig.archiveRoot,
       workspaceRootPath: rootPath,
       maxCodexSessions: 1,
@@ -656,9 +682,9 @@ export async function startManualHarness(
         codexReasoningEffort: config.codexReasoningEffort,
         codexServiceTier: config.codexServiceTier,
         operatorIds: [actor.userId],
-        budgetMicros: config.trialBudgetMicros,
+        budgetMicros: options.workspaceBudgetMicros ?? config.trialBudgetMicros,
         trialBudgetMicros: config.trialBudgetMicros,
-        quotaBytes: 16 * 1024 ** 2,
+        quotaBytes: options.quotaBytes ?? 16 * 1024 ** 2,
         concurrency: processingConcurrency,
       });
       await request("/operator", "POST", { takeover: false });
@@ -786,6 +812,7 @@ export async function startManualHarness(
     };
     return {
       baseUrl,
+      processingRoot: path.join(rootPath, ".processing"),
       request,
       service,
       connectors,
@@ -794,8 +821,7 @@ export async function startManualHarness(
       codexCalls,
       codexUsage,
       historicalCodexUsage: undefined as
-        | ReturnType<ManualCodexUsage["report"]>
-        | undefined,
+        ReturnType<ManualCodexUsage["report"]> | undefined,
       processingCalls,
       browserBatch,
       groupCreation,

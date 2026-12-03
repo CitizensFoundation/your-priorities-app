@@ -35,15 +35,30 @@ import { decodeStage } from "../runner/stageOutput.js";
 import { connectorFixtures } from "./regression/connectorFixtures.js";
 import type { UsageReservation } from "../budget.js";
 
+import {
+  idaho100Codex,
+  idaho100Models,
+  idaho100Roles,
+} from "./manual/idaho100Models.js";
+
 const { values } = parseArgs({
   options: {
+    "first-50": { type: "boolean" },
+    "simulate-followup-timeout": { type: "boolean" },
+    "simulate-document-timeout": { type: "boolean" },
+    "first-100": { type: "boolean" },
+    "model-pilot": { type: "boolean" },
+    "app-server-only": { type: "boolean" },
+    "total-cap-usd": { type: "string" },
+    "processing-cap-usd": { type: "string" },
+    "pilot-cap-usd": { type: "string" },
     prepare: { type: "boolean" },
     offline: { type: "boolean" },
     live: { type: "boolean" },
     drive: { type: "boolean" },
     headed: { type: "boolean" },
     source: { type: "string" },
-    output: { type: "string", default: "/tmp/skills-first-idaho-partner" },
+    output: { type: "string" },
     env: { type: "string" },
   },
 });
@@ -55,19 +70,81 @@ assert.ok(
   !(values.offline || values.live) || values.drive,
   "Browser runs require --drive",
 );
+const modelPilot = Boolean(values["model-pilot"]);
+assert.ok(
+  [values["first-50"], values["first-100"], modelPilot].filter(Boolean).length <= 1,
+  "Choose one cohort",
+);
+const count = values["first-50"] ? 50 : values["first-100"] ? 100 : 10;
+const simulateFollowupTimeout = Boolean(values["simulate-followup-timeout"]);
+const simulateDocumentTimeout = Boolean(values["simulate-document-timeout"]);
+assert.ok(
+  !(simulateFollowupTimeout || simulateDocumentTimeout) || (values.offline && count === 50),
+  "Timeout simulation requires the offline 50-job rehearsal",
+);
+const batch = count > 10;
+const profiled = batch || modelPilot;
+const combinedCap = values["total-cap-usd"] !== undefined;
+assert.ok(!combinedCap || (batch && values["processing-cap-usd"] === undefined),
+  "Choose either --total-cap-usd or --processing-cap-usd for a batch");
+assert.ok(!modelPilot || values["processing-cap-usd"] === undefined,
+  "Use --pilot-cap-usd for the ten-job pilot");
+assert.ok(!values["app-server-only"] || (profiled && values.live),
+  "App-server-only mode requires a live profiled run");
+const outputRoot =
+  values.output ??
+  (batch ? `/tmp/skills-first-idaho-${count}`
+    : modelPilot ? "/tmp/skills-first-idaho-model-pilot"
+    : "/tmp/skills-first-idaho-partner");
+function cap(
+  name: "processing-cap-usd" | "pilot-cap-usd" | "total-cap-usd",
+  offlineDefault: number,
+) {
+  const value = values[name];
+  if (value === undefined) {
+    assert.ok(
+      !profiled || !values.live,
+      `Paid ${count}-record runs require --${name}`,
+    );
+    return profiled ? offlineDefault * 1e6 : 5_000_000;
+  }
+  assert.ok(profiled && /^\d+(?:\.\d{1,2})?$/.test(value), `Invalid --${name}`);
+  const micros = Math.round(Number(value) * 1e6);
+  assert.ok(
+    Number.isSafeInteger(micros) && micros > 0 && micros <= 1_000_000_000_000,
+  );
+  return micros;
+}
+const pilotCap = cap("pilot-cap-usd", 50);
+const totalCap = modelPilot ? pilotCap : cap(combinedCap ? "total-cap-usd" : "processing-cap-usd", 500);
+assert.ok(
+  !batch || pilotCap < totalCap,
+  "The cumulative cap must leave room for the bulk run after the pilot",
+);
+const firecrawlLimit = batch
+  ? partnerFirecrawlLimit * (count / 10 + 1)
+  : partnerFirecrawlLimit;
+const profile = profiled ? idaho100Models() : [];
 if (values.live) requireLiveOptIn(process.env);
-await mkdir(path.resolve(values.output), { recursive: true, mode: 0o700 });
+await mkdir(path.resolve(outputRoot), { recursive: true, mode: 0o700 });
 const mode = values.live ? "api-key" : values.offline ? "offline" : "prepare";
 const output = await mkdtemp(
-  path.join(
-    path.resolve(values.output),
-    `${mode === "api-key" ? "live" : mode}-`,
-  ),
+  path.join(path.resolve(outputRoot), `${mode === "api-key" ? "live" : mode}-`),
 );
 const data = await preparePartnerData(
   path.join(output, "input"),
   values.source ? path.resolve(values.source) : undefined,
+  count,
 );
+if (profiled)
+  await writeFile(
+    path.join(output, "model-profile.json"),
+    JSON.stringify(
+      { codex: idaho100Codex, roles: idaho100Roles, models: profile },
+      null,
+      2,
+    ),
+  );
 if (mode === "prepare") {
   console.info(
     JSON.stringify(
@@ -77,30 +154,52 @@ if (mode === "prepare") {
         selection: data.selection,
         credentialsRead: false,
         providerCalls: 0,
-        records: 10,
+        records: count,
         allAgents: true,
-        processingCapUsd: 5,
-        codexCostSeparate: true,
-        bulkApprovalAllowed: false,
-        next: "Use --offline --drive to rehearse. A paid run requires YP_WORKFLOW_MANUAL_LIVE=1 and --live --drive.",
+        processingCapUsd:
+          profiled &&
+          !values[modelPilot ? "pilot-cap-usd" : combinedCap ? "total-cap-usd" : "processing-cap-usd"]
+            ? null
+            : totalCap / 1e6,
+        codexCostSeparate: !combinedCap,
+        bulkApprovalAllowed: batch,
+        next:
+          "Use --offline --drive to rehearse. A paid run requires YP_WORKFLOW_MANUAL_LIVE=1 and --live --drive." +
+          (batch
+            ? " Supply --pilot-cap-usd and either --total-cap-usd (including Codex) or --processing-cap-usd."
+            : modelPilot
+              ? " Supply --pilot-cap-usd for this ten-record trial."
+              : ""),
       },
       null,
       2,
     ),
   );
 } else {
-  const config = resolveManualConfig({
-    trialBudgetMicros: 5_000_000,
-    codexServiceTier: values.live ? "fast" : "regular",
-    processingServiceTier: values.live ? "fast" : "regular",
-  });
+  const config = resolveManualConfig(
+    {
+      trialBudgetMicros: 5_000_000,
+      ...(profiled
+        ? {
+            codexModel: idaho100Codex.model,
+            codexReasoningEffort: idaho100Codex.effort,
+            processingModel: "gpt-6.2-sol",
+            processingReasoningEffort: "xhigh",
+          }
+        : {}),
+      codexServiceTier: values.live && !profiled ? "fast" : "regular",
+      processingServiceTier: values.live && !profiled ? "fast" : "regular",
+    },
+    profiled ? profile : undefined,
+  );
+  config.trialBudgetMicros = pilotCap;
   if (values.live) {
     const credentialFile = path.resolve(
       values.env ?? path.join(apiRoot, "../.envForAgentDoNotViewOnlyImport"),
     );
     await importManualKey(credentialFile);
     await importManualFirecrawlKey(credentialFile);
-  } else {
+  } else if (!profiled) {
     config.codexModel = "offline-codex";
     config.processingModel = {
       ...config.processingModel,
@@ -124,10 +223,16 @@ if (mode === "prepare") {
     mode,
     startedAt: new Date().toISOString(),
     output,
-    sourceRecords: 10,
+    sourceRecords: count,
     trialRecords: 10,
-    processingCapMicros: config.trialBudgetMicros,
+    processingCapMicros: totalCap,
+    ...(combinedCap ? { totalCapMicros: totalCap } : {}),
+    pilotCapMicros: pilotCap,
     codexModel: config.codexModel,
+    codexRuntime: values["app-server-only"]
+      ? "runc-app-server-only"
+      : "sysbox-runc",
+    ...(profiled ? { processingProfile: "model-profile.json" } : {}),
     processingModel: config.processingModel.id,
     codexReasoningEffort: config.codexReasoningEffort,
     processingReasoningEffort: config.processingReasoningEffort,
@@ -135,7 +240,7 @@ if (mode === "prepare") {
     processingServiceTier: config.processingServiceTier,
     webResearch: true,
     referenceDatasetProvided: false,
-    bulkApprovalAllowed: false,
+    bulkApprovalAllowed: batch,
   };
   const save = () =>
     writeFile(
@@ -149,10 +254,8 @@ if (mode === "prepare") {
     interruption.abort(new Error("Partner browser test interrupted"));
   const timeout = setTimeout(
     () =>
-      interruption.abort(
-        new Error("Partner browser test reached its two-hour limit"),
-      ),
-    120 * 60_000,
+      interruption.abort(new Error("Partner browser test deadline reached")),
+    (batch ? 24 * 60 : 120) * 60_000,
   );
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
@@ -162,25 +265,43 @@ if (mode === "prepare") {
   let costs: Awaited<ReturnType<typeof saveIdahoCosts>> | undefined;
   let run: YpWorkflowRun | undefined;
   let records: Record<string, unknown>[] = [];
-  const fixtures = values.live ? undefined : connectorFixtures();
-  const firecrawl = boundedPartnerFirecrawl(fixtures?.firecrawlFetch);
+  const fixtures = values.live ? undefined : connectorFixtures(simulateFollowupTimeout, simulateDocumentTimeout);
+  const firecrawl = boundedPartnerFirecrawl(
+    fixtures?.firecrawlFetch,
+    firecrawlLimit,
+  );
   try {
     const evidence = new BrowserEvidence();
     harness = await startManualHarness(config, mode, {
       browserLogin: true,
+      appServerOnly: values["app-server-only"],
       codex: "operator",
       offlineTurn: offlinePartnerOperator,
-      offlineProcessingDelayMs: 300,
+      offlineProcessingDelayMs: profiled ? 0 : 300,
+      workspaceBudgetMicros: totalCap,
+      ...(profiled
+        ? {
+            quotaBytes: 1024 ** 3,
+            additionalModels: profile.filter(
+              (model) => model.id !== config.processingModel.id,
+            ),
+          }
+        : {}),
       processingConcurrency: 3,
       usageDirectory: output,
       observeBrowserRequest: evidence.observe,
       connectors: {
         firecrawlFetch: firecrawl.firecrawlFetch,
+        allowFollowupSearchTimeouts: count === 50,
         live: Boolean(values.live),
         processing: fixtures?.processing,
       },
       manualPage: {
-        instructions: partnerInstructions,
+        instructions: batch
+          ? `Upload the first ${count} Idaho records, run the ten-record pilot, then review the full-run estimate.`
+          : modelPilot
+            ? `Upload the first ten Idaho records and run one all-agent pricing trial. Processing cap $${totalCap / 1e6}.`
+            : partnerInstructions,
         fixture: data.fixture,
         filename: path.basename(data.fixture),
       },
@@ -193,10 +314,10 @@ if (mode === "prepare") {
     );
     assert.ok(
       research.before.remainingCredits >=
-        partnerFirecrawlLimit * idahoMaximumCreditsPerRequest,
-      "Insufficient Firecrawl credits for the bounded ten-record run",
+        firecrawlLimit * idahoMaximumCreditsPerRequest,
+      "Insufficient Firecrawl credits for the configured request ceiling",
     );
-    await configurePartnerGraph(harness);
+    await configurePartnerGraph(harness, profiled, count === 50);
     evidence.requests.length = 0;
     report.url = harness.baseUrl;
     report.status = "driving_browser";
@@ -216,8 +337,44 @@ if (mode === "prepare") {
         output,
         Boolean(values.headed),
         interruption.signal,
+        profiled,
+        combinedCap,
       ),
     );
+    if (simulateFollowupTimeout) {
+      const usage = await harness.request<UsageReservation[]>("/usage");
+      const timedOut = usage.filter(
+        (entry) => entry.evidenceGap === "followup_search_timeout",
+      );
+      assert.equal(
+        timedOut.length,
+        2,
+        "Expected one simulated timeout in the pilot and one in the bulk run",
+      );
+      assert.equal(new Set(timedOut.map((entry) => entry.runId)).size, 2);
+      assert.equal(new Set(timedOut.map((entry) => entry.recordId)).size, 1);
+      report.simulatedFollowupTimeouts = timedOut.map(
+        ({ runId, recordId, id }) => ({ runId, recordId, requestId: id }),
+      );
+    }
+    if (simulateDocumentTimeout) {
+      const usage = await harness.request<UsageReservation[]>("/usage");
+      const held = usage.filter(
+        (entry) => entry.evidenceGap === "supplemental_document_timeout",
+      );
+      assert.equal(new Set(held.map((e) => e.runId)).size, 2);
+      assert.equal(held.length, 2);
+      assert.equal(new Set(held.map((e) => e.recordId)).size, 1);
+      assert.ok(
+        held.every(
+          (e) =>
+            e.status === "unknown" && e.creditUsage?.operation === "scrape",
+        ),
+      );
+      report.simulatedDocumentTimeouts = held.map(
+        ({ runId, recordId, id }) => ({ runId, recordId, requestId: id }),
+      );
+    }
     report.passed = true;
     report.status = "passed";
   } catch (error) {
@@ -232,11 +389,16 @@ if (mode === "prepare") {
       try {
         await harness.drainPaidRequests();
         const snapshot = await harness.request<YpWorkflowSnapshot>("");
-        assert.equal(
-          snapshot.runs.filter((item) => item.mode === "bulk").length,
-          0,
-        );
-        run = snapshot.runs.find((item) => item.mode === "trial");
+        const bulk = snapshot.runs.find((item) => item.mode === "bulk");
+        if (!batch) assert.ok(!bulk);
+        const pilot = snapshot.runs.find((item) => item.mode === "trial");
+        run = bulk?.approvedAt ? bulk : pilot;
+        if (batch && pilot && run === bulk)
+          await archiveIdahoRun(
+            harness,
+            pilot,
+            path.join(output, "private-pilot-archive"),
+          );
         records = JSON.parse(
           await readFile(
             path.join(output, "last-run-results.json"),
@@ -256,7 +418,7 @@ if (mode === "prepare") {
         );
         if (run) {
           await writeFile(
-            path.join(output, "trial-run.json"),
+            path.join(output, run.mode + "-run.json"),
             JSON.stringify(run, null, 2),
           );
           await archiveIdahoRun(
@@ -266,7 +428,7 @@ if (mode === "prepare") {
           );
           // A failed paid run must still leave reviewable checkpoint results.
           // This is a local export, never a successful browser-run claim or retry.
-          if (!records.length && run.status !== "completed") {
+          if (!records.length && !report.passed) {
             try {
               const stageId = run.nodeIds
                 .toReversed()
@@ -288,7 +450,7 @@ if (mode === "prepare") {
                   usage: await harness.request<UsageReservation[]>("/usage"),
                   stage: stageId,
                   method:
-                    "Recovered from the last complete, checksum-verified stage snapshot. Later unfinished work is not represented as complete.",
+                    "Recovered from the last complete, checksum-verified stage snapshot after the browser test stopped.",
                 });
                 records = recovered.records;
                 const values = recovered.verification;
@@ -315,6 +477,7 @@ if (mode === "prepare") {
             research,
             records,
             firecrawl.paidRequests(),
+            run?.id,
           );
         costs = await saveIdahoCosts(
           harness,
@@ -346,6 +509,7 @@ if (mode === "prepare") {
         run,
         records,
         costs,
+        processingCapMicros: totalCap,
         executionPassed: report.passed === true,
         error:
           report.error || report.diagnosticsError || report.cleanupError

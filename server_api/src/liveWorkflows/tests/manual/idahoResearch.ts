@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { UsageReservation } from "../../budget.js";
+import { requireObservedDocument } from "../../firecrawl.js";
 import type { ManualHarness } from "./harness.js";
 
 export const idahoResearchNodes = ["licenses", "education"];
@@ -179,6 +180,7 @@ export function verifyIdahoResearch(
     limits: unknown;
   }[] = [];
   const issues: string[] = [];
+  const reportedTimeouts = new Set<string>();
   let quotesVerified = 0;
   for (const job of records) {
     const analysis = object(job.analysis);
@@ -197,11 +199,77 @@ export function verifyIdahoResearch(
           entry.creditUsage,
       );
       const sources = array(stage.sources).map(object);
+      for (const source of sources) {
+        const coverage = object(source.coverage);
+        if (coverage.evidenceGap !== "supplemental_document_timeout") continue;
+        const entry = usage.find((u) => u.id === coverage.requestId);
+        const prior = requests.find((u) => u.id === coverage.sourceRequestId);
+        if (
+          !entry ||
+          (entry.evidenceGap !== "supplemental_document_timeout" &&
+            !(
+              entry.status === "settled" &&
+              object(entry.result).evidenceGap ===
+                "supplemental_document_timeout"
+            )) ||
+          entry.runId !== runId ||
+          entry.nodeId !== nodeId ||
+          entry.recordId !== (job.parentId ?? job.id) ||
+          entry.creditUsage?.operation !== "scrape" ||
+          !prior ||
+          prior.creditUsage?.bindingId !== entry.creditUsage.bindingId ||
+          !source.truncated ||
+          coverage.url !== source.url
+        )
+          issues.push(
+            `${job.id}: supplemental document timeout lacks matching retrieval provenance`,
+          );
+        else {
+          try {
+            requireObservedDocument(
+              prior,
+              runId,
+              nodeId,
+              entry.creditUsage.bindingId,
+              String(source.url),
+              entry.recordId,
+            );
+            reportedTimeouts.add(entry.id);
+          } catch {
+            issues.push(
+              `${job.id}: the cited URL was absent from the retrieval that authorized the supplemental document`,
+            );
+          }
+        }
+      }
+      const unanswered = array(stage.unansweredFollowups).map(object);
+      for (const search of unanswered) {
+        const entry = usage.find((u) => u.id === search.requestId);
+        if (
+          !entry ||
+          entry.runId !== runId ||
+          entry.nodeId !== nodeId ||
+          entry.recordId !== (job.parentId ?? job.id) ||
+          entry.evidenceGap !== "followup_search_timeout" ||
+          entry.creditUsage?.operation !== "search" ||
+          typeof search.query !== "string" ||
+          stage.status !== "unknown" ||
+          !array(stage.gaps).some(
+            (gap) =>
+              typeof gap === "string" && gap.includes(String(search.query)),
+          )
+        )
+          issues.push(
+            `${job.id}: unanswered follow-up is missing its receipt or evidence gap`,
+          );
+        else reportedTimeouts.add(entry.id);
+      }
       const citations = array(stage.citations).map(object);
       for (const citation of citations) {
         const source = sources.find((source) => source.url === citation.url);
         const retrieved = requests.flatMap((entry) => {
           const result = object(entry.result);
+          if (result.evidenceGap) return [];
           return entry.creditUsage!.operation === "search"
             ? array(result.pages).map(object)
             : [result];
@@ -275,6 +343,17 @@ export function verifyIdahoResearch(
         );
     }
   }
+  const parents = new Set(records.map((job) => job.parentId ?? job.id));
+  for (const entry of usage)
+    if (
+      entry.runId === runId &&
+      parents.has(entry.recordId) &&
+      (entry.evidenceGap || object(entry.result).evidenceGap === "supplemental_document_timeout") &&
+      !reportedTimeouts.has(entry.id)
+    )
+      issues.push(
+        `${entry.recordId}: ${entry.nodeId} omitted a timed-out retrieval from its results`,
+      );
   return {
     passed: !issues.length && findings.length > 0,
     quotesVerified,
@@ -291,6 +370,7 @@ export async function saveIdahoResearch(
   prepared: Awaited<ReturnType<typeof prepareIdahoResearch>>,
   records: Record<string, unknown>[],
   paidRequests: number,
+  resultRunId?: string,
 ) {
   const usage = await harness.request<UsageReservation[]>("/usage");
   const entries = usage.filter((entry) => entry.creditUsage);
@@ -300,7 +380,11 @@ export async function saveIdahoResearch(
     .catch(() => null);
   const snapshot = await harness.request<YpWorkflowSnapshot>("");
   const trial = snapshot.runs.find((run) => run.mode === "trial");
-  const verification = verifyIdahoResearch(records, entries, trial?.id ?? "");
+  const verification = verifyIdahoResearch(
+    records,
+    entries,
+    resultRunId ?? trial?.id ?? "",
+  );
   const report = {
     ...summary,
     verification,
@@ -326,6 +410,7 @@ export async function saveIdahoResearch(
         nodeId: entry.nodeId,
         recordId: entry.recordId,
         status: entry.status,
+        evidenceGap: entry.evidenceGap,
         creditUsage: entry.creditUsage,
         result: entry.result,
       })),

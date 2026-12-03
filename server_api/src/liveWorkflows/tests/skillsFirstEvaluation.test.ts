@@ -17,6 +17,11 @@ const [normalize, levels, analyze, research, rewrite, exportResults] =
   );
 const evaluate = await loadEvaluator();
 import { researchResponse } from "./researchFixture.js";
+import { ConnectorService } from "../connectors.js";
+import { SecretBox } from "../secrets.js";
+import { estimateFromTrial, type UsageReservation } from "../budget.js";
+import { stableRequestId } from "../runner/socketClient.js";
+import { fixture } from "./memoryStore.js";
 import { analysisResponse } from "./analysisFixture.js";
 const dataset = JSON.parse(
   await readFile(
@@ -352,6 +357,196 @@ test("research enforces query/source/follow-up bounds and records uncertainty in
   assert.equal(result[0].analysis.research.licenses.limits.exhausted, true);
   assert.equal(result[0].analysis.research.licenses.researchTrace.length, 2);
 });
+test("a dev follow-up deadline preserves the first job's evidence and the second job completes", async (t) => {
+  const jobs = (await normalize(
+    context("normalize"),
+    dataset.cases.slice(0, 2).map((c: any) => c.input),
+  )) as any[];
+  const [first, second] = jobs;
+  const { store, run } = await fixture();
+  const node = run.graph.nodes[0];
+  node.id = "education";
+  node.configuration = {
+    queriesPerRound: 1,
+    maxFollowupRounds: 1,
+    maxSources: 2,
+    onFollowupSearchTimeout: "record_gap",
+    concurrency: 1,
+  };
+  run.nodeIds = [node.id];
+  run.mode = "trial";
+  run.inputCount = jobs.length;
+  const box = new SecretBox(Buffer.alloc(32, 1).toString("base64"));
+  const binding = {
+    id: "firecrawl",
+    kind: "firecrawl",
+    resourceId: "web",
+    label: "fixture",
+    writeEnabled: false,
+    settings: { maxCreditsPerRequest: 12, creditMicros: 990 },
+  };
+  await store.transact(1, async (tx) => {
+    await tx.put("run", run.id, run);
+    await tx.put("run-connector", run.id + ":firecrawl", {
+      binding,
+      secret: box.seal({ apiKey: "fixture" }, "connector:1:firecrawl"),
+      createdBy: 10,
+    });
+  });
+  let deadline: AbortController;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, 90_000);
+    deadline = new AbortController();
+    return deadline.signal;
+  });
+  const slowQuery = "Idaho inspector follow-up";
+  const dispatched: string[] = [];
+  const transport: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.followUpTo, undefined);
+    dispatched.push(body.query);
+    if (body.query === slowQuery) {
+      deadline.abort(new DOMException("fixture deadline", "TimeoutError"));
+      init!.signal!.throwIfAborted();
+    }
+    return Response.json({
+      success: true,
+      creditsUsed: 1,
+      data: {
+        web: [
+          {
+            url: "https://fixture.example/license",
+            markdown: "A license is required.",
+          },
+        ],
+      },
+    });
+  };
+  const connectors = new ConnectorService(store, box, transport, true);
+  const request = (
+    key: string,
+    recordId: string,
+    input: Record<string, Json>,
+  ) => ({
+    id: stableRequestId(key),
+    runId: run.id,
+    nodeId: node.id,
+    recordId,
+    binding: binding.id,
+    operation: "search",
+    input,
+  });
+  const result = (await research(
+    context(node.id, {
+      configuration: node.configuration,
+      connector: (key, _binding, _operation, input) =>
+        connectors.request(
+          1,
+          request(
+            key,
+            key.startsWith(first.id + ":") ? first.id : second.id,
+            input,
+          ),
+        ),
+      model: async (key, system, value) => {
+        const answer = researchResponse(system, value) as any;
+        if (system.startsWith("Plan authoritative")) answer.queries = [key];
+        if (key === first.id + ":synthesis:0") {
+          answer.gaps = ["Need occupation-specific evidence"];
+          answer.followUpQueries = [slowQuery];
+        }
+        return answer;
+      },
+    }),
+    jobs,
+  )) as any[];
+  const stage = result[0].analysis.research.education;
+  assert.deepEqual(
+    result.map((j) => j.errors),
+    [[], []],
+  );
+  assert.equal(stage.status, "unknown");
+  assert.equal(stage.citations[0].quote, "A license is required.");
+  assert.ok(stage.gaps.some((gap: string) => gap.includes(slowQuery)));
+  assert.equal(stage.review.supported, true);
+  assert.equal(result[1].analysis.research.education.status, "known");
+  const followup = request(first.id + ":search:1:0", first.id, {
+    query: slowQuery,
+    limit: 3,
+    followUpTo: stableRequestId(first.id + ":search:0:0"),
+  });
+  assert.deepEqual(stage.unansweredFollowups, [
+    { query: slowQuery, requestId: followup.id },
+  ]);
+  const cachedGap = await connectors.request(1, followup);
+  assert.deepEqual(cachedGap, {
+    evidenceGap: "followup_search_timeout",
+    requestId: followup.id,
+  });
+  assert.equal(dispatched.length, 3);
+  const held = await store.transact(1, (tx) =>
+    tx.get<YpWorkflowRun>("run", run.id),
+  );
+  assert.equal(held!.status, "running");
+  assert.equal(held!.spentMicros, 1980);
+  assert.equal(held!.reservedMicros, 11880);
+  assert.equal(held!.followupTimeoutReservedMicros, 11880);
+  const estimate = estimateFromTrial({ ...held!, status: "completed" }, 2);
+  assert.equal(estimate.expectedMicros, 13860);
+  assert.equal(estimate.agents?.[0].sampleMicros, 13860);
+  await assert.rejects(
+    connectors.request(1, {
+      ...followup,
+      id: stableRequestId("wrong parent"),
+      recordId: second.id,
+    }),
+    /earlier completed search/,
+  );
+  await connectors.budget.settle(
+    1,
+    followup.id,
+    2970,
+    { creditsUsed: 3 },
+    true,
+  );
+  assert.deepEqual(await connectors.request(1, followup), cachedGap);
+  await store.transact(1, async (tx) => {
+    const final = (await tx.get<YpWorkflowRun>("run", run.id))!;
+    assert.equal(final.reservedMicros, 0);
+    assert.equal(final.followupTimeoutReservedMicros, 0);
+    assert.equal(final.spentMicros, 4950);
+    assert.equal(
+      (await tx.get<UsageReservation>("usage", followup.id))!.creditUsage!
+        .actualCredits,
+      3,
+    );
+  });
+  // The production connector and initial searches both keep their ordinary failure handling.
+  const strict = new ConnectorService(store, box, transport);
+  await assert.rejects(
+    strict.request(1, { ...followup, id: stableRequestId("strict") }),
+    /deadline/,
+  );
+  await store.transact(1, async (tx) => {
+    const r = (await tx.get<YpWorkflowRun>("run", run.id))!;
+    assert.equal(r.status, "paused");
+    r.status = "running";
+    await tx.put("run", run.id, r);
+  });
+  await assert.rejects(
+    connectors.request(
+      1,
+      request("initial", first.id, { query: slowQuery, limit: 3 }),
+    ),
+    /deadline/,
+  );
+  assert.equal(
+    (await store.transact(1, (tx) => tx.get<YpWorkflowRun>("run", run.id)))!
+      .status,
+    "paused",
+  );
+});
+
 test("research rejects invented source URLs before accepting a finding", async () => {
   const input = await normalize(context("normalize"), [dataset.cases[0].input]);
   const result = (await research(

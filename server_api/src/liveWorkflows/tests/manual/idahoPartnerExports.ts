@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renderWorkbook } from "../../workbooks.js";
+import { renderWorkbook, renderWorkbookTables } from "../../workbooks.js";
 import type { UsageReservation } from "../../budget.js";
 import { verifySkillsFirstValues } from "./skillsFirstValues.js";
 import { sha256 } from "./idahoData.js";
@@ -126,7 +126,7 @@ export async function collectPartnerExports(options: {
         )
         .join("\r\n"),
     );
-    xlsx = await renderWorkbook(JSON.stringify(workbook(memory)));
+    xlsx = await renderWorkbookTables(workbook(memory));
     json = Buffer.from(JSON.stringify(memory, null, 2));
   }
   await writeFile(path.join(output, "idaho-trial-results.csv"), csv, {
@@ -153,7 +153,7 @@ export async function collectPartnerExports(options: {
     ...(options.recovered ? { recovered: options.recovered } : {}),
     parts,
     note: options.recovered
-      ? `PARTIAL RESULTS: rendered locally with the production exporter from ${options.recovered.stage}. ${options.recovered.method} The export agent did not complete in the browser. No model requests were made to create these files.`
+      ? `${options.recovered.stage === "export" ? "RECOVERED RESULTS" : "PARTIAL RESULTS"}: rendered locally with the production exporter from ${options.recovered.stage}. ${options.recovered.method} Export verification did not complete in the browser. No model requests were made to create these files.`
       : stems.length > 1
         ? "The main workbook/CSV/JSON consolidate all verified production parts with the production formatter. Unchanged browser downloads are in production-exports/. No models were rerun."
         : "The main workbook, CSV and JSON are byte-identical to the browser-downloaded production artifacts.",

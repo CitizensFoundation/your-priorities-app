@@ -223,3 +223,98 @@ test("the Firecrawl response reader stops when its byte limit is crossed", async
     { ok: true },
   );
 });
+
+test("supplemental document timeouts retain earlier excerpts, one reservation and no duplicate request", async () => {
+  const { fixture } = await import("./memoryStore.js");
+  const { ConnectorService } = await import("../connectors.js");
+  const { SecretBox } = await import("../secrets.js");
+  for (const status of [200, 408, 504, 522, 524, 429, 500]) {
+    const { store, run } = await fixture();
+    const node = run.graph.nodes[0];
+    node.configuration = {
+      maxDocuments: 2,
+      onSupplementalDocumentTimeout: "record_gap",
+    };
+    const box = new SecretBox(Buffer.alloc(32, 3).toString("base64"));
+    await store.transact(1, async (tx) => {
+      await tx.put("run", run.id, run);
+      await tx.put("run-connector", run.id + ":web", {
+        binding,
+        secret: box.seal({ apiKey: "fixture" }, "connector:1:web"),
+        createdBy: 10,
+      });
+    });
+    let dispatches = 0;
+    const service = new ConnectorService(store, box, async (address) => {
+      dispatches++;
+      return String(address).endsWith("/search")
+        ? Response.json({
+            success: true,
+            creditsUsed: 1,
+            data: { web: [{ url: input.url, markdown: "Prior excerpt." }] },
+          })
+        : status === 200
+          ? Response.json({
+              success: true,
+              creditsUsed: 1,
+              data: {
+                markdown: "Gateway Timeout",
+                metadata: { statusCode: 504 },
+              },
+            })
+          : new Response("", { status });
+    });
+    const base = {
+      runId: run.id,
+      nodeId: node.id,
+      recordId: "record-1",
+      binding: "web",
+    };
+    await service.request(1, {
+      ...base,
+      id: input.sourceRequestId,
+      operation: "search",
+      input: { query: "criteria", limit: 1 },
+    });
+    const request = {
+      ...base,
+      id: "55555555-5555-4555-8555-555555555555",
+      operation: "scrape",
+      input,
+    };
+    if ([429, 500].includes(status)) {
+      await assert.rejects(
+        service.request(1, request),
+        new RegExp(String(status)),
+      );
+      assert.equal(
+        (await store.transact(1, (tx) => tx.get<YpWorkflowRun>("run", run.id)))
+          ?.status,
+        "paused",
+      );
+      continue;
+    }
+    const result = (await service.request(1, request)) as Record<string, any>;
+    assert.equal(result.evidenceGap, "supplemental_document_timeout");
+    assert.equal(result.markdown, "Prior excerpt.");
+    assert.equal(result.coverage.sourceRequestId, input.sourceRequestId);
+    assert.deepEqual(await service.request(1, request), result);
+    assert.equal(dispatches, 2);
+    const held = await store.transact(1, (tx) =>
+      tx.get<YpWorkflowRun>("run", run.id),
+    );
+    assert.equal(held?.status, "running");
+    if (status === 200) {
+      assert.equal(held?.reservedMicros, 0);
+      assert.equal(held.spentMicros, 2000);
+      continue;
+    }
+    assert.equal(held?.reservedMicros, 12000);
+    await service.budget.settle(1, request.id, 1000, { creditsUsed: 1 }, true);
+    assert.equal(
+      (await store.transact(1, (tx) => tx.get<YpWorkflowRun>("run", run.id)))
+        ?.followupTimeoutReservedMicros,
+      0,
+    );
+  }
+});

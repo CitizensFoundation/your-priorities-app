@@ -265,6 +265,8 @@ export function workbook(
           "License statement in supplied description",
           "License statement explanation",
           "Assessment scope",
+          "Rewrite review outcome",
+          "Reviewer feedback",
         ],
         ...memory.jobDescriptions.map((job) => [
           job.uniqueId,
@@ -287,9 +289,13 @@ export function workbook(
           job.analysis.documentRequirements
             ? "Supplied description only. Not stated does not establish that no external requirement applies."
             : null,
+          job.analysis.rewriteDisposition === "original_for_review"
+            ? "Original retained for human review"
+            : acceptedRewrites.has(job.id) ? "Rewrite accepted" : null,
+          (record(job.analysis.rewriteValidation).feedback as string | undefined) ?? null,
         ]),
       ],
-      widths: [60, 42, 40, 100, 100, 100, 60, 60, 30, 32, 70, 32, 70, 70],
+      widths: [60, 42, 40, 100, 100, 100, 60, 60, 30, 32, 70, 32, 70, 70, 34, 80],
     },
   ];
   return { version: 1, sheets };

@@ -100,6 +100,7 @@ export function firecrawlBody(
       .object({
         query: z.string().min(1).max(500),
         limit: z.number().int().min(1).max(5).default(3),
+        followUpTo: z.string().uuid().optional(),
       })
       .strict()
       .parse(input);
@@ -108,7 +109,8 @@ export function firecrawlBody(
         "Firecrawl credit bound is too small for the requested result count",
       );
     return {
-      ...request,
+      query: request.query,
+      limit: request.limit,
       sources: ["web"],
       scrapeOptions: {
         formats: ["markdown"],

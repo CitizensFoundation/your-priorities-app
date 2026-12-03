@@ -215,6 +215,126 @@ test("bounded document retrieval upgrades complete PDF evidence and preserves pa
     assert.equal(result[0].citations[0].retrievedAt, "2026-10-02");
   }
 });
+test("a supplemental timeout records the URL and preserves only evidence from the earlier search", async () => {
+  const stage = await load("research");
+  const address = "https://example.gov/supplement.html";
+  const [result] = (await stage(
+    context({
+      nodeId: "education",
+      configuration: { maxDocuments: 1, maxFollowupRounds: 0 },
+      model: async (_key, system, input) => researchResponse(system, input),
+      connector: async (_key, _binding, operation): Promise<YpWorkflowJson> =>
+        operation === "search"
+          ? {
+              requestId: "search",
+              retrievedAt: "2026-10-01",
+              pages: [{ url: address, markdown: "A license is required." }],
+            }
+          : {
+              evidenceGap: "supplemental_document_timeout",
+              requestId: "doc",
+              markdown: "A license is required.",
+              truncated: true,
+              retrievedAt: "2026-10-01",
+              coverage: {
+                url: address,
+                requestId: "doc",
+                sourceRequestId: "search",
+                textSource: "earlier-search",
+                evidenceGap: "supplemental_document_timeout",
+              },
+            },
+    }),
+    [job],
+  )) as any[];
+  const found = result.analysis.research.education;
+  assert.deepEqual(result.errors, []);
+  assert.equal(found.status, "unknown");
+  assert.ok(found.gaps.some((gap: string) => gap.includes(address)));
+  assert.equal(found.sources[0].coverage.sourceRequestId, "search");
+  assert.equal(found.citations[0].quote, "A license is required.");
+  assert.equal(result.citations[0].retrievedAt, "2026-10-01");
+});
+
+test("a timed-out linked document with no search excerpt contributes no extraction or citation", async () => {
+  const stage = await load("research");
+  const official = "https://example.gov/licensing";
+  const linked = "https://example.gov/linked-rule";
+  const extracted: string[] = [];
+  const [row] = (await stage(
+    context({
+      nodeId: "education",
+      configuration: {
+        maxDocuments: 2,
+        maxSources: 2,
+        maxFollowupRounds: 1,
+        queriesPerRound: 1,
+      },
+      connector: async (
+        _key,
+        _binding,
+        operation,
+        input,
+      ): Promise<YpWorkflowJson> => {
+        if (operation === "search")
+          return {
+            requestId: "search",
+            pages: [{ url: official, markdown: "A license is required." }],
+          };
+        if (input.url === official)
+          return {
+            requestId: "doc1",
+            markdown: "A license is required.",
+            truncated: false,
+            links: [{ url: linked, title: "Linked rule" }],
+          };
+        assert.equal(input.url, linked);
+        assert.equal(input.sourceRequestId, "doc1");
+        return {
+          requestId: "doc2",
+          evidenceGap: "supplemental_document_timeout",
+          markdown: "",
+          truncated: true,
+          coverage: {
+            url: linked,
+            sourceRequestId: "doc1",
+            requestId: "doc2",
+            textSource: "none",
+            evidenceGap: "supplemental_document_timeout",
+          },
+        };
+      },
+      model: async (key, system, input) => {
+        if (system.startsWith("Extract only requirements")) extracted.push(key);
+        const response = researchResponse(system, input);
+        if (key.endsWith(":synthesis:0"))
+          return {
+            ...(response as Record<string, YpWorkflowJson>),
+            status: "unknown",
+            gaps: ["Review the linked rule"],
+            followUpQueries: ["linked rule"],
+          };
+        return response;
+      },
+    }),
+    [job],
+  )) as any[];
+  assert.deepEqual(row.errors, []);
+  const found = row.analysis.research.education;
+  assert.equal(extracted.length, 1);
+  assert.equal(found.status, "unknown");
+  assert.ok(found.gaps.some((gap: string) => gap.includes(linked)));
+  assert.ok(
+    found.citations.length &&
+      found.citations.every((c: { url: string }) => c.url === official),
+  );
+  assert.equal(
+    found.sources.find((s: { url: string }) => s.url === linked).extraction
+      .status,
+    "unknown",
+  );
+});
+
 test("unsupported citations isolate the affected record and preserve original evidence", async () => {
   const stage = await load("research");
   const counts: number[] = [];
@@ -369,6 +489,7 @@ test("a claimed successful rewrite with missing review checks is rejected after 
   const stage = await load("rewrite");
   const result = (await stage(
     context({
+      configuration: { onRejectedRewrite: "keep_original_for_review" },
       model: async (_key, _system, _input, role): Promise<YpWorkflowJson> => {
         requests++;
         return role === "review"
@@ -387,6 +508,55 @@ test("a claimed successful rewrite with missing review checks is rejected after 
   assert.equal(requests, 6);
   assert.equal(result[0].status, "unknown");
   assert.equal(result[0].rewrittenText, undefined);
+  assert.ok((result[0].errors as string[]).length);
+});
+test("a completed independent rejection can deliver the original with feedback and no rejected or stale draft", async () => {
+  const stage = await load("rewrite");
+  const finalReason = "Confirm which credential the classification accepts.";
+  const [saved] = (await stage(context({
+    configuration: { maxAttempts: 1, onRejectedRewrite: "keep_original_for_review" },
+    model: async (_key, _system, _input, role): Promise<YpWorkflowJson> =>
+      role === "review" ? {
+        allChecksPassed: false, feedback: finalReason,
+        checks: ["dutyPreservation", "legalRequirements", "inclusiveLanguage", "readability", "factualAccuracy"].map(name => ({
+          name, passed: name !== "legalRequirements", reason: name === "legalRequirements" ? finalReason : "Preserved",
+        })),
+      } : { text: "Rejected draft", changes: [] },
+  }), [{ ...job, rewrittenText: "Stale draft" }])) as any[];
+  assert.equal(saved.text, job.text);
+  assert.equal(saved.rewrittenText, undefined);
+  assert.deepEqual(saved.errors, []);
+  assert.equal(saved.analysis.rewriteDisposition, "original_for_review");
+  assert.equal(saved.analysis.rewriteValidation.feedback, finalReason);
+  assert.equal(saved.analysis.rewriteValidation.allChecksPassed, false);
+});
+test("downstream prompts send each research quote once while retaining findings, applicability and proof links", async () => {
+  const { downstreamPromptJob } = await import(new URL(
+    "../../../workflow-packages/skills-first/source/downstreamEvidence.ts",
+    import.meta.url,
+  ).href);
+  const citation = { url: "https://example.test/class", quote: "Credential X applies only to inspectors." };
+  const research = {
+    licenses: {
+      status: "unknown", gaps: ["Assignment unspecified"], citations: [citation],
+      requirements: [{ statement: "Conditional credential", citations: [citation] }],
+      educationRequirementResearchResults: [{ sourceUrl: citation.url, evidenceQuote: citation.quote, reasoning: "Partial title match" }],
+      sources: [{ url: citation.url, truncated: true, extraction: { evidence: [citation] } }],
+      researchTrace: [{ query: "historical search" }],
+    },
+  };
+  const input = { ...job, analysis: { research }, citations: [{ ...citation, retrievedAt: "2026-11-30" }] };
+  const saved = structuredClone(input);
+  const prompt = downstreamPromptJob(input);
+  const stage = prompt.analysis.research.licenses;
+  assert.deepEqual(input, saved);
+  assert.equal(prompt.text, job.text);
+  assert.equal(JSON.stringify(prompt).split(citation.quote).length - 1, 1);
+  assert.deepEqual(prompt.citations[stage.requirements[0].citations[0].citationIndex], input.citations[0]);
+  assert.equal(stage.educationRequirementResearchResults[0].citationIndex, 0);
+  assert.equal(stage.sources[0].truncated, true);
+  assert.deepEqual(stage.gaps, research.licenses.gaps);
+  assert.equal(stage.researchTrace, undefined);
 });
 test("missing reference evidence is unknown and does not spend model tokens", async () => {
   const stage = await load("compare"),

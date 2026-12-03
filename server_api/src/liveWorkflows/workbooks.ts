@@ -55,6 +55,11 @@ export async function renderWorkbook(content: string): Promise<Buffer> {
   } catch {
     throw new ValidationError("Invalid workbook JSON");
   }
+  return renderWorkbookTables(value);
+}
+
+/** Render validated scalar tables, including locally consolidated, individually verified export parts. */
+export async function renderWorkbookTables(value: unknown): Promise<Buffer> {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
     throw new ValidationError("Invalid workbook table description");

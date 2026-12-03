@@ -268,11 +268,19 @@ export async function verifySkillsFirstValues(input: {
         continue;
       }
       const resolvedRaw = resolveDocumentEvidence(raw, String(job.text), task);
+      const expectedFindings = { ...object(resolvedRaw.findings) };
+      const unresolvedLicense =
+        task === "licenses" &&
+        result.licenseDecisionScope === "at_hire_for_this_job" &&
+        ["conditional", "unclear", "not_stated"].includes(
+          expectedFindings.documentStatement,
+        );
+      if (unresolvedLicense) expectedFindings.isLicenseRequired = null;
       equal(
         id,
         `analysis.${task}.findingsFromProvider`,
         result.findings,
-        resolvedRaw.findings,
+        expectedFindings,
       );
       equal(
         id,
@@ -292,7 +300,7 @@ export async function verifySkillsFirstValues(input: {
         verifiedQuotes++;
       }
       for (const [field, target] of Object.entries(projections[task] ?? {})) {
-        let value = at(resolvedRaw.findings, field);
+        let value = at(expectedFindings, field);
         if (task === "consistency" && field === "validationChecks") {
           // Independently verify the deterministic rule as well as the unchanged
           // provider response above. Empty and null alternatives have the same rule.
@@ -365,7 +373,9 @@ export async function verifySkillsFirstValues(input: {
             recordId: id,
             field: target,
             reason:
-              "Model returned null (unknown or inapplicable); no value was lost in export.",
+              unresolvedLicense && field === "isLicenseRequired"
+                ? "The description does not establish the license requirement at hire for this job."
+                : "Model returned null (unknown or inapplicable); no value was lost in export.",
           });
         else populatedFindings++;
       }

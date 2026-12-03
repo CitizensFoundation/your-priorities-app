@@ -221,6 +221,43 @@ test("manual reconciliation cannot release in-flight requests or overwrite settl
   assert.equal(state.reservedMicros, 0);
   assert.equal(state.spentMicros, 3_000);
 });
+test("a late over-bound Firecrawl receipt updates costs without reopening a finished run", async () => {
+  const { store } = await fixture();
+  const budget = new BudgetService(store);
+  const id = randomUUID();
+  await budget.reserve(1, {
+    id,
+    runId,
+    nodeId: "analyze",
+    recordId: "job",
+    maximumMicros: 200,
+    request: { query: "fixture" },
+    description: "firecrawl:search",
+    creditUsage: {
+      provider: "firecrawl",
+      bindingId: "web",
+      operation: "search",
+      maximumCredits: 2,
+      creditMicros: 100,
+    },
+  });
+  await budget.unknown(1, id, "followup_search_timeout");
+  await store.transact(1, async (tx) => {
+    const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+    run.status = "completed";
+    await tx.put("run", runId, run);
+  });
+  await budget.settle(1, id, 300, { creditsUsed: 3 }, true);
+  await store.transact(1, async (tx) => {
+    const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+    assert.equal(run.status, "completed");
+    assert.match(run.error!, /price bound/);
+    assert.equal(run.followupTimeoutReservedMicros, 0);
+    assert.equal(tx.state.spentMicros, 300);
+    assert.equal(tx.state.activeRunId, null);
+  });
+});
+
 test("money arithmetic rounds up and completed trials produce explicit uncertainty", async () => {
   assert.equal(tokenCost(1, 1), 1);
   assert.equal(tokenCost(1_000_000, 2_000_000), 2_000_000);

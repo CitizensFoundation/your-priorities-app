@@ -17,6 +17,12 @@ import {
   collectPartnerExports,
   recoverPartnerExports,
 } from "./manual/idahoPartnerExports.js";
+import {
+  idaho100Codex,
+  idaho100Models,
+  idaho100Roles,
+} from "./manual/idaho100Models.js";
+import { analysisNames } from "./manual/verification.js";
 import { loadAgent } from "./skillsFirstFixture.js";
 import { researchResponse } from "./researchFixture.js";
 import { renderWorkbook, WORKBOOK_SPEC_CONTENT_TYPE } from "../workbooks.js";
@@ -28,12 +34,15 @@ test("research review fits bounded documents without repeating full pages or ear
   const markdown = `${evidence}\n${"Background material. ".repeat(2900)}`;
   const priorResearch = { trace: "Prior research. ".repeat(8000) };
   let reviewInput: any;
+  const roles = new Set<string>();
   const output = (await research(
     {
       nodeId: "education",
       mode: "trial",
       configuration: { maxPages: 5, maxSources: 4, maxFollowupRounds: 0 },
-      model: async (_key, system, input) => {
+      model: async (_key, system, input, role) => {
+        assert.ok(role && idaho100Roles.education[role]);
+        roles.add(role);
         if (system.startsWith("Independently verify the synthesized")) {
           reviewInput = input;
           assert.ok(
@@ -71,6 +80,10 @@ test("research review fits bounded documents without repeating full pages or ear
       },
     ],
   )) as any[];
+  assert.deepEqual(
+    roles,
+    new Set(["plan", "rank", "extract", "synthesis", "review"]),
+  );
   assert.ok(reviewInput, "An independent review must still run");
   assert.equal(reviewInput.job.text, evidence);
   assert.equal(reviewInput.job.analysis, undefined);
@@ -129,10 +142,10 @@ const table = (changes: Record<string, unknown> = {}) =>
         })[header],
     ),
   ]);
-const inputCsv = () =>
+const inputCsv = (length = 12) =>
   csv([
     idahoHeaders,
-    ...Array.from({ length: 12 }, (_, index) =>
+    ...Array.from({ length }, (_, index) =>
       idahoHeaders.map((header) =>
         header === "Class Code"
           ? "00180"
@@ -170,6 +183,52 @@ test("partner selection preserves exactly the first ten rows, duplicate codes, U
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("first-50 and first-100 cohorts retain source order, repeated codes and quoted rows", async () => {
+  const directory = await mkdtemp("/tmp/idaho-cohort-test-");
+  try {
+    const source = path.join(directory, "source.csv");
+    for (const size of [50, 100] as const) {
+      await writeFile(source, inputCsv(103));
+      const data = await preparePartnerData(path.join(directory, "input"), source, size);
+      assert.equal(data.selection.originalRecords, 103);
+      assert.equal(data.rows.length, size);
+      assert.equal(data.rows[size - 1]["Class Title"], `Manager ${size}`);
+      assert.equal(data.selection.rows[size - 1].sourceRow, size);
+      assert.deepEqual(parse(await readFile(data.fixture), { columns: true }), data.rows);
+      assert.equal(new Set(data.rows.map((row) => row["Class Code"])).size, 1);
+      await writeFile(source, inputCsv(size - 1));
+      await assert.rejects(
+        preparePartnerData(path.join(directory, "short"), source, size),
+        new RegExp(`at least ${size}`),
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("first-100 call roles resolve to seeded standard models at high or above", () => {
+  const models = idaho100Models();
+  assert.equal(idaho100Codex.effort, "high");
+  for (const name of analysisNames) assert.ok(idaho100Roles.analyze[name]);
+  for (const roles of Object.values(idaho100Roles)) {
+    for (const id of Object.values(roles)) {
+      const model = models.find((item) => item.id === id);
+      assert.ok(
+        model && ["high", "xhigh", "max"].includes(model.reasoningEffort),
+      );
+      assert.match(model.priceVersion, /^new-ai-model-setup:/);
+      assert.equal(model.inferenceType, undefined);
+    }
+  }
+  assert.deepEqual(idaho100Roles.rewrite, {
+    default: "gpt-6.2-astra",
+    review: "gpt-6.2-sol",
+  });
+  assert.equal(idaho100Roles.licenses.review, "gpt-6.2-astra");
+  assert.equal(idaho100Roles.education.extract, "gpt-6.1-terra");
 });
 
 test("contract audit distinguishes false/zero/conditional blanks from missing required decisions", () => {

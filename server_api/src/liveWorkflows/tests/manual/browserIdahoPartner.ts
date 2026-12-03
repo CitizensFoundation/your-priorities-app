@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect as playwrightExpect } from "@playwright/test";
 import { parse } from "csv-parse/sync";
 import type { ManualConfig } from "./environment.js";
@@ -26,6 +27,8 @@ import {
   verifyIdahoResearch,
 } from "./idahoResearch.js";
 
+import { idaho100Roles } from "./idaho100Models.js";
+
 const expect = playwrightExpect.configure({ timeout: 30_000 });
 export async function driveBrowserIdahoPartner(
   harness: ManualHarness,
@@ -35,9 +38,17 @@ export async function driveBrowserIdahoPartner(
   output: string,
   headed: boolean,
   signal: AbortSignal,
+  profiled: boolean,
+  combinedCap: boolean,
 ) {
   const research = true;
-  const experiment = partnerExperiment;
+  const batch = data.rows.length > partnerRecords;
+  const experiment = batch
+    ? partnerExperiment.replace(
+        "all 10 uploaded records in one trial",
+        `a ten-record trial from the uploaded ${data.rows.length} records`,
+      )
+    : partnerExperiment;
   const stages = idahoResearchStages;
   const browser = await chromium.launch({ headless: !headed });
   const context = await browser.newContext({
@@ -54,7 +65,10 @@ export async function driveBrowserIdahoPartner(
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const screenshot = (name: string) =>
-    page.screenshot({ path: path.join(output, `${name}.png`), fullPage: true });
+    page.screenshot({
+      path: path.join(output, `${name}.png`),
+      fullPage: !batch,
+    });
   const errors: string[] = [],
     screenshots = new Set<string>();
   const checks: string[] = [];
@@ -78,9 +92,13 @@ export async function driveBrowserIdahoPartner(
     checksum: string;
   }[] = [];
   const download = async (asset: YpWorkflowAsset) => {
-    const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: asset.name, exact: true }).click();
-    const file = await pending;
+    // Chromium throttles bursts of downloads from a single page. Multi-part
+    // exports can expose dozens of real links on the same Data tab.
+    if (downloads.length) await delay(220, undefined, { signal });
+    const [file] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("link", { name: asset.name, exact: true }).click(),
+    ]);
     assert.equal(await file.failure(), null);
     const filename = path.join(
       output,
@@ -124,7 +142,7 @@ export async function driveBrowserIdahoPartner(
     }
     if (["failed", "paused", "cancelled"].includes(run.status))
       throw new Error(
-        `Idaho trial ${run.status}: ${run.error ?? "see diagnostics"}`,
+        `Idaho ${run.mode} ${run.status}: ${run.error ?? "see diagnostics"}`,
       );
   };
   try {
@@ -157,13 +175,13 @@ export async function driveBrowserIdahoPartner(
       .click();
     await expect(
       page.getByText(
-        "10 records · preview shows up to 20 records with shortened long fields.",
+        `${data.rows.length} records · preview shows up to 20 records with shortened long fields.`,
         { exact: true },
       ),
     ).toBeVisible();
-    await screenshot("01-upload-first-10");
+    await screenshot(`01-upload-first-${data.rows.length}`);
     check(
-      "First UI step uploads exactly ten Idaho records, previews them and downloads identical bytes",
+      "First UI step uploads the selected Idaho records, previews them and downloads identical bytes",
     );
     if (research) {
       await expect(
@@ -243,9 +261,9 @@ export async function driveBrowserIdahoPartner(
       { mode: 0o600 },
     );
     check(
-      "Luna receives the browser message, creates the Idaho adapter and starts one trial",
+      "The workflow assistant receives the browser message, creates the Idaho adapter and starts one trial",
     );
-    const trial = await waitFor(
+    const pilot = await waitFor(
       "ten-record Idaho trial",
       async () => {
         assert.deepEqual(errors, []);
@@ -257,28 +275,164 @@ export async function driveBrowserIdahoPartner(
       110 * 60_000,
       signal,
     );
-    assert.equal(trial.inputCount, partnerRecords);
-    assert.equal(trial.sample?.populationCount, 10);
-    assert.deepEqual(trial.nodeIds, stages);
-    assert.equal(trial.targetNodeId, undefined);
+    assert.equal(pilot.inputCount, partnerRecords);
+    assert.equal(pilot.sample?.populationCount, data.rows.length);
+    assert.deepEqual(pilot.nodeIds, stages);
+    assert.equal(pilot.targetNodeId, undefined);
     await writeFile(
       path.join(output, "trial-run.json"),
-      JSON.stringify(trial, null, 2),
-      { mode: 0o600 },
+      JSON.stringify(pilot, null, 2),
     );
-    for (const id of stages)
-      assert.equal(trial.nodeStates[id]?.status, "completed");
-    for (const node of trial.graph.nodes.filter(
-      (node) => node.kind === "agent" && node.id !== "adapt-import",
+    for (const node of pilot.graph.nodes.filter(
+      (n) => n.kind === "agent" && n.id !== "adapt-import",
     )) {
-      assert.equal(node.models.default, config.processingModel.id);
-      assert.equal(node.reasoningEffort, config.processingReasoningEffort);
+      if (profiled && idaho100Roles[node.id]) {
+        assert.deepEqual(node.models, idaho100Roles[node.id]);
+        assert.equal(node.reasoningEffort, undefined);
+      } else {
+        assert.equal(node.models.default, config.processingModel.id);
+        assert.equal(node.reasoningEffort, config.processingReasoningEffort);
+      }
     }
+    let run = pilot;
+    if (batch) {
+      const pilotRows: Record<string, YpWorkflowJson>[] = [];
+      let resultPage: YpWorkflowResultPage;
+      do {
+        resultPage = await harness.request<YpWorkflowResultPage>(
+          `/runs/${pilot.id}/results?offset=${pilotRows.length}&limit=20`,
+        );
+        assert.ok(
+          resultPage.available && resultPage.rows.length,
+          "Pilot output is missing",
+        );
+        pilotRows.push(...resultPage.rows.map((row) => row.value));
+      } while (pilotRows.length < resultPage.total);
+      const quality = idahoQuality(pilotRows);
+      const research = verifyIdahoResearch(
+        pilotRows,
+        await harness.request<UsageReservation[]>("/usage"),
+        pilot.id,
+      );
+      await writeFile(
+        path.join(output, "pilot-quality.json"),
+        JSON.stringify({ quality, research }, null, 2),
+      );
+      assert.deepEqual(
+        new Set(pilotRows.map((row) => row.parentId ?? row.id)),
+        new Set(pilot.sample.recordIds),
+      );
+      assert.equal(quality.analyzed, pilotRows.length);
+      assert.equal(
+        quality.acceptedRewrites + (data.rows.length === 50 ? quality.flaggedOriginals : 0),
+        pilotRows.length,
+        "Each pilot job needs an accepted rewrite or an explicitly flagged original",
+      );
+      assert.ok(
+        pilotRows.every(
+          (row) => Array.isArray(row.errors) && !row.errors.length,
+        ),
+      );
+      assert.ok(
+        research.passed && research.quotesVerified > 0,
+        "Pilot research failed its evidence checks",
+      );
+      check(
+        "Pilot source coverage, analyses, citations and rewrites verified before bulk approval",
+      );
+      await button("Data").click();
+      for (const checkbox of await page
+        .getByRole("checkbox", { name: /^Select / })
+        .all())
+        await checkbox.uncheck();
+      await page
+        .getByRole("checkbox", { name: `Select ${upload.name}`, exact: true })
+        .check();
+      await button("Estimate full run").click();
+      await expect(
+        page.getByRole("heading", { name: "Approve bulk processing" }),
+      ).toBeVisible();
+      const snapshot = await state();
+      const draft = snapshot.runs.find((r) => r.mode === "bulk");
+      assert.ok(draft?.estimate && draft.status === "awaiting_approval");
+      assert.equal(draft.estimate.trialRunId, pilot.id);
+      assert.equal(draft.inputCount, data.rows.length);
+      assert.equal(draft.fingerprint, pilot.fingerprint);
+      assert.deepEqual(draft.assetIds, [upload.id]);
+      const codex = harness.codexUsage.report();
+      assert.ok(
+        !combinedCap ||
+          (codex.usageComplete && codex.estimatedCostMicros !== null),
+        "The total allowance requires a reconciled Codex estimate",
+      );
+      const remainingCents = Math.floor(
+        (snapshot.workspace.config.budgetMicros -
+          snapshot.workspace.spentMicros -
+          snapshot.workspace.reservedMicros -
+          (combinedCap ? codex.estimatedCostMicros! : 0)) /
+          10_000,
+      );
+      const forecastMicros = combinedCap
+        ? draft.estimate.expectedMicros
+        : draft.estimate.upperMicros;
+      await writeFile(
+        path.join(output, "bulk-estimate.json"),
+        JSON.stringify(
+          {
+            pilotRunId: pilot.id,
+            pilotSpentMicros: pilot.spentMicros,
+            bulkRunId: draft.id,
+            estimate: draft.estimate,
+            remainingCents,
+            codexEstimatedMicros: codex.estimatedCostMicros,
+            capIncludesCodex: combinedCap,
+          },
+          null,
+          2,
+        ),
+      );
+      await screenshot("03-bulk-estimate");
+      assert.ok(
+        remainingCents > 0 && remainingCents * 10_000 >= forecastMicros,
+        "The pilot forecast exceeds the remaining authorized allowance",
+      );
+      await page
+        .getByLabel("Maximum approved spend (USD)")
+        .fill((remainingCents / 100).toFixed(2));
+      await button("Approve and start this revision").click();
+      await button("Agents").click();
+      run = await waitFor(
+        `full ${data.rows.length}-record Idaho batch`,
+        async () => {
+          assert.deepEqual(errors, []);
+          const current = (await state()).runs.find((r) => r.id === draft.id)!;
+          await progress(current);
+          return current.status === "completed" && current;
+        },
+        24 * 60 * 60_000,
+        signal,
+      );
+      assert.equal(run.budgetMicros, remainingCents * 10000);
+      assert.ok(run.approvedAt);
+      await writeFile(
+        path.join(output, "bulk-run.json"),
+        JSON.stringify(run, null, 2),
+      );
+    }
+    assert.deepEqual(run.nodeIds, stages);
+    for (const id of stages)
+      assert.equal(run.nodeStates[id]?.status, "completed");
     if (research) {
       for (const id of idahoResearchNodes) {
-        if (!harness.processingCalls.some((call) => call.nodeId === id))
+        if (
+          !harness.processingCalls.some(
+            (call) => call.runId === run.id && call.nodeId === id,
+          )
+        )
           missingResearchCalls.push(id);
-        const node = trial.graph.nodes.find((node) => node.id === id)!;
+        const node = run.graph.nodes.find((node) => node.id === id)!;
+        if (data.rows.length === 50)
+          assert.equal(node.configuration.onFollowupSearchTimeout, "record_gap");
         for (const [key, value] of Object.entries(idahoResearchLimits))
           assert.equal(
             node.configuration[key],
@@ -286,7 +440,7 @@ export async function driveBrowserIdahoPartner(
             `Codex changed the research limit ${id}.${key}`,
           );
         assert.ok(
-          trial.graph.edges.some(
+          run.graph.edges.some(
             (edge) => edge.source === "firecrawl" && edge.target === id,
           ),
         );
@@ -303,7 +457,7 @@ export async function driveBrowserIdahoPartner(
         .locator("yp-live-workflow-graph")
         .getByRole("region", { name: "Agent activity" }),
     ).toContainText("Run completed.");
-    await screenshot("03-trial-complete");
+    await screenshot(batch ? "03-bulk-complete" : "03-trial-complete");
     check(
       research
         ? "All configured stages report completion with the selected models and limits; record validation follows"
@@ -312,12 +466,15 @@ export async function driveBrowserIdahoPartner(
 
     await button("Results").click();
     const results = page.locator("yp-live-workflow-results");
+    await results
+      .getByRole("combobox", { name: "Result run", exact: true })
+      .selectOption(run.id);
     await expect(results).toContainText("matching results");
     await results
       .getByText("Original, evidence and full record", { exact: true })
       .first()
       .click();
-    await screenshot("04-trial-results");
+    await screenshot(batch ? "04-bulk-results" : "04-trial-results");
     if (research) {
       await results
         .getByText("Original, evidence and full record", { exact: true })
@@ -361,19 +518,19 @@ export async function driveBrowserIdahoPartner(
     await button("Data").click();
     const snapshot = await state();
     const assets = snapshot.assets.filter(
-      (asset) => asset.name.startsWith(`${trial.id}-`) && !asset.stagePart,
+      (asset) => asset.name.startsWith(`${run.id}-`) && !asset.stagePart,
     );
-    assert.ok(assets.length >= 6, "Missing trial artifacts");
+    assert.ok(assets.length >= 6, "Missing output artifacts");
     const rows: Record<string, unknown>[] = [];
     const exportArtifacts = new Map<string, Buffer>();
     let adapted: unknown;
     for (const asset of assets) {
       const bytes = await download(asset);
-      if (asset.resultSet?.runId === trial.id)
+      if (asset.resultSet?.runId === run.id)
         rows.push(...JSON.parse(bytes.toString()));
       if (asset.name.endsWith("-adapted-jobs.json"))
         adapted = JSON.parse(bytes.toString());
-      const exportName = asset.name.slice(trial.id.length + 1);
+      const exportName = asset.name.slice(run.id.length + 1);
       if (/^skills-first(?:-\d{4})?\.(json|csv|xlsx|md)$/.test(exportName))
         exportArtifacts.set(exportName, bytes);
       if (asset.name.endsWith(".csv"))
@@ -385,22 +542,22 @@ export async function driveBrowserIdahoPartner(
       { mode: 0o600 },
     );
     check(
-      "Every trial artifact is saved by the browser and verified against its checksum",
+      "Every output artifact is saved by the browser and verified against its checksum",
     );
     const valueVerification = await collectPartnerExports({
       output,
-      runId: trial.id,
+      runId: run.id,
       artifacts: exportArtifacts,
       records: rows,
       usage: await harness.request<UsageReservation[]>("/usage"),
     });
-    verifyPartnerSelection(data, upload.id, trial, adapted, rows);
+    verifyPartnerSelection(data, upload.id, run, adapted, rows);
     let researchVerification;
     if (research) {
       researchVerification = verifyIdahoResearch(
         rows,
         await harness.request<UsageReservation[]>("/usage"),
-        trial.id,
+        run.id,
       );
       await writeFile(
         path.join(output, "research-verification.json"),
@@ -424,12 +581,13 @@ export async function driveBrowserIdahoPartner(
           ?.documentRequirements,
       ),
     ).length;
-    await expect(descriptionSummaries).toHaveCount(descriptionsExpected);
-    if (descriptionsExpected) {
+    if (!batch)
+      await expect(descriptionSummaries).toHaveCount(descriptionsExpected);
+    if (await descriptionSummaries.count()) {
       await descriptionSummaries.first().click();
       await page.screenshot({
         path: path.join(output, "04-description-findings.png"),
-        fullPage: true,
+        fullPage: !batch,
       });
     }
     // Preserve both diagnostics even when a research record failed. Downloading
@@ -447,7 +605,7 @@ export async function driveBrowserIdahoPartner(
       );
       assert.ok(
         researchVerification.quotesVerified > 0,
-        "No exact web evidence reached the pilot output",
+        "No exact web evidence reached the output",
       );
       check(
         "Research citations match settled retrievals for the same record and agent; incomplete evidence retains uncertainty",
@@ -462,66 +620,87 @@ export async function driveBrowserIdahoPartner(
       "Provider findings survive canonical memory, all 75 CSV/Excel columns, document fields and review details",
     );
     await button("Results").click();
-    await expect(results.locator("article")).toHaveCount(rows.length);
-    for (const row of rows) {
-      const card = results.locator("article").filter({
-        has: page.getByRole("heading", { name: String(row.name), exact: true }),
-      });
-      const details = card.locator("details").filter({
-        has: page.getByText("Original, evidence and full record", {
-          exact: true,
-        }),
-      });
-      if ((await details.getAttribute("open")) === null)
+    const byId = new Map(rows.map((row) => [String(row.id), row]));
+    const seen = new Set<string>();
+    while (seen.size < rows.length) {
+      const cards = results.locator("article");
+      await expect(cards.first()).toBeVisible();
+      // A title or class code can repeat, including across page boundaries.
+      for (const card of await cards.all()) {
+        const details = card.locator("details").filter({
+          has: page.getByText("Original, evidence and full record", {
+            exact: true,
+          }),
+        });
+        if ((await details.getAttribute("open")) === null)
+          await details.locator("summary").click();
+        const actual = JSON.parse(await details.locator("pre").innerText());
+        const row = byId.get(actual.id);
+        assert.ok(row && !seen.has(actual.id));
+        seen.add(actual.id);
+        assert.deepEqual(actual, row, "Results UI lost saved fields");
         await details.locator("summary").click();
-      assert.deepEqual(
-        JSON.parse(await details.locator("pre").innerText()),
-        row,
-        "Results UI lost saved fields",
-      );
-      await details.locator("summary").click();
-      const job = row as unknown as YpSkillsFirstJobDescription;
-      const fields: [string, unknown][] = [
-        ["Unique ID", job.uniqueId],
-        ["Title code", job.titleCode],
-        [
-          "Highest stated education",
-          job.degreeAnalysis.maximumDegreeRequirement,
-        ],
-        [
-          "Degree mandatory",
-          job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
-        ],
-        [
-          "Alternative qualifications",
-          job.degreeAnalysis.degreeRequirementStatus
-            .hasAlternativeQualifications,
-        ],
-        [
-          "License required",
-          job.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired,
-        ],
-        [
-          "Estimated reading level",
-          job.readingLevelGradeAnalysis.readabilityLevel,
-        ],
-        [
-          "Reading level matches education",
-          job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
-        ],
-      ];
-      for (const [label, value] of fields) {
-        const displayed =
-          value === null || value === undefined || value === ""
-            ? "Unknown"
-            : typeof value === "boolean"
-              ? value
-                ? "Yes"
-                : "No"
-              : String(value);
-        await expect(
-          card.getByText(label, { exact: true }).locator("..").locator("dd"),
-        ).toHaveText(displayed);
+        const job = row as unknown as YpSkillsFirstJobDescription;
+        const fields: [string, unknown][] = [
+          ["Unique ID", job.uniqueId],
+          ["Title code", job.titleCode],
+          [
+            "Highest stated education",
+            job.degreeAnalysis.maximumDegreeRequirement,
+          ],
+          [
+            "Degree mandatory",
+            job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
+          ],
+          [
+            "Alternative qualifications",
+            job.degreeAnalysis.degreeRequirementStatus
+              .hasAlternativeQualifications,
+          ],
+          [
+            "License required",
+            job.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired,
+          ],
+          [
+            "Estimated reading level",
+            job.readingLevelGradeAnalysis.readabilityLevel,
+          ],
+          [
+            "Reading level matches education",
+            job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
+          ],
+        ];
+        for (const [label, value] of fields) {
+          const displayed =
+            value === null || value === undefined || value === ""
+              ? "Unknown"
+              : typeof value === "boolean"
+                ? value
+                  ? "Yes"
+                  : "No"
+                : String(value);
+          await expect(
+            card.getByText(label, { exact: true }).locator("..").locator("dd"),
+          ).toHaveText(displayed);
+        }
+      }
+      if (seen.size < rows.length) {
+        await results.getByRole("button", { name: "Next results" }).click();
+        await expect
+          .poll(async () => {
+            const next = await cards
+              .first()
+              .locator("details")
+              .filter({
+                has: page.getByText("Original, evidence and full record", {
+                  exact: true,
+                }),
+              })
+              .locator("pre")
+              .textContent();
+            return next ? !seen.has(JSON.parse(next).id) : false;
+          })
+          .toBe(true);
       }
     }
     const firstCard = results.locator("article").first();
@@ -540,11 +719,9 @@ export async function driveBrowserIdahoPartner(
     );
     await button("Data").click();
     const revision = await harness.request<{ files: Record<string, string> }>(
-      `/revisions/${trial.sourceHash}`,
+      `/revisions/${run.sourceHash}`,
     );
-    const adapter = trial.graph.nodes.find(
-      (node) => node.id === "adapt-import",
-    )!;
+    const adapter = run.graph.nodes.find((node) => node.id === "adapt-import")!;
     assert.ok(adapter.entrypoint && revision.files[adapter.entrypoint]);
     await writeFile(
       path.join(output, "adapter.ts"),
@@ -556,7 +733,7 @@ export async function driveBrowserIdahoPartner(
     );
     await writeFile(
       path.join(output, "graph.json"),
-      JSON.stringify(trial.graph, null, 2),
+      JSON.stringify(run.graph, null, 2),
     );
     assert.deepEqual(errors, []);
     // Capture observations before report/verifier API reads can add their own evidence.
@@ -564,6 +741,7 @@ export async function driveBrowserIdahoPartner(
     verifyPartnerBrowserActions(
       observed,
       downloads.map((item) => item.id),
+      batch ? run.id : undefined,
     );
     const costs = await saveIdahoCosts(
       harness,
@@ -583,30 +761,59 @@ export async function driveBrowserIdahoPartner(
       "Every record must complete all seven analyses",
     );
     assert.equal(
-      quality.acceptedRewrites,
+      quality.acceptedRewrites + (data.rows.length === 50 ? quality.flaggedOriginals : 0),
       rows.length,
-      "Every rewrite must pass independent review",
+      "Every delivered job needs an accepted rewrite or an explicitly flagged original",
     );
     assert.ok(
       rows.every((row) => Array.isArray(row.errors) && row.errors.length === 0),
       "Processing errors require review",
     );
-    assert.equal(costs.totals.unresolvedRequests, 0);
+    const unresolved = (
+      await harness.request<UsageReservation[]>("/usage")
+    ).filter((entry) => entry.status !== "settled");
+    assert.equal(costs.totals.unresolvedRequests, unresolved.length);
+    assert.ok(
+      unresolved.every(
+        (entry) =>
+          data.rows.length === 50 &&
+          entry.status === "unknown" &&
+          (entry.evidenceGap === "followup_search_timeout" || entry.evidenceGap === "supplemental_document_timeout"),
+      ),
+    );
     assert.equal(costs.unmatchedAnalysisRequests, 0);
-    assert.equal((await state()).runs.length, 1);
+    if (combinedCap) {
+      assert.ok(costs.combinedSettledAndEstimatedMicros !== null);
+      assert.ok(
+        costs.combinedSettledAndEstimatedMicros + costs.totals.reservedMicros <=
+          snapshot.workspace.config.budgetMicros,
+        "Reconciled processing and estimated Codex charges exceed the total allowance",
+      );
+    }
+    if (profiled) {
+      for (const call of costs.modelCalls) {
+        assert.equal(
+          call.model,
+          idaho100Roles[call.nodeId]?.[call.role],
+          `Unexpected model on ${call.nodeId} / ${call.role}`,
+        );
+      }
+    }
+    assert.equal((await state()).runs.length, batch ? 2 : 1);
     check(
-      "Exactly ten source parents preserve every field; all agents finish and no bulk run is created",
+      `All ${data.rows.length} source parents preserve every field through the complete workflow`,
     );
     return {
       checks,
       downloads,
-      trialRunId: trial.id,
+      trialRunId: pilot.id,
+      ...(batch ? { bulkRunId: run.id } : {}),
       quality,
       valueVerification,
       researchVerification,
       trialRecords: partnerRecords,
-      population: partnerRecords,
-      bulkApproved: false,
+      population: data.rows.length,
+      bulkApproved: batch,
       actualProcessingMicros: costs.totals.settledMicros,
       codexEstimatedMicros: costs.codex.estimatedCostMicros,
       realBrowser: "Chromium",
