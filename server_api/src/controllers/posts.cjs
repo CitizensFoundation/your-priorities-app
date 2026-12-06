@@ -1,3 +1,4 @@
+const { hasValidAgentsFabricApiKey } = require("../utils/api_key.cjs");
 var express = require("express");
 const { Op } = require("sequelize");
 var router = express.Router();
@@ -46,7 +47,7 @@ const addAgentFabricUserToSessionIfNeeded = async (req) => {
     !userId &&
     req.query.agentFabricUserId &&
     process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-    req.headers["x-api-key"] === process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+    hasValidAgentsFabricApiKey(req)
   ) {
     log.info(
       `Creating group with temp agents fabric group api key ${req.query.agentFabricUserId}`
@@ -1845,9 +1846,7 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
                                   !req.query.skipModerationForAgentFabric &&
                                   process.env
                                     .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-                                  req.headers["x-api-key"] ===
-                                    process.env
-                                      .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY;
+                                  hasValidAgentsFabricApiKey(req);
 
                                 if (!skipModerationForAgentFabric) {
                                   queue.add(
