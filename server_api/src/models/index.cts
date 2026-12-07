@@ -6,6 +6,7 @@ import type {
   ModelStatic,
 } from "sequelize";
 
+import { applicationPostgresConfig, asSequelizeConfig } from "../utils/connectionPolicy.js";
 import log from "../utils/logger.cjs";
 
 const fs = require("fs");
@@ -104,59 +105,24 @@ if (poolConfig.min > poolConfig.max) {
   process.exit(1);
 }
 
+const config = asSequelizeConfig(applicationPostgresConfig());
 if (process.env.NODE_ENV === "production") {
-  if (process.env.DISABLE_PG_SSL) {
-    log.debug("Creating Sequelize instance with DISABLE_PG_SSL");
-    sequelize = new Sequelize(process.env.DATABASE_URL, {
-      dialect: "postgres",
-      minifyAliases: true,
-      pool: poolConfig,
-      logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
-    });
-  } else {
-    log.debug("Creating Sequelize instance with ENABLE_PG_SSL");
-    sequelize = new Sequelize(process.env.DATABASE_URL, {
-      dialect: "postgres",
-      dialectOptions: {
-        keepAlive: true,
-        keepAliveInitialDelayMillis: 10000,
-        ssl: {
-          rejectUnauthorized: false
-        }
-      },
-      minifyAliases: true,
-      pool: poolConfig,
-      retry: {
-        max: 3,
-        match: [
-          /ECONNRESET/i,
-          /ETIMEDOUT/i,
-          /SequelizeConnectionError/i,
-          /SequelizeConnectionTimedOutError/i,
-          /57P01/i,
-        ],
-      },
-      logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
-    });
-  }
+  sequelize = new Sequelize({
+    ...config,
+    dialectOptions: { keepAlive: true, keepAliveInitialDelayMillis: 10000, ...config.dialectOptions },
+    minifyAliases: true,
+    pool: poolConfig,
+    retry: {
+      max: 3,
+      match: [/ECONNRESET/i, /ETIMEDOUT/i, /SequelizeConnectionError/i, /SequelizeConnectionTimedOutError/i, /57P01/i],
+    },
+    logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
+  });
 } else {
   try {
     log.debug("Creating Sequelize instance with YP_DEV_DATABASE_NAME");
-    sequelize = new Sequelize(
-      process.env.YP_DEV_DATABASE_NAME,
-      process.env.YP_DEV_DATABASE_USERNAME,
-      process.env.YP_DEV_DATABASE_PASSWORD,
-      {
-        dialect: "postgres",
-        protocol: "postgres",
-        host: process.env.YP_DEV_DATABASE_HOST,
-        port: process.env.YP_DEV_DATABASE_PORT,
-        minifyAliases: true,
-        dialectOptions: { ssl: false, rejectUnauthorized: false },
-        pool: poolConfig,
-        logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
-      }
-    );
+    sequelize = new Sequelize({ ...config, minifyAliases: true, pool: poolConfig,
+      logging: process.env.YP_LOG_SQL === "true" ? console.log : false });
   } catch (error) {
     log.error("Error configuring Sequelize:", error);
     process.exit(1);

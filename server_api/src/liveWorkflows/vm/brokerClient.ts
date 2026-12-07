@@ -1,3 +1,4 @@
+import { workerEndpoint, workerWebSocketOptions } from "./endpoint.js";
 import {
   YP_LIVE_WORKFLOW_VM_PROTOCOL,
   VmBrokerCommandErrorEnvelopeSchema,
@@ -121,7 +122,9 @@ export class VmAgentBrokerClient {
   }
 
   private async connectUntilClosed(): Promise<void> {
-    const socket = new WebSocket(this.options.wsUrl, {
+    const url = workerEndpoint(this.options.wsUrl, "wss:");
+    const socket = new WebSocket(url, {
+      ...workerWebSocketOptions(url),
       headers: {
         authorization: `Bearer ${this.options.token}`,
       },

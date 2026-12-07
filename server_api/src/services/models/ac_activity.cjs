@@ -165,33 +165,10 @@ module.exports = (sequelize, DataTypes) => {
     callback();
   };
 
-  AcActivity.createPasswordRecovery = (user, domain, community, token, done) => {
-    sequelize.models.AcActivity.build({
-      type: "activity.password.recovery",
-      status: 'active',
-      actor: { user: user },
-      object: {
-        domainId: domain.id,
-        communityId: community ? community.id : null,
-        token: token
-      },
-      domain_id: domain.id,
-      community_id: community ? community.id : null,
-      user_id: user.id,
-      access: sequelize.models.AcActivity.ACCESS_PRIVATE
-    }).save().then((activity)=> {
-      if (activity) {
-        queue.add('process-activity', activity, 'critical');
-        log.info('Activity Created', { activityId: activity.id, userId: user ? user.id : -1 });
-        done(null);
-      } else {
-        done('Activity Not Found');
-      }
-    }).catch((error) => {
-      log.error('Activity Created Error', { err: error });
-      done(error);
-    });
-  };
+  AcActivity.createPasswordRecovery = (email, domain, community, key) =>
+    require('../../utils/recoveryQueue.js').schedulePasswordRecovery(
+      sequelize, email, domain.id, community?.id, key, AcActivity.ACCESS_PRIVATE
+    );
 
   AcActivity.inviteCreated = (options, done) => {
     sequelize.models.AcActivity.build({

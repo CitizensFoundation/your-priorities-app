@@ -32,7 +32,8 @@ The `User` model defines the schema and business logic for user accounts in the 
 | twitter_profile_image_url   | string              | Twitter profile image URL.                                                  |
 | encrypted_password          | string              | Hashed password.                                                            |
 | default_locale              | string              | User's preferred locale.                                                    |
-| reset_password_token        | string              | Token for password reset.                                                   |
+| reset_password_token        | string              | Legacy recovery field. New requests clear it.                                |
+| reset_password_verifier     | string              | SHA-256 verifier for the current single-use recovery link.                   |
 | reset_password_expires      | Date                | Expiry date for password reset token.                                       |
 | notifications_settings      | object (JSONB)      | Notification settings.                                                      |
 | interaction_profile         | object (JSONB)      | User's interaction profile.                                                 |

@@ -1,3 +1,9 @@
+import { randomUUID } from "node:crypto";
+import { advertiseRecoveryKeys, recoveryPoolId } from "./utils/recoveryQueue.js";
+import { recoveryIssuanceEnabled, sessionSecrets } from "./utils/authSecrets.js";
+import { authenticationRequest, checkSsoLogging, requestLogPath } from "./utils/authLogging.js";
+import "./agents/policySynthConnections.js";
+import { redisClientOptions } from "./utils/connectionPolicy.js";
 import express, { NextFunction } from "express";
 import session from "express-session";
 import path from "path";
@@ -49,7 +55,6 @@ import legacyPages from "./controllers/legacyPages.cjs";
 import nonSPArouter from "./controllers/nonSpa.cjs";
 import generateSitemap from "./utils/sitemap_generator.cjs";
 import generateManifest from "./utils/manifest_generator.cjs";
-import toJson from "./utils/to_json.cjs";
 import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.cjs";
 //@ts-ignore
 import sso from "passport-sso";
@@ -57,65 +62,18 @@ import cors from "cors";
 import log from "./utils/loggerTs.js";
 import { createClient } from "redis";
 
-import { Notifier } from "@airbrake/node";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-let airbrake: any;
-
-if (
-  process.env.AIRBRAKE_PROJECT_ID &&
-  (process.env.AIRBRAKE_API_KEY || process.env.AIRBRAKE_PROJECT_KEY)
-) {
-  airbrake = new Notifier({
-    projectId: parseInt(process.env.AIRBRAKE_PROJECT_ID),
-    projectKey:
-      process.env.AIRBRAKE_API_KEY || process.env.AIRBRAKE_PROJECT_KEY || "",
-    performanceStats: false,
-  });
-}
-
 process.on("uncaughtException", (err) => {
-  log.error("There was an uncaught error", err);
-  log.error("There was an uncaught error", err);
-  if (err.stack) {
-    log.error(err.stack);
-    log.error(err.stack);
-  }
-  if (airbrake) {
-    airbrake.notify(err).then((airbrakeErr: any) => {
-      if (airbrakeErr.error) {
-        log.error("AirBrake Error Internal", {
-          context: "airbrake",
-          err: airbrakeErr.error,
-          errorStatus: 500,
-        });
-      }
-    });
-  }
+  log.error("Uncaught exception", { err });
   //TODO: What else do we want to do here? We need to exit but can we restart it right away?
   process.exit(1);
 });
 
-process.on("unhandledRejection", (reason: any, promise) => {
-  log.error("Unhandled Rejection at:", promise, "reason:", reason);
-  log.error("Unhandled Rejection at:", promise, "reason:", reason);
-  if (reason.stack) {
-    log.error(reason.stack);
-    log.error("Unhandled Rejection at:", promise, "reason:", reason);
-  }
-  if (airbrake) {
-    airbrake.notify(reason).then((airbrakeErr: any) => {
-      if (airbrakeErr.error) {
-        log.error("AirBrake Error", {
-          context: "airbrake",
-          err: airbrakeErr.error,
-          errorStatus: 500,
-        });
-      }
-    });
-  }
+process.on("unhandledRejection", (reason: unknown) => {
+  log.error("Unhandled rejection", { error: reason instanceof Error ? reason : undefined });
   //TODO: Look if this is safe to do in production, should be
   if (process.env.NODE_ENV !== "production") {
     process.exit(1);
@@ -148,22 +106,30 @@ interface YpRequest extends express.Request {
 }
 
 export class YourPrioritiesApi {
+  private readonly redisReady: Promise<void>;
   public app: express.Application;
   public port: number;
   public httpServer: any;
   public ws!: WebSocketServer;
-  public redisClient!: RedisClientType;
+  public redisClient: RedisClientType;
   public wsClients: Map<string, WebSocket>;
   public webSocketsManager!: WebSocketsManager;
   private liveWorkflows?: LiveWorkflowsController;
 
   constructor(port: number | undefined = undefined) {
+    checkSsoLogging();
     log.debug("YourPrioritiesApi constructor");
     this.app = express();
     log.debug("Have setup express app");
     this.port = port || (process.env.PORT ? parseInt(process.env.PORT) : 4242);
     this.wsClients = new Map();
-    this.initializeRedis();
+    this.redisClient = createClient({
+      ...redisClientOptions(process.env.REDIS_URL),
+      pingInterval: 10000,
+    });
+    this.redisReady = this.initializeRedis();
+    // The server starts listening only after Redis is ready.
+    this.redisReady.catch(() => {});
     log.debug("Have initialized redis");
     this.addRedisToRequest();
     log.debug("Have added redis to request");
@@ -199,38 +165,7 @@ export class YourPrioritiesApi {
 
   async initialize() {
     log.debug("YourPrioritiesApi initialize");
-    await this.initializeRedis();
-    log.debug("Have initialized redis");
-    this.addRedisToRequest();
-    log.debug("Have added redis to request");
-    this.addDirnameToRequest();
-    log.debug("Have added dirname to request");
-    this.forceHttps();
-    log.debug("Have forced https");
-    this.initializeMiddlewares();
-    log.debug("Have initialized middlewares");
-    this.handleShortenedRedirects();
-    log.debug("Have handled shortened redirects");
-    this.initializeRateLimiting();
-    log.debug("Have initialized rate limiting");
-    this.setupDomainAndCommunity();
-    log.debug("Have setup domain and community");
-    this.setupNewWebAppVersionHandling();
-    log.debug("Have setup new web app version handling");
-    this.setupSitemapRoute();
-    log.debug("Have setup sitemap route");
-    this.initializePassportStrategies();
-    log.debug("Have initialized passport strategies");
-    this.addInviteAsAnonMiddleWare();
-    log.debug("Have added invite as anon middle ware");
-    this.setupStaticFileServing();
-    log.debug("Have setup static file serving");
-    this.checkAuthForSsoInit();
-    log.debug("Have checked auth for sso init");
-    this.initializeRoutes();
-    log.debug("Have initialized routes");
-    this.initializeEsControllers();
-    log.debug("Have initialized es controllers");
+    await this.redisReady;
   }
 
   setupNewWebAppVersionHandling() {
@@ -248,29 +183,6 @@ export class YourPrioritiesApi {
   }
 
   async initializeRedis() {
-    if (process.env.REDIS_URL) {
-      let redisUrl = process.env.REDIS_URL;
-
-      if (redisUrl.startsWith("redis://h:")) {
-        redisUrl = redisUrl.replace("redis://h:", "redis://:");
-      }
-
-      this.redisClient = createClient({
-        url: redisUrl,
-        pingInterval: 10000,
-        ...(redisUrl.startsWith("rediss://")
-          ? {
-              socket: {
-                tls: true as const,
-                rejectUnauthorized: false,
-              },
-            }
-          : {}),
-      });
-    } else {
-      this.redisClient = createClient();
-    }
-
     this.redisClient.on("error", (err) => {
       log.error("App Redis client error", err);
     });
@@ -287,11 +199,7 @@ export class YourPrioritiesApi {
       log.info("App Redis client is ready");
     });
 
-    try {
-      await this.redisClient.connect();
-    } catch (err) {
-      log.error("App Failed to connect Redis client", err);
-    }
+    await this.redisClient.connect();
   }
 
   addRedisToRequest(): void {
@@ -326,6 +234,7 @@ export class YourPrioritiesApi {
           try {
             //TODO: Fix this "as any" in all places
             const invite = await (models as any).Invite.findOne({
+              logging: false,
               where: {
                 token,
                 joined_at: null,
@@ -347,7 +256,7 @@ export class YourPrioritiesApi {
                 user = req.user;
               } else {
                 user = await (models as any).User.findOne({
-                  where: { email: anonEmail },
+                  where: { email: anonEmail }, logging: false,
                 });
               }
 
@@ -360,7 +269,7 @@ export class YourPrioritiesApi {
                   status: "active",
                   //TODO: Having this blocks security for the cloned groups, find a better solution
                   //profile_data: { isAnonymousUser: true },
-                });
+                }, { logging: false });
               }
 
               // Associate user with community
@@ -617,10 +526,11 @@ export class YourPrioritiesApi {
           ? "warn"
           : "info";
 
-      log[level](`${req.method} ${req.originalUrl}`, {
+      const url = requestLogPath(req.originalUrl);
+      log[level](`${req.method} ${url}`, {
         component: "express",
         method: req.method,
-        url: req.originalUrl,
+        url,
         status: res.statusCode,
         bytes: res.get("content-length") || 0,
         duration,
@@ -654,10 +564,6 @@ export class YourPrioritiesApi {
 
     const store = new RedisStore({ client: this.redisClient, ttl: 86400 });
 
-    if (!process.env.SESSION_SECRET) {
-      throw new Error("SESSION_SECRET is not set");
-    }
-
     let cookieValues: any = {
       autoSubDomain: true,
     };
@@ -666,10 +572,12 @@ export class YourPrioritiesApi {
       cookieValues.sameSite = "none";
     }
 
+    const secrets = sessionSecrets();
     const sessionConfig = {
       store: store,
       name: "yrpri.sid",
-      secret: process.env.SESSION_SECRET,
+      secret: secrets,
+      rolling: secrets.length > 1,
       resave: false,
       proxy: process.env.USING_NGINX_PROXY ? true : undefined,
       cookie: cookieValues,
@@ -900,11 +808,10 @@ export class YourPrioritiesApi {
           (error: any) => {
             log.info("SAML SAML 2", {
               domainId: req.ypDomain.id,
-              err: error,
+              success: !error,
             });
             if (error) {
-              log.error("Error from SAML login", { err: error });
-              error.url = req.url;
+              log.error("SAML login failed");
               res.sendStatus(401);
             } else {
               if (req.user.DestinationSSN === "6012101260") {
@@ -934,10 +841,10 @@ export class YourPrioritiesApi {
           (error: any, user: any) => {
             log.info("SAML SAML 2 General", {
               domainId: req.ypDomain.id,
-              err: error,
+              success: !error,
             });
             if (error) {
-              log.error("Error from SAML General login", { err: error });
+              log.error("SAML login failed");
               if (error === "customError") {
                 res.render("samlCustomError", {
                   customErrorHTML:
@@ -945,8 +852,6 @@ export class YourPrioritiesApi {
                   closeWindowText: "Close window",
                 });
               } else {
-                error.url = req.url;
-                log.error("Error from SAML General login", { err: error });
                 res.sendStatus(500);
               }
             } else {
@@ -997,7 +902,7 @@ export class YourPrioritiesApi {
           req,
           (error: any, user: any) => {
             if (error) {
-              log.error("Error in User Serialized from SAML", { err: error });
+              log.error("SAML user lookup failed");
               done(error);
             } else {
               log.info("User Serialized", {
@@ -1016,7 +921,7 @@ export class YourPrioritiesApi {
           req,
           (error: any, user: any) => {
             if (error) {
-              log.error("Error in User Serialized from OIDC", { err: error });
+              log.error("OIDC user lookup failed");
               done(error);
             } else {
               log.info("User Serialized", {
@@ -1032,7 +937,6 @@ export class YourPrioritiesApi {
       } else {
         log.info("User Serialized", {
           context: "serializeUser",
-          userEmail: profile.email,
           userId: profile.id,
         });
         this.registerUserLogin(null, parseInt(profile.id), "email", req, () => {
@@ -1089,19 +993,6 @@ export class YourPrioritiesApi {
               log.error("User Deserialized Not found", {
                 context: "deserializeUser",
               });
-              if (airbrake) {
-                airbrake
-                  .notify("User Deserialized Not found")
-                  .then((airbrakeErr: any) => {
-                    if (airbrakeErr.error) {
-                      log.error("AirBrake Error", {
-                        context: "airbrake",
-                        err: airbrakeErr.error,
-                        errorStatus: 500,
-                      });
-                    }
-                  });
-              }
               done(null, false);
             }
           })
@@ -1111,17 +1002,6 @@ export class YourPrioritiesApi {
               err: error,
               errorStatus: 500,
             });
-            if (airbrake) {
-              airbrake.notify(error).then((airbrakeErr: any) => {
-                if (airbrakeErr.error) {
-                  log.error("AirBrake Error", {
-                    context: "airbrake",
-                    err: airbrakeErr.error,
-                    errorStatus: 500,
-                  });
-                }
-              });
-            }
             done(null, false);
           });
       }
@@ -1136,7 +1016,7 @@ export class YourPrioritiesApi {
   ): void => {
     user.last_login_at = new Date().getTime(); // Assuming your database expects a timestamp
     user
-      .save()
+      .save({ logging: false })
       .then(() => {
         (models as any).AcActivity.createActivity(
           {
@@ -1157,14 +1037,14 @@ export class YourPrioritiesApi {
           },
           (error: any) => {
             if (error) {
-              log.error("Error creating activity for user login", { error });
+              log.error("Could not record login activity");
             }
             done();
           }
         );
       })
       .catch((error: any) => {
-        log.error("Error saving user for login registration", { error });
+        log.error("Could not save login registration");
         done();
       });
   };
@@ -1192,7 +1072,7 @@ export class YourPrioritiesApi {
           }
         })
         .catch((error: any) => {
-          log.error("Error saving user for login registration", { error });
+          log.error("Could not save login registration");
           done();
         });
     }
@@ -1202,12 +1082,9 @@ export class YourPrioritiesApi {
     this.app.use(
       (err: any, req: YpRequest, res: express.Response, next: NextFunction) => {
         if (err instanceof auth.UnauthorizedError) {
-          log.debug("UnauthorizedError debug", { user: req.user });
           log.error("User Unauthorized", {
             context: "unauthorizedError",
-            user: toJson(req.user),
-            url: req.originalUrl,
-            err: err ? (err.message ? err.message : err) : "Unauthorized",
+            userId: req.user?.id,
             errorStatus: 401,
           });
           res.sendStatus(401);
@@ -1223,7 +1100,7 @@ export class YourPrioritiesApi {
         err.status = 404;
         log.warn("Not Found", {
           context: "notFound",
-          user: toJson(req.user),
+          userId: req.user?.id,
           err: "Not Found",
           errorStatus: 404,
         });
@@ -1238,57 +1115,20 @@ export class YourPrioritiesApi {
           status = 404;
         }
 
-        let body = null;
-        try {
-          if (req.body) {
-            body = JSON.stringify(req.body);
-          }
-        } catch (bodyError) {
-          log.error("General Error: Body JSON parsing error", {
-            err: bodyError,
-          });
+        if (authenticationRequest(req.originalUrl)) {
+          log.warn("Authentication request failed", { status, method: req.method });
+          res.sendStatus(status);
+          return;
         }
 
-        if (status >= 500) {
-          log.error("General Error", {
-            context: "generalError",
-            user: req.user ? toJson(req.user) : null,
-            err: err,
-            protocol: req.protocol,
-            host: req.get("host"),
-            originalUrl: req.originalUrl,
-            body,
-            errStack: err.stack,
-            errorStatus: status,
-          });
-
-          err.url = req.url;
-          err.params = req.params;
-
-          if (airbrake) {
-            airbrake.notify(err).then((airbrakeErr: any) => {
-              if (airbrakeErr.error) {
-                log.error("AirBrake Error", {
-                  context: "airbrake",
-                  user: toJson(req.user),
-                  err: airbrakeErr.error,
-                  errorStatus: 500,
-                });
-              }
-            });
-          }
-        } else {
-          log.warn("Client Error", {
-            context: "clientError",
-            user: req.user ? toJson(req.user) : null,
-            err: err.message || err,
-            protocol: req.protocol,
-            host: req.get("host"),
-            originalUrl: req.originalUrl,
-            body,
-            errorStatus: status,
-          });
-        }
+        const serverError = status >= 500;
+        log[serverError ? "error" : "warn"](serverError ? "General Error" : "Client Error", {
+          userId: req.user?.id,
+          method: req.method,
+          path: requestLogPath(req.originalUrl),
+          errorStatus: status,
+          err: err instanceof Error ? err : undefined,
+        });
         res.sendStatus(status);
       }
     );
@@ -1297,6 +1137,15 @@ export class YourPrioritiesApi {
   public async listen(): Promise<void> {
     try {
       log.info("Starting Your Priorities Platform API Server");
+      await this.redisReady;
+      if (recoveryIssuanceEnabled() || process.env.YP_RECOVERY_QUEUE_POOL_ID) {
+        const pool = recoveryPoolId();
+        const issuer = randomUUID();
+        const keys = sessionSecrets();
+        const refreshKeys = () => advertiseRecoveryKeys(models.sequelize, issuer, keys, pool);
+        await refreshKeys();
+        setInterval(() => { void refreshKeys().catch(error => log.error("Could not refresh recovery signer", { error })); }, 60_000).unref();
+      }
       const server = await this.setupHttpsServer();
       log.debug("Server created");
       this.webSocketsManager = new WebSocketsManager(

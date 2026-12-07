@@ -33,6 +33,7 @@ module.exports = (sequelize, DataTypes) => {
     encrypted_password: DataTypes.STRING,
     default_locale: DataTypes.STRING,
     reset_password_token: DataTypes.STRING,
+    reset_password_verifier: DataTypes.STRING,
     reset_password_expires: DataTypes.DATE,
     notifications_settings: { type: DataTypes.JSONB },
     interaction_profile: DataTypes.JSONB,
@@ -55,6 +56,7 @@ module.exports = (sequelize, DataTypes) => {
     tableName: 'users',
 
     defaultScope: {
+      attributes: { exclude: ['reset_password_verifier', 'reset_password_token', 'reset_password_expires'] },
       where: {
         deleted: false,
         status: 'active'
@@ -123,7 +125,7 @@ module.exports = (sequelize, DataTypes) => {
   User.defaultAttributesWithSocialMediaPublicAndEmail = ['id', 'email', 'description', 'name', 'facebook_id', 'google_id', 'github_id', 'twitter_id','legacy_passwords_disabled'];
 
   User.serializeSamlUser = (profile, req, callback) => {
-    log.info("Serialize SAML user", { context: 'serializeSamlUser', profile: profile });
+    log.info("Serialize SAML user", { context: 'serializeSamlUser' });
     if (profile.UserSSN) {
       sequelize.models.User.serializeIslandIsSamlUser(profile, req, callback);
     } else if (profile["urn:mynj:userCode"] || profile.issuer === 'https://my.state.nj.us/idp/shibboleth') {
@@ -134,7 +136,7 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   User.serializeMyNJSamlUser = (profile, req, callback) => {
-    log.info("User Serialized In Serialize MyNJ SAML User", {context: 'serializeSamlUser', profile: profile});
+    log.info("User Serialized In Serialize MyNJ SAML User", {context: 'serializeSamlUser'});
     let email = null;
     let user;
     async.series([
@@ -143,7 +145,7 @@ module.exports = (sequelize, DataTypes) => {
           (req.ypDomain.configuration &&
             req.ypDomain.configuration.forceSecureSamlEmployeeLogin &&
             !profile["urn:mynj:pubEmpAgency"])) {
-          log.info("User not allowed access through MyNJ", {context: 'serializeSamlUser', profile: profile});
+          log.info("User not allowed access through MyNJ", {context: 'serializeSamlUser'});
           seriesCallback("customError");
         } else {
           seriesCallback();
@@ -151,6 +153,7 @@ module.exports = (sequelize, DataTypes) => {
       },
       (seriesCallback) => {
         sequelize.models.User.findOne({
+          logging: false,
           where: {
             ssn: profile["urn:mynj:userCode"]
           },
@@ -158,7 +161,7 @@ module.exports = (sequelize, DataTypes) => {
         }).then((userIn) => {
           if (userIn) {
             user = userIn;
-            log.info("User Serialized Found MyNJ SAML User", {context: 'serializeSamlUser', userSsn: user.ssn});
+            log.info("User Serialized Found MyNJ SAML User", {context: 'serializeSamlUser', userId: user.id});
             seriesCallback();
           } else {
             seriesCallback();
@@ -173,6 +176,7 @@ module.exports = (sequelize, DataTypes) => {
           if (email) {
             email = email.toLowerCase();
             sequelize.models.User.findOne({
+              logging: false,
               where: {
                 email: email
               },
@@ -215,10 +219,10 @@ module.exports = (sequelize, DataTypes) => {
               },
               notifications_settings: sequelize.models.AcNotification.defaultNotificationSettings,
               status: 'active'
-            }).then((userIn) => {
+            }, { logging: false }).then((userIn) => {
             if (userIn) {
               user = userIn;
-              log.info("User Serialized Created MyNJ SAML User", {context: 'serializeSamlUser', userSsn: user.ssn});
+              log.info("User Serialized Created MyNJ SAML User", {context: 'serializeSamlUser', userId: user.id});
               seriesCallback();
             } else {
               seriesCallback("Could not create user from SAML");
@@ -240,11 +244,12 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   User.serializeIslandIsSamlUser = (profile, req, callback) => {
-    log.info("User Serialized In Serialize IslandIs SAML User", { context: 'serializeSamlUser', profile: profile });
+    log.info("User Serialized In Serialize IslandIs SAML User", { context: 'serializeSamlUser' });
     let user;
     async.series([
       (seriesCallback) => {
         sequelize.models.User.findOne({
+          logging: false,
           where: {
             ssn: profile.UserSSN
           },
@@ -252,7 +257,7 @@ module.exports = (sequelize, DataTypes) => {
         }).then ((userIn) => {
           if (userIn) {
             user = userIn;
-            log.info("User Serialized Found IslandIs SAML User", { context: 'serializeSamlUser', userSsn: user.ssn});
+            log.info("User Serialized Found IslandIs SAML User", { context: 'serializeSamlUser', userId: user.id});
             seriesCallback();
           } else {
             seriesCallback();
@@ -277,10 +282,10 @@ module.exports = (sequelize, DataTypes) => {
               private_profile_data: { saml_provider: 'island.is' },
               notifications_settings: sequelize.models.AcNotification.defaultNotificationSettings,
               status: 'active'
-            }).then ((userIn) => {
+            }, { logging: false }).then ((userIn) => {
             if (userIn) {
               user = userIn;
-              log.info("User Serialized Created IslandIs SAML User", { context: 'serializeSamlUser', userSsn: user.ssn});
+              log.info("User Serialized Created IslandIs SAML User", { context: 'serializeSamlUser', userId: user.id});
               seriesCallback();
             } else {
               seriesCallback("Could not create user from SAML");
@@ -302,11 +307,12 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   User.serializeOidcUser = (profile, req, callback) => {
-    log.info("User Serialized In Serialize OIDC User", { context: 'serializeOidcUser', profile: profile });
+    log.info("User Serialized In Serialize OIDC User", { context: 'serializeOidcUser' });
     let user;
     async.series([
       (seriesCallback) => {
         sequelize.models.User.findOne({
+          logging: false,
           where: {
             ssn: profile.nationalRegisterId
           },
@@ -314,7 +320,7 @@ module.exports = (sequelize, DataTypes) => {
         }).then((userIn) => {
           if (userIn) {
             user = userIn;
-            log.info("User Serialized Found OIDC User", { context: 'serializeOidcUser', userSsn: user.ssn });
+            log.info("User Serialized Found OIDC User", { context: 'serializeOidcUser', userId: user.id });
             seriesCallback();
           } else {
             seriesCallback();
@@ -338,10 +344,10 @@ module.exports = (sequelize, DataTypes) => {
             private_profile_data: { oidc_provider: "oidc" },
             notifications_settings: sequelize.models.AcNotification.defaultNotificationSettings,
             status: 'active'
-          }).then((userIn) => {
+          }, { logging: false }).then((userIn) => {
             if (userIn) {
               user = userIn;
-              log.info("User Serialized Created OIDC User", { context: 'serializeOidcUser', userSsn: user.ssn });
+              log.info("User Serialized Created OIDC User", { context: 'serializeOidcUser', userId: user.id });
               seriesCallback();
             } else {
               seriesCallback("Could not create user from OIDC");

@@ -1626,7 +1626,7 @@ router.post(
           type: models.Invite.INVITE_TO_COMMUNITY_AND_GROUP_AS_ANON,
           community_id: group.community_id,
           from_user_id: req.user.id,
-        });
+        }, { logging: false });
 
         const invite_link = `https://app.${req.ypDomain.domain_name}/group/${group.id}?anonInvite=1&token=${token}&forAgentBundle=1`;
 
@@ -1638,11 +1638,7 @@ router.post(
           email
         );
 
-        log.info("Invite Created", {
-          email,
-          inviteId: invite.id,
-          invite_link,
-        });
+        log.info("Invite Created", { inviteId: invite.id });
       }
 
       res.sendStatus(200);

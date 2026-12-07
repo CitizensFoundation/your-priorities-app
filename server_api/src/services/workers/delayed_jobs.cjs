@@ -161,6 +161,7 @@ const delayedCreatePriorityActivity = (workPackage, callback) => {
 
 const delayedCreateActivityFromApp = (workPackage, callback) => {
   const workData = workPackage.workData;
+  if (require("../../utils/authLogging.js").privateActivityLocation(workData.body)) return callback();
 
   models.AcClientActivity.build({
     type: "activity.fromApp",

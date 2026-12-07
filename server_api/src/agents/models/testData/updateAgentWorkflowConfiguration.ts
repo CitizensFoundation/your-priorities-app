@@ -1,3 +1,4 @@
+import "../../policySynthConnections.js";
 import { YpAgentProduct } from "../agentProduct.js";
 import { YpSubscriptionPlan } from "../subscriptionPlan.js";
 import log from "../../../utils/loggerTs.js";

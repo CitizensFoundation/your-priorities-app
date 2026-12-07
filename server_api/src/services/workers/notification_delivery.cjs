@@ -194,18 +194,21 @@ NotificationDeliveryWorker.prototype.process = function (notificationJson, callb
             log.info('NotificationDeliveryWorker notification.user.invite Queued', { type: notification.type, userId: user ? user.id : null });
             seriesCallback();
             break;
-          case "notification.password.recovery":
-            queue.add('send-one-email', {
+          case "notification.password.recovery": {
+            const reference = notification.AcActivities[0].object.reference;
+            if (!user || !reference) { seriesCallback(); break; }
+            queue.add('password-recovery', {
+              step: 'email',
               subject: { translateToken: 'notification.email.password_recovery' },
               template: 'password_recovery',
-              user: user,
-              domain: domain,
-              community: community,
-              token: notification.AcActivities[0].object.token
-            }, 'now');
-            log.info('NotificationDeliveryWorker notification.password.recovery Completed', { type: notification.type, userId: user ? user.id : null });
-            seriesCallback();
+              user: { id: user.id },
+              domain: { name: domain.name, domain_name: domain.domain_name, default_locale: domain.default_locale },
+              community: community && { name: community.name, hostname: community.hostname, default_locale: community.default_locale },
+              reference
+            }, 'now', require('../../utils/recoveryQueue.js').recoveryJobOptions(
+              'recovery-email-' + notification.AcActivities[0].id)).then(() => seriesCallback(), seriesCallback);
             break;
+          }
           case "notification.report.content":
             var template, translateToken, moderation, source, toxicity;
             if (notification.AcActivities[0].Point) {

@@ -1,3 +1,4 @@
+import { workerEndpoint, fetchWorkerEndpoint, type WorkerRequestOptions } from "./endpoint.js";
 import {
   YP_LIVE_WORKFLOW_VM_PROTOCOL,
   VmAgentAckPayloadSchema,
@@ -7,12 +8,7 @@ import {
 
 export type FetchLike = (
   input: string,
-  init?: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string;
-    signal?: AbortSignal;
-  }
+  init?: WorkerRequestOptions
 ) => Promise<{
   ok: boolean;
   status: number;
@@ -31,9 +27,9 @@ export class VmAgentApiClient {
   private readonly fetchImpl: FetchLike;
 
   constructor(options: VmAgentApiClientOptions) {
-    this.apiBaseUrl = options.apiBaseUrl.replace(/\/+$/, "");
+    this.apiBaseUrl = workerEndpoint(options.apiBaseUrl, "https:").href.replace(/\/+$/, "");
     this.token = options.token;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? fetchWorkerEndpoint;
   }
 
   async sendEvent(
@@ -43,6 +39,7 @@ export class VmAgentApiClient {
   ): Promise<VmAgentAckPayload> {
     const response = await this.fetchImpl(`${this.apiBaseUrl}/api/live-workflows/vm/events`, {
       method: "POST",
+      redirect: "error",
       headers: {
         authorization: `Bearer ${this.token}`,
         "content-type": "application/json",

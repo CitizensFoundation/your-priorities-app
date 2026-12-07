@@ -1,6 +1,6 @@
 import { Queue, QueueEvents } from "bullmq";
 import { RedisOptions } from "ioredis";
-import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
+import { VerifiedAgentQueueManager as AgentQueueManager } from "../managers/verifiedAgentQueueManager.js";
 import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
 import { PsAgentClass } from "@policysynth/agents/dbModels/agentClass.js";
 import WebSocket from "ws";
@@ -26,7 +26,6 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
   constructor(wsClients: Map<string, WebSocket>) {
     super();
     log.info("NotificationAgentQueueManager: Initializing");
-    this.initializeRedis();
     this.queues = new Map();
     this.wsClients = wsClients;
   }

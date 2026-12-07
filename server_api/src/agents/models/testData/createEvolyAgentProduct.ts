@@ -1,5 +1,6 @@
 // createAgentProductsAndPlans.ts
 
+import "../../policySynthConnections.js";
 import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
 import { YpAgentProduct } from "../agentProduct.js";
 import { YpSubscriptionPlan } from "../subscriptionPlan.js";

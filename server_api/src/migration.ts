@@ -1,3 +1,4 @@
+import { applicationPostgresConfig, hasApplicationDatabase } from "./utils/connectionPolicy.js";
 import { createRequire } from "module";
 
 type PgQueryResult = {
@@ -30,34 +31,6 @@ const require = createRequire(import.meta.url);
 const { Client } = require("pg") as {
   Client: new (config: PgClientConfig) => PgClient;
 };
-
-function getDatabaseConfig(): PgClientConfig | undefined {
-  if (process.env.DATABASE_URL) {
-    return {
-      connectionString: process.env.DATABASE_URL,
-      ssl: process.env.DISABLE_PG_SSL ? false : { rejectUnauthorized: false },
-    };
-  }
-
-  if (
-    process.env.YP_DEV_DATABASE_NAME &&
-    process.env.YP_DEV_DATABASE_USERNAME &&
-    process.env.YP_DEV_DATABASE_HOST
-  ) {
-    return {
-      database: process.env.YP_DEV_DATABASE_NAME,
-      user: process.env.YP_DEV_DATABASE_USERNAME,
-      password: process.env.YP_DEV_DATABASE_PASSWORD,
-      host: process.env.YP_DEV_DATABASE_HOST,
-      port: process.env.YP_DEV_DATABASE_PORT
-        ? parseInt(process.env.YP_DEV_DATABASE_PORT, 10)
-        : 5432,
-      ssl: false,
-    };
-  }
-
-  return undefined;
-}
 
 async function tableExists(client: PgClient, tableName: string) {
   const result = await client.query(
@@ -99,6 +72,34 @@ async function indexExists(client: PgClient, indexName: string) {
 }
 
 const migrations: LocalMigration[] = [
+  {
+    name: "password recovery delivery",
+    isNeeded: async client => !(await columnExists(client, "users", "reset_password_verifier")) ||
+      !(await columnExists(client, "yp_password_recovery_outbox", "pool_id")) ||
+      !(await columnExists(client, "yp_password_recovery_signer", "pool_id")),
+    run: async client => {
+      // Serialize initial creation when API replicas start together.
+      await client.query("BEGIN");
+      try {
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('yp.password-recovery.schema'))");
+        await client.query(`CREATE TABLE IF NOT EXISTS yp_password_recovery_outbox (
+          activity_id bigint PRIMARY KEY, expires_at timestamptz NOT NULL, pool_id text NOT NULL)`);
+        await client.query(`CREATE TABLE IF NOT EXISTS yp_password_recovery_signer (
+          instance_id uuid PRIMARY KEY, key_ids text[] NOT NULL, valid_until timestamptz NOT NULL, pool_id text NOT NULL)`);
+        // Earlier preview rows have no provable pool. Leave them unclaimed until expiry.
+        await client.query("ALTER TABLE yp_password_recovery_outbox ADD COLUMN IF NOT EXISTS pool_id text");
+        await client.query("ALTER TABLE yp_password_recovery_signer ADD COLUMN IF NOT EXISTS pool_id text");
+        await client.query("CREATE INDEX IF NOT EXISTS yp_recovery_pool_activity ON yp_password_recovery_outbox (pool_id, activity_id)");
+        await client.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_password_verifier varchar(255)");
+        await client.query(`UPDATE users SET reset_password_verifier = reset_password_token, reset_password_token = NULL
+          WHERE reset_password_token ~ '^sha256:[0-9a-f]{64}$'`);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    },
+  },
   {
     name: "domains.user_id",
     isNeeded: async (client) => {
@@ -165,14 +166,11 @@ const migrations: LocalMigration[] = [
 ];
 
 export async function runLocalMigrations() {
-  const config = getDatabaseConfig();
-
-  if (!config) {
-    console.warn("Skipping local migrations: no database configuration found");
+  if (!hasApplicationDatabase()) {
+    console.warn("Skipping local migrations: no application database configured");
     return;
   }
-
-  const client = new Client(config);
+  const client = new Client(applicationPostgresConfig());
   await client.connect();
 
   try {

@@ -13,7 +13,7 @@ import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
 import { YpSubscriptionUser } from "../models/subscriptionUser.js";
 import { YpDiscount } from "../models/discount.js";
 import { sequelize } from "@policysynth/agents/dbModels/index.js";
-import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
+import { VerifiedAgentQueueManager as AgentQueueManager } from "../managers/verifiedAgentQueueManager.js";
 import { WorkflowConversationManager } from "../managers/workflowConversationManager.js";
 import {
   AssistantAccessService,

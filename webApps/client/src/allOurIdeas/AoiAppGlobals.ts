@@ -1,4 +1,5 @@
 import { YpAppGlobals } from '../yp-app/YpAppGlobals.js';
+import { privateAnalyticsPage } from '../yp-app/YpAnalytics.js';
 import { AoiServerApi } from './survey/AoiServerApi.js';
 
 export class AoiAppGlobals extends YpAppGlobals {
@@ -63,6 +64,7 @@ export class AoiAppGlobals extends YpAppGlobals {
   }
 
   override activity = (type: string, object: any | undefined = undefined): void => {
+    if (privateAnalyticsPage() || this.originalQueryParameters?.token) return;
     let actor: string;
 
     if (window.appUser && window.appUser.user) {

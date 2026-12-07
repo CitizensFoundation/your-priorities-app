@@ -1,5 +1,15 @@
 import { YpCodeBase } from '../common/YpCodeBaseclass.js'
 
+export function privateAnalyticsPage() {
+  return [location.href, document.referrer].some(value => {
+    if (!value) return false;
+    try {
+      const url = new URL(value);
+      return url.searchParams.has('token') || /^\/user\/(?:accept\/invite|reset_password)(?:\/|$)/i.test(url.pathname);
+    } catch { return true; }
+  });
+}
+
 export class YpAnalytics extends YpCodeBase {
 
   pixelTrackerId: string | undefined;
@@ -27,6 +37,7 @@ export class YpAnalytics extends YpCodeBase {
   }
 
   facebookPixelTracking(event: string, detailedEvent: string | undefined = undefined) {
+    if (privateAnalyticsPage()) return;
     if (this.pixelTrackerId && event) {
       let fbEvent;
       if (event==="pageview") {

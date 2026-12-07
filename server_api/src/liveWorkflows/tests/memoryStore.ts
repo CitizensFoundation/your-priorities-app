@@ -47,6 +47,24 @@ export class MemoryWorkflowStore implements WorkflowStore {
           [...documents]
             .filter(([key]) => key.startsWith(`${kind}:`))
             .map(([, v]) => v as T),
+        credentials: async (kind, after, limit) => {
+          const rows = [];
+          for (const key of [...documents.keys()].sort()) {
+            if (!key.startsWith(kind + ":")) continue;
+            const id = key.slice(kind.length + 1);
+            if (id <= after) continue;
+            const data = documents.get(key) as { id: string; userId: number; binding: { id: string }; secret?: string; sealed?: string };
+            const ciphertext = kind === "account" ? data.sealed : data.secret;
+            if (ciphertext === undefined) continue;
+            rows.push({ id, ciphertext, owner: String(kind === "account" ? data.userId : groupId),
+              credentialId: kind === "account" ? data.id : data.binding.id });
+            if (rows.length === limit) break;
+          }
+          return rows;
+        },
+        updateCredential: async (kind, id, ciphertext) => {
+          Object.assign(documents.get(kind + ":" + id) as object, { [kind === "account" ? "sealed" : "secret"]: ciphertext });
+        },
         emit: async (type, data, key) => {
           key ??= `api:${state.nextEvent + 1}`;
           if (history.some((e) => e.key === key)) return;

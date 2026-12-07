@@ -1,6 +1,8 @@
 var async = require("async");
 const { Op } = require("sequelize");
-var crypto = require("crypto");
+const { acceptsRecoveryJson, acceptsRecoveryOrigin, consumePasswordReset, pendingReset } = require("../utils/passwordRecovery.js");
+const { privateActivityLocation } = require("../utils/authLogging.js");
+const { passwordResetDigest, recoveryIssuanceEnabled, sessionSecrets } = require("../utils/authSecrets.js");
 var express = require('express');
 var router = express.Router();
 var models = require("../models/index.cjs");
@@ -225,6 +227,7 @@ const setUserProfileData = (user, profileData) => {
 
 // Register
 router.post('/register', function (req, res) {
+  if (typeof req.body?.email !== 'string' || typeof req.body.password !== 'string') return res.sendStatus(400);
   var user = models.User.build({
     email: req.body.email.toLowerCase(),
     name: req.body.name,
@@ -241,7 +244,7 @@ router.post('/register', function (req, res) {
     user.dataValues.hasRegistrationAnswers = false;
   }
 
-  user.save().then(function () {
+  user.save({ logging: false }).then(function () {
     log.info('User Created', { user: toJson(user), context: 'create', loggedInUser: toJson(req.user) });
     req.logIn(user, async function (error, detail) {
       //TODO: Without this hack there is a small chance the session is recreated each time due to some new Redis timing issue
@@ -285,7 +288,7 @@ router.post('/register_anonymously', async function (req, res) {
     const anonEmail = req.sessionID + "_anonymous@citizens.is";
 
     let user = await models.User.findOne({
-      where: { email: anonEmail }
+      where: { email: anonEmail }, logging: false
     });
 
     if (user && user.profile_data && user.profile_data.isAnonymousUser) {
@@ -313,7 +316,7 @@ router.post('/register_anonymously', async function (req, res) {
         user.dataValues.hasRegistrationAnswers = false;
       }
 
-      await user.save();
+      await user.save({ logging: false });
       log.info('User Created Anonymous', {
         user: toJson(user),
         context: 'register_anonymous'
@@ -335,8 +338,7 @@ router.post('/register_anonymously', async function (req, res) {
     await new Promise(resolve => setTimeout(resolve, 100));
 
     log.info("Successfully logged in anonymous user", {
-      sessionID: req.sessionID,
-      user: toJson(user)
+      userId: user.id
     });
 
     sendUserOrError(res, user, 'registerUser', null, 401);
@@ -1481,12 +1483,9 @@ router.post('/logout', function (req, res) {
     req.ypDomain.loginProviders &&
     req.ypDomain.loginProviders.find((p) => p.provider === 'oidc');
 
-  log.info("oidcProvider", { oidcProvider });
-
   if (req.sso && oidcProvider && oidcProvider.endSessionURL) {
     log.info("Logging out from OIDC");
     logoutFromSession(req, res, 200, () => {
-      log.info("Logging out from OIDC", { oidcProvider });
       req.sso.logout(
         oidcProvider.name,
         { postLogoutRedirectUri: '/' },
@@ -1494,7 +1493,7 @@ router.post('/logout', function (req, res) {
         res,
         (error) => {
           if (error) {
-            log.error('Error logging out from OIDC', { err: error });
+            log.error('Error logging out from OIDC');
             res.sendStatus(500);
           }
         }
@@ -1505,91 +1504,53 @@ router.post('/logout', function (req, res) {
   }
 });
 
-// Reset password
-router.post('/forgot_password', function(req, res) {
-  async.waterfall([
-    function(done) {
-      crypto.randomBytes(20, function(error, buf) {
-        var token = buf.toString('hex');
-        done(error, token);
-      });
-    },
-    function(token, done) {
-      models.User.findOne({
-        where: { email: req.body.email.toLowerCase() },
-        attributes: ['id','email','reset_password_token','reset_password_expires','legacy_passwords_disabled']
-      }).then(function (user) {
-        if (user) {
-          user.reset_password_token = token;
-          user.reset_password_expires = Date.now() + (3600000 * 240); // 10 days
-          user.save().then(function () {
-            log.info('User Reset Password Token Created', { user: toJson(user), context: 'forgotPassword', loggedInUser: toJson(req.user) });
-            done(null, token, user);
-          });
-        } else {
-          log.info('User Reset Password Token Not Found', { user: toJson(user), context: 'forgotPassword',
-                                                            loggedInUser: toJson(req.user), error: 'Token not found', errorStatus: 404 });
-          res.sendStatus(404);
-          return;
-        }
-      }).catch(function (error) {
-        log.error('User Reset Password Token Error', { user: null, context: 'forgotPassword', loggedInUser: toJson(req.user), err: error, errorStatus: 500 });
-        res.sendStatus(500);
-      });
-    },
-    function(token, user, done) {
-      models.AcActivity.createPasswordRecovery(user, req.ypDomain, req.ypCommunity, token, function (error) {
-        done(error, token, user);
-      });
-    }
-  ], function(error, token, user) {
-    if (error) {
-      log.error('User Reset Password Token Error', { user: toJson(user), context: 'forgotPassword', loggedInUser: toJson(req.user), err: error, errorStatus: 500 });
-      res.sendStatus(500);
-    } else {
-      log.info('User Reset Password Token Activity Created', { user: toJson(user), context: 'forgotPassword', loggedInUser: toJson(req.user) });
-      res.sendStatus(200);
-    }
-  });
+router.post('/forgot_password', async function(req, res) {
+  if (typeof req.body?.email !== 'string' || !req.body.email.trim()) return res.sendStatus(400);
+  try {
+    if (!recoveryIssuanceEnabled()) return res.set('Retry-After', '60').sendStatus(503);
+    await models.AcActivity.createPasswordRecovery(req.body.email.trim().toLowerCase(), req.ypDomain, req.ypCommunity, sessionSecrets()[0]);
+    return res.sendStatus(200);
+  } catch {
+    log.error('Could not schedule password recovery');
+    return res.sendStatus(500);
+  }
 });
 
-router.get('/reset/:token', function(req, res) {
-  if (req.params.token) {
-    models.User.findOne({
-      attributes: ['id','email','reset_password_token','reset_password_expires','legacy_passwords_disabled'],
-      where:
-        {
-          reset_password_token: req.params.token,
-          reset_password_expires: {
-            [Op.gt]: Date.now()
-          }
-        }
-    }).then(function (user) {
-      if (user) {
-        log.info('Get User For Reset Password Token', { user: toJson(user), context: 'getUserToken', loggedInUser: toJson(req.user), errorStatus: 401 });
-        getUserWithAll(user.id, false,function (error, user) {
-          if (error || !user) {
-            log.error("User Error", { context: 'reset_password_expires', user: req.user.id, err: error, errorStatus: 500 });
-            res.sendStatus(500);
-          } else {
-            res.send(user);
-          }
-        });
-      } else {
-        log.error('Get User For Reset Password Token Not found', { user: null, context: 'getUserToken', err: 'Token not found', loggedInUser: toJson(req.user), errorStatus: 401 });
-        res.send({ error: 'not_found' });
-      }
-    }).catch(function (error) {
-      log.error('Get User For Reset Password Token Error', { user: null, context: 'getUserToken', loggedInUser: toJson(req.user), err: error, errorStatus: 500 });
-      res.sendStatus(500);
+// Both shipped clients can open the session-bound handle in their existing reset dialog.
+router.post('/reset/prepare', function(req, res) {
+  res.set('Cache-Control', 'no-store');
+  if (!acceptsRecoveryJson(req)) return res.sendStatus(400);
+  const digest = passwordResetDigest(req.body.token);
+  if (!digest) return res.sendStatus(400);
+  const handle = require('node:crypto').randomUUID();
+  req.session.passwordReset = { handle, digest };
+  req.session.save(error => error ? res.sendStatus(500) : res.json({ handle }));
+});
+
+function sessionResetDigest(req) {
+  const pending = req.session?.passwordReset;
+  return pending && pending.handle === req.params.handle ? pending.digest : undefined;
+}
+
+router.get('/reset/:handle', async function(req, res) {
+  res.set('Cache-Control', 'no-store');
+  const digest = sessionResetDigest(req);
+  try {
+    const user = digest && await models.User.findOne({
+      where: pendingReset(digest), attributes: ['id'], logging: false
     });
-  } else {
-    log.error('No token with request', { user: null, context: 'getUserToken', loggedInUser: req.user ? toJson(req.user) : null, errorStatus: 404 });
-    res.sendStatus(404);
+    if (!user) return res.send({ error: 'not_found' });
+    getUserWithAll(user.id, false, (error, result) => {
+      if (error || !result) return res.sendStatus(500);
+      res.send(result);
+    });
+  } catch {
+    res.sendStatus(500);
   }
 });
 
 router.post('/createActivityFromApp', function(req, res) {
+  if (privateActivityLocation(req.body)) return res.sendStatus(200);
   const workData = {
     body: {
       actor: req.body.actor,
@@ -1625,95 +1586,44 @@ router.post('/createActivityFromApp', function(req, res) {
   res.sendStatus(200);
 });
 
-router.post('/reset/:token', function(req, res) {
-  async.waterfall([
-    function(done) {
-      models.User.findOne({
-        attributes: ['id','email','reset_password_token','reset_password_expires','legacy_passwords_disabled'],
-        where:
-        {
-          reset_password_token: req.params.token,
-          reset_password_expires: {
-            [Op.gt]: Date.now()
-          }
-        }
-      }).then(function (user) {
-        if (user) {
-          user.createPasswordHash(req.body.password);
-          user.reset_password_token = null;
-          user.reset_password_expires = null;
-          user.legacy_passwords_disabled = true;
-          user.save().then(function () {
-            req.logIn(user, function (error) {
-              if (error) {
-                log.error('User Reset Password Cant login', { user: toJson(user), context: 'useResetToken', loggedInUser: toJson(req.user), err: error, errorStatus: 500 });
-                done(error);
-              } else {
-                log.info('User Reset Password User logged in', { user: toJson(user), context: 'useResetToken', loggedInUser: toJson(req.user) });
-                done();
-              }
-            });
-          });
-        } else {
-          log.info('User Reset Password Token Not found', { user: toJson(user), context: 'useResetToken'});
-          done('Not found');
-        }
-      });
-    },
-    function(done) {
-      if (req.user) {
-        const fetchGroup = req.params.groupId
-          ? models.Group.findOne({
-              where: { id: req.params.groupId },
-              attributes: ['id', 'community_id'],
-              include: [
-                {
-                  model: models.Community,
-                  attributes: ['id', 'domain_id']
-                }
-              ]
-            })
-          : Promise.resolve(null);
-        fetchGroup.then(function(group) {
-          models.AcActivity.createActivity({
-            type: 'activity.password.changed',
-            userId: req.user.id,
-            domainId:
-              group && group.Community ? group.Community.domain_id : req.ypDomain.id,
-            groupId: req.params.groupId
-//          communityId: req.ypCommunity ?  req.ypCommunity.id : null
-          }, function (error) {
-            done(error);
-          });
-        });
-      } else {
-        done('Not found');
-      }
-    }
-  ], function(error) {
-    if (error) {
-      log.error('User Reset Password Token Error', { user: null, context: 'useResetToken', loggedInUser: toJson(req.user), err: error, errorStatus: 500 });
-      if (error=='Not found') {
-        res.send({ error: 'not_found' });
-      } else {
-        res.sendStatus(500);
-      }
-    } else {
-      log.info('User Reset Password Completed', { user: req.user, context: 'useResetToken', loggedInUser: toJson(req.user) });
-      getUserWithAll(req.user.id, false,function (error, user) {
-        if (error || !user) {
-          log.error("User Error", { context: 'useResetToken', user: req.user.id, err: error, errorStatus: 500 });
-          res.sendStatus(500);
-        } else {
-          res.send(user);
-        }
-      });
-    }
-  });
+router.post('/reset', function(req, res) {
+  res.set('Cache-Control', 'no-store');
+  if (!acceptsRecoveryJson(req)) return res.sendStatus(400);
+  return redeemPasswordReset(req, res, passwordResetDigest(req.body.token));
 });
+
+router.post('/reset/:handle', function(req, res) {
+  res.set('Cache-Control', 'no-store');
+  if (!acceptsRecoveryOrigin(req)) return res.sendStatus(400);
+  return redeemPasswordReset(req, res, sessionResetDigest(req));
+});
+
+async function redeemPasswordReset(req, res, digest) {
+  if (!digest) return res.send({ error: 'not_found' });
+  if (typeof req.body?.password !== 'string' || !req.body.password.length) return res.sendStatus(400);
+  try {
+    const user = await consumePasswordReset(models.User, digest, req.body.password);
+    if (!user) return res.send({ error: 'not_found' });
+    delete req.session.passwordReset;
+    await new Promise((resolve, reject) => req.logIn(user, err => err ? reject(err) : resolve()));
+    models.AcActivity.createActivity({
+      type: 'activity.password.changed', userId: user.id, domainId: req.ypDomain.id
+    }, error => {
+      if (error) return res.sendStatus(500);
+      getUserWithAll(user.id, false, (error, result) => {
+        if (error || !result) return res.sendStatus(500);
+        res.send(result);
+      });
+    });
+  } catch {
+    log.error('Password reset failed');
+    return res.sendStatus(500);
+  }
+}
 
 router.get('/get_invite_info/:token', function(req, res) {
   models.Invite.findOne({
+    logging: false,
     where: {
       token: req.params.token,
       joined_at: null
@@ -1759,6 +1669,7 @@ router.get('/get_invite_info/:token', function(req, res) {
 
 router.post('/accept_invite/:token', auth.isLoggedIn, function(req, res) {
   models.Invite.findOne({
+    logging: false,
     where: {
       token: req.params.token,
       joined_at: null
@@ -1975,6 +1886,7 @@ router.post('/createApiKey', auth.isLoggedIn, function(req, res, next) {
 router.put('/missingEmail/linkAccounts', auth.isLoggedIn, function(req, res, next) {
   log.info("User Serialized Link 1", {loginProvider: req.user.loginProvider});
   models.User.findOne({
+    logging: false,
     where: {
       email: req.body.email
     }}).then( function (user) {
@@ -2023,28 +1935,27 @@ router.put('/missingEmail/linkAccounts', auth.isLoggedIn, function(req, res, nex
             user.UserSSN = user.ssn;
             user.provider = "saml";
             req.user.set('ssn', null);
-            log.info("User Serialized Linked Accounts SAML", { userFrom: req.user, toUser: user, toUserSsn: user.ssn, fromUserSsn: req.user.ssn });
           } else {
             foundLoginProvider = false;
           }
           user.loginProvider = req.user.loginProvider;
           if (foundLoginProvider) {
             models.sequelize.transaction(function (t) {
-              return user.save({transaction: t}).then(function (user) {
-                return req.user.save({transaction: t});
+              return user.save({ transaction: t, logging: false }).then(function (user) {
+                return req.user.save({ transaction: t, logging: false });
               });
             }).then(function (result) {
-              log.info("User Serialized Linked Accounts", { toUserSsn: user.ssn, fromUserSsn: req.user.ssn, userFrom: req.user, toUser: user });
+              log.info("User Serialized Linked Accounts", { fromUserId: req.user.id, toUserId: user.id });
               queue.add('process-deletion', { type: 'move-user-endorsements', toUserId: user.id, fromUserId: req.user.id }, 'high');
               req.logIn(user, function (error, detail) {
                 if (error) {
-                  sendUserOrError(res, null, 'linkAccounts', error, 401);
+                  res.sendStatus(401);
                 } else {
                   res.send({email: user.email, accountLinked: true });
                 }
               });
             }).catch(function (err) {
-              log.error("User Serialized Linked Accounts Error", { userFrom: req.user, toUser: user, err: err });
+              log.error("User Serialized Linked Accounts Error", { fromUserId: req.user.id, toUserId: user.id });
               res.send( {
                 error: 'Unexpected error'
               });
@@ -2269,7 +2180,7 @@ router.post('/auth/audkenni-rest/start', async function(req, res) {
 
     res.send({ pollId: startData.authId });
   } catch (error) {
-    log.error('Error starting Audkenni REST login', { error });
+    log.error('Error starting Audkenni REST login');
     res.status(500).send({ error: 'audkenni_start_failed' });
   }
 });
@@ -2282,7 +2193,7 @@ router.post('/auth/audkenni-rest/continue', async function(req, res) {
     const data = await service.continue(authId, callbacks);
     res.send({ authId: data.authId, callbacks: data.callbacks, tokenId: data.tokenId });
   } catch (error) {
-    log.error('Error continuing Audkenni REST login', { error });
+    log.error('Error continuing Audkenni REST login');
     res.status(500).send({ error: 'audkenni_continue_failed' });
   }
 });
@@ -2303,12 +2214,12 @@ router.get('/auth/audkenni-rest/poll/:id', async function(req, res) {
 
     models.User.serializeOidcUser(profile, req, function(error, user) {
       if (error || !user) {
-        log.error('Error serializing Audkenni user', { error });
+        log.error('Error serializing Audkenni user');
         res.status(500).send({ error: 'audkenni_login_failed' });
       } else {
         req.logIn(user, async function(err) {
           if (err) {
-            log.error('Error logging in Audkenni user', { err });
+            log.error('Error logging in Audkenni user');
             res.status(500).send({ error: 'audkenni_login_failed' });
           } else {
             await new Promise(resolve => setTimeout(resolve, 50));
@@ -2335,7 +2246,7 @@ router.get('/auth/audkenni-rest/poll/:id', async function(req, res) {
       }
     });
   } catch (error) {
-    log.error('Error polling Audkenni REST login', { error });
+    log.error('Error polling Audkenni REST login');
     res.status(500).send({ error: 'audkenni_poll_failed' });
   }
 });
@@ -2353,8 +2264,8 @@ router.get('/auth/facebook', function(req, res) {
 router.get('/auth/audkenni', function(req, res) {
   req.sso.authenticate('oidc-strategy-'+req.ypDomain.id, {}, req, res, function(error, user) {
     if (error) {
-      log.error("Error from OIDC login init", { err: error });
-      throw error;
+      log.error("Error from OIDC login init");
+      res.sendStatus(500);
     }
   });
 });
@@ -2362,8 +2273,8 @@ router.get('/auth/audkenni', function(req, res) {
 router.get('/auth/oidc', function(req, res) {
   req.sso.authenticate('oidc-strategy-'+req.ypDomain.id, {}, req, res, function(error, user) {
     if (error) {
-      log.error("Error from OIDC login init", { err: error });
-      throw error;
+      log.error("Error from OIDC login init");
+      res.sendStatus(500);
     }
   });
 });
@@ -2372,7 +2283,7 @@ router.get('/auth/oidc', function(req, res) {
 router.get('/auth/saml', function(req, res, next) {
   req.sso.authenticate('saml-strategy-'+req.ypDomain.id, {}, req, res, function(error, user) {
     if (error) {
-      log.error("Error from SAML login", { err: error });
+      log.error("Error from SAML login");
       res.sendStatus(500);
     }
   });
@@ -2392,7 +2303,7 @@ router.get('/auth/facebook/callback', function(req, res) {
 router.get('/auth/oidc/callback', function(req, res) {
   req.sso.authenticate('oidc-strategy-'+req.ypDomain.id, {}, req, res, function(error, user) {
     if (error) {
-      log.error("Error from OIDC login", { err: error });
+      log.error("Error from OIDC login");
       if (process.env.REDIRECT_AFTER_OIDC_ERROR_URL) {
         res.redirect(process.env.REDIRECT_AFTER_OIDC_ERROR_URL);
       } else {
@@ -2412,7 +2323,7 @@ router.get('/auth/audkenni/callback', async function(req, res) {
   await new Promise(resolve => setTimeout(resolve, 200));
   req.sso.authenticate('oidc-strategy-'+req.ypDomain.id, {}, req, res, function(error, user) {
     if (error) {
-      log.error("Error from Audkenni login", { err: error });
+      log.error("Error from Audkenni login");
       if (process.env.REDIRECT_AFTER_OIDC_ERROR_URL) {
         res.redirect(process.env.REDIRECT_AFTER_OIDC_ERROR_URL);
       } else {

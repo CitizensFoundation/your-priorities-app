@@ -1,3 +1,4 @@
+import "../../policySynthConnections.js";
 // createAgentProductsAndPlans.ts
 
 import { YpAgentProduct } from "../agentProduct.js";

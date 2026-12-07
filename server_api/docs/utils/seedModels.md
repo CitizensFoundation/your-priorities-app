@@ -20,7 +20,7 @@ This file is a comprehensive database seeding and synchronization script for a N
 |---------------------------|--------|-----------------------------------------------------------------------------|---------------------|
 | NODE_ENV                  | string | Set to `"development"` or `"production"`.                                   | Yes                 |
 | DATABASE_URL              | string | Postgres connection string (used in production).                            | Yes (prod)          |
-| DISABLE_PG_SSL            | string | If set, disables SSL for Postgres in production.                            | No                  |
+| DISABLE_PG_SSL            | string | When true, allows plaintext on loopback or a local Unix socket.                            | No                  |
 | YP_DEV_DATABASE_NAME      | string | Database name for development.                                              | Yes (dev)           |
 | YP_DEV_DATABASE_USERNAME  | string | Database username for development.                                          | Yes (dev)           |
 | YP_DEV_DATABASE_PASSWORD  | string | Database password for development.                                          | Yes (dev)           |

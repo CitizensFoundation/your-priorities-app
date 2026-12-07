@@ -32,8 +32,8 @@ This file defines the main user-related API endpoints for authentication, regist
   - [GET /loggedInUser/membershipsWithNames](#api-endpoint-get-loggedinusermembershipswithnames)
 - [Password Reset](#password-reset)
   - [POST /forgot_password](#api-endpoint-post-forgot_password)
-  - [GET /reset/:token](#api-endpoint-get-resettoken)
-  - [POST /reset/:token](#api-endpoint-post-resettoken)
+  - [GET /reset/:handle](#api-endpoint-get-resettoken)
+  - [POST /reset/:handle](#api-endpoint-post-resettoken)
 - [Invites](#invites)
   - [GET /get_invite_info/:token](#api-endpoint-get-get_invite_infotoken)
   - [POST /accept_invite/:token](#api-endpoint-post-accept_invitetoken)
@@ -543,7 +543,9 @@ Same as `/memberships`, but with more detailed info.
 
 ### API Endpoint: POST /forgot_password
 
-Initiates password reset by generating a token and sending an email.
+For an active account, saves a single-use reset and a pending delivery record together in PostgreSQL. A worker retries scheduling after temporary queue failures. A link is valid for 30 minutes. A new request supersedes the previous link.
+
+The email always opens on the configured `YP_PASSWORD_RECOVERY_ORIGIN`. New issuance starts after the operator enables `YP_PASSWORD_RECOVERY_ISSUANCE_ENABLED` on upgraded replicas. During the reader rollout this endpoint returns 503 with `Retry-After` for every valid email address.
 
 #### Request
 
@@ -559,17 +561,17 @@ Initiates password reset by generating a token and sending an email.
 
 ##### Success (200)
 
-No content.
+The same response is returned for known and unknown accounts.
 
-##### Error (404/500)
+##### Error (400/500)
 
 No content.
 
 ---
 
-### API Endpoint: GET /reset/:token
+### API Endpoint: GET /reset/:handle
 
-Gets user info for a valid password reset token.
+The recovery page exchanges the fragment from the email link at `POST /reset/prepare` using a JSON body containing `token`. Use the returned session-bound handle here to retrieve the user.
 
 #### Request
 
@@ -577,7 +579,7 @@ Gets user info for a valid password reset token.
 
 | Name  | Type   | In   | Description         | Required |
 |-------|--------|------|---------------------|----------|
-| token | string | path | Password reset token| Yes      |
+| handle | string | path | Session-bound reset handle | Yes      |
 
 #### Response
 
@@ -585,7 +587,7 @@ Gets user info for a valid password reset token.
 
 Returns user object.
 
-##### Error (404/500)
+##### Invalid, expired or reused handle (200)
 
 ```json
 {
@@ -595,9 +597,9 @@ Returns user object.
 
 ---
 
-### API Endpoint: POST /reset/:token
+### API Endpoint: POST /reset/:handle
 
-Resets the user's password using a valid token.
+Consumes the session-bound reset handle, changes the password and signs the user in. API clients can redeem a raw link token only by sending `token` and `password` as `application/json` to `POST /reset`. Browser submissions to the recovery endpoints must come from the same origin.
 
 #### Request
 
@@ -605,7 +607,7 @@ Resets the user's password using a valid token.
 
 | Name  | Type   | In   | Description         | Required |
 |-------|--------|------|---------------------|----------|
-| token | string | path | Password reset token| Yes      |
+| handle | string | path | Session-bound reset handle | Yes      |
 
 ##### Body
 
@@ -621,7 +623,7 @@ Resets the user's password using a valid token.
 
 Returns user object.
 
-##### Error (404/500)
+##### Invalid, expired or reused handle (200)
 
 ```json
 {

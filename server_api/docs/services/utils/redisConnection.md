@@ -4,14 +4,7 @@ This module provides a configured Redis client instance for use throughout the a
 
 ## Configuration
 
-The Redis client is configured based on the presence and value of the `REDIS_URL` environment variable:
-
-- **If `REDIS_URL` is set:**
-  - If the URL starts with `redis://h:`, it is rewritten to `redis://:` to ensure compatibility with certain Redis providers (e.g., Heroku).
-  - If the URL contains `rediss://`, the client is created with TLS enabled (`socket: { tls: true, rejectUnauthorized: false }`) and `legacyMode: false`.
-  - Otherwise, the client is created with `legacyMode: true`.
-- **If `REDIS_URL` is not set:**
-  - The client is created with `legacyMode: true` and default connection settings.
+The client uses `REDIS_URL`, with `redis://localhost:6379` as the default. Use `rediss://` for remote connections. The client verifies the server certificate and hostname. Set `REDIS_CA_FILE` for a private CA. Plaintext connections require loopback or a local Unix socket. The legacy `redis://h:` password convention is also supported on loopback.
 
 ## Exported Constants
 

@@ -41,11 +41,18 @@ test("media encoding queues are created lazily and reused", async (t) => {
   const originals = new Map(
     pathsToRestore.map((modulePath) => [modulePath, require.cache[modulePath]])
   );
+  const priorUrl = process.env.REDIS_WORKER_URL;
+  process.env.REDIS_WORKER_URL = "redis://localhost/3";
+  t.after(() => {
+    if (priorUrl === undefined) delete process.env.REDIS_WORKER_URL;
+    else process.env.REDIS_WORKER_URL = priorUrl;
+  });
   const createdQueueNames = [];
   const addedJobs = [];
 
   class FakeQueue {
-    constructor(name) {
+    constructor(name, options) {
+      assert.equal(options.connection.db, 0);
       this.name = name;
       createdQueueNames.push(name);
     }

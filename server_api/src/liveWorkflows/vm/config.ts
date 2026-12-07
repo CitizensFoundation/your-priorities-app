@@ -1,3 +1,5 @@
+import { isLoopback } from "../contracts/loopback.js";
+import { workerEndpoint } from "./endpoint.js";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -67,12 +69,21 @@ export type VmAgentConfig = {
 };
 
 export function loadVmAgentConfig(env: NodeJS.ProcessEnv = process.env): VmAgentConfig {
-  const apiBaseUrl = requiredEnv(env, "YP_LIVE_WORKFLOW_API_BASE_URL");
+  const apiBaseUrl = workerEndpoint(requiredEnv(env, "YP_LIVE_WORKFLOW_API_BASE_URL"), "https:").href.replace(/\/+$/, "");
   const controlBaseUrl = optionalEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_BASE_URL");
-  const controlHost =
-    optionalEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_HOST") ?? hostFromControlBaseUrl(controlBaseUrl) ?? "127.0.0.1";
-  const controlPort =
-    optionalPositiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_PORT") ?? portFromControlBaseUrl(controlBaseUrl);
+  const advertised = controlBaseUrl ? workerEndpoint(controlBaseUrl, "https:") : undefined;
+  const localHost = advertised && isLoopback(advertised.hostname)
+    ? advertised.hostname.replace(/^\[|\]$/g, "") : "127.0.0.1";
+  const controlHost = (optionalEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_HOST") ?? localHost).replace(/^\[(.*)\]$/, "$1");
+  if (!isLoopback(controlHost)) throw new Error("The workflow HTTP control listener requires a loopback host");
+  const controlPort = optionalPositiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_PORT") ??
+    (advertised?.protocol === "http:" ? Number(advertised.port || 80) : undefined);
+
+  if (advertised && controlPort === undefined) {
+    throw new Error("YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_PORT is required for an advertised HTTPS control URL");
+  }
+  if (controlPort !== undefined && controlPort > 65535) throw new Error("Invalid workflow control port");
+  const urlHost = controlHost.includes(":") ? `[${controlHost}]` : controlHost;
 
   const artifactBucket = optionalEnv(env, "YP_LIVE_WORKFLOW_ARTIFACT_BUCKET");
   const codexHostMode = optionalBooleanEnv(env, "YP_LIVE_WORKFLOW_CODEX_HOST_MODE") ?? false;
@@ -81,7 +92,7 @@ export function loadVmAgentConfig(env: NodeJS.ProcessEnv = process.env): VmAgent
     apiBaseUrl,
     token: requiredEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_TOKEN"),
     brokerEnabled: optionalBooleanEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_BROKER_ENABLED") ?? true,
-    brokerWsUrl: optionalEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_BROKER_WS_URL") ?? brokerWsUrlFromApiBaseUrl(apiBaseUrl),
+    brokerWsUrl: workerEndpoint(optionalEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_BROKER_WS_URL") ?? brokerWsUrlFromApiBaseUrl(apiBaseUrl), "wss:").href,
     brokerReconnectMinMs: positiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_BROKER_RECONNECT_MIN_MS", 1000),
     brokerReconnectMaxMs: positiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_AGENT_BROKER_RECONNECT_MAX_MS", 30000),
     vmHostId: optionalEnv(env, "YP_LIVE_WORKFLOW_VM_HOST_ID"),
@@ -114,7 +125,7 @@ export function loadVmAgentConfig(env: NodeJS.ProcessEnv = process.env): VmAgent
     ),
     controlHost,
     controlPort,
-    controlBaseUrl: controlBaseUrl ?? (controlPort !== undefined ? `http://${controlHost}:${controlPort}` : undefined),
+    controlBaseUrl: controlBaseUrl ?? (controlPort !== undefined ? `http://${urlHost}:${controlPort}` : undefined),
     heartbeatIntervalMs: positiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_HEARTBEAT_INTERVAL_MS", 15000),
     telemetryIntervalMs: positiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_TELEMETRY_INTERVAL_MS", 15000),
     maxCodexSessions: positiveIntegerEnv(env, "YP_LIVE_WORKFLOW_VM_MAX_CODEX_SESSIONS", 8),
@@ -249,45 +260,13 @@ function optionalPositiveIntegerEnv(env: NodeJS.ProcessEnv, name: string): numbe
     return undefined;
   }
 
-  const parsed = Number.parseInt(value, 10);
+  const parsed = Number(value);
 
   if (!Number.isInteger(parsed) || parsed <= 0) {
     throw new Error(`${name} must be a positive integer`);
   }
 
   return parsed;
-}
-
-function hostFromControlBaseUrl(value: string | undefined): string | undefined {
-  if (!value) {
-    return undefined;
-  }
-
-  return parseHttpControlUrl(value).hostname;
-}
-
-function portFromControlBaseUrl(value: string | undefined): number | undefined {
-  if (!value) {
-    return undefined;
-  }
-
-  const url = parseHttpControlUrl(value);
-
-  if (!url.port) {
-    throw new Error("YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_BASE_URL must include a port or set YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_PORT");
-  }
-
-  return Number.parseInt(url.port, 10);
-}
-
-function parseHttpControlUrl(value: string): URL {
-  const url = new URL(value);
-
-  if (url.protocol !== "http:") {
-    throw new Error("YP_LIVE_WORKFLOW_VM_AGENT_CONTROL_BASE_URL must use http");
-  }
-
-  return url;
 }
 
 function brokerWsUrlFromApiBaseUrl(value: string): string {

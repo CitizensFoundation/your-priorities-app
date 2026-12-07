@@ -115,7 +115,7 @@ export async function readiness(
     await check(
       "Encryption key",
       "Configure a stable base64-encoded 32-byte key.",
-      () => new SecretBox(env.YP_LIVE_WORKFLOW_AUTH_ENCRYPTION_KEY ?? ""),
+      () => SecretBox.fromEnv(env),
     );
     await check(
       "Host registry",

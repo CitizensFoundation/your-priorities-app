@@ -49,9 +49,6 @@ RUN mkdir -p /etc/nginx/geoip && \
 
 ADD nginx.conf /etc/nginx/nginx.conf
 
-COPY ./self_signed/fullchain.pem /root/bundle.pem
-COPY ./self_signed/privkey.pem /root/private.pem
-
 # Add startup script
 COPY start.sh /start.sh
 RUN chmod +x /start.sh

@@ -1,3 +1,5 @@
+import { isLoopback } from "../contracts/loopback.js";
+import { workerEndpoint } from "./endpoint.js";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { ArtifactCollector } from "./artifacts/artifactCollector.js";
@@ -79,6 +81,9 @@ const MaxDatasetValidateRequestBytes = 16 * 1024 * 1024;
 export async function startVmAgentControlServer(
   options: StartVmAgentControlServerOptions
 ): Promise<VmAgentControlServer> {
+  if (!isLoopback(options.host)) throw new Error("The workflow HTTP control listener requires a loopback host");
+  if (options.baseUrl) workerEndpoint(options.baseUrl, "https:");
+  const host = options.host.replace(/^\[|\]$/g, "");
   const now = options.now ?? (() => new Date());
   const dockerRuntime = options.dockerRuntime ?? new DockerRuntimeManager({
     archiveRoot: options.archiveRoot,
@@ -127,7 +132,7 @@ export async function startVmAgentControlServer(
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(options.port, options.host, () => {
+    server.listen(options.port, host, () => {
       server.off("error", reject);
       resolve();
     });
@@ -135,7 +140,7 @@ export async function startVmAgentControlServer(
 
   const address = server.address();
   const boundPort = typeof address === "object" && address ? address.port : options.port;
-  const baseUrl = options.baseUrl ?? `http://${options.host}:${boundPort}`;
+  const baseUrl = options.baseUrl ?? `http://${host === "::1" ? "[::1]" : host}:${boundPort}`;
 
   return {
     baseUrl,

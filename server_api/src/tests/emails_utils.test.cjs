@@ -12,7 +12,7 @@ const emailsUtilsPath = path.resolve(
   "../services/engine/notifications/emails_utils.cjs",
 );
 
-const loadEmailsUtils = ({ logger, redisConnection, queue, models }) => {
+const loadEmailsUtils = ({ logger, redisConnection, queue, models, mailTransport }) => {
   const source = fs.readFileSync(emailsUtilsPath, "utf8");
   const module = { exports: {} };
   const baseRequire = Module.createRequire(emailsUtilsPath);
@@ -30,7 +30,7 @@ const loadEmailsUtils = ({ logger, redisConnection, queue, models }) => {
       case "nodemailer":
         return {
           createTransport() {
-            return {
+            return mailTransport || {
               verify(callback) {
                 if (callback) {
                   callback(null, true);
@@ -41,6 +41,7 @@ const loadEmailsUtils = ({ logger, redisConnection, queue, models }) => {
         };
       case "../../utils/i18n.cjs":
         return {
+          changeLanguage(locale, callback) { callback(); },
           t(value) {
             return value;
           },
@@ -158,4 +159,46 @@ test("filterNotificationForDelivery falls back to delivery when Redis suppressio
   assert.equal(queuedEmails.length, 1);
   assert.equal(queuedEmails[0][0], "send-one-email");
   assert.equal(redisSetExCalls.length, 1);
+});
+
+test("recovery mail sends the link only to its recipient and keeps it out of failure logs", async (t) => {
+  const saved = { SENDGRID_API_KEY: process.env.SENDGRID_API_KEY, ADMIN_EMAIL_BCC: process.env.ADMIN_EMAIL_BCC,
+    YP_PASSWORD_RECOVERY_ORIGIN: process.env.YP_PASSWORD_RECOVERY_ORIGIN };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+  });
+  process.env.SENDGRID_API_KEY = "fixture";
+  process.env.ADMIN_EMAIL_BCC = "admin@example.test";
+  delete process.env.YP_PASSWORD_RECOVERY_ORIGIN;
+  const logs = [];
+  const logger = Object.fromEntries(["info", "warn", "error"].map(level => [level, (...args) => logs.push(args)]));
+  const token = "test-bearer-should-only-appear-in-mail";
+  const deliveries = [];
+  let fail = false;
+  const mailTransport = { sendMail(message, callback) {
+    deliveries.push(message);
+    callback(fail ? new Error(token) : null, { message: token });
+  }};
+  const emails = loadEmailsUtils({ logger, mailTransport });
+  const send = () => new Promise((resolve, reject) => emails.sendOneEmail({
+    token, user: { id: 1, name: "Test", email: "user@example.test" }, template: "password_recovery",
+    domain: { name: "Test", domain_name: "example.test" }, community: { hostname: "app" },
+    renderedHtml: "unused fixture", renderedText: "unused fixture",
+    subject: { translateToken: "notification.email.password_recovery" },
+  }, error => error ? reject(error) : resolve()));
+  await assert.rejects(send(), /approved HTTPS origin/);
+  assert.equal(deliveries.length, 0);
+  process.env.YP_PASSWORD_RECOVERY_ORIGIN = "https://approved.example";
+  await send();
+  assert.equal(deliveries[0].to, "user@example.test");
+  assert.equal(deliveries[0].bcc, null);
+  for (const part of ["html", "text"]) {
+    assert.ok(deliveries[0][part].includes("https://approved.example/user/reset_password/#" + token));
+    assert.ok(!deliveries[0][part].includes("app.example.test/user/reset_password/"));
+  }
+  fail = true;
+  await assert.rejects(send(), /Password recovery mail failed/);
+  assert.equal(JSON.stringify(logs).includes(token), false);
 });

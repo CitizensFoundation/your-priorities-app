@@ -1492,12 +1492,14 @@ export class WorkflowService {
           );
       }
       await tx.put("run", run.id, run);
-      for (const connector of connectorSnapshots)
-        await tx.put(
-          "run-connector",
-          `${run.id}:${connector.binding.id}`,
-          connector,
-        );
+      for (const connector of connectorSnapshots) {
+        // A rotation may have re-encrypted this binding while the VM prepared the run.
+        const current = await tx.get<{ secret: string }>("connector", connector.binding.id);
+        if (!current) throw new ConflictError("Connector changed while preparing the run");
+        await tx.put("run-connector", `${run.id}:${connector.binding.id}`, {
+          ...connector, secret: current.secret,
+        });
+      }
       await tx.put("run-models", run.id, modelCatalog);
       await tx.put("run-inputs", run.id, assets);
       await tx.emit("run.created", {

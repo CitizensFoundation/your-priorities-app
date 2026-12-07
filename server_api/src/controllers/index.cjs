@@ -551,6 +551,16 @@ router.get("/post{/*splat}", function (req, res) {
   sendIndex(req, res);
 });
 
+router.get("/user/reset_password", (req, res) => {
+  const nonce = require("node:crypto").randomBytes(16).toString("base64");
+  res.set({
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`
+  });
+  res.render("passwordResetLink", { nonce });
+});
+
 router.get("/user{/*splat}", function (req, res) {
   sendIndex(req, res);
 });

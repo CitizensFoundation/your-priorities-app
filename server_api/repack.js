@@ -45,6 +45,13 @@ const repackPackage = async () => {
     // Move files from 'ts-out' and 'src' directories to 'new-folder'
     moveAndRemove(path.join(tmpDir, 'package', 'ts-out'), newDir);
 
+    // Docker keeps compiled modules under dist. The published package places them at its root.
+    fs.accessSync(path.join(newDir, 'liveWorkflows/rotateSecretsCli.js'));
+    const manifest = path.join(newDir, 'package.json');
+    const published = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    published.scripts['rotate:live-workflow-secrets'] = 'node liveWorkflows/rotateSecretsCli.js';
+    fs.writeFileSync(manifest, JSON.stringify(published, null, 2) + '\n');
+
     // Create a new tarball from 'new-folder'
     const newPackageName = path.join(tmpDir, `${safePackageName}-${packageJson.version}.tgz`);
     await tarCreate(
@@ -66,4 +73,4 @@ const repackPackage = async () => {
     console.log(`New tarball: ${newPackageName.replace("-new", "")}`);
 };
 
-repackPackage().catch(console.error);
+repackPackage().catch(error => { console.error(error); process.exitCode = 1; });

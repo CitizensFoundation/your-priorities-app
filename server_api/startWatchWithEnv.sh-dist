@@ -10,6 +10,14 @@ export DISABLE_DEV_DB_LOGGING=false
 export GOOGLE_MAPS_API_KEY=
 export GOOGLE_TRANSCODING_FLAC_BUCKET=
 export LOGIN_CALLBACK_CUSTOM_HOSTNAME=app
+# Point both launchers to the same private shell env file, or export the session keys before launch.
+if [ -n "${YP_SESSION_ENV_FILE:-}" ]; then
+  set -a
+  . "$YP_SESSION_ENV_FILE" || exit 1
+  set +a
+fi
+: "${SESSION_SECRET:?Set the shared SESSION_SECRET in YP_SESSION_ENV_FILE or the environment}"
+
 export NODE_ENV=development
 export S3_ACCELERATED_ENDPOINT=
 export S3_ATTACHMENTS_BUCKET=

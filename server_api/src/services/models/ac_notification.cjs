@@ -144,28 +144,24 @@ module.exports = (sequelize, DataTypes) => {
   AcNotification.ENDORSEMENT_GROUPING_TTL = 6 * 60 * 60 * 1000; // milliseconds
 
   AcNotification.processNotification = (notification, user, activity, callback) => {
-    let queuePriority;
-    if (user.last_login_at && ((new Date().getDate()-5)<user.last_login_at)) {
+    let queuePriority = 'low';
+    const recovery = notification.type === 'notification.password.recovery';
+    if (recovery) {
+      queuePriority = 'critical';
+    } else if (user.last_login_at && ((new Date().getDate()-5)<user.last_login_at)) {
       queuePriority = 'medium';
-    } else {
-      queuePriority = 'low';
     }
 
-    queue.add('process-notification-delivery', { id: notification.id }, queuePriority);
-
-    // Disabled for now
-    //queue.add('process-notification-news-feed', { id: notification.id }, queuePriority);
-
-    // Its being updated and is not new
-    if (callback) {
+    const queued = recovery
+      ? queue.add('password-recovery', { step: 'notification', id: notification.id }, queuePriority,
+          require('../../utils/recoveryQueue.js').recoveryJobOptions('recovery-notification-' + activity.id))
+      : queue.add('process-notification-delivery', { id: notification.id }, queuePriority);
+    if (!callback) return queued;
+    return queued.then(() => {
       notification.viewed = false;
       notification.changed('updated_at', true);
-      notification.save().then((notificationIn) => {
-        callback();
-      }).catch((error) => {
-        callback(error);
-      });
-    }
+      return notification.save();
+    }).then(() => callback(), callback);
   };
 
 
@@ -239,7 +235,7 @@ module.exports = (sequelize, DataTypes) => {
             user_id: admin.id
           }).save().then((notification) => {
             if (notification) {
-              notification.addAcActivities(activity).then((results) => {
+              return notification.addAcActivities(activity).then(async (results) => {
                 if (results) {
                   const notificationJson = { id: notification.id };
                   queue.add('process-notification-delivery', notificationJson, 'high');
@@ -284,6 +280,28 @@ module.exports = (sequelize, DataTypes) => {
 
     //TODO: Check AcMute and mute if needed
 
+    if (type === 'notification.password.recovery') {
+      // Retries after the Redis handoff fails must reuse the same notification.
+      sequelize.transaction(async transaction => {
+        await sequelize.models.AcActivity.findByPk(activity.id, {
+          attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE
+        });
+        const existing = await AcNotification.findOne({
+          where: { type, user_id: user.id },
+          include: [{ model: sequelize.models.AcActivity, as: 'AcActivities', where: { id: activity.id }, attributes: [] }],
+          transaction
+        });
+        if (existing) return existing;
+        const notification = await AcNotification.create({
+          type, priority, status: 'active', from_notification_setting: notification_setting_type, user_id: user.id
+        }, { transaction });
+        await notification.addAcActivities(activity, { transaction });
+        return notification;
+      }).then(notification => AcNotification.processNotification(notification, user, activity))
+        .then(() => callback(), callback);
+      return;
+    }
+
     sequelize.models.AcNotification.build({
       type: type,
       priority: priority,
@@ -293,9 +311,9 @@ module.exports = (sequelize, DataTypes) => {
       user_id: user.id
     }).save().then( (notification) => {
       if (notification) {
-        notification.addAcActivities(activity).then((results) => {
+        return notification.addAcActivities(activity).then(async (results) => {
           if (results) {
-            sequelize.models.AcNotification.processNotification(notification, user, activity);
+            await sequelize.models.AcNotification.processNotification(notification, user, activity);
             log.info('Notification Created', { notificationId: notification ?  notification.id : -1, userId: user.id});
             callback();
           } else {

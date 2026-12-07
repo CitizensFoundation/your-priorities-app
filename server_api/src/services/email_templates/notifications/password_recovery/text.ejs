@@ -2,7 +2,7 @@
 
 <%= t('notification.email.reset_password_1') %>
 
-<%- linkTo("https://"+community.hostname+'.'+domain.domain_name+"/user/reset_password/"+token) %>
+<%= recoveryUrl %>
 
 <%= t('notification.email.reset_password_2') %>
 <%= t('notification.email.reset_password_3') %>

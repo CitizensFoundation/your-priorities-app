@@ -1,3 +1,4 @@
+import "../../agents/policySynthConnections.js";
 import {
   initializeModels,
   PsAgent,

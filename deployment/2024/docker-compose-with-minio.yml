@@ -10,7 +10,7 @@ x-your-priorities-app-common: &your-priorities-app-common
    # - FORCE_DB_SYNC=true
   restart: always
   image: your-priorities-app:current
-  command: node ts-out/server.js
+  command: node dist/server.js
   healthcheck:
     test: ["CMD", "curl", "-f", "http://localhost:9080/api/users/has/AutoTranslation"]
     interval: 30s
@@ -30,7 +30,7 @@ x-your-priorities-worker-common: &your-priorities-worker-common
     dockerfile: deployment/2024/your-priorities-worker/Dockerfile
   restart: always
   env_file: .env
-  command: node ts-out/services/workers/main.cjs
+  command: node dist/services/workers/main.cjs
   network_mode: host
   logging:
     driver: "json-file"
@@ -43,15 +43,28 @@ services:
     container_name: webserver
     restart: always
     env_file: .env
+    environment:
+      - SESSION_SECRET=
+      - SESSION_PREVIOUS_SECRETS=[]
     build:
       context: ./webserver_reverse_proxy/
       dockerfile: Dockerfile
-      args:
-        - CERTBOT_CERT_FOLDER=${CERTBOT_CERT_FOLDER}
     #ports:
     #  - "80:80"
     #  - "443:443"
     volumes:
+      - type: bind
+        source: ${NGINX_CERTIFICATE_FILE:-/etc/letsencrypt/live/${FULL_HOSTNAME}/fullchain.pem}
+        target: /root/bundle.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NGINX_PRIVATE_KEY_FILE:-/etc/letsencrypt/live/${FULL_HOSTNAME}/privkey.pem}
+        target: /root/private.pem
+        read_only: true
+        bind:
+          create_host_path: false
       - ./webserver_reverse_proxy/templates:/etc/nginx/templates
       - ./static_website:/static_website
       - geoip_data:/etc/nginx/geoip:ro
@@ -74,6 +87,8 @@ services:
     env_file: .env
     environment:
       - GEOIPUPDATE_EDITION_IDS=GeoLite2-Country
+      - SESSION_SECRET=
+      - SESSION_PREVIOUS_SECRETS=[]
     volumes:
       - geoip_data:/usr/share/GeoIP
 
@@ -83,6 +98,7 @@ services:
       test: ["CMD", "curl", "-f", "http://localhost:9080/api/users/has/AutoTranslation"]
     environment:
       - PORT=9080
+      - YOUR_PRIORITIES_LISTEN_HOST=127.0.0.1
 
   your-priorities-worker-1:
     <<: *your-priorities-worker-common

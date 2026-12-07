@@ -106,25 +106,24 @@ Queues a job to create a priority activity asynchronously.
 
 ## AcActivity.createPasswordRecovery
 
-Creates a password recovery activity for a user and queues it for processing.
+Records a password reset and its private delivery activity in one database statement. The worker dispatches pending activities to the critical queue.
 
 ### Parameters
 
 | Name      | Type     | Description                                               |
 |-----------|----------|-----------------------------------------------------------|
-| user      | object   | The user requesting password recovery.                    |
+| email     | string   | The normalized email address requesting recovery.                    |
 | domain    | object   | The domain context.                                       |
 | community | object   | The community context (optional).                         |
-| token     | string   | The password recovery token.                              |
-| done      | Function | Callback to be called with error or null on success.      |
+| key       | string   | Current shared recovery signing key.                                |
 
 ### Description
 
 - Builds and saves a new activity of type `activity.password.recovery`.
-- Sets the actor to the user and object to include domain, community, and token.
+- Stores the internal user ID in the actor and the domain, community and delivery reference in the object.
 - Sets access to `ACCESS_PRIVATE`.
-- Queues the activity for processing with critical priority.
-- Logs the creation and calls the callback with error or null.
+- Resolves when PostgreSQL commits the verifier, activity and outbox record for the intended worker pool. For an unknown email the statement completes without creating a record.
+- The worker acknowledges its outbox record after BullMQ accepts the job.
 
 ---
 
@@ -144,7 +143,7 @@ Creates an invitation activity and queues it for processing.
 - Builds and saves a new activity of type `activity.user.invite`.
 - Sets the actor and object with invitation details.
 - Sets access to `ACCESS_PRIVATE`.
-- Queues the activity for processing with critical priority.
+- Queues the saved invitation activity for processing.
 - Logs the creation and calls the callback with error or null.
 
 ---
@@ -171,14 +170,11 @@ Creates an invitation activity and queues it for processing.
 # Example Usage
 
 ```javascript
-const { AcActivity } = require('./models');
+const { AcActivity } = require('./models/index.cjs');
+const { sessionSecrets } = require('./utils/authSecrets.js');
 
 // Creating a password recovery activity
-AcActivity.createPasswordRecovery(user, domain, community, token, (err) => {
-  if (err) {
-    // handle error
-  }
-});
+await AcActivity.createPasswordRecovery(email.trim().toLowerCase(), domain, community, sessionSecrets()[0]);
 
 // Creating an invite activity
 AcActivity.inviteCreated({

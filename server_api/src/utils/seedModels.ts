@@ -1,3 +1,5 @@
+import "../agents/policySynthConnections.js";
+import { sequelizePostgresConfig, developmentPostgresConnection } from "./connectionPolicy.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -47,30 +49,16 @@ if (env === "production") {
     );
     process.exit(1);
   }
-  if (process.env.DISABLE_PG_SSL) {
-    mainSequelize = new Sequelize(process.env.DATABASE_URL, {
-      dialect: "postgres",
-      minifyAliases: true,
-      logging: false,
-    });
-  } else {
-    mainSequelize = new Sequelize(process.env.DATABASE_URL, {
-      dialect: "postgres",
-      dialectOptions: {
-        ssl: {
-          rejectUnauthorized: false,
-        },
-      },
-      minifyAliases: true,
-      logging: false,
-    });
-  }
+  mainSequelize = new Sequelize({
+    ...sequelizePostgresConfig(process.env.DATABASE_URL),
+    minifyAliases: true,
+    logging: false,
+  });
 } else {
   if (
     !process.env.YP_DEV_DATABASE_NAME ||
     !process.env.YP_DEV_DATABASE_USERNAME ||
     !process.env.YP_DEV_DATABASE_PASSWORD ||
-    !process.env.YP_DEV_DATABASE_HOST ||
     !process.env.YP_DEV_DATABASE_PORT
   ) {
     log.error(
@@ -79,6 +67,7 @@ if (env === "production") {
     process.exit(1);
   }
   try {
+    const { host, ssl } = developmentPostgresConnection();
     mainSequelize = new Sequelize(
       process.env.YP_DEV_DATABASE_NAME!,
       process.env.YP_DEV_DATABASE_USERNAME!,
@@ -86,13 +75,10 @@ if (env === "production") {
       {
         dialect: "postgres",
         protocol: "postgres",
-        host: process.env.YP_DEV_DATABASE_HOST!,
+        host,
         port: parseInt(process.env.YP_DEV_DATABASE_PORT!, 10),
         minifyAliases: true,
-        dialectOptions: {
-          ssl: false,
-          rejectUnauthorized: false,
-        },
+        dialectOptions: { ssl },
         logging: false, // Set to log.info for verbose output during seeding
       }
     );
@@ -330,8 +316,7 @@ async function seedAllModels() {
       !process.env.YP_DEV_DATABASE_NAME ||
       !process.env.YP_DEV_DATABASE_USERNAME ||
       !process.env.YP_DEV_DATABASE_PASSWORD ||
-      !process.env.YP_DEV_DATABASE_HOST ||
-      !process.env.YP_DEV_DATABASE_PORT
+        !process.env.YP_DEV_DATABASE_PORT
     ) {
       log.error(
         "Missing YP_DEV_DATABASE environment variables for main database in non-production."

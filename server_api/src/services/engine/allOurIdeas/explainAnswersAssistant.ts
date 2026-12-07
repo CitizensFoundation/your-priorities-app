@@ -4,9 +4,7 @@ import { WebSocket } from "ws";
 import { YpBaseChatBot } from "../../llms/baseChatBot.js";
 import ioredis from "ioredis";
 import { v4 as uuidv4 } from "uuid";
-const tlsOptions = process.env.REDIS_MEMORY_URL?.startsWith("rediss://")
-  ? { rejectUnauthorized: false }
-  : undefined;
+import { redisOptions } from "../../../utils/connectionPolicy.js";
 
 export class ExplainAnswersAssistant extends YpBaseChatBot {
   openaiClient: OpenAI;
@@ -24,12 +22,7 @@ export class ExplainAnswersAssistant extends YpBaseChatBot {
     languageName: string
   ) {
     const redisConnection = new ioredis.default(
-      process.env.REDIS_MEMORY_URL ||
-        process.env.REDIS_URL ||
-        "redis://localhost:6379",
-      {
-        tls: tlsOptions,
-      }
+      redisOptions(process.env.REDIS_MEMORY_URL || process.env.REDIS_URL)
     );
     super(
       wsClientId,

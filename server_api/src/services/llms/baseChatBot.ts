@@ -5,15 +5,6 @@ import ioredis from "ioredis";
 import log from "../../utils/loggerTs.js";
 
 const DEBUG = false;
-const url =
-process.env.REDIS_MEMORY_URL ||
-process.env.REDIS_URL ||
-"redis://localhost:6379";
-
-const tlsOptions = url.startsWith("rediss://")
-? { rejectUnauthorized: false }
-: undefined;
-
 export class YpBaseChatBot {
   wsClientId: string;
   wsClientSocket: WebSocket;

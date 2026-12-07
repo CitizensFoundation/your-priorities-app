@@ -4,6 +4,7 @@ var log = require("../../../utils/logger.cjs");
 var async = require("async");
 var path = require("path");
 var nodemailer = require("nodemailer");
+const { smtpOptions } = require("../../../utils/connectionPolicy.js");
 var ejs = require("ejs");
 var i18n = require("../../utils/i18n.cjs");
 var airbrake = null;
@@ -35,9 +36,7 @@ var transport = null;
 
 if (process.env.SENDGRID_API_KEY) {
   transport = nodemailer.createTransport({
-    host: "smtp.sendgrid.net",
-    port: 587,
-    secure: false, // false for STARTTLS; use 465 for SSL if preferred
+    ...smtpOptions("smtp.sendgrid.net", 587),
     auth: {
       user: "apikey", // This literal string "apikey" is required
       pass: process.env.SENDGRID_API_KEY
@@ -49,9 +48,7 @@ if (process.env.SENDGRID_API_KEY) {
   process.env.GMAIL_PRIVATE_KEY
 ) {
   transport = nodemailer.createTransport({
-    host: "smtp.gmail.com",
-    port: 465,
-    secure: true,
+    ...smtpOptions("smtp.gmail.com", 465),
     auth: {
       type: "OAuth2",
       user: process.env.GMAIL_ADDRESS,
@@ -69,18 +66,13 @@ if (process.env.SENDGRID_API_KEY) {
   });
 } else if (process.env.SMTP_SERVER) {
   var smtpConfig = {
-    host: process.env.SMTP_SERVER,
-    port: process.env.SMTP_PORT,
-    secure: false, // upgrade later with STARTTLS
+    ...smtpOptions(process.env.SMTP_SERVER, Number(process.env.SMTP_PORT || 587)),
     auth: process.env.SMTP_USERNAME
       ? {
           user: process.env.SMTP_USERNAME,
           pass: process.env.SMTP_PASSWORD,
         }
       : null,
-    tls: {
-      rejectUnauthorized: !process.env.SMTP_ACCEPT_INVALID_CERT,
-    },
   };
 
   transport = nodemailer.createTransport(smtpConfig);
@@ -349,6 +341,15 @@ const filterNotificationForDelivery = function (
 };
 
 var sendOneEmail = function (emailLocals, callback) {
+  const recovery = emailLocals?.template === "password_recovery";
+  if (recovery) {
+    try {
+      const { recoveryOrigin } = require("../../../utils/authSecrets.js");
+      emailLocals.recoveryUrl = recoveryOrigin() + "/user/reset_password/#" + encodeURIComponent(emailLocals.token);
+    } catch (error) {
+      return callback(error);
+    }
+  }
   if (
     emailLocals &&
     emailLocals.user &&
@@ -388,7 +389,7 @@ var sendOneEmail = function (emailLocals, callback) {
               seriesCallback();
             } else {
               log.error("EmailWorker Can't find domain for email", {
-                emailLocals: emailLocals,
+                template: emailLocals.template,
               });
               seriesCallback("Can't find domain for email");
             }
@@ -399,7 +400,7 @@ var sendOneEmail = function (emailLocals, callback) {
               seriesCallback();
             } else {
               log.warn("EmailWorker Can't find email for users", {
-                emailLocals: emailLocals,
+                template: emailLocals.template,
               });
               seriesCallback();
             }
@@ -573,7 +574,7 @@ var sendOneEmail = function (emailLocals, callback) {
               emailLocals && typeof emailLocals.renderedHtml === "string";
             var hasRenderedText =
               emailLocals && typeof emailLocals.renderedText === "string";
-            var usePreRendered = hasRenderedHtml || hasRenderedText;
+            var usePreRendered = !recovery && (hasRenderedHtml || hasRenderedText);
             var renderOrUse = function (done) {
               if (!usePreRendered) {
                 return renderTemplateWithLocals(
@@ -629,6 +630,7 @@ var sendOneEmail = function (emailLocals, callback) {
             };
             renderOrUse((error, results) => {
               if (error) {
+                if (recovery) return seriesCallback(new Error("Could not render password recovery mail"));
                 log.error("EmailWorker Error", {
                   err: error,
                   userId: emailLocals.user.id,
@@ -648,7 +650,7 @@ var sendOneEmail = function (emailLocals, callback) {
                     });
                     seriesCallback();
                   } else {
-                    let bcc = process.env.ADMIN_EMAIL_BCC
+                    let bcc = !recovery && process.env.ADMIN_EMAIL_BCC
                       ? process.env.ADMIN_EMAIL_BCC
                       : null;
                     if (bcc === emailLocals.user.email) {
@@ -672,6 +674,7 @@ var sendOneEmail = function (emailLocals, callback) {
                       mailOptions,
                       function (error, responseStatus) {
                         if (error) {
+                          if (recovery) return seriesCallback(new Error("Could not deliver password recovery mail"));
                           log.error("EmailWorker", {
                             errorHeaders:
                               error.response
@@ -694,7 +697,7 @@ var sendOneEmail = function (emailLocals, callback) {
                           seriesCallback(error);
                         } else {
                           log.info("EmailWorker Completed", {
-                            responseStatusMessage: responseStatus.message,
+                            responseStatusMessage: recovery ? undefined : responseStatus.message,
                             email: emailLocals.user.email,
                             userId: emailLocals.user.id,
                           });
@@ -704,6 +707,7 @@ var sendOneEmail = function (emailLocals, callback) {
                     );
                   }
                 } else {
+                  if (recovery) return seriesCallback(new Error("Password recovery requires a mail transport"));
                   log.warn("EmailWorker no email configured.", {
                     subject: translatedSubject,
                     userId: emailLocals.user.id,
@@ -736,6 +740,7 @@ var sendOneEmail = function (emailLocals, callback) {
         ],
         function (error) {
           if (error) {
+            if (recovery) return callback(new Error("Password recovery mail failed"));
             log.error("EmailWorker Error", { err: error });
             if (airbrake) {
               airbrake.notify(error).then((airbrakeErr) => {

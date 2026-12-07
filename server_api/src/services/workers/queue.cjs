@@ -1,5 +1,4 @@
 const log = require('../../utils/logger.cjs');
-const url = require('url');
 
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
@@ -8,38 +7,13 @@ if(process.env.AIRBRAKE_PROJECT_ID) {
 
 const { Queue, Worker } = require('bullmq');
 
-let redisUrl = process.env.REDIS_WORKER_URL ?? process.env.REDIS_URL ?? "redis://localhost:6379";
-
-if (redisUrl.startsWith("redis://h:")) {
-  redisUrl = redisUrl.replace("redis://h:","redis://:")
-}
+const { queueRedisOptions, workerQueuePrefix } = require("../../utils/connectionPolicy.js");
+const redisConnection = queueRedisOptions(process.env.REDIS_WORKER_URL ?? process.env.REDIS_URL);
 
 const EventEmitter = require('events');
 EventEmitter.defaultMaxListeners = 100;
 
-// Parse redis URL to get connection options
-const parsedRedisUrl = new URL(redisUrl);
-const redisConnection = {
-  host: parsedRedisUrl.hostname,
-  port: parseInt(parsedRedisUrl.port) || 6379,
-  password: parsedRedisUrl.password || undefined,
-  username: parsedRedisUrl.username || undefined,
-};
-
-// Add TLS options for rediss:// URLs
-if (redisUrl.startsWith("rediss://")) {
-  redisConnection.tls = {
-    rejectUnauthorized: false,
-  };
-}
-
-log.info("Starting app access to BullMQ Queue", {redis_url: redisUrl});
-
-const queuePrefix =
-    process.env.MAIN_WORKER_QUEUE_NAME ||
-    process.env.MAIN_QUEUE_NAME ||
-    process.env.BULL_PREFIX ||
-    'mainYpQueue';
+const queuePrefix = workerQueuePrefix();
 
 class YpQueue {
   constructor() {
@@ -75,19 +49,22 @@ class YpQueue {
   }
 
   process(name, concurrency, processor) {
+    return this.processAsync(name, concurrency, this.wrapProcessor(processor));
+  }
+
+  processAsync(name, concurrency, processor) {
     if (this.workers.has(name)) {
       log.warn('Processor already registered, skipping re-registration', { name });
-      return;
+      return this.workers.get(name);
     }
 
-    const wrappedProcessor = this.wrapProcessor(processor);
-    this.processors.set(name, wrappedProcessor);
+    this.processors.set(name, processor);
 
     const queue = this.getQueue(name);
 
     log.info('Registered processor', { name, concurrency, queue: queue.name });
 
-    const worker = new Worker(queue.name, wrappedProcessor, {
+    const worker = new Worker(queue.name, processor, {
       connection: redisConnection,
       concurrency,
       name
@@ -95,6 +72,7 @@ class YpQueue {
 
     this.workers.set(name, worker);
     this.setupWorkerEvents(worker);
+    return worker;
   }
 
   add(name, workPackage, priority, options) {
@@ -123,7 +101,7 @@ class YpQueue {
 
     jobOptions.priority = priorityNumber;
 
-    queue.add(name, workPackage, jobOptions);
+    return queue.add(name, workPackage, jobOptions);
   }
 
   getQueue(name) {
@@ -131,7 +109,9 @@ class YpQueue {
       return this.queues.get(name);
     }
 
-    const queueName = `${this.queuePrefix}-${name}`;
+    const queueName = name === 'password-recovery'
+      ? `${this.queuePrefix}-${name}-${require('../../utils/recoveryQueue.js').recoveryPoolId()}`
+      : `${this.queuePrefix}-${name}`;
 
     const queue = new Queue(queueName, {
       connection: redisConnection,
@@ -166,7 +146,7 @@ class YpQueue {
     });
 
     worker.on('failed', (job, error) => {
-      log.error('Job Failed', { id: job ? job.id : null, name: job ? job.name : null, data: job ? job.data : null, error });
+      log.error('Job Failed', { id: job ? job.id : null, name: job ? job.name : null, error });
     });
 
     worker.on('stalled', (jobId) => {

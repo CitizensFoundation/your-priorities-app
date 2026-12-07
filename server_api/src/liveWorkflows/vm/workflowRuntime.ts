@@ -26,6 +26,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { z } from "zod";
 import { readPackage, validatePackage } from "../packages.js";
 import { graphSchema, fingerprint } from "../schemas.js";
+import { workerEndpoint, fetchWorkerEndpoint } from "./endpoint.js";
 import { DurableOutbox } from "./durableOutbox.js";
 import { stopProcessingExecution } from "./stopProcessingExecution.js";
 import type { VmAgentConfig } from "./config.js";
@@ -56,12 +57,14 @@ type Running = {
 export class WorkflowVmRuntime {
   private readonly sockets = new Map<string, Server>();
   private readonly runs = new Map<string, Running>();
+  private readonly apiBaseUrl: string;
   private readonly outbox: DurableOutbox;
   private readonly timer: ReturnType<typeof setInterval>;
   constructor(
     private readonly config: VmAgentConfig,
     private readonly codex: CodexAdapter,
   ) {
+    this.apiBaseUrl = workerEndpoint(config.apiBaseUrl, "https:").href.replace(/\/+$/, "");
     this.outbox = new DurableOutbox(
       path.join(path.dirname(config.statePath), "workflow-outbox"),
       async (item) => {
@@ -123,8 +126,8 @@ export class WorkflowVmRuntime {
     }));
   }
   private async api(route: string, body?: unknown) {
-    const response = await fetch(
-      `${this.config.apiBaseUrl}/api/live-workflows${route}`,
+    const response = await fetchWorkerEndpoint(
+      `${this.apiBaseUrl}/api/live-workflows${route}`,
       {
         method: body === undefined ? "GET" : "POST",
         headers: {
@@ -372,8 +375,8 @@ export class WorkflowVmRuntime {
               (total += asset.bytes) > 128 * 1024 ** 2
             )
               throw new Error("Stage snapshot exceeds transfer limit");
-            const response = await fetch(
-              `${this.config.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
+            const response = await fetchWorkerEndpoint(
+              `${this.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
               {
                 headers: { authorization: `Bearer ${this.config.token}` },
                 signal: AbortSignal.timeout(60_000),
@@ -491,8 +494,8 @@ export class WorkflowVmRuntime {
         const hash = createHash("sha256");
         let bytes = 0;
         try {
-          const response = await fetch(
-            `${this.config.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
+          const response = await fetchWorkerEndpoint(
+            `${this.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
             {
               headers: { authorization: `Bearer ${this.config.token}` },
               signal: AbortSignal.timeout(300_000),

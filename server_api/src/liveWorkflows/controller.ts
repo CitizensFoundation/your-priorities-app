@@ -64,9 +64,7 @@ export async function createLiveWorkflowsController() {
     import("./access.js"),
   ]);
   const store = new SequelizeWorkflowStore(models.sequelize);
-  const secrets = new SecretBox(
-    process.env.YP_LIVE_WORKFLOW_AUTH_ENCRYPTION_KEY ?? "",
-  );
+  const secrets = SecretBox.fromEnv();
   const service = new WorkflowService(
     store,
     new VmBrokerRegistry(),

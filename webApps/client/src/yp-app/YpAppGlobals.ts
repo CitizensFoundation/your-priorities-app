@@ -11,7 +11,7 @@ import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { YpRecommendations } from "./YpRecommendations.js";
 import { YpCache } from "./YpCache.js";
 import { YpOffline } from "./YpOffline.js";
-import { YpAnalytics } from "./YpAnalytics.js";
+import { privateAnalyticsPage, YpAnalytics } from "./YpAnalytics.js";
 import { YpThemeManager } from "./YpThemeManager.js";
 import { YpSnackbar } from "./yp-snackbar.js";
 
@@ -628,6 +628,7 @@ export class YpAppGlobals extends YpCodeBase {
     context: string | object | number | undefined = undefined,
     target: string | object | undefined = undefined
   ) {
+    if (privateAnalyticsPage()) return;
     let actor;
 
     if (window.appUser && window.appUser.user) {

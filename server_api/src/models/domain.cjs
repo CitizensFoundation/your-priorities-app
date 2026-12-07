@@ -243,7 +243,6 @@ module.exports = (sequelize, DataTypes) => {
         }
 
         log.info(`Checking oidc keys for domain ${domain.id}`);
-        //log.info(JSON.stringify(domain.secret_api_keys, null, 2));
 
         //callbackDomainName = "betrireykjavik.is";
 
@@ -434,7 +433,7 @@ module.exports = (sequelize, DataTypes) => {
                 req,
                 domain,
                 (error, providers) => {
-                  log.info("Login Providers", { providers });
+                  log.info("Login providers loaded", { domainId: domain.id });
                   req.ypDomain.loginProviders = providers;
                   sequelize.models.Domain.getLoginHosts(domain, (error, hosts) => {
                     req.ypDomain.loginHosts = hosts;

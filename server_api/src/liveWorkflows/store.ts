@@ -1,18 +1,23 @@
 import {
   DataTypes,
   Op,
+  QueryTypes,
   type Sequelize,
   type Model,
   type Transaction,
 } from "sequelize";
 import { ConflictError, NotFoundError } from "./services/errors.js";
 
+export type CredentialKind = "account" | "connector" | "run-connector";
+export type WorkflowCredential = { id: string; owner: string; credentialId: string; ciphertext: string };
 export interface WorkflowTransaction {
   state: YpWorkflowState;
   get<T>(kind: string, id: string): Promise<T | undefined>;
   put<T>(kind: string, id: string, data: T): Promise<void>;
   remove(kind: string, id: string): Promise<void>;
   list<T>(kind: string): Promise<T[]>;
+  credentials(kind: CredentialKind, after: string, limit: number): Promise<WorkflowCredential[]>;
+  updateCredential(kind: CredentialKind, id: string, ciphertext: string): Promise<void>;
   emit(
     type: string,
     data: Record<string, YpWorkflowJson>,
@@ -131,6 +136,23 @@ export class SequelizeWorkflowStore implements WorkflowStore {
         (
           await this.Document.findAll({ where: { groupId, kind }, transaction })
         ).map((r) => r.get("data") as T),
+      credentials: (kind, after, limit) => this.sequelize.query<WorkflowCredential>(
+        `SELECT id, CASE WHEN kind = 'account' THEN data->>'userId' ELSE "groupId"::text END AS owner,
+                CASE WHEN kind = 'account' THEN data->>'id' ELSE data #>> '{binding,id}' END AS "credentialId",
+                data->>($5::text) AS ciphertext
+           FROM yp_live_workflow_documents
+          WHERE "groupId" = $1 AND kind = $2 AND id > $3 AND data->>($5::text) IS NOT NULL
+          ORDER BY id LIMIT $4`,
+        { bind: [groupId, kind, after, limit, kind === "account" ? "sealed" : "secret"],
+          transaction, type: QueryTypes.SELECT, logging: false },
+      ),
+      updateCredential: async (kind, id, ciphertext) => {
+        await this.sequelize.query(
+          `UPDATE yp_live_workflow_documents SET data = jsonb_set(data, ARRAY[$4::text], to_jsonb($5::text), false)
+            WHERE "groupId" = $1 AND kind = $2 AND id = $3`,
+          { bind: [groupId, kind, id, kind === "account" ? "sealed" : "secret", ciphertext], transaction, logging: false },
+        );
+      },
       emit: async (type, data, key) => {
         key ??= `api:${state.nextEvent + 1}`;
         if (await this.Event.findOne({ where: { groupId, key }, transaction }))

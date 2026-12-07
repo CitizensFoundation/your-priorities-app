@@ -10,7 +10,7 @@ The module's behavior is controlled by several environment variables:
 |-------------------------------------- |--------|---------------------------------------------------------------------------------------------|
 | SENDGRID_API_KEY                      | string | If set, uses SendGrid SMTP for email delivery.                                              |
 | GMAIL_ADDRESS, GMAIL_CLIENT_ID, GMAIL_PRIVATE_KEY | string | If set, uses Gmail OAuth2 for email delivery.                                               |
-| SMTP_SERVER, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, SMTP_ACCEPT_INVALID_CERT | string | If set, uses custom SMTP server for email delivery.                                         |
+| SMTP_SERVER, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD, SMTP_CA_FILE | string | Remote SMTP requires verified STARTTLS or implicit TLS on port 465.                                         |
 | EMAIL_CONFIG_FROM_ADDRESS, EMAIL_CONFIG_FROM_NAME, EMAIL_CONFIG_URL | string | Used for setting sender details in emails.                                                  |
 | EMAIL_CONFIG_340_X_74_BANNER_IMAGE_URL| string | Optional banner image for emails.                                                           |
 | EMAIL_FROM                            | string | Fallback sender email address.                                                              |

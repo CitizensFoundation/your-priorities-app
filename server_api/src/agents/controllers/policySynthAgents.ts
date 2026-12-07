@@ -1,6 +1,6 @@
 import express from "express";
 import WebSocket from "ws";
-import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
+import { VerifiedAgentQueueManager as AgentQueueManager } from "../managers/verifiedAgentQueueManager.js";
 import { AgentCostManager } from "@policysynth/agents/operations/agentCostsManager.js";
 import { AgentManager } from "@policysynth/agents/operations/agentManager.js";
 import { AgentConnectorManager } from "@policysynth/agents/operations/agentConnectorManager.js";

@@ -1,8 +1,9 @@
 <%- include('../header.text.ejs') %>
 
-<%= t('notification.email.reset_password_1') %>
-<%= "https://"+community.hostname+'.'+domain.domain_name+"/user/reset_password?reset_password_token="+token %>
-<%= t('notification.email.reset_password_2') %>
-<%= t('notification.email.reset_password_3') %>
+<%= t('notification.email.welcome_1') %>
+<%= t('notification.email.welcome_settings') %>
+<%= t('notification.email.welcome_2') %>
+<%= t('notification.email.welcome_start_now') %>
+<%= t('notification.email.welcome_3') %>
 
 <%- include('../footer.text.ejs') %>

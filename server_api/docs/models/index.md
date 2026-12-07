@@ -14,7 +14,7 @@ This module relies on several environment variables for configuration:
 |-----------------------------|--------|---------------------------------------------------------------------------------------------|----------|
 | NODE_ENV                    | string | The current environment (`development`, `production`, etc.)                                 | No       |
 | DATABASE_URL                | string | The full database connection URL (used in production)                                       | Yes (prod)|
-| DISABLE_PG_SSL              | string | If set, disables SSL for Postgres in production                                             | No       |
+| DISABLE_PG_SSL              | string | Allows plaintext only on loopback or a local Unix socket when true                                             | No       |
 | YP_DEV_DATABASE_NAME        | string | Database name for development                                                               | Yes (dev)|
 | YP_DEV_DATABASE_USERNAME    | string | Database username for development                                                           | Yes (dev)|
 | YP_DEV_DATABASE_PASSWORD    | string | Database password for development                                                           | Yes (dev)|
@@ -39,7 +39,7 @@ This module relies on several environment variables for configuration:
 
 The module initializes a Sequelize connection based on the environment:
 
-- **Production:** Uses `DATABASE_URL` and optionally enables SSL unless `DISABLE_PG_SSL` is set.
+- **Production:** Uses verified TLS for remote `DATABASE_URL` connections. Set `PGSSLROOTCERT` for a private CA.
 - **Development:** Uses individual environment variables for host, port, username, password, and database name.
 
 All connections use the `postgres` dialect and have logging disabled.

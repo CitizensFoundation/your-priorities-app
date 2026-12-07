@@ -1,3 +1,4 @@
+import "../policySynthConnections.js";
 import { sequelize } from "@policysynth/agents/dbModels/index.js";
 import { YpAgentProduct } from "../models/agentProduct.js";
 import log from "../../utils/loggerTs.js";

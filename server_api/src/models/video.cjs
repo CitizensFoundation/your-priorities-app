@@ -8,24 +8,8 @@ const {
 } = require("../utils/awsS3Client.cjs");
 const { Queue } = require("bullmq");
 
-let redisUrl = process.env.REDIS_WORKER_URL ?? process.env.REDIS_URL ?? "redis://localhost:6379";
-if (redisUrl.startsWith("redis://h:")) {
-  redisUrl = redisUrl.replace("redis://h:","redis://:");
-}
-
-const parsedRedisUrl = new URL(redisUrl);
-const redisConnection = {
-  host: parsedRedisUrl.hostname,
-  port: parseInt(parsedRedisUrl.port) || 6379,
-  password: parsedRedisUrl.password || undefined,
-  username: parsedRedisUrl.username || undefined,
-};
-
-if (redisUrl.startsWith("rediss://")) {
-  redisConnection.tls = {
-    rejectUnauthorized: false,
-  };
-}
+const { queueRedisOptions } = require("../utils/connectionPolicy.js");
+const redisConnection = queueRedisOptions(process.env.REDIS_WORKER_URL ?? process.env.REDIS_URL);
 
 let bullVideoQueue;
 

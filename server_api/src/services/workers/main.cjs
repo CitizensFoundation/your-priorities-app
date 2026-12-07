@@ -1,3 +1,6 @@
+const { recoveryOrigin, sessionSecrets } = require('../../utils/authSecrets.js');
+const { monitorRecovery, recoveryProcessor, recoveryReadinessCheck } = require('./recoveryConsumer.js');
+const { checkRecoverySigner, dispatchRecoveryOutbox, recoveryJobOptions } = require('../../utils/recoveryQueue.js');
 var i18n = require('../utils/i18n.cjs');
 var Backend = require('i18next-fs-backend');
 var log = require('../../utils/logger.cjs');
@@ -42,10 +45,51 @@ i18n
       // jsonIndent to use when storing json files
       jsonIndent: 2
     }
-  }, function (err, t) {
+  }, async function (err, t) {
+    const { sequelize } = require('../../models/index.cjs');
+    const readKeys = async () => {
+      recoveryOrigin();
+      const keys = sessionSecrets();
+      await checkRecoverySigner(sequelize, keys);
+      return keys;
+    };
+    const dispatch = async () => {
+      let delay = 5000;
+      try {
+        const count = await dispatchRecoveryOutbox(sequelize, id =>
+          queue.add('password-recovery', { step: 'activity', id }, 'critical', recoveryJobOptions('recovery-activity-' + id)));
+        if (count === 50) delay = 0;
+      } catch (error) {
+        log.error('Password recovery scheduling failed. Pending emails will be retried.', { error });
+      } finally {
+        setTimeout(dispatch, delay).unref();
+      }
+    };
+    if (process.env.YP_RECOVERY_QUEUE_POOL_ID?.trim()) void dispatch();
     log.info("Have Loaded i18n", {err: err});
 
+    // Previous workers do not understand delivery references. Keep every stage
+    // on this queue so only version-aware workers can claim new recovery mail.
+    const deliver = (job, keys) => new Promise((resolve, reject) => {
+      const done = error => error ? reject(error) : resolve();
+      switch (job.data.step) {
+        case 'activity': return activity.process(job.data, done);
+        case 'notification': return notification_delivery.process(job.data, done);
+        case 'email': return email.sendOne(job.data, done, keys);
+        default: return done(new Error("Unknown password recovery delivery step"));
+      }
+    });
+    const checkReadiness = recoveryReadinessCheck(readKeys,
+      () => queue.processAsync('password-recovery', 10, recoveryProcessor(readKeys, deliver)),
+      ready => ready ? log.info("Password recovery consumer ready") :
+        log.warn("Password recovery paused. Check the approved origin, API heartbeat, database migration and shared signing keys."));
+    monitorRecovery(() => checkReadiness().catch(error => log.error("Could not update the recovery consumer", { error })));
+
     queue.process('send-one-email', 20, function(job, done) {
+      if (job.data.template === 'password_recovery' && job.data.reference) {
+        return queue.add('password-recovery', { ...job.data, step: 'email' }, 'critical',
+          recoveryJobOptions('recovery-forward-' + job.id)).then(() => done(), done);
+      }
       email.sendOne(job.data, done);
     });
 

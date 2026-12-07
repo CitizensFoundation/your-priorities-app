@@ -9,12 +9,17 @@ WORKDIR /home/node/app
 
 COPY --chown=node:node ./server_api/package.json ./
 COPY --chown=node:node ./server_api/package-lock.json ./
-COPY --chown=node:node ./server_api .
 
 USER node
 
 RUN npm ci
 
-COPY --chown=node:node . .
+COPY --chown=node:node server_api/tsconfig*.json ./
+COPY --chown=node:node server_api/src ./src
+COPY --chown=node:node server_api/config/config.cjs server_api/config/config.js ./config/
+COPY --chown=node:node server_api/migrations ./migrations
+COPY --chown=node:node server_api/workflow-packages ./workflow-packages
+COPY --chown=node:node webApps/client/src/*.d.ts /home/node/webApps/client/src/
+RUN npm run build
 
-CMD [ "node --optimize_for_size --max_old_space_size=960 ", "node_modules/@yrpri/api/services/workers/main.cjs" ]
+CMD [ "node", "--optimize_for_size", "--max_old_space_size=960", "dist/services/workers/main.cjs" ]
