@@ -7,14 +7,7 @@ import {
   type Json,
 } from "./sdk.js";
 import { downstreamPromptJob } from "./downstreamEvidence.js";
-
-const requiredChecks = [
-  "dutyPreservation",
-  "legalRequirements",
-  "inclusiveLanguage",
-  "readability",
-  "factualAccuracy",
-];
+import { passedRewriteReview, requiredChecks } from "./rewriteReview.js";
 
 export const run: Agent = async (context, input) =>
   processJobs(context, input, async (job) => {
@@ -66,15 +59,7 @@ export const run: Agent = async (context, input) =>
       )
         throw new RecordError("Invalid rewrite validation");
       job.analysis.rewriteValidation = review;
-      if (
-        review.allChecksPassed &&
-        requiredChecks.every((name) =>
-          (review.checks as (typeof proposal)[]).some(
-            (c) => object(c).name === name && object(c).passed === true,
-          ),
-        ) &&
-        review.checks.every((c) => object(c).passed === true)
-      ) {
+      if (passedRewriteReview(review)) {
         job.rewrittenText = proposal.text;
         job.analysis.changes = proposal.changes ?? [];
         await context.progress(

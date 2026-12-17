@@ -1,0 +1,363 @@
+/* ============================================================
+   Meridian Design System — Core Tokens
+   Colors, typography, spacing, radii, shadows, motion
+   ============================================================ */
+
+/* ---------- Webfonts ----------
+   NOTE: These are Google Fonts substitutions. The "real" Meridian
+   brand would license GT Sectra (display) and Söhne (UI). Until
+   those files land in fonts/, we use Newsreader + Source Serif +
+   Inter Tight as the closest open-source matches.
+*/
+@font-face {
+  font-family: 'Newsreader';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/newsreader/files/newsreader-latin-standard-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Newsreader';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/newsreader/files/newsreader-latin-standard-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Source Serif 4';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/inter-tight/files/inter-tight-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/inter-tight/files/inter-tight-latin-wght-italic.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-italic.woff2') format('woff2');
+}
+
+:root {
+  /* ---------- Color: Paper & Ink (base scale) ---------- */
+  --paper-0: #FBF7EF;   /* page background, warmest ivory */
+  --paper-1: #F4EDDF;   /* raised surface */
+  --paper-2: #EADFC7;   /* wells, inset fields */
+  --paper-3: #D9CAA8;   /* hairline dividers on paper */
+
+  --ink-0:   #161310;   /* deepest, headlines */
+  --ink-1:   #2B2620;   /* body text */
+  --ink-2:   #5A5147;   /* secondary text */
+  --ink-3:   #8B8173;   /* tertiary, captions */
+  --ink-4:   #B8AF9E;   /* disabled, placeholders */
+
+  /* ---------- Color: Accent ---------- */
+  --terracotta-50:  #FBEEE6;
+  --terracotta-100: #F2D3BE;
+  --terracotta-300: #D98A5F;
+  --terracotta-500: #B85A2E;  /* primary accent */
+  --terracotta-700: #8A3E1C;
+  --terracotta-900: #5C2813;
+
+  /* ---------- Color: Semantic ---------- */
+  --sage-500:    #6F8B5C;   /* success, saved */
+  --sage-100:    #DDE6D1;
+  --olive-500:   #8A7F3F;   /* info, tags */
+  --olive-100:   #E8E3C8;
+  --rust-500:    #A8432A;   /* error, destructive */
+  --rust-100:    #F4D8CF;
+  --amber-500:   #C98A2E;   /* warning */
+  --amber-100:   #F6E3C4;
+
+  /* ---------- Semantic aliases ---------- */
+  --bg-page:     var(--paper-0);
+  --bg-surface:  var(--paper-1);
+  --bg-inset:    var(--paper-2);
+  --bg-overlay:  rgba(22, 19, 16, 0.55);
+
+  --fg-1:        var(--ink-0);   /* primary text / headlines */
+  --fg-2:        var(--ink-1);   /* body */
+  --fg-3:        var(--ink-2);   /* secondary */
+  --fg-4:        var(--ink-3);   /* tertiary, captions */
+  --fg-muted:    var(--ink-4);
+
+  --border-hair: var(--paper-3);
+  --border-soft: rgba(22, 19, 16, 0.10);
+  --border-hard: rgba(22, 19, 16, 0.22);
+
+  --accent:      var(--terracotta-500);
+  --accent-hover:var(--terracotta-700);
+  --accent-soft: var(--terracotta-50);
+  --on-accent:   var(--paper-0);
+
+  --link:        var(--terracotta-700);
+  --link-hover:  var(--terracotta-900);
+
+  /* ---------- Typography: Families ---------- */
+  --font-display: 'Newsreader', 'GT Sectra', 'Canela', Georgia, serif;
+  --font-serif:   'Source Serif 4', 'Charter', 'Iowan Old Style', Georgia, serif;
+  --font-sans:    'Inter Tight', 'Söhne', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-mono:    'JetBrains Mono', 'Berkeley Mono', ui-monospace, monospace;
+
+  /* ---------- Typography: Scale ---------- */
+  /* Modular scale — 1.250 (Major Third) on display, 1.200 on body */
+  --text-xs:   0.75rem;   /* 12px */
+  --text-sm:   0.875rem;  /* 14px */
+  --text-base: 1rem;      /* 16px */
+  --text-md:   1.125rem;  /* 18px */
+  --text-lg:   1.3125rem; /* 21px */
+  --text-xl:   1.625rem;  /* 26px */
+  --text-2xl:  2.0625rem; /* 33px */
+  --text-3xl:  2.625rem;  /* 42px */
+  --text-4xl:  3.4375rem; /* 55px */
+  --text-5xl:  4.625rem;  /* 74px */
+  --text-6xl:  6.1875rem; /* 99px */
+
+  --leading-tight:   1.1;
+  --leading-snug:    1.25;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.65;
+  --leading-loose:   1.8;
+
+  --tracking-tight:  -0.022em;
+  --tracking-normal: 0;
+  --tracking-wide:   0.04em;
+  --tracking-eyebrow:0.14em;
+
+  /* ---------- Spacing (4px base, soft cadence) ---------- */
+  --space-0:   0;
+  --space-px:  1px;
+  --space-1:   0.25rem;   /* 4 */
+  --space-2:   0.5rem;    /* 8 */
+  --space-3:   0.75rem;   /* 12 */
+  --space-4:   1rem;      /* 16 */
+  --space-5:   1.5rem;    /* 24 */
+  --space-6:   2rem;      /* 32 */
+  --space-7:   3rem;      /* 48 */
+  --space-8:   4rem;      /* 64 */
+  --space-9:   6rem;      /* 96 */
+  --space-10:  8rem;      /* 128 */
+
+  /* ---------- Radii (subtle; this is paper, not plastic) ---------- */
+  --radius-none: 0;
+  --radius-xs:   2px;
+  --radius-sm:   4px;
+  --radius-md:   6px;
+  --radius-lg:   10px;
+  --radius-xl:   16px;
+  --radius-pill: 999px;
+
+  /* ---------- Shadows (warm, not neutral gray) ---------- */
+  --shadow-xs:  0 1px 0 rgba(58, 42, 20, 0.05);
+  --shadow-sm:  0 1px 2px rgba(58, 42, 20, 0.08),
+                0 1px 0 rgba(58, 42, 20, 0.04);
+  --shadow-md:  0 4px 10px -2px rgba(58, 42, 20, 0.10),
+                0 2px 4px -1px rgba(58, 42, 20, 0.06);
+  --shadow-lg:  0 18px 40px -12px rgba(58, 42, 20, 0.18),
+                0 4px 10px -2px rgba(58, 42, 20, 0.08);
+  --shadow-inset: inset 0 1px 2px rgba(58, 42, 20, 0.08);
+
+  /* ---------- Motion ---------- */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-entrance: cubic-bezier(0, 0, 0, 1);
+  --ease-exit:     cubic-bezier(0.4, 0, 1, 1);
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1.2);
+
+  --dur-fast:   120ms;
+  --dur-base:   200ms;
+  --dur-slow:   320ms;
+  --dur-page:   480ms;
+
+  /* ---------- Layout ---------- */
+  --container-prose: 62ch;   /* reading width */
+  --container-narrow: 720px;
+  --container-base:   1040px;
+  --container-wide:   1280px;
+}
+
+/* ============================================================
+   Base element styling — pattern these into semantic blocks
+   ============================================================ */
+
+html { -webkit-text-size-adjust: 100%; text-rendering: optimizeLegibility; }
+
+body {
+  margin: 0;
+  background: var(--bg-page);
+  color: var(--fg-2);
+  font-family: var(--font-serif);
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  font-feature-settings: "liga", "dlig", "onum" 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* ---------- Display (editorial headlines) ---------- */
+.display-1, h1.display, .h-display-1 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(var(--text-4xl), 6vw, var(--text-6xl));
+  line-height: 0.98;
+  letter-spacing: -0.028em;
+  color: var(--fg-1);
+  font-variation-settings: "opsz" 72;
+}
+.display-2 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(var(--text-3xl), 4.5vw, var(--text-5xl));
+  line-height: 1.02;
+  letter-spacing: -0.024em;
+  color: var(--fg-1);
+  font-variation-settings: "opsz" 60;
+}
+
+/* ---------- Headings ---------- */
+h1, .h1 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--text-3xl);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
+  margin: 0 0 var(--space-4);
+}
+h2, .h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: var(--text-2xl);
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  color: var(--fg-1);
+  margin: 0 0 var(--space-3);
+}
+h3, .h3 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: var(--text-xl);
+  line-height: 1.25;
+  color: var(--fg-1);
+  margin: 0 0 var(--space-3);
+}
+h4, .h4 {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: var(--text-lg);
+  line-height: 1.35;
+  color: var(--fg-1);
+  margin: 0 0 var(--space-2);
+}
+
+/* ---------- Body ---------- */
+p, .body {
+  font-family: var(--font-serif);
+  font-size: var(--text-md);
+  line-height: var(--leading-relaxed);
+  color: var(--fg-2);
+  margin: 0 0 var(--space-4);
+  text-wrap: pretty;
+}
+.body-sm {
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+}
+
+/* ---------- UI text (sans) ---------- */
+.ui, button, input, select, textarea, label, .label, nav, .nav {
+  font-family: var(--font-sans);
+}
+.ui-sm { font-size: var(--text-sm); line-height: 1.4; }
+.ui-xs { font-size: var(--text-xs); line-height: 1.4; }
+
+/* ---------- Eyebrow / kicker ---------- */
+.eyebrow {
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-eyebrow);
+  color: var(--fg-3);
+}
+
+/* ---------- Code & mono ---------- */
+code, kbd, pre, .mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+code {
+  background: var(--paper-2);
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-xs);
+  color: var(--fg-1);
+}
+
+/* ---------- Links ---------- */
+a {
+  color: var(--link);
+  text-decoration-line: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: rgba(138, 62, 28, 0.35);
+  text-underline-offset: 2px;
+  transition: color var(--dur-fast) var(--ease-standard),
+              text-decoration-color var(--dur-fast) var(--ease-standard);
+}
+a:hover { color: var(--link-hover); text-decoration-color: currentColor; }
+
+/* ---------- Pullquote ---------- */
+.pullquote {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: var(--text-2xl);
+  line-height: 1.2;
+  color: var(--fg-1);
+  border-left: 2px solid var(--accent);
+  padding-left: var(--space-5);
+  margin: var(--space-6) 0;
+}
+
+/* ---------- Rules ---------- */
+hr {
+  border: 0;
+  border-top: 1px solid var(--border-hair);
+  margin: var(--space-6) 0;
+}
+
+/* ---------- Selection ---------- */
+::selection { background: var(--terracotta-100); color: var(--ink-0); }
+
+/* ---------- Focus ---------- */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}

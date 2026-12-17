@@ -126,6 +126,11 @@
       "description": "Determine if applicants can be hired only if they have obtained one of the degrees or credentials."
     },
     {
+      "header": "isDegreeDesirable",
+      "path": "degreeAnalysis.degreeRequirementStatus.isDegreeDesirable",
+      "description": "Does the description list a degree or credential as desirable, preferred, advisable, advantageous or beneficial? TRUE if stated, FALSE if no preference is stated. Blank if unassessed."
+    },
+    {
       "header": "hasAlternativeQualifications",
       "path": "degreeAnalysis.degreeRequirementStatus.hasAlternativeQualifications",
       "description": "Determine if applicants can be hired if they satisfy alternatives not listed."

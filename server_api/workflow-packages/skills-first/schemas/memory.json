@@ -497,6 +497,7 @@
               "type": "object",
               "required": [
                 "isDegreeMandatory",
+                "isDegreeDesirable",
                 "hasAlternativeQualifications",
                 "alternativeQualifications",
                 "multipleQualificationPaths",
@@ -509,6 +510,9 @@
                     "boolean",
                     "null"
                   ]
+                },
+                "isDegreeDesirable": {
+                  "type": ["boolean", "null"]
                 },
                 "hasAlternativeQualifications": {
                   "type": [

@@ -462,7 +462,7 @@ export async function driveBrowserIdaho(
       JSON.stringify(valueVerification.missingOrChangedValues),
     );
     check(
-      "Provider findings survive canonical memory, all 75 CSV/Excel columns, document fields and review details",
+      "Provider findings survive canonical memory, all CSV/Excel columns, document fields and review details",
     );
     await button("Results").click();
     await expect(results.locator("article")).toHaveCount(rows.length);
@@ -494,6 +494,10 @@ export async function driveBrowserIdaho(
         [
           "Degree mandatory",
           job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
+        ],
+        [
+          "Degree desirable",
+          job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,
         ],
         [
           "Alternative qualifications",
@@ -646,7 +650,7 @@ export async function driveBrowserIdaho(
     assert.equal(costs.unmatchedAnalysisRequests, 0);
     assert.equal((await state()).runs.length, 2);
     check(
-      "Five sampled parents preserve source text, all seven analyses and reviewed rewrites; 100-record estimate remains unapproved",
+      "Five sampled parents preserve source text, all eight analyses and reviewed rewrites; 100-record estimate remains unapproved",
     );
     return {
       checks,

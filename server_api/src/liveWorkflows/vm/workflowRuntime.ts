@@ -39,6 +39,7 @@ const locationSchema = z.object({
   workspaceId: z.string().uuid(),
   rootPath: z.string(),
 });
+const approvedSourceHash = z.string().regex(/^[a-f0-9]{64}$/).optional();
 type Location = z.infer<typeof locationSchema>;
 type Running = {
   child: ChildProcess;
@@ -217,11 +218,15 @@ export class WorkflowVmRuntime {
       return { removed: ids.length };
     }
     if (operation === "restore") {
-      const snapshot = validatePackage(value.files);
+      const approvedHash = approvedSourceHash.parse(value.approvedHash);
+      const snapshot = validatePackage(value.files, approvedHash);
+      if (approvedHash && snapshot.hash !== approvedHash)
+        throw new Error("Package source does not match the saved revision");
       await this.validateSources(
         snapshot.files,
         location,
         await this.imageId(),
+        approvedHash,
       );
       const directory = await this.directoryHandle(workspace);
       const root = `/proc/self/fd/${directory.fd}`;
@@ -260,10 +265,16 @@ export class WorkflowVmRuntime {
     }
     if (operation === "snapshot") {
       await this.safeDirectory(packageRoot);
-      const snapshot = await readPackage(packageRoot);
+      const approvedHash = approvedSourceHash.parse(value.approvedHash);
+      const snapshot = await readPackage(packageRoot, approvedHash);
       // Typecheck a readonly copy in an isolated compiler container before accepting source.
       const runtimeImage = await this.imageId();
-      await this.validateSources(snapshot.files, location, runtimeImage);
+      await this.validateSources(
+        snapshot.files,
+        location,
+        runtimeImage,
+        approvedHash,
+      );
       return { ...snapshot, runtimeImage };
     }
     if (operation === "graph") {
@@ -322,7 +333,7 @@ export class WorkflowVmRuntime {
       z.string()
         .regex(/^sha256:[a-f0-9]{64}$/)
         .parse(run.runtimeImage);
-      const snapshot = validatePackage(value.files);
+      const snapshot = validatePackage(value.files, run.sourceHash);
       if (
         run.sourceHash !== snapshot.hash ||
         // PostgreSQL JSONB reorders object keys; compare approved content, not serialization order.
@@ -657,6 +668,7 @@ export class WorkflowVmRuntime {
     files: Record<string, string>,
     location: Location,
     image: string,
+    approvedHash?: string,
   ) {
     const directory = path.join(
       this.config.workspaceRoot,
@@ -688,6 +700,7 @@ export class WorkflowVmRuntime {
         image,
         "node",
         "/opt/yp-workflow/runner/validate.js",
+        ...(approvedHash ? [approvedHash] : []),
       ]);
     } finally {
       await this.docker(["rm", "-f", container]).catch(() => undefined);

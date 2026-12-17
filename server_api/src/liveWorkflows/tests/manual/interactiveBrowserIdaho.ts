@@ -8,7 +8,7 @@ import {
   idahoText,
   type IdahoRow,
 } from "./idahoData.js";
-import { analysisNames } from "./verification.js";
+import { allAnalysisNames } from "./verification.js";
 import {
   resultRows,
   verifyAnalyses,
@@ -22,18 +22,17 @@ export const idahoStages = [
   "normalize",
   "levels",
   "analyze",
+  "desirable",
   "rewrite",
   "compare",
   "compare-license",
   "export",
 ];
 export const idahoExperiment =
-  "Please process everything using these agents: Normalize records, Split and verify job levels, Analyze requirements, Rewrite and validate, Compare datasets, Compare license and education, Export results.";
-export const idahoResearchStages = [
-  ...idahoStages.slice(0, 4),
-  ...idahoResearchNodes,
-  ...idahoStages.slice(4),
-];
+  "Please process everything using these agents: Normalize records, Split and verify job levels, Analyze requirements, Check degree preferences, Rewrite and validate, Compare datasets, Compare license and education, Export results.";
+export const idahoResearchStages = idahoStages.flatMap((stage) =>
+  stage === "rewrite" ? [...idahoResearchNodes, stage] : [stage],
+);
 export const idahoResearchExperiment = idahoExperiment.replace(
   "Rewrite and validate",
   "License and degree research, Education and statute research, Rewrite and validate",
@@ -104,7 +103,7 @@ export const run: Agent = async (context, input) => {
       );
       graph.edges.push({
         id: "detached-research-bypass",
-        source: "analyze",
+        source: "desirable",
         target: "rewrite",
       });
     }
@@ -119,7 +118,7 @@ export const run: Agent = async (context, input) => {
       String(idahoSample),
       asset.id,
     );
-    return `Offline rehearsal: Idaho trial ${run.id} started through ${stages.join(" → ")}. All seven analysis tasks are included; missing reference comparisons will remain unknown. No bulk work approved.`;
+    return `Offline rehearsal: Idaho trial ${run.id} started through ${stages.join(" → ")}. All eight analysis tasks are included; missing reference comparisons will remain unknown. No bulk work approved.`;
   };
 }
 
@@ -249,13 +248,13 @@ export function verifyIdahoResults(
       assert.ok(comparison.missingEvidence?.length);
     }
   }
-  verifyAnalyses(rows, analysisNames);
+  verifyAnalyses(rows, allAnalysisNames);
   verifyReviewedRewrites(rows);
   return {
     sampledParents: sampled.length,
     outputRecords: rows.length,
     unknown: rows.filter((row) => row.status === "unknown").length,
-    allSevenAnalyses: true,
+    allAnalyses: true,
     reviewedRewrites: true,
   };
 }

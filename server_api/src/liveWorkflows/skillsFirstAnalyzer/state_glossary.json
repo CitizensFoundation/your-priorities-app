@@ -1,0 +1,12 @@
+{
+  "NJ": {
+    "name": "New Jersey",
+    "short": "NJ",
+    "workforce": "Civil Service",
+    "agency": "NJ Civil Service Commission",
+    "agency_abbr": "CSC",
+    "revision_program": "Governor Murphy's Executive Order No. 327",
+    "fetch_error": "404 errors",
+    "report": "Report and Recommendations (REVISED FINAL, 10-22-25)"
+  }
+}

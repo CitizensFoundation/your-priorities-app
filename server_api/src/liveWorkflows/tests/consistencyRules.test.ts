@@ -329,14 +329,14 @@ test("both Idaho-style rows keep the enforced failure through analysis, exports 
   for (const [index, job] of memory.jobDescriptions.entries()) {
     assert.equal(job.degreeAnalysis.validationChecks[check], "fail");
     assert.equal(job.validationScore, 7);
-    assert.equal(csv[index + 2][45], "fail");
+    assert.equal(csv[index + 2][46], "fail");
     for (const sheet of ["Master sheet old", "merged (master + legal)"]) {
       assert.equal(
-        book.getWorksheet(sheet)!.getCell(`AT${index + 3}`).value,
+        book.getWorksheet(sheet)!.getCell(`AU${index + 3}`).value,
         "fail",
       );
       assert.equal(
-        book.getWorksheet(sheet)!.getCell(`AZ${index + 3}`).value,
+        book.getWorksheet(sheet)!.getCell(`BA${index + 3}`).value,
         7,
       );
     }

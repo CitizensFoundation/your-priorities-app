@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   analysisResponse,
   analysisTaskFromPrompt,
+  desirableResponse,
 } from "../analysisFixture.js";
 import type {
   CodexAppServerTransport,
@@ -170,6 +171,8 @@ export async function offlineProcessing(
         "factualAccuracy",
       ].map((name) => ({ name, passed: true, reason: "Offline fixture" })),
     };
+  else if (system.includes("isDegreeDesirable"))
+    content = desirableResponse(record.sourcePassages);
   else if (system.includes("findings")) {
     const missing = String(record.text).includes("does not state education");
     content = analysisResponse(

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { analysisNames, type ManualJob } from "./verification.js";
+import {
+  allAnalysisNames,
+  analysisNames,
+  type ManualJob,
+} from "./verification.js";
 
 export const resultRows = z.array(
   z.object({
@@ -140,7 +144,14 @@ export function verifyMixedResults(input: ManualJob[], output: unknown) {
       "Unstated requirements must be unknown, not false",
     );
   }
-  verifyAnalyses(rows, analysisNames);
+  verifyAnalyses(rows, allAnalysisNames);
+  for (const row of [junior, senior, preferred, missing]) {
+    assert.equal(
+      analysis.parse(row.analysis.desirable).findings.isDegreeDesirable,
+      row === preferred,
+      "Only the workshop job explicitly prefers a degree",
+    );
+  }
   // Analysis quotes are checked against each child's verified text above; splitting may
   // join original passages with newlines that did not occur between them in the parent.
   for (const row of rows) {

@@ -1,6 +1,6 @@
 {
   "name": "@yrpri/workflow-skills-first",
-  "version": "1.4.1",
+  "version": "1.7.2",
   "private": true,
   "type": "module",
   "scripts": {

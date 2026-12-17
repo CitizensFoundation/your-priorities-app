@@ -1,4 +1,17 @@
 /** Structural test responses only; these are not semantic/model evaluations. */
+export function desirableResponse(passages: { id: string; text: string }[]) {
+  const evidenceIds = passages
+    .filter(({ text }) =>
+      /\b(degree|diploma|certificate|certification|credential)\b.*\b(preferred|desirable|advisable|advantageous|beneficial)\b/i.test(text),
+    )
+    .map(({ id }) => id);
+  return {
+    status: "known",
+    findings: { isDegreeDesirable: evidenceIds.length > 0 },
+    evidenceIds,
+  };
+}
+
 export function analysisTaskFromPrompt(system: string): string {
   const prefixes: Record<string, string> = {
     "Determine whether degrees": "mandatory",

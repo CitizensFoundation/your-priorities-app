@@ -15,7 +15,7 @@ import {
   verifyIdahoActions,
   verifyIdahoResults,
 } from "./manual/interactiveBrowserIdaho.js";
-import { analysisNames } from "./manual/verification.js";
+import { allAnalysisNames } from "./manual/verification.js";
 import {
   idahoCosts,
   idahoQuality,
@@ -126,7 +126,7 @@ test("Idaho research evidence must belong to the same run, record and agent; inc
       actualCredits: 2,
       creditMicros: 1000,
     },
-    result: { pages: [source], creditsUsed: 2 },
+    result: { pages: [source], binding: "firecrawl", creditsUsed: 2 },
   }));
   assert.equal(verifyIdahoResearch(records, usage, run.id).quotesVerified, 2);
   assert.equal(verifyIdahoResearch(records, usage, run.id).passed, true);
@@ -159,6 +159,37 @@ test("Idaho research evidence must belong to the same run, record and agent; inc
   assert.equal(quality.researchChecks, 2);
   assert.equal(quality.unresolvedResearchChecks, 1);
   assert.equal(quality.recordsWithResearchGaps, 1);
+
+  const receipt: UsageReservation = {
+    ...usage[0],
+    id: "unavailable",
+    status: "unknown",
+    description: "firecrawl:scrape",
+    creditUsage: { ...usage[0].creditUsage!, operation: "scrape" },
+    evidenceGap: "supplemental_document_bad_gateway",
+    result: undefined,
+  };
+  // Frozen packages see a timeout for a 502. The receipt still records the 502.
+  const coverage = {
+    requestId: receipt.id,
+    sourceRequestId: usage[0].id,
+    url: source.url,
+    evidenceGap: "supplemental_document_timeout",
+    recoveryReason: "supplemental_document_bad_gateway",
+  };
+  Object.assign(records[0].analysis.research.licenses.sources[0], {
+    truncated: true, coverage,
+  });
+  const verify = () => verifyIdahoResearch(records, [...usage, receipt], run.id);
+  assert.deepEqual(verify().issues, []);
+  coverage.recoveryReason = "supplemental_document_timeout";
+  assert.equal(verify().passed, false);
+  coverage.recoveryReason = "supplemental_document_bad_gateway";
+  receipt.creditUsage!.bindingId = "wrong-binding";
+  assert.equal(verify().passed, false);
+  receipt.creditUsage!.bindingId = "firecrawl";
+  coverage.sourceRequestId = usage[1].id;
+  assert.equal(verify().passed, false);
 });
 
 test("Idaho Firecrawl limit blocks additional paid requests and never retries ambiguous failures", async () => {
@@ -289,7 +320,7 @@ test("a failed-review trial still produces Excel output and a clearly ineligible
       errors: index < 3 ? [] : ["Rewrite needs clarification"],
       analysis: {
         ...Object.fromEntries(
-          analysisNames.map((name) => [
+          allAnalysisNames.map((name) => [
             name,
             { status: "unknown", findings: {}, evidence: [] },
           ]),
@@ -297,23 +328,37 @@ test("a failed-review trial still produces Excel output and a clearly ineligible
         rewriteValidation: {
           allChecksPassed: index < 3,
           feedback: "Fixture review",
-          checks: [{ name: "readability", passed: index < 3 }],
+          checks: [
+            "dutyPreservation",
+            "legalRequirements",
+            "inclusiveLanguage",
+            "readability",
+            "factualAccuracy",
+          ].map((name) => ({ name, passed: index < 3 })),
         },
       },
     }));
+    const incomplete = structuredClone(rows[0]);
+    incomplete.analysis.rewriteValidation.checks.pop();
+    assert.equal(idahoQuality([incomplete]).acceptedRewrites, 0);
     const filename = await writeIdahoWorkbook(root, rows, costs);
     const book = new ExcelJS.Workbook();
     await book.xlsx.readFile(filename);
     assert.equal(book.getWorksheet("merged (master + legal)")!.rowCount, 7);
     assert.equal(
       book.getWorksheet("merged (master + legal)")!.getRow(2).cellCount,
-      75,
+      76,
     );
     assert.equal(
       book.getWorksheet("Documents")!.getCell("C2").type,
       ExcelJS.ValueType.String,
       "Never turn source text into a formula",
     );
+    const master = book.getWorksheet("merged (master + legal)")!;
+    const preference = (master.getRow(2).values as unknown[]).indexOf("isDegreeDesirable");
+    assert.ok(preference > 0);
+    master.spliceColumns(preference, 1);
+    const legacyWorkbook = Buffer.from(await book.xlsx.writeBuffer());
     await book.xlsx.readFile(path.join(root, "idaho-trial-diagnostics.xlsx"));
     assert.equal(book.getWorksheet("Overview")!.getCell("B12").value, 2);
     assert.match(
@@ -326,6 +371,45 @@ test("a failed-review trial still produces Excel output and a clearly ineligible
     assert.equal(quality.acceptedRewrites, 3);
     assert.equal(quality.needsReview, 2);
     assert.equal(quality.analyzed, 5);
+    const legacyRows = structuredClone(rows);
+    for (const row of legacyRows) Reflect.deleteProperty(row.analysis, "desirable");
+    assert.equal(idahoQuality(legacyRows).analyzed, 0, "Current runs require Q2a");
+    await writeIdahoWorkbook(root, legacyRows, costs, legacyWorkbook);
+    const oldQuality = JSON.parse(
+      await readFile(path.join(root, "quality-review.json"), "utf8"),
+    );
+    assert.equal(oldQuality.analyzed, 5, "All seven legacy tasks are present");
+    const regenerated = await writeIdahoWorkbook(root, legacyRows, costs);
+    const regeneratedBook = new ExcelJS.Workbook();
+    await regeneratedBook.xlsx.readFile(regenerated);
+    const header = regeneratedBook
+      .getWorksheet("merged (master + legal)")!
+      .getRow(2);
+    assert.equal(header.cellCount, 76);
+    assert.ok(Object.values(header.values).includes("isDegreeDesirable"));
+    const readQuality = async () =>
+      JSON.parse(
+        await readFile(path.join(root, "quality-review.json"), "utf8"),
+      );
+    assert.equal(
+      (await readQuality()).analyzed,
+      5,
+      "Reformatting cannot add an analysis task",
+    );
+    const skipped = legacyRows.map((row) => ({
+      ...row,
+      degreeAnalysis: { degreeRequirementStatus: { isDegreeDesirable: null } },
+    }));
+    await writeIdahoWorkbook(root, skipped, costs);
+    assert.equal(
+      (await readQuality()).analyzed,
+      0,
+      "Skipped Q2a on current records stays incomplete",
+    );
+    await assert.rejects(
+      writeIdahoWorkbook(root, skipped, costs, legacyWorkbook),
+      /Only an original pre-Q2a workbook/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -350,7 +434,7 @@ test("Idaho output acceptance rejects changed source fields, wrong jurisdiction 
     errors: [],
     analysis: {
       ...Object.fromEntries(
-        analysisNames.map((name) => [
+        allAnalysisNames.map((name) => [
           name,
           { status: "unknown", findings: {}, evidence: [] },
         ]),

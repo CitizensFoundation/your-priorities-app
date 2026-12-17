@@ -112,6 +112,171 @@ test.beforeEach(async ({ request, page, baseURL }) => {
     page.getByRole("button", { name: "Results", exact: true }),
   ).toBeVisible();
 });
+test("package results and spending default to the same newest run regardless of list order", async ({page}) => {
+  await page.route("**/api/live-workflows/groups/1", async route => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    snapshot.workspace.activeRunId = null;
+    const [old, recent] = snapshot.runs;
+    old.createdAt = "2026-01-01T00:00:00Z";
+    old.status = "completed";
+    recent.createdAt = "2026-03-01T00:00:00Z";
+    recent.budgetMicros = 9_000_000;
+    recent.spentMicros = 3_000_000;
+    await route.fulfill({response,json:snapshot});
+  });
+  await page.reload();
+  await page.getByRole("button", {name:"Job Requirements",exact:true}).click();
+  await expect(page.getByLabel("Analysis run")).toHaveValue("77777777-7777-4777-8777-777777777777");
+  await expect(page.locator(".header .cost")).toContainText("Selected run cap $9.00");
+  await expect(page.locator(".header .cost")).toContainText("$3.00 spent");
+  await page.getByLabel("Analysis run").selectOption({index:0});
+  await expect(page.locator(".header .cost")).toContainText("Selected run cap $5.00");
+});
+
+test("a historical renderer uses its own filters and recovers from a rejected search", async ({
+  page,
+}) => {
+  let search = "";
+  let missingPart = false;
+  let stageStamp = "initial";
+  const record = () => ({
+    recordId: "job", recordType: "job", parentRecordId: null, identity: "job",
+    data: {name: "Title " + stageStamp},
+  });
+  const detailOffsets: number[] = [];
+  const recordView = {
+    component: "generic",
+    label: "Archived records",
+    version: 1,
+    compatibleVersions: [],
+    stages: ["analyze"],
+    recordType: "job",
+    identity: "id",
+    children: [],
+    fields: [{ key: "name", path: "name", label: "Name" }],
+    filters: ["name"],
+    sorts: ["name"],
+  };
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    snapshot.runs[1].sourceHash = "archive";
+    const part = snapshot.assets[0];
+    const second = { ...part, id: "second-part" };
+    if (!missingPart) snapshot.assets.push(second);
+    for (const run of snapshot.runs) {
+      run.stageOutputs = {
+        analyze: {
+          sourceHash: run.sourceHash,
+          originRunId: run.id,
+          checksum: "unchanged",
+          fingerprint: "fixture",
+          assets: [part, second],
+        },
+      };
+    }
+    snapshot.packageViewsBySource!.archive = recordView;
+    // This run has neither a compatible view nor an eligible renderer.
+    snapshot.runs.push({
+      ...snapshot.runs[1],
+      id: "missing",
+      sourceHash: "missing",
+    });
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.route("**/runs/*/records?*", async (route) => {
+    search = new URL(route.request().url()).searchParams.get("search") ?? "";
+    if (search)
+      await route.fulfill({ status: 400, json: { error: "Rejected query" } });
+    else
+      await route.fulfill({
+        json: {
+          view: recordView,
+          stage: "analyze",
+          stageStamp,
+          rows: [record()],
+          total: 1,
+          facets: [],
+        },
+      });
+  });
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Job Requirements", exact: true })
+    .click();
+  const select = page.getByLabel("Analysis run");
+  await expect(select.locator("option")).toHaveCount(2);
+  await select.selectOption({ index: 1 });
+  await expect(
+    page.getByRole("button", { name: "Archived records", exact: true }),
+  ).toBeVisible();
+  const input = page.getByRole("searchbox");
+  await expect(input).toHaveAttribute("maxlength", "200");
+  await input.fill("x".repeat(201));
+  await input.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Reset search and filters" }),
+  ).toBeVisible();
+  expect(search).toHaveLength(200);
+  await page.getByRole("button", { name: "Reset search and filters" }).click();
+  await expect(input).toHaveValue("");
+  expect(search).toEqual("");
+  await page.route("**/runs/*/records/job?*", async route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get("offset"));
+    detailOffsets.push(offset);
+    await route.fulfill({json: {
+      record: record(), stageStamp, more: !offset,
+      related: [{
+        ...record(), recordId: "evidence-" + offset,
+        data: {name: "Evidence " + stageStamp + " " + offset},
+      }],
+    }});
+  });
+  await page.getByRole("button", {name:"Title initial"}).click();
+  const panel = page.getByRole("region", {name:"Record detail"});
+  await expect(panel).toContainText("Evidence initial 0");
+  // The list and workspace snapshot have not refreshed yet.
+  stageStamp = "replacement";
+  const next = page.getByRole("button", {name:"More evidence"});
+  await next.click();
+  await expect(page.getByRole("button", {name:"Title replacement"})).toBeVisible();
+  await expect(panel).toContainText("Evidence replacement 0");
+  await expect(panel).not.toContainText(/initial|replacement 1/);
+  expect(detailOffsets).toEqual([0, 1, 0]);
+  await next.click();
+  await expect(panel).toContainText("Evidence replacement 1");
+  await expect(panel).toContainText("Evidence replacement 0");
+  // A change before the first detail page needs the same protection.
+  stageStamp = "third";
+  await page.getByRole("button", {name:"Title replacement"}).click();
+  await expect(panel).toContainText("Evidence third 0");
+  await expect(panel).not.toContainText("replacement");
+  expect(detailOffsets).toEqual([0, 1, 0, 1, 0, 0]);
+  const refreshAssets = async (missing: boolean) => {
+    missingPart = missing;
+    await page.locator("yp-live-workflow").evaluate((element) =>
+      (element as unknown as { refresh(): Promise<void> }).refresh(),
+    );
+  };
+  const unavailable = page.getByText(/No completed stage data/);
+  await refreshAssets(true);
+  await expect(unavailable).toBeVisible();
+  await expect(input).toHaveCount(0);
+  await refreshAssets(false);
+  await expect(input).toBeVisible();
+  await page.route("**/analyzer/view?*", route =>
+    route.fulfill({ contentType: "text/html", body: "<p>Rendered</p>" }),
+  );
+  await select.selectOption({ index: 0 });
+  const analyzer = page.locator("yp-skills-first-records iframe");
+  await expect(analyzer).toHaveCount(1);
+  await refreshAssets(true);
+  await expect(unavailable).toBeVisible();
+  await expect(analyzer).toHaveCount(0);
+  await expect(page.getByRole("link", {name: /Open full page/})).toHaveCount(0);
+});
+
 test("assistant controls discover capabilities, save independently, and persist after reload", async ({
   page,
   request,
@@ -513,12 +678,18 @@ test("review results: pagination, search, unknowns, children and trial compariso
     findings.getByText("Degree mandatory", { exact: true }).locator(".."),
   ).toContainText("No");
   await expect(
+    findings.getByText("Degree desirable", { exact: true }).locator(".."),
+  ).toContainText("Yes");
+  await expect(
     findings.locator("dl > div").filter({ hasText: "License required" }),
   ).toContainText("Unknown");
   await findings
     .getByText("Degree paths and evidence", { exact: true })
     .click();
   await expect(findings).toContainText("Degree explanation unavailable");
+  await expect(
+    findings.locator("details").filter({ hasText: "Degree paths and evidence" }).locator("blockquote"),
+  ).toHaveText(["Preferred qualifications:", "A diploma is preferred."]);
   await findings
     .getByText("License and legal research", { exact: true })
     .click();
@@ -539,18 +710,23 @@ test("review results: pagination, search, unknowns, children and trial compariso
   await panel
     .getByRole("combobox", { name: "Show", exact: true })
     .selectOption("unknown");
-  await expect(
-    panel.getByRole("heading", { name: "Technician 1", exact: true }),
-  ).toBeVisible();
-  await expect(
-    panel.getByRole("region", { name: "Skills First findings" }),
-  ).toContainText("7 passed · 0 failed · 2 not applicable");
-  await expect(
-    panel.getByRole("region", { name: "Skills First findings" }),
-  ).not.toContainText("7/9");
+  // An errored record also has an unknown outcome. Check the consistency
+  // summary on the intended job before narrowing the list to failures.
+  await expect(panel.locator("article")).toHaveCount(2);
+  const unknownFindings = panel
+    .locator("article")
+    .filter({
+      has: page.getByRole("heading", { name: "Technician 1", exact: true }),
+    })
+    .getByRole("region", { name: "Skills First findings" });
+  await expect(unknownFindings).toContainText(
+    "7 passed · 0 failed · 2 not applicable",
+  );
+  await expect(unknownFindings).not.toContainText("7/9");
   await panel
     .getByRole("combobox", { name: "Show", exact: true })
     .selectOption("failed");
+  await expect(panel.locator("article")).toHaveCount(1);
   await expect(
     panel.getByText("Unsupported evidence", { exact: true }),
   ).toBeVisible();
@@ -826,12 +1002,20 @@ test("agent model choices expose seeded Flex and Priority prices and persist eac
       .locator("optgroup")
       .evaluateAll((groups) => groups.map((group) => group.label)),
   ).toEqual(["Standard", "Flex", "Priority"]);
-  await expect(processing.locator("optgroup[label=Flex] option")).toHaveCount(
-    4,
-  );
-  await expect(
-    processing.locator("optgroup[label=Priority] option"),
-  ).toHaveCount(4);
+  const fixture = await (await request.get("/__fixture")).json();
+  const catalog: YpWorkflowModel[] = fixture.snapshot.models;
+  for (const tier of ["Flex", "Priority"]) {
+    const expectedIds = catalog
+      .filter((model) => model.inferenceType === tier.toLowerCase())
+      .map((model) => model.id)
+      .sort();
+    expect(expectedIds.length).toBeGreaterThan(0);
+    const options = processing.locator(`optgroup[label=${tier}] option`);
+    const optionIds = await options.evaluateAll((items) =>
+      items.map((item) => item.getAttribute("value")).sort(),
+    );
+    expect(optionIds).toEqual(expectedIds);
+  }
   await processing.selectOption("gpt-6-luna-flex");
   await review.selectOption("gpt-6-luna-priority");
   await expect(dialog).toContainText(

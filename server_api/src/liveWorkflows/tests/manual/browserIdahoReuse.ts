@@ -101,6 +101,7 @@ export async function driveBrowserIdahoReuse(
       "normalize",
       "levels",
       "analyze",
+      ...(source.nodeIds.includes("desirable") ? ["desirable"] : []),
     ]);
     assert.deepEqual(accepted.sample, source.sample);
     await button("Agents").click();
@@ -238,7 +239,7 @@ export async function driveBrowserIdahoReuse(
       "Record failures remain",
     );
     checks.push(
-      "Research evidence and reused analysis preserved through the browser-downloaded 75-column workbook",
+      "Research evidence and reused analysis preserved through the browser-downloaded workbook",
     );
     await button("Results").click();
     await expect(page.locator("yp-live-workflow-results article")).toHaveCount(

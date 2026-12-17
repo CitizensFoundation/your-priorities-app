@@ -1,0 +1,103 @@
+/* ============================================================
+   Editorial page layer — sits on top of meridian-tokens.css +
+   theme.css. Owns the page frame (background, grain, scroll) and
+   the numeral-scale knobs. Overrides the v1 index.css full-height
+   lock so the editorial layout scrolls the page with a sticky topbar.
+   ============================================================ */
+
+html, body, #root {
+  height: auto;
+  min-height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+body {
+  background: var(--paper-0);
+  color: var(--fg-2);
+  font-family: var(--font-sans);
+  font-feature-settings: "liga", "dlig", "lnum" 1, "tnum" 1;
+}
+
+#root { isolation: isolate; }
+
+/* Subtle paper grain across the page (3–6% per the design guide). */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  pointer-events: none;
+  opacity: 0.02;
+  background-image:
+    radial-gradient(rgba(58, 42, 20, 0.5) 1px, transparent 1px),
+    radial-gradient(rgba(58, 42, 20, 0.5) 1px, transparent 1px);
+  background-size: 26px 26px, 19px 19px;
+  background-position: 0 0, 13px 7px;
+  z-index: 1;
+  mix-blend-mode: multiply;
+}
+
+/* Numeral-scale knob (body[data-numeral-scale]). */
+body[data-numeral-scale="bold"]     .num-lg { font-size: 48px !important; }
+body[data-numeral-scale="bold"]     .num-md { font-size: 32px !important; }
+body[data-numeral-scale="dramatic"] .num-lg { font-size: 64px !important; }
+body[data-numeral-scale="dramatic"] .num-md { font-size: 40px !important; }
+body[data-numeral-scale="dramatic"] .num-sm { font-size: 26px !important; }
+
+/* Mobile: shrink the editorial numerals so two-column rows that stack
+   still feel proportionate (overrides inline font-size on BigNumeral). */
+@media (max-width: 767px) {
+  body .num-lg { font-size: 28px !important; }
+  body .num-md { font-size: 22px !important; }
+  body .num-sm { font-size: 18px !important; }
+}
+
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+/* Thin editorial scrollbars on the rails. */
+.ed-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.ed-scroll::-webkit-scrollbar-thumb { background: var(--paper-3); border-radius: 999px; }
+.ed-scroll::-webkit-scrollbar-track { background: transparent; }
+
+.analysis-list-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-hair);
+}
+.analysis-list-heading h1 {
+  margin: 3px 0 0;
+  font: 500 clamp(1.15rem, 2vw, 1.55rem)/1.18 var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--fg-1);
+}
+.analysis-list-heading button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 10px;
+  font: 500 12px var(--font-sans);
+  color: var(--fg-2);
+  background: var(--paper-0);
+  border: 1px solid var(--border-hard);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.analysis-list-heading button:hover { background: var(--paper-1); }
+.analysis-disclosure-arrow {
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+[aria-expanded="true"] > .analysis-disclosure-arrow { transform: translateY(2px) rotate(225deg); }
+@media (max-width: 767px) {
+  .analysis-list-heading { padding: 9px 14px; }
+}

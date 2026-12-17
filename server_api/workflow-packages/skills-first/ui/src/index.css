@@ -1,0 +1,30 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  color: #1a1a1a;
+}
+
+@media (max-width: 767px) {
+  body { font-size: 14px; }
+}
+
+/* Hide scrollbars on horizontal-scroll containers. */
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
+
+yp-skills-first, sf-glossary, sf-analysis, sf-story, sf-evidence { display: block; }
+sf-table { display: block; height: 100%; min-height: 0; }
+sf-popup, sf-column-filter { display: contents; }

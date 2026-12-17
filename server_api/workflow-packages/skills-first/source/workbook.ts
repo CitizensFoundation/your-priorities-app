@@ -128,6 +128,18 @@ export function workbook(
   const acceptedRewrites = new Set(
     memory.rewrittenJobDescriptions.map((job) => job.id),
   );
+  // Keep the original Documents columns stable. Additional selections each
+  // get their own cell so a gap in the source cannot become part of a quote.
+  const preferences = memory.jobDescriptions.map((job) => {
+    const passages = record(job.analysis.desirable).evidence;
+    return Array.isArray(passages) && passages.length
+      ? passages.filter((item): item is string => typeof item === "string")
+      : [job.degreeAnalysis.degreePreferenceQuote];
+  });
+  const additionalQuotes = Array.from(
+    { length: preferences.reduce((n, passages) => Math.max(n, passages.length - 1), 0) },
+    (_, index) => `Degree preference quote ${index + 2}`,
+  );
   const coreAndLicenseCount = columns.core.length + columns.license.length;
   const coreAndLicenseHeaders = masterHeaders.slice(0, coreAndLicenseCount);
   const licenseHeaders = columns.license.map((column) =>
@@ -267,15 +279,16 @@ export function workbook(
           "Assessment scope",
           "Rewrite review outcome",
           "Reviewer feedback",
+          ...additionalQuotes,
         ],
-        ...memory.jobDescriptions.map((job) => [
+        ...memory.jobDescriptions.map((job, index) => [
           job.uniqueId,
           job.id,
           job.name,
           job.originalText ?? job.text,
           job.text,
           acceptedRewrites.has(job.id) ? (job.rewrittenText ?? null) : null,
-          job.degreeAnalysis.degreePreferenceQuote,
+          preferences[index][0] ?? null,
           job.readingLevelGradeAnalysis.readabilityLevelExplanation,
           job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
           (record(record(job.analysis.documentRequirements).degree)
@@ -293,9 +306,10 @@ export function workbook(
             ? "Original retained for human review"
             : acceptedRewrites.has(job.id) ? "Rewrite accepted" : null,
           (record(job.analysis.rewriteValidation).feedback as string | undefined) ?? null,
+          ...preferences[index].slice(1),
         ]),
       ],
-      widths: [60, 42, 40, 100, 100, 100, 60, 60, 30, 32, 70, 32, 70, 70, 34, 80],
+      widths: [60, 42, 40, 100, 100, 100, 60, 60, 30, 32, 70, 32, 70, 70, 34, 80, ...additionalQuotes.map(() => 60)],
     },
   ];
   return { version: 1, sheets };

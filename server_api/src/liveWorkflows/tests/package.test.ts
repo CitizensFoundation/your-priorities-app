@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  selectedAgents,
   skillsFirstPackage,
   validatePackage,
   withDefaultAgentModel,
@@ -28,9 +29,21 @@ test("enabling detached optional research restores its template path without reo
       ),
   );
   previous.edges.push(
-    { id: "bypass", source: "analyze", target: "rewrite" },
+    { id: "bypass", source: "desirable", target: "rewrite" },
     { id: "custom", source: "adapter", target: "normalize" },
   );
+  const legacy = structuredClone(previous);
+  legacy.nodes = legacy.nodes.filter(n => n.id !== "desirable");
+  legacy.edges = legacy.edges.filter(e => e.target !== "desirable");
+  legacy.edges.find(e => e.id === "bypass")!.source = "analyze";
+  const requested = structuredClone(legacy);
+  requested.nodes.find(n => n.id === "licenses")!.enabled = true;
+  const restored = reconnectEnabledTemplateAgents(requested, legacy, template);
+  assert.deepEqual(orderedAgents(restored).map(n => n.id), [
+    "adapter", "normalize", "levels", "analyze", "licenses", "rewrite", "export",
+  ]);
+  assert.ok(restored.edges.some(e => e.source === "analyze" && e.target === "licenses"));
+  assert.ok(!restored.edges.some(e => e.id === "bypass"));
   const next = structuredClone(previous);
   next.nodes.find((n) => n.id === "licenses")!.enabled = true;
   const repaired = reconnectEnabledTemplateAgents(next, previous, template);
@@ -41,6 +54,7 @@ test("enabling detached optional research restores its template path without reo
       "normalize",
       "levels",
       "analyze",
+      "desirable",
       "licenses",
       "rewrite",
       "export",
@@ -72,6 +86,7 @@ test("Skills First seed includes the complete suite, provenance prompts and dete
   for (const id of [
     "normalize",
     "analyze",
+    "desirable",
     "licenses",
     "education",
     "rewrite",
@@ -86,9 +101,24 @@ test("Skills First seed includes the complete suite, provenance prompts and dete
   assert.ok(seed.files["AGENTS.md"].includes("cannot approve bulk"));
   assert.deepEqual(
     orderedAgents(seed.graph).map((n) => n.id),
-    ["normalize", "levels", "analyze", "rewrite", "export"],
+    ["normalize", "levels", "analyze", "desirable", "rewrite", "export"],
   );
 });
+test("Q2a can run by itself after normalization and level verification", async () => {
+  const { graph } = await skillsFirstPackage();
+  assert.deepEqual(selectedAgents(graph, "analyze"), [
+    "normalize",
+    "levels",
+    "analyze",
+  ]);
+  graph.nodes.find((node) => node.id === "analyze")!.enabled = false;
+  assert.deepEqual(selectedAgents(graph, "desirable"), [
+    "normalize",
+    "levels",
+    "desirable",
+  ]);
+});
+
 test("graph rejects cycles, dangling edges, duplicate IDs and missing agent source", async () => {
   const graph = workspace().graph;
   assert.throws(

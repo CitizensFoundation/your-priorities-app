@@ -6,7 +6,7 @@ import { renderWorkbook } from "../../workbooks.js";
 import type { UsageReservation } from "../../budget.js";
 import { estimateFromTrial, hasBlockingReservations } from "../../budget.js";
 import { stableRequestId } from "../../runner/socketClient.js";
-import { analysisNames } from "./verification.js";
+import { allAnalysisNames, analysisNames, hasAcceptedRewrite, predatesQ2a } from "./verification.js";
 import type { ManualHarness } from "./harness.js";
 import { redactManualText } from "./environment.js";
 import { summarizeIdahoFirecrawl } from "./idahoResearch.js";
@@ -37,7 +37,8 @@ export function informationalIdahoProjection(
   };
 }
 
-export function idahoQuality(records: Record<string, unknown>[]) {
+export function idahoQuality(records: Record<string, unknown>[], legacyRun = false) {
+  const tasks = legacyRun ? analysisNames : allAnalysisNames;
   const rows = records.map((row) => {
     const analysis = (row.analysis ?? {}) as Record<string, unknown>;
     const research =
@@ -59,11 +60,10 @@ export function idahoQuality(records: Record<string, unknown>[]) {
       id: String(row.id),
       name: String(row.name),
       errors: row.errors,
-      allSevenAnalysesPresent: analysisNames.every((name) =>
+      allAnalysesPresent: tasks.every((name) =>
         Boolean(analysis[name]),
       ),
-      rewriteAccepted:
-        review?.allChecksPassed === true && Boolean(row.rewrittenText),
+      rewriteAccepted: hasAcceptedRewrite(row),
       originalForReview:
         analysis.rewriteDisposition === "original_for_review" &&
         review?.allChecksPassed === false &&
@@ -80,7 +80,7 @@ export function idahoQuality(records: Record<string, unknown>[]) {
   });
   return {
     records: rows.length,
-    analyzed: rows.filter((row) => row.allSevenAnalysesPresent).length,
+    analyzed: rows.filter((row) => row.allAnalysesPresent).length,
     acceptedRewrites: rows.filter((row) => row.rewriteAccepted).length,
     flaggedOriginals: rows.filter((row) => row.originalForReview).length,
     needsReview: rows.filter((row) => !row.rewriteAccepted).length,
@@ -355,6 +355,7 @@ async function writeIdahoDiagnostics(
   output: string,
   records: Record<string, unknown>[],
   costs: Awaited<ReturnType<typeof saveIdahoCosts>>,
+  legacyRun: boolean,
 ) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Skills First manual browser test";
@@ -400,7 +401,7 @@ async function writeIdahoDiagnostics(
   };
   const overview = sheet("Overview", ["Item", "Value"], [43, 100]);
   const projection = costs.estimate ?? costs.informationalProjection;
-  const quality = idahoQuality(records);
+  const quality = idahoQuality(records, legacyRun);
   await writeFile(
     path.join(output, "quality-review.json"),
     JSON.stringify(quality, null, 2),
@@ -651,6 +652,7 @@ export async function writeIdahoWorkbook(
   costs: Awaited<ReturnType<typeof saveIdahoCosts>>,
   downloadedWorkbook?: Buffer,
 ) {
+  const legacyRun = predatesQ2a(records);
   let bytes = downloadedWorkbook;
   if (!bytes) {
     // Allows local re-export of already saved results without any provider calls.
@@ -675,16 +677,21 @@ export async function writeIdahoWorkbook(
   await writeFile(filename, bytes, { mode: 0o600 });
   const readback = new ExcelJS.Workbook();
   await readback.xlsx.readFile(filename);
-  assert.equal(
-    readback.getWorksheet("merged (master + legal)")!.getRow(2).cellCount,
-    75,
+  const headers = readback.getWorksheet("merged (master + legal)")!.getRow(2);
+  const hasPreferenceColumn = Object.values(headers.values).includes(
+    "isDegreeDesirable",
   );
+  assert.ok(
+    hasPreferenceColumn || (legacyRun && downloadedWorkbook !== undefined),
+    "Only an original pre-Q2a workbook may omit isDegreeDesirable",
+  );
+  assert.equal(headers.cellCount, hasPreferenceColumn ? 76 : 75);
   assert.equal(
     readback.getWorksheet("Review and provenance")!.rowCount - 1,
     records.length,
   );
   assert.ok(readback.getWorksheet("license info"));
   assert.ok(readback.getWorksheet("legal research"));
-  await writeIdahoDiagnostics(output, records, costs);
+  await writeIdahoDiagnostics(output, records, costs, legacyRun);
   return filename;
 }

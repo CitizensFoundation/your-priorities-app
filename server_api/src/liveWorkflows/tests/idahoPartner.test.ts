@@ -134,6 +134,7 @@ const table = (changes: Record<string, unknown> = {}) =>
         ({
           "Unique ID": "Idaho, USA | 00180 | Manager",
           isDegreeAbsolutelyRequired: false,
+          isDegreeDesirable: false,
           isLicenseRequired: false,
           validationScore: 0,
           maximumDegreeRequirement: "none",
@@ -213,6 +214,7 @@ test("first-100 call roles resolve to seeded standard models at high or above", 
   const models = idaho100Models();
   assert.equal(idaho100Codex.effort, "high");
   for (const name of analysisNames) assert.ok(idaho100Roles.analyze[name]);
+  assert.equal(idaho100Roles.desirable.default, "gpt-6.1-terra");
   for (const roles of Object.values(idaho100Roles)) {
     for (const id of Object.values(roles)) {
       const model = models.find((item) => item.id === id);
@@ -233,10 +235,11 @@ test("first-100 call roles resolve to seeded standard models at high or above", 
 
 test("contract audit distinguishes false/zero/conditional blanks from missing required decisions", () => {
   const audit = auditPartnerCsv(table());
-  assert.equal(audit.columns, 75);
+  assert.equal(audit.columns, 76);
   assert.equal(audit.filterReady, true);
   for (const field of [
     "isDegreeAbsolutelyRequired",
+    "isDegreeDesirable",
     "isLicenseRequired",
     "validationScore",
   ])
@@ -247,6 +250,15 @@ test("contract audit distinguishes false/zero/conditional blanks from missing re
   assert.equal(missing.filterReady, false);
   assert.equal(missing.requiredBlankCells, 2);
   assert.equal(missing.issues.length, 2);
+});
+
+test("only frozen pre-Q2a runs may omit the degree preference column", () => {
+  const legacy = csv((parse(table()) as string[][]).map((row) =>
+    row.filter((_, index) => headers[index] !== "isDegreeDesirable"),
+  ));
+  assert.throws(() => auditPartnerCsv(legacy), /76 headers/);
+  assert.equal(auditPartnerCsv(legacy, true).columns, 75);
+  assert.equal(auditPartnerCsv(table(), true).columns, 76);
 });
 
 test("contract audit flags the partner's unknown checks, invalid categories and curly apostrophes without rewriting evidence", () => {
@@ -286,7 +298,7 @@ test("contract audit flags the partner's unknown checks, invalid categories and 
           .replace('"agentId"', '"changed"')
           .replace('"agentId"', '"changed"'),
       ),
-    /75 headers/,
+    /76 headers/,
   );
 });
 

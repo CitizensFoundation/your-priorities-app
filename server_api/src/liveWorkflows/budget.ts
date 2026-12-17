@@ -2,6 +2,7 @@ import type { WorkflowStore, WorkflowTransaction } from "./store.js";
 import { ConflictError, NotFoundError } from "./services/errors.js";
 import { fingerprint, safeMicros } from "./schemas.js";
 import { workflowSocketTimeoutMs } from "./runner/modelLimits.js";
+import { stableRequestId } from "./runner/socketClient.js";
 
 export interface UsageReservation extends YpWorkflowUsage {
   recordId?: string;
@@ -10,7 +11,9 @@ export interface UsageReservation extends YpWorkflowUsage {
   createdAt: string;
 }
 export function hasBlockingReservations(run: YpWorkflowRun) {
-  return run.reservedMicros !== (run.followupTimeoutReservedMicros ?? 0);
+  const retained = (run.followupTimeoutReservedMicros ?? 0) +
+    (run.replacedSearchReservedMicros ?? 0);
+  return run.reservedMicros !== retained;
 }
 export class BudgetService {
   constructor(private readonly store: WorkflowStore) {}
@@ -144,6 +147,9 @@ export class BudgetService {
         status: "reserved",
         description: input.description,
         createdAt: new Date().toISOString(),
+        ...(input.creditUsage?.operation === "search" && {
+          replacesRequestId: await tx.get<string>("firecrawl-replaces", input.id),
+        }),
         ...(input.creditUsage ? { creditUsage: { ...input.creditUsage } } : {}),
       };
       await tx.put("run", run.id, run);
@@ -204,6 +210,9 @@ export class BudgetService {
       if (item.evidenceGap)
         run.followupTimeoutReservedMicros =
           (run.followupTimeoutReservedMicros ?? 0) - item.maximumMicros;
+      if (item.replacementRequestId)
+        run.replacedSearchReservedMicros =
+          (run.replacedSearchReservedMicros ?? 0) - item.maximumMicros;
       run.spentMicros += actualMicros;
       if (
         run.mode === "trial" &&
@@ -261,7 +270,8 @@ export class BudgetService {
       if (
         (evidenceGap === "followup_search_timeout" &&
           item.creditUsage?.operation === "search") ||
-        (evidenceGap === "supplemental_document_timeout" &&
+        ((evidenceGap === "supplemental_document_timeout" ||
+          evidenceGap === "supplemental_document_bad_gateway") &&
           item.creditUsage?.operation === "scrape")
       ) {
         item.evidenceGap = evidenceGap;
@@ -283,6 +293,41 @@ export class BudgetService {
           : {}),
       });
       return item.evidenceGap;
+    });
+  }
+  /** The original charge stays reserved while the authorized replacement gets its own receipt. */
+  async authorizeSearchReplacement(
+    groupId: number,
+    runId: string,
+    id: string,
+    requestFingerprint: string,
+  ) {
+    return this.store.transact(groupId, async (tx) => {
+      const original = await tx.get<UsageReservation>("usage", id);
+      if (
+        !original || original.runId !== runId ||
+        original.fingerprint !== requestFingerprint ||
+        original.creditUsage?.provider !== "firecrawl" ||
+        original.creditUsage.operation !== "search" ||
+        original.replacesRequestId || original.evidenceGap || original.status === "settled"
+      )
+        throw new ConflictError("Search is ineligible for replacement");
+      if (original.replacementRequestId) return original.replacementRequestId;
+      const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+      const replacementId = stableRequestId("firecrawl-search-replacement:" + original.id);
+      if (await tx.get("usage", replacementId))
+        throw new ConflictError("Search replacement ID already in use");
+      original.status = "unknown";
+      original.replacementRequestId = replacementId;
+      run.replacedSearchReservedMicros =
+        (run.replacedSearchReservedMicros ?? 0) + original.maximumMicros;
+      await tx.put("run", runId, run);
+      await tx.put("usage", id, original);
+      await tx.put("firecrawl-replaces", replacementId, original.id);
+      await tx.emit("usage.search_replacement_authorized", {
+        runId, requestId: id, replacementId, reservedMicros: original.maximumMicros,
+      });
+      return replacementId;
     });
   }
   /** After restart, never resend a request which may already have been billed. */
@@ -495,6 +540,7 @@ export function estimateRemainingStages(
     0,
   );
   evidence.followupTimeoutReservedMicros = evidence.reservedMicros;
+  evidence.replacedSearchReservedMicros = 0;
   evidence.recordCosts = Object.fromEntries(
     (trial.sample?.recordIds ?? []).map((recordId) => [
       recordId,

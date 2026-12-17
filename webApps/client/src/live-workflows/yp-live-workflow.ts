@@ -11,6 +11,7 @@ import {
 import "./yp-live-workflow-graph.js";
 import "./yp-live-workflow-admin.js";
 import "./yp-live-workflow-results.js";
+import { renderPackageView } from "./package-views/index.js";
 import "./yp-live-workflow-message.js";
 import { assistantSettingsLabel } from "./yp-live-workflow-assistant-settings.js";
 import { summarizeFirecrawlUsage } from "./firecrawlUsage.js";
@@ -38,7 +39,7 @@ export class YpLiveWorkflow extends LitElement {
   @state() private assistantSettingsPending = false;
   @state() private missing = false;
   @state() private mayCreate = false;
-  @state() private tab: "graph" | "data" | "results" | "usage" | "settings" =
+  @state() private tab: "graph" | "data" | "package" | "results" | "usage" | "settings" =
     "graph";
   @state() private selectedNode?: string;
   @state() private agentEditor?: {
@@ -153,6 +154,8 @@ export class YpLiveWorkflow extends LitElement {
       gap: 16px;
       align-items: start;
     }
+    .layout.analyzer { grid-template-columns: minmax(0, 1fr); }
+    .layout.analyzer > .panel.chat { grid-row: 2; }
     .panel {
       border: 1px solid var(--md-sys-color-outline-variant, #ddd);
       border-radius: 20px;
@@ -994,6 +997,9 @@ export class YpLiveWorkflow extends LitElement {
     });
   }
   private forgetAsset(id: string) {
+    if (this.snapshot?.assets.some(asset => asset.id === id)) {
+      this.snapshot = { ...this.snapshot, assets: this.snapshot.assets.filter(asset => asset.id !== id) };
+    }
     this.selectedAssets = this.selectedAssets.filter(
       (selected) => selected !== id,
     );
@@ -1163,6 +1169,14 @@ export class YpLiveWorkflow extends LitElement {
         : html`<p>Loading live workflow…</p>`;
     const state = this.workspace!,
       permissions = this.snapshot.permissions;
+    const views = new Map(Object.entries(this.snapshot.packageViewsBySource ?? {}));
+    const viewRuns = this.snapshot.runs.filter(run => views.has(run.sourceHash));
+    const packageRun = this.run ?? [...viewRuns].sort((a,b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const packageView = this.snapshot.runs.length === 0
+      ? this.snapshot.packageView
+      : packageRun && views.get(packageRun.sourceHash);
+    const budgetRun = this.tab === "package" && packageView ? packageRun : undefined;
+    const spending = budgetRun ?? state;
     return html` <div class="header">
         <div>
           <h2>
@@ -1179,8 +1193,8 @@ export class YpLiveWorkflow extends LitElement {
           </div>
         </div>
         <div class="cost">
-          ${dollars(state.spentMicros)} spent + ${dollars(state.reservedMicros)}
-          reserved / ${dollars(state.config.budgetMicros)}
+          ${budgetRun ? "Selected run cap" : "Workflow cap"} ${dollars(budgetRun?.budgetMicros ?? state.config.budgetMicros)}
+          · ${dollars(spending.spentMicros)} spent · ${dollars(spending.reservedMicros)} reserved
         </div>
         <div class="toolbar">
           ${permissions.operate
@@ -1203,7 +1217,7 @@ export class YpLiveWorkflow extends LitElement {
       ${this.error
         ? html`<p class="error" role="alert">${this.error}</p>`
         : nothing}
-      <div class="layout">
+      <div class="layout ${this.tab === "package" && packageView?.component === "skills-first" ? "analyzer" : ""}">
         <section class="panel chat">
           <div class="chat-heading">
             <span class="codex-mark" aria-hidden="true">&lt;/&gt;</span>
@@ -1417,8 +1431,8 @@ ${this.quota ||
         </section>
         <section class="panel">
           <nav class="tabs" aria-label="Workflow views">
-            ${(["graph", "data", "results", "usage", "settings"] as const)
-              .filter((tab) => tab !== "settings" || permissions.admin)
+            ${(["graph", "data", "package", "results", "usage", "settings"] as const)
+              .filter((tab) => (tab !== "settings" || permissions.admin) && (tab !== "package" || packageView))
               .map(
                 (tab) =>
                   html`<button
@@ -1434,6 +1448,7 @@ ${this.quota ||
                     ${{
                       graph: "Agents",
                       data: "Data",
+                      package: packageView?.label,
                       results: "Results",
                       usage: "Usage",
                       settings: "Settings",
@@ -1445,7 +1460,11 @@ ${this.quota ||
             ? this.renderGraph()
             : this.tab === "data"
               ? this.renderData()
-              : this.tab === "results"
+              : this.tab === "package" && packageView
+                ? html`<div @workflow-run-selected=${(e: CustomEvent<string>) => { this.viewedRunId = e.detail; }}>
+                    ${renderPackageView({ groupId: this.groupId, runs: viewRuns, runId: packageRun?.id ?? "", view: packageView, assets: this.snapshot.assets })}
+                  </div>`
+              : this.tab === "results" || this.tab === "package"
                 ? html`<yp-live-workflow-results
                     .groupId=${this.groupId}
                     .runs=${this.snapshot!.runs}

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, writeFile, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { checkOpenAiModelAccess } from "./manual/modelAccess.js";
 import {
   fixturePath,
   importManualKey,
@@ -17,7 +18,7 @@ import {
   redactManualText,
 } from "./manual/environment.js";
 import {
-  analysisNames,
+  allAnalysisNames,
   verifyDownload,
   verifySkillsFirstOutput,
   type ManualJob,
@@ -25,6 +26,26 @@ import {
 import { skillsFirstPackage } from "../packages.js";
 import { resolveAuthEnvironment } from "../vm/codex/codexAuth.js";
 import { builtinProcessingModels } from "../modelCatalog.js";
+
+test("manual model preflight detects inaccessible models and distinguishes restricted catalog reads", async () => {
+  const seen: string[] = [];
+  const result = await checkOpenAiModelAccess("fixture", ["listed", "alias", "missing", "missing"], async (url, init) => {
+    const path = new URL(String(url)).pathname;
+    assert.equal(init?.method ?? "GET", "GET");
+    seen.push(path);
+    if (path === "/v1/models") return Response.json({ data: [{ id: "listed" }] });
+    if (path.endsWith("/alias")) return Response.json({ id: "alias" });
+    return new Response(null, { status: 404 });
+  });
+  assert.deepEqual(seen, ["/v1/models", "/v1/models/alias", "/v1/models/missing"]);
+  assert.deepEqual(result.missing, ["missing"]);
+  assert.deepEqual(result.unverified, []);
+  const restricted = await checkOpenAiModelAccess("fixture", ["model"], async () => new Response(null, { status: 403 }));
+  assert.deepEqual(restricted.missing, []);
+  assert.deepEqual(restricted.unverified, ["model"]);
+  const invalid = await checkOpenAiModelAccess("fixture", ["model"], async () => new Response(null, { status: 401 }));
+  assert.equal(invalid.invalidKey, true);
+});
 
 test("manual credential import allows only the model key, does not evaluate shell syntax, and preserves an explicit key", async () => {
   const temp = await mkdtemp(path.join(os.tmpdir(), "yp-manual-env-test-"));
@@ -41,6 +62,9 @@ test("manual credential import allows only the model key, does not evaluate shel
       [manualKeyName]: "fixture-$(never-run-this)",
     });
     await importManualKey("/missing/test-file", env);
+    assert.equal(env[manualKeyName], "fixture-$(never-run-this)");
+    env[manualKeyName] = "stale-fixture";
+    assert.equal(await importManualKey(filename, env, "file"), "file:OPENAI_API_KEY");
     assert.equal(env[manualKeyName], "fixture-$(never-run-this)");
     await writeFile(
       filename,
@@ -271,7 +295,7 @@ test("Skills First manual fixture matches the default graph and verifier rejects
     seed.graph.nodes
       .filter((node) => node.kind === "agent" && node.enabled)
       .map((node) => node.id),
-    ["normalize", "levels", "analyze", "rewrite", "export"],
+    ["normalize", "levels", "analyze", "desirable", "rewrite", "export"],
   );
   const output = jobs.map((job) => ({
     ...job,
@@ -280,7 +304,7 @@ test("Skills First manual fixture matches the default graph and verifier rejects
     status: "unknown",
     errors: [],
     analysis: Object.fromEntries(
-      analysisNames.map((name) => [
+      allAnalysisNames.map((name) => [
         name,
         { status: "known", findings: {}, evidence: [job.text] },
       ]),

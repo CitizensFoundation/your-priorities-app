@@ -1,6 +1,7 @@
 /** Explicitly invoked browser test. Never included in automatic/CI suites. */
 import assert from "node:assert/strict";
 import { parseArgs, format } from "node:util";
+import { checkOpenAiModelAccess } from "./manual/modelAccess.js";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -93,7 +94,8 @@ assert.ok(!values["app-server-only"] || (profiled && values.live),
   "App-server-only mode requires a live profiled run");
 const outputRoot =
   values.output ??
-  (batch ? `/tmp/skills-first-idaho-${count}`
+  (count === 50 && values.live ? path.join(apiRoot, ".live-workflow-manual/results/idaho-50")
+    : batch ? `/tmp/skills-first-idaho-${count}`
     : modelPilot ? "/tmp/skills-first-idaho-model-pilot"
     : "/tmp/skills-first-idaho-partner");
 function cap(
@@ -193,11 +195,14 @@ if (mode === "prepare") {
     profiled ? profile : undefined,
   );
   config.trialBudgetMicros = pilotCap;
+  let openAiCredentialSource: Awaited<ReturnType<typeof importManualKey>> | undefined;
   if (values.live) {
     const credentialFile = path.resolve(
       values.env ?? path.join(apiRoot, "../.envForAgentDoNotViewOnlyImport"),
     );
-    await importManualKey(credentialFile);
+    openAiCredentialSource = await importManualKey(
+      credentialFile, process.env, values.env ? "file" : "environment-or-file",
+    );
     await importManualFirecrawlKey(credentialFile);
   } else if (!profiled) {
     config.codexModel = "offline-codex";
@@ -221,6 +226,7 @@ if (mode === "prepare") {
     passed: false,
     status: "starting",
     mode,
+    openAiCredentialSource,
     startedAt: new Date().toISOString(),
     output,
     sourceRecords: count,
@@ -249,6 +255,22 @@ if (mode === "prepare") {
       { mode: 0o600 },
     );
   await save();
+  if (values.live) {
+    const models = profile.length ? profile : [config.processingModel];
+    const access = await checkOpenAiModelAccess(process.env[manualKeyName]!, [
+      config.codexModel,
+      ...models.map(model => model.apiModel ?? model.id),
+    ]);
+    report.modelAccess = access;
+    if (access.invalidKey || access.missing.length) {
+      report.status = "failed";
+      report.error = access.invalidKey ? "OpenAI rejected the API key." :
+        `The OpenAI project cannot access these configured models: ${access.missing.join(", ")}.`;
+      await save();
+      throw new Error(String(report.error));
+    }
+    await save();
+  }
   const interruption = new AbortController();
   const onSignal = () =>
     interruption.abort(new Error("Partner browser test interrupted"));

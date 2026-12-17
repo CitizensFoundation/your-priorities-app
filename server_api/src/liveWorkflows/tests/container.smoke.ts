@@ -1,6 +1,10 @@
 import { socketRequest } from "../runner/socketClient.js";
 import { researchResponse } from "./researchFixture.js";
-import { analysisResponse, analysisTaskFromPrompt } from "./analysisFixture.js";
+import {
+  analysisResponse,
+  analysisTaskFromPrompt,
+  desirableResponse,
+} from "./analysisFixture.js";
 /** Paid providers are replaced by a local fixture gateway; this test never uses real credentials. */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -9,6 +13,7 @@ import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
 import { skillsFirstPackage, validatePackage } from "../packages.js";
+import { fingerprint } from "../schemas.js";
 import { loadVmAgentConfig } from "../vm/config.js";
 import type { WorkflowVmRuntime } from "../vm/workflowRuntime.js";
 import type { CodexAdapter } from "../vm/codex/codexAdapter.js";
@@ -168,6 +173,8 @@ const server = createServer(async (req, res) => {
           analysisTaskFromPrompt(body.system),
           body.input.text,
         );
+      else if (body.nodeId === "desirable")
+        content = desirableResponse(body.input.sourcePassages);
       else if (["licenses", "education"].includes(body.nodeId))
         content = researchResponse(body.system, body.input);
       else if (body.nodeId === "rewrite")
@@ -366,6 +373,26 @@ try {
   );
   const validated = await command("snapshot");
   assert.equal(validated.data.hash, snapshot.hash);
+  // Exercise restore, compiler, run and checkpoint resume on the exact
+  // bytes of an approved package from before "view" was reserved.
+  const legacyFiles = {
+    ...snapshot.files,
+    "manifest.json": JSON.stringify({
+      ...JSON.parse(snapshot.files["manifest.json"]),
+      view: "table",
+    }),
+  };
+  const approvedHash = fingerprint(legacyFiles);
+  const historical = await command("restore", {
+    files: legacyFiles,
+    approvedHash,
+  });
+  assert.equal(historical.data.hash, approvedHash);
+  await assert.rejects(command("snapshot"), /view/);
+  assert.equal(
+    (await command("snapshot", { approvedHash })).data.hash,
+    approvedHash,
+  );
   const inputs = await command("inputs", { assets: [asset] });
   assert.equal(inputs.data.inputCount, 2);
   assert.equal((inputs.data.preview as unknown[]).length, 2);
@@ -376,7 +403,7 @@ try {
     nodeIds: snapshot.graph.nodes
       .filter((n) => n.kind === "agent" && n.enabled)
       .map((n) => n.id),
-    sourceHash: snapshot.hash,
+    sourceHash: approvedHash,
     runtimeImage: String(validated.data.runtimeImage),
     inputCount: 2,
     concurrency: 2,
@@ -389,7 +416,7 @@ try {
       new ModelGateway(store, fixtureModelsJson).catalog(),
     );
   });
-  await command("run", { run, files: snapshot.files, assets: [asset] });
+  await command("run", { run, files: legacyFiles, assets: [asset] });
   const event = await deadline(completion);
   assert.equal(event.type, "run.completed", JSON.stringify(event));
   assert.equal(connectorWrites, 0);
@@ -476,7 +503,7 @@ try {
   const requestsBefore = modelRequests;
   // Simulate lost local checkpoints and completion acknowledgement. The server
   // ledger must replay paid responses even when this stage has to execute again.
-  for (const nodeId of ["levels", "analyze", "licenses", "education"])
+  for (const nodeId of ["levels", "analyze", "desirable", "licenses", "education"])
     await rm(
       path.join(
         root,

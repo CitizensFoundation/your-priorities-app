@@ -1,6 +1,6 @@
 import { promptJob, record, type Job } from "./sdk.js";
 
-/** Rewrites and comparisons need reviewed findings and their exact evidence.
+/** Later agents need reviewed findings and their exact evidence.
  * The complete extraction and retrieval history stays in the saved job. */
 export function downstreamPromptJob(job: Job) {
   const input = promptJob(job);

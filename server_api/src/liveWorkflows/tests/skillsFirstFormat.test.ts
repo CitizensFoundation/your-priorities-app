@@ -65,7 +65,7 @@ const base = {
 };
 const referenceHeaders = [
   "Unique ID",
-  ..."agentId|titleCode|variant|classOfService|workWeek|bargainUnit|classCode|salaryRange|workMonth|deptCode|url|name|classification|error|multiLevelJob|cscRevised|notes|mainCategory|subCategory|needsCollegeDegree|maximumDegreeRequirement|includesMultipleJobLevelsWithDifferentEducationalRequirements|educationRequirements|isDegreeMandatory|hasAlternativeQualifications|alternativeQualifications|multipleQualificationPaths|isDegreeAbsolutelyRequired|substitutionPossible|degreeRequirementExplanation|bothTrueExplanation|bothFalseExplanation|isLicenseRequired|licenseType|licenseDescription|issuingAuthority|includesDegreeRequirement|barriersToNonDegreeApplicants|cscRevisedConsistency|requiredAlternativeExplanationConsistency|barriersToNonDegreeApplicantsConsistency|licenseIncludesDegreeRequirementConsistency|alternativesIfTrueConsistency|degreeMandatoryConsistency|alternativeQualificationsConsistency|educationRequirementsConsistency|needsCollegeDegreeConsistency|difficultPassages|readabilityLevel|fleschKincaidGrade|validationScore".split(
+  ..."agentId|titleCode|variant|classOfService|workWeek|bargainUnit|classCode|salaryRange|workMonth|deptCode|url|name|classification|error|multiLevelJob|cscRevised|notes|mainCategory|subCategory|needsCollegeDegree|maximumDegreeRequirement|includesMultipleJobLevelsWithDifferentEducationalRequirements|educationRequirements|isDegreeMandatory|isDegreeDesirable|hasAlternativeQualifications|alternativeQualifications|multipleQualificationPaths|isDegreeAbsolutelyRequired|substitutionPossible|degreeRequirementExplanation|bothTrueExplanation|bothFalseExplanation|isLicenseRequired|licenseType|licenseDescription|issuingAuthority|includesDegreeRequirement|barriersToNonDegreeApplicants|cscRevisedConsistency|requiredAlternativeExplanationConsistency|barriersToNonDegreeApplicantsConsistency|licenseIncludesDegreeRequirementConsistency|alternativesIfTrueConsistency|degreeMandatoryConsistency|alternativeQualificationsConsistency|educationRequirementsConsistency|needsCollegeDegreeConsistency|difficultPassages|readabilityLevel|fleschKincaidGrade|validationScore".split(
     "|",
   ),
   ..."Skills First Licence Type|Matchin WVU Profession|WVU Education Requirement|DR Education Requirement|DR result is likely Matching to WVU |Explanation DR compared to WVU|Manual Minimum Education Req.|Combined Manual & DR|DR Vs Manual Matching|WVU VS Deepresearch requiring manual review|Recommended Action|Source link|Notes".split(
@@ -247,7 +247,7 @@ test("analysis populates the original nested memory and validates extended respo
     "7 passed · 1 failed · 1 not applicable",
   );
   assert.equal(
-    book.getWorksheet("merged (master + legal)")!.getCell("AZ3").value,
+    book.getWorksheet("merged (master + legal)")!.getCell("BA3").value,
     7,
   );
   assert.deepEqual(
@@ -332,6 +332,326 @@ test("a later invalid response preserves checked analysis, calculated readabilit
   }
 });
 
+test("normalization and preference-only analysis never promote an unknown imported license", async () => {
+  const desirable = await loadAgent("desirable");
+  for (const answer of [true, false]) {
+    const imported = {
+      ...base,
+      analysis: {
+        licenses: { status: "unknown", findings: { isLicenseRequired: answer } },
+        degrees: { status: "unknown" },
+      },
+      degreeAnalysis: {
+        professionalLicenseRequirement: { isLicenseRequired: answer, licenseType: "Surveyor" },
+        educationRequirements: [{type:"Bachelor's degree",isMandatory:true,evidenceQuote:description}],
+      },
+    };
+    const normalized = await normalize(context(), [imported]);
+    const preferred = await desirable(context({
+      model: async () => ({status:"known", findings:{isDegreeDesirable:false}, evidenceIds:[]}),
+    }), normalized);
+    for (const rows of [normalized, preferred]) {
+      const job = skillsFirstMemory(rows).jobDescriptions[0];
+      assert.equal(job.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired, null);
+      assert.equal(job.degreeAnalysis.professionalLicenseRequirement.licenseType, "Surveyor");
+      assert.equal(job.analysis.degrees.status, "unknown");
+      assert.equal(job.degreeAnalysis.educationRequirements[0].evidenceQuote, description);
+    }
+    assert.equal(skillsFirstMemory(preferred).jobDescriptions[0].degreeAnalysis.degreeRequirementStatus.isDegreeDesirable, false);
+  }
+});
+
+test("preference-only runs keep unresolved imports local and preserve proposed mandatory answers for review", async () => {
+  const desirable = await loadAgent("desirable");
+  const imported = [true, false].map((answer) => ({
+    ...base,
+    id: "proposal-" + answer,
+    analysis: { mandatory: { status: "unknown" } },
+    degreeAnalysis: {
+      degreeRequirementStatus: {
+        isDegreeMandatory: answer,
+        isDegreeAbsolutelyRequired: answer,
+        hasAlternativeQualifications: !answer,
+      },
+    },
+  }));
+  const normalized = await normalize(context(), [
+    ...imported,
+    { ...base, id: "degree", analysis: { degrees: { status: "unknown" } } },
+    { ...base, id: "license", analysis: { licenses: { status: "unknown" } } },
+    base,
+  ]);
+  const preferred = await desirable(
+    context({
+      model: async () => ({
+        status: "known",
+        findings: { isDegreeDesirable: false },
+        evidenceIds: [],
+      }),
+    }),
+    normalized,
+  );
+  const jobs = skillsFirstMemory(preferred).jobDescriptions;
+  assert.deepEqual(
+    jobs.map((job: { status: string }) => job.status),
+    ["unknown", "unknown", "unknown", "unknown", "complete"],
+  );
+  // Even a stale completion flag on a restored checkpoint must not permit a write.
+  jobs[2].status = "complete";
+  const sent: string[] = [];
+  const artifacts = new Map<string, string>();
+  await exportResults(
+    context({
+      mode: "bulk",
+      configuration: { outputBindings: ["external"] },
+      connector: async (_key, _binding, _operation, input) => {
+        sent.push(
+          ...(input.documents as { id: string }[]).map((job) => job.id),
+        );
+        return null;
+      },
+      artifact: async (name, content) => {
+        artifacts.set(name, content);
+      },
+    }),
+    jobs,
+  );
+  assert.deepEqual(sent, [base.id]);
+  const local = JSON.parse(artifacts.get("skills-first.json")!).jobDescriptions;
+  const csv = parse(artifacts.get("skills-first.csv")!) as string[][];
+  assert.equal(local.length, 5);
+  assert.equal(local[2].status, "unknown");
+  const sheets = JSON.parse(artifacts.get("skills-first.xlsx")!).sheets;
+  const master = sheets.find(
+    (s: { name: string }) => s.name === "Master sheet old",
+  ).rows;
+  const review = sheets.find(
+    (s: { name: string }) => s.name === "Review and provenance",
+  ).rows;
+  for (const [i, answer] of [true, false].entries()) {
+    const record = local[i];
+    assert.equal(record.analysis.mandatory.status, "unknown");
+    assert.deepEqual(
+      JSON.parse(review[i + 1][9]).importedMandatoryProposal,
+      record.analysis.importedMandatoryProposal,
+    );
+    for (const field of ["isDegreeMandatory", "isDegreeAbsolutelyRequired"]) {
+      assert.equal(record.degreeAnalysis.degreeRequirementStatus[field], null);
+      assert.equal(record.analysis.importedMandatoryProposal[field], answer);
+      assert.equal(csv[i + 2][csv[1].indexOf(field)], "");
+      assert.equal(master[i + 2][master[1].indexOf(field)], null);
+    }
+    assert.equal(
+      record.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,
+      false,
+    );
+    assert.equal(
+      record.degreeAnalysis.degreeRequirementStatus
+        .hasAlternativeQualifications,
+      null,
+    );
+  }
+  const reimported = await normalize(context(), [local[1]]);
+  const reassessed = await analyze(
+    context({
+      configuration: { tasks: ["mandatory"] },
+      model: async (_key, _prompt, input) => {
+        assert.ok(!JSON.stringify(input).includes("importedMandatoryProposal"));
+        const response = analysisResponse("mandatory", description) as {
+          findings: Record<string, boolean>;
+        };
+        response.findings.isDegreeMandatory = true;
+        response.findings.isDegreeAbsolutelyRequired = true;
+        return response;
+      },
+    }),
+    reimported,
+  );
+  const reviewed = skillsFirstMemory(reassessed).jobDescriptions[0];
+  assert.equal(reviewed.status, "complete");
+  assert.equal(
+    reviewed.degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired,
+    true,
+  );
+  assert.equal(
+    reviewed.analysis.importedMandatoryProposal.isDegreeAbsolutelyRequired,
+    false,
+  );
+});
+
+test("re-export keeps rejected Q2a evidence blank and preserves the mandatory review", async () => {
+  const desirable = await loadAgent("desirable");
+  const mandatory = {status:"known",findings:{degreePreferenceQuote:description, isDegreeAbsolutelyRequired:true}};
+  const rejected = await desirable(context({
+    nodeId:"desirable",
+    model: async () => ({status:"known", findings:{isDegreeDesirable:true}, evidenceIds:[]}),
+  }), [{...base, analysis:{mandatory}}]);
+  const saved = skillsFirstMemory(rejected);
+  const reexport = skillsFirstMemory(saved.jobDescriptions);
+  for(const memory of [saved,reexport]) {
+    const job = memory.jobDescriptions[0];
+    assert.equal(job.analysis.rejectedAnalysis.task, "desirable");
+    assert.deepEqual(job.analysis.mandatory, mandatory);
+    assert.equal(job.degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired,true);
+    assert.equal(job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,null);
+    assert.equal(job.degreeAnalysis.degreePreferenceQuote,null);
+    const docs = tableWorkbook(memory).sheets.find((s:{name:string})=>s.name==="Documents");
+    assert.equal(docs.rows[1][6], null);
+  }
+});
+
+test("memory and workbook accept only fully reviewed rewrites even before export records errors", () => {
+  const checks = [
+    "dutyPreservation",
+    "legalRequirements",
+    "inclusiveLanguage",
+    "readability",
+    "factualAccuracy",
+  ].map((name) => ({ name, passed: true }));
+  const jobs = ["pending", "unknown", "unknown"].map((status, index) => ({
+    ...base,
+    id: String(index),
+    status,
+    rewrittenText: "draft-" + index,
+    analysis: {
+      rewriteValidation: {
+        allChecksPassed: true,
+        checks: index === 2 ? checks : checks.slice(1),
+      },
+    },
+  }));
+  const saved = skillsFirstMemory(jobs);
+  assert.deepEqual(
+    saved.rewrittenJobDescriptions.map((job: { id: string }) => job.id),
+    ["2"],
+  );
+  const documents = tableWorkbook(saved).sheets.find(
+    (sheet: { name: string }) => sheet.name === "Documents",
+  );
+  assert.deepEqual(
+    documents.rows.slice(1).map((row: unknown[]) => row[5]),
+    [null, null, "draft-2"],
+  );
+});
+
+test("the export verifier requires a blank decision and quote when Q2a rejects an earlier preference", async () => {
+  const desirable = await loadAgent("desirable");
+  const text = "A bachelor's degree is preferred.";
+  const mandatory = analysisResponse("mandatory", text) as {
+    findings: Record<string, YpWorkflowJson>;
+  };
+  mandatory.findings.degreePreferenceQuote = text;
+  const proposed = {
+    status: "known",
+    findings: { isDegreeDesirable: true },
+    evidenceIds: [],
+  };
+  const analyzed = await analyze(
+    context({
+      configuration: { tasks: ["mandatory"] },
+      model: async () => mandatory,
+    }),
+    [{ ...base, text, originalText: text }],
+  );
+  const rejected = await desirable(
+    context({ nodeId: "desirable", model: async () => proposed }),
+    analyzed,
+  );
+  const artifacts = new Map<string, string>();
+  const records = await exportResults(
+    context({
+      artifact: async (name, content) => {
+        artifacts.set(name, content);
+      },
+    }),
+    rejected,
+  );
+  const runId = "rejected-preference";
+  const usage: UsageReservation[] = [
+    ["analyze", "mandatory", mandatory],
+    ["desirable", "desirable", proposed],
+  ].map(([nodeId, task, reply]) => ({
+    id: stableRequestId([runId, nodeId, base.id, task].join(":")),
+    runId,
+    nodeId: String(nodeId),
+    fingerprint: "fixture",
+    status: "settled",
+    maximumMicros: 1,
+    actualMicros: 1,
+    result: { content: JSON.stringify(reply) },
+    description: String(task),
+    createdAt: new Date(0).toISOString(),
+  }));
+  const input = {
+    runId,
+    usage,
+    records: records as Record<string, unknown>[],
+    memory: JSON.parse(artifacts.get("skills-first.json")!),
+    csv: Buffer.from(artifacts.get("skills-first.csv")!),
+    xlsx: await renderWorkbook(artifacts.get("skills-first.xlsx")!),
+  };
+  const row = input.memory.jobDescriptions[0];
+  assert.equal(row.analysis.mandatory.findings.degreePreferenceQuote, text);
+  assert.equal(row.analysis.rejectedAnalysis.task, "desirable");
+  const verified = await verifySkillsFirstValues(input);
+  assert.ok(verified.passed, JSON.stringify(verified.missingOrChangedValues));
+  assert.equal(verified.rawResponses, 2);
+  row.degreeAnalysis.degreePreferenceQuote = text;
+  row.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable = false;
+  const invalid = await verifySkillsFirstValues(input);
+  for (const field of [
+    "degreeAnalysis.degreePreferenceQuote",
+    "degreeAnalysis.degreeRequirementStatus.isDegreeDesirable",
+  ])
+    assert.ok(
+      invalid.missingOrChangedValues.some(
+        (issue) => issue.field === field && issue.expected === null,
+      ),
+      field,
+    );
+});
+
+test("Q2a keeps nonadjacent source passages separate in memory and the Documents sheet", async () => {
+  const passages = ["Preferred qualifications:", "  A master's degree."];
+  const text = [passages[0], "Field experience.", passages[1]].join("\r\n");
+  const desirable = await loadAgent("desirable");
+  const jobs = await desirable(
+    context({
+      nodeId: "desirable",
+      model: async () => ({
+        status: "known",
+        findings: { isDegreeDesirable: true },
+        evidenceIds: ["p0", "p2"],
+      }),
+    }),
+    [{ ...base, text, originalText: text }],
+  );
+  const memory = skillsFirstMemory(jobs);
+  const saved = memory.jobDescriptions[0];
+  assert.deepEqual(saved.analysis.desirable.evidence, passages);
+  assert.equal(saved.degreeAnalysis.degreePreferenceQuote, passages[0]);
+  for (const value of [true, false]) {
+    const imported = structuredClone(saved);
+    imported.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable = value;
+    const fresh = skillsFirstMemory(await normalize(context(), [imported])).jobDescriptions[0];
+    assert.deepEqual(fresh.analysis, {});
+    assert.equal(fresh.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable, null);
+    assert.equal(fresh.degreeAnalysis.degreePreferenceQuote, null);
+  }
+  const reexport = skillsFirstMemory([saved]).jobDescriptions[0];
+  assert.equal(reexport.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable, true);
+  assert.deepEqual(reexport.analysis.desirable.evidence, passages);
+  assert.equal(reexport.degreeAnalysis.degreePreferenceQuote, passages[0]);
+  const book = new ExcelJS.Workbook();
+  const bytes = await renderWorkbook(JSON.stringify(tableWorkbook(memory)));
+  await book.xlsx.load(bytes as unknown as Parameters<typeof book.xlsx.load>[0]);
+  const docs = book.getWorksheet("Documents")!;
+  assert.equal(docs.getCell("G2").value, passages[0]);
+  assert.equal(docs.getCell("Q1").value, "Degree preference quote 2");
+  assert.equal(docs.getCell("Q2").value, passages[1]);
+  assert.equal(book.getWorksheet("merged (master + legal)")!.getRow(2).cellCount, 76);
+});
+
 test("validation summaries preserve unknown and missing checks without changing the partner table", async () => {
   const makeJob = (id: string, values: (string | null)[]) =>
     canonicalJob({
@@ -375,9 +695,9 @@ test("validation summaries preserve unknown and missing checks without changing 
   const headers = master.getRow(2).values;
   assert.ok(Array.isArray(headers));
   assert.deepEqual(headers.slice(1), referenceHeaders);
-  assert.equal(master.getCell("AZ3").value, 7);
-  assert.equal(master.getCell("AZ4").value, null);
-  assert.equal(master.getCell("AZ5").value, null);
+  assert.equal(master.getCell("BA3").value, 7);
+  assert.equal(master.getCell("BA4").value, null);
+  assert.equal(master.getCell("BA5").value, null);
 });
 
 test("reading-level selection requires degree findings and preserves original categorical labels", async () => {
@@ -412,6 +732,7 @@ test("exports match the Unique ID column and all 74 original reference headers, 
   });
   job.degreeAnalysis.professionalLicenseRequirement.licenseType = "Surveyor";
   job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory = false;
+  job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable = true;
   job.degreeAnalysis.mandatoryStatusExplanations.degreeRequirementExplanation =
     "Supplied explanation";
   job.degreeAnalysis.educationRequirements = [
@@ -469,10 +790,11 @@ test("exports match the Unique ID column and all 74 original reference headers, 
   );
   assert.equal(csv[2][2], "00042");
   assert.equal(csv[2][24], "false");
-  assert.equal(csv[2][30], "Supplied explanation");
-  assert.equal(csv[2][50], "7.125");
-  assert.equal(csv[2][58], "Supplied manual choice");
-  assert.match(csv[3][72], /Needs review: two/);
+  assert.equal(csv[2][25], "true");
+  assert.equal(csv[2][31], "Supplied explanation");
+  assert.equal(csv[2][51], "7.125");
+  assert.equal(csv[2][59], "Supplied manual choice");
+  assert.match(csv[3][73], /Needs review: two/);
   assert.equal(
     artifacts.get("skills-first.xlsx")!.type,
     WORKBOOK_SPEC_CONTENT_TYPE,
@@ -490,7 +812,11 @@ test("exports match the Unique ID column and all 74 original reference headers, 
     ).slice(1),
     referenceHeaders,
   );
-  assert.equal(book.getWorksheet("Master sheet old")!.getRow(2).cellCount, 65);
+  assert.equal(book.getWorksheet("Master sheet old")!.getRow(2).cellCount, 66);
+  for (const name of ["merged (master + legal)", "Master sheet old"]) {
+    assert.equal(book.getWorksheet(name)!.getCell("Z2").value, "isDegreeDesirable");
+    assert.equal(book.getWorksheet(name)!.getCell("Z3").value, true);
+  }
   assert.equal(book.getWorksheet("legal research")!.rowCount, 3);
   assert.equal(book.getWorksheet("license info")!.rowCount, 2);
   assert.equal(
@@ -528,6 +854,7 @@ test("old records project only known fields and memory imports keep repeated bus
         .degreeRequirementExplanation,
       null,
     );
+    assert.equal(old.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable, null);
     assert.equal(old.validationScore, null);
     const partialReference = canonicalJob({
       ...base,

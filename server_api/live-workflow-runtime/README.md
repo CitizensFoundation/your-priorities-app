@@ -126,7 +126,9 @@ Apply the additive migration explicitly with the existing API database configura
 npm run migrate:live-workflows
 ```
 
-It creates `yp_live_workflow_workspaces`, `yp_live_workflow_documents` and `yp_live_workflow_events`, with a group foreign key. The migration is transactional, serialized and repeatable. It does not change existing agent queue tables. Then start the API with the feature enabled and rebuild the Lit client as usual.
+The baseline creates the workspace, document and event tables. The second migration adds `yp_live_workflow_records` for package views on both fresh and existing installations. All four tables are group-scoped. The migration is transactional, serialized and repeatable. Then start the API with the feature enabled and rebuild the Lit client as usual.
+
+The API database role needs PostgreSQL `TEMPORARY` permission on the database for package views. Index rebuilds prepare rows in a temporary table that drops on commit. The final replacement rechecks the selected stage and retained assets under the workspace lock. The transaction releases that lock before the analyzer queries the published rows.
 
 Route **all `/api/live-workflows` HTTP and WebSocket traffic to the same API process** for this first version. Budget locking works across PostgreSQL connections, but the WebSocket broker is in memory and is not a distributed service. Use TLS; allow `/api/live-workflows/vm/ws` WebSocket upgrades, disable proxy buffering for `/stream`, and accommodate the upload size and 15-minute upload timeout. Cookie-authenticated mutations require the correct same-origin header, including through your reverse proxy.
 
@@ -227,3 +229,33 @@ npm run test:live-workflows:container
 Install the browser dependency with `npx playwright install chromium` before the browser suite. Browser tests block all non-loopback requests and cover review/search/comparison, connection approval/import, binary uploads, targeted trials, bulk approval, pause/resume, member permissions, Codex questions and stream reconnection.
 
 The container test requires Docker and the built processing image and uses fixture model responses, without provider calls. `npm run test:live-workflows:postgres` requires `YP_WORKFLOW_TEST_DATABASE_URL` pointing to a **fresh disposable** PostgreSQL database; never use the application database. `npm run preview:live-workflows` serves a fixture-backed UI on `127.0.0.1:54822`. Also run `npx tsc --noEmit` in both `server_api` and `webApps/client`.
+
+## Optional package views
+
+A package can put a `view` in its manifest to add a tab alongside Results. The host renders the generic record table by default. To provide a different interface, register an application-built Lit renderer for the manifest's `component` in [the client registry](../../webApps/client/src/live-workflows/package-views/index.ts). The VM supplies data through verified stage outputs. The Skills First renderer embeds an application-built, same-origin page. Its static bundle ships with the API. Each data request checks group access and reads the selected run’s indexed stage.
+
+```json
+{
+  "view": {
+    "label": "Survey responses",
+    "component": "records",
+    "version": 1,
+    "recordType": "response",
+    "identity": "id",
+    "stages": ["score"],
+    "fields": [
+      { "key": "title", "path": "question.title", "label": "Question" },
+      { "key": "score", "path": "score", "label": "Score" }
+    ],
+    "filters": ["score"],
+    "sorts": ["title", "score"],
+    "children": []
+  }
+}
+```
+
+Each listed stage emits a complete array with a distinct string `id` per source record. A field path selects a scalar and preserves nulls. Child definitions select nested arrays and declare their own fields and record type. `identity` groups matching source records for counts and drill-downs. Input rows without that value use their source record ID. See the [Skills First manifest](../workflow-packages/skills-first/manifest.json) for findings and citation examples.
+
+The API projects the latest completed eligible stage into the shared table and commits the rows and checksum together. The first read also catches up a missing index from the saved assets. The run keeps its frozen manifest. An installed package may list known older manifest versions in `compatibleVersions` to enable read-only backfill for those runs. This works while the group's run, frozen source and corresponding stage assets are retained.
+
+Group members read `GET /api/live-workflows/groups/:groupId/runs/:runId/records` for counts, facets and paged records. The API accepts `search`, `sort`, `direction`, `limit`, `offset` and a URL-encoded JSON `filters` object with exact scalar values, including null. Append `/:recordId` for the source record and its related evidence. The detail response supports pagination and reports whether more evidence is available.

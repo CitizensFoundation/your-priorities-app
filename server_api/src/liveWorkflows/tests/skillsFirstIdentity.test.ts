@@ -250,7 +250,7 @@ test("Unique ID leads every job sheet and binds repeated-code research and licen
     expectedIds,
   );
   const csv = parse(artifacts.get("skills-first.csv")!) as string[][];
-  assert.equal(csv[1].length, 75);
+  assert.equal(csv[1].length, 76);
   assert.deepEqual(csv[1].slice(0, 3), ["Unique ID", "agentId", "titleCode"]);
   assert.deepEqual(
     csv.slice(2).map((row) => row[0]),

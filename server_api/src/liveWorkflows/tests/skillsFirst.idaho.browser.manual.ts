@@ -13,6 +13,7 @@ import {
   redactManualText,
 } from "./manual/environment.js";
 import { prepareIdahoData, idahoSample } from "./manual/idahoData.js";
+import { predatesQ2a } from "./manual/verification.js";
 import { BrowserEvidence } from "./manual/interactiveBrowser.js";
 import {
   idahoInstructions,
@@ -382,7 +383,7 @@ if (!values.live && !values.offline) {
             costs,
             downloaded,
           );
-          report.qualityReview = idahoQuality(rows);
+          report.qualityReview = idahoQuality(rows, predatesQ2a(rows));
         }
       } catch (error) {
         report.costReportError = redactManualText(String(error));

@@ -52,10 +52,10 @@ export async function runPackage(options: {
   request?: <T>(route: string, data: unknown) => Promise<T>;
 }) {
   const { run } = options;
-  const snapshot = await readPackage(options.root);
+  const snapshot = await readPackage(options.root, run.sourceHash);
   if (snapshot.hash !== run.sourceHash)
     throw new Error("Package source no longer matches the approved run");
-  const validators = packageValidators(snapshot.files);
+  const validators = packageValidators(snapshot.files, run.sourceHash);
   validateData(validators.input, options.inputs, "Input");
   const send =
     options.request ??

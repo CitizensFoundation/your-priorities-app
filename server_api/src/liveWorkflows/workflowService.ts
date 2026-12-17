@@ -20,6 +20,7 @@ import {
 } from "./schemas.js";
 import {
   loadPackage,
+  resolveFrozenPackageView,
   validatePackage,
   type PackageSnapshot,
   selectedAgents,
@@ -28,7 +29,7 @@ import {
 import { assistantSettings, workflowModelDefaults } from "./modelDefaults.js";
 import { reconnectEnabledTemplateAgents } from "./graph.js";
 import { apiKeyMaterialSchema, type ApiKeyMaterial } from "./apiKeyAuth.js";
-import { packageManifest } from "./runner/packageContract.js";
+import { executionManifest, manifestSchema } from "./runner/packageContract.js";
 import { codexAuthMaterialFingerprintSha256 } from "./vm/codex/codexAuthMaterial.js";
 import {
   estimateFromTrial,
@@ -78,6 +79,11 @@ interface Session {
   startedAt?: number;
   turnSettings?: YpWorkflowAssistantSettings;
 }
+// Historical seeds can predate the optional view contract.
+const snapshotMetadata = manifestSchema
+  .pick({ name: true, assistantName: true, modelRoles: true })
+  .strip();
+
 export class WorkflowService {
   readonly workspaceGroups = new Map<string, number>();
   constructor(
@@ -247,21 +253,40 @@ export class WorkflowService {
       const session = tx.state.sessionId
         ? await tx.get<Session>("session", tx.state.sessionId)
         : undefined;
-      const manifest =
-        (await tx.get<ReturnType<typeof packageManifest>>(
-          "workspace",
-          "manifest",
-        )) ??
-        packageManifest(
-          (await tx.get<PackageSnapshot>("seed", "initial"))?.files ??
-            (await loadPackage(tx.state.config.packageId)).files,
+      const saved: unknown =
+        (await tx.get("workspace", "manifest")) ??
+        JSON.parse(
+          ((await tx.get<PackageSnapshot>("seed", "initial"))?.files ??
+            (await loadPackage(tx.state.config.packageId)).files)["manifest.json"],
         );
+      const manifest = snapshotMetadata.parse(saved);
+      const runs = await tx.list<YpWorkflowRun>("run");
+      const frozen = await tx.sourceManifests([
+        ...new Set(runs.map((run) => run.sourceHash)),
+      ]);
+      // Agent edits often leave the view unchanged across many source hashes.
+      const resolved = new Map<string, YpPackageView | undefined>();
+      const packageViewsBySource: Record<string, YpPackageView> = {};
+      for (const [hash, text] of frozen) {
+        if (!resolved.has(text)) {
+          resolved.set(
+            text,
+            await resolveFrozenPackageView(tx.state.config.packageId, text),
+          );
+        }
+        const view = resolved.get(text);
+        if (view) packageViewsBySource[hash] = view;
+      }
       return {
         workspace: tx.state,
+        packageViewsBySource,
+        packageView: runs.length
+          ? undefined
+          : await resolveFrozenPackageView(tx.state.config.packageId, saved),
         assistantName: manifest.assistantName ?? `${manifest.name} Assistant`,
         assets: await tx.list<YpWorkflowAsset>("asset"),
         runs: await Promise.all(
-          (await tx.list<YpWorkflowRun>("run")).map(async (run) => {
+          runs.map(async (run) => {
             // Older runs already saved their catalog separately; never substitute today's defaults.
             const models =
               run.modelCatalog ??
@@ -1136,7 +1161,13 @@ export class WorkflowService {
     });
   }
   async packageSnapshot(groupId: number): Promise<PackageSnapshot> {
-    const state = await this.store.transact(groupId, async (tx) => tx.state);
+    const { state, approvedHash } = await this.store.transact(
+      groupId,
+      async (tx) => ({
+        state: tx.state,
+        approvedHash: await tx.get<string>("workspace", "sourceHash"),
+      }),
+    );
     const response = z
       .object({
         data: z.object({
@@ -1149,12 +1180,14 @@ export class WorkflowService {
           groupId,
           workspaceId: state.id,
           rootPath: this.root(state),
+          ...(approvedHash ? { approvedHash } : {}),
         }),
       );
     const snapshot = {
-      ...validatePackage(response.data.files),
+      ...validatePackage(response.data.files, approvedHash),
       runtimeImage: response.data.runtimeImage,
     };
+    const manifest = executionManifest(snapshot.files);
     return this.store.transact(groupId, async (tx) => {
       if (tx.state.revision !== state.revision)
         throw new ConflictError(
@@ -1171,10 +1204,10 @@ export class WorkflowService {
         await tx.put("source-revision", snapshot.hash, {
           hash: snapshot.hash,
           at: new Date().toISOString(),
-          version: packageManifest(snapshot.files).version,
+          version: manifest.version,
           agents: snapshot.graph.nodes.filter((n) => n.kind === "agent").length,
         });
-      await tx.put("workspace", "manifest", packageManifest(snapshot.files));
+      await tx.put("workspace", "manifest", manifest);
       return snapshot;
     });
   }
@@ -1222,6 +1255,11 @@ export class WorkflowService {
         );
       const snapshot = await tx.get<PackageSnapshot>("source", hash);
       if (!snapshot) throw new NotFoundError("Package revision", hash);
+      const restored = validatePackage(snapshot.files, hash);
+      if (restored.hash !== hash)
+        throw new ConflictError(
+          "Package source does not match the saved revision",
+        );
       const result = z
         .object({
           data: z.object({ hash: z.literal(hash), backup: z.string() }),
@@ -1234,15 +1272,16 @@ export class WorkflowService {
               groupId,
               workspaceId: tx.state.id,
               rootPath: this.root(tx.state),
+              approvedHash: hash,
               files: snapshot.files,
             },
             300_000,
           ),
         );
-      tx.state.graph = snapshot.graph;
+      tx.state.graph = restored.graph;
       tx.state.revision++;
       await tx.put("workspace", "sourceHash", hash);
-      await tx.put("workspace", "manifest", packageManifest(snapshot.files));
+      await tx.put("workspace", "manifest", executionManifest(restored.files));
       await tx.emit("package.restored", {
         hash,
         userId: actor.userId,
@@ -1622,7 +1661,7 @@ export class WorkflowService {
             u.status !== "settled" &&
             !(
               u.status === "unknown" &&
-              u.evidenceGap !== undefined
+              (u.evidenceGap !== undefined || u.replacementRequestId !== undefined)
             ),
         )
       )

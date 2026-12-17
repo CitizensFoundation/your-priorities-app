@@ -15,7 +15,9 @@ import {
   readPackage,
   selectedAgents,
   skillsFirstPackage,
+  validatePackage,
 } from "../packages.js";
+import { fingerprint } from "../schemas.js";
 import { runPackage } from "../runner/run.js";
 import { run as runFixture } from "./memoryStore.js";
 
@@ -116,6 +118,32 @@ test("package contracts reject unsupported SDKs, missing schemas and invalid mod
       }),
     );
 });
+test("frozen legacy view metadata never bypasses the execution contract", async () => {
+  const { files } = await skillsFirstPackage();
+  const legacy = { ...JSON.parse(files["manifest.json"]), view: "table" };
+  for (const invalid of [
+    { sdkVersion: 99 },
+    { inputSchema: "schemas/missing.json" },
+    { modelRoles: ["review"] },
+  ]) {
+    const broken = {
+      ...files,
+      "manifest.json": JSON.stringify({ ...legacy, ...invalid }),
+    };
+    assert.throws(() => validatePackage(broken, fingerprint(broken)));
+  }
+  const saved = { ...files, "manifest.json": JSON.stringify(legacy) };
+  assert.throws(() => validatePackage(saved), /view/);
+  assert.throws(() => packageValidators(saved), /view/);
+  const hash = fingerprint(saved);
+  assert.equal(validatePackage(saved, hash).hash, hash);
+  assert.ok(packageValidators(saved, hash).output);
+  assert.throws(
+    () => validatePackage({ ...saved, "AGENTS.md": "Edited" }, hash),
+    /view/,
+  );
+});
+
 test("targeted experiments include upstream agents and exclude unrelated branches", async () => {
   const snapshot = await skillsFirstPackage();
   assert.deepEqual(selectedAgents(snapshot.graph, "analyze"), [

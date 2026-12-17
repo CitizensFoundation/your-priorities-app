@@ -180,7 +180,7 @@ export function verifyIdahoResearch(
     limits: unknown;
   }[] = [];
   const issues: string[] = [];
-  const reportedTimeouts = new Set<string>();
+  const reportedGaps = new Set<string>();
   let quotesVerified = 0;
   for (const job of records) {
     const analysis = object(job.analysis);
@@ -201,16 +201,21 @@ export function verifyIdahoResearch(
       const sources = array(stage.sources).map(object);
       for (const source of sources) {
         const coverage = object(source.coverage);
-        if (coverage.evidenceGap !== "supplemental_document_timeout") continue;
+        // Archived agents receive the timeout signal for either failure.
+        // Compare receipts with the actual retrieval outcome when recorded.
+        const reason = coverage.recoveryReason ?? coverage.evidenceGap;
+        if (
+          reason !== "supplemental_document_timeout" &&
+          reason !== "supplemental_document_bad_gateway"
+        ) continue;
         const entry = usage.find((u) => u.id === coverage.requestId);
         const prior = requests.find((u) => u.id === coverage.sourceRequestId);
         if (
           !entry ||
-          (entry.evidenceGap !== "supplemental_document_timeout" &&
+          (entry.evidenceGap !== reason &&
             !(
               entry.status === "settled" &&
-              object(entry.result).evidenceGap ===
-                "supplemental_document_timeout"
+              object(entry.result).evidenceGap === reason
             )) ||
           entry.runId !== runId ||
           entry.nodeId !== nodeId ||
@@ -222,7 +227,7 @@ export function verifyIdahoResearch(
           coverage.url !== source.url
         )
           issues.push(
-            `${job.id}: supplemental document timeout lacks matching retrieval provenance`,
+            `${job.id}: unavailable supplemental document lacks matching retrieval provenance`,
           );
         else {
           try {
@@ -234,7 +239,7 @@ export function verifyIdahoResearch(
               String(source.url),
               entry.recordId,
             );
-            reportedTimeouts.add(entry.id);
+            reportedGaps.add(entry.id);
           } catch {
             issues.push(
               `${job.id}: the cited URL was absent from the retrieval that authorized the supplemental document`,
@@ -262,7 +267,7 @@ export function verifyIdahoResearch(
           issues.push(
             `${job.id}: unanswered follow-up is missing its receipt or evidence gap`,
           );
-        else reportedTimeouts.add(entry.id);
+        else reportedGaps.add(entry.id);
       }
       const citations = array(stage.citations).map(object);
       for (const citation of citations) {
@@ -349,10 +354,10 @@ export function verifyIdahoResearch(
       entry.runId === runId &&
       parents.has(entry.recordId) &&
       (entry.evidenceGap || object(entry.result).evidenceGap === "supplemental_document_timeout") &&
-      !reportedTimeouts.has(entry.id)
+      !reportedGaps.has(entry.id)
     )
       issues.push(
-        `${entry.recordId}: ${entry.nodeId} omitted a timed-out retrieval from its results`,
+        `${entry.recordId}: ${entry.nodeId} omitted an unavailable retrieval from its results`,
       );
   return {
     passed: !issues.length && findings.length > 0,

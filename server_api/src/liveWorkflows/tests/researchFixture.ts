@@ -87,3 +87,39 @@ export function researchResponse(system: string, input: any): YpWorkflowJson {
     followUpQueries: [],
   };
 }
+
+/** The same citation and reviewed research envelope the research agent saves. */
+export function reviewedResearchFixture<
+  T extends { sourceUrl: string; evidenceQuote: string },
+>(findings: T[]) {
+  const citations = findings.map(
+    ({ sourceUrl: url, evidenceQuote: quote }) => ({ url, quote }),
+  );
+  const sources = citations.map(({ url, quote }) => ({
+    url,
+    sourceRequestId: "fixture-search",
+    authority: "statute",
+    jurisdictionMatches: true,
+    truncated: false,
+    extraction: {
+      status: "known",
+      requirements: [{ quotes: [quote] }],
+      gaps: [],
+    },
+  }));
+  const education = {
+    status: "known",
+    gaps: [],
+    conflicts: [],
+    sources,
+    review: {
+      supported: true,
+      jurisdictionCorrect: true,
+      conflictsResolved: true,
+      issues: [] as string[],
+    },
+    citations: structuredClone(citations),
+    educationRequirementResearchResults: structuredClone(findings),
+  };
+  return { citations, analysis: { research: { education } } };
+}

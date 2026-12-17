@@ -10,6 +10,7 @@ import { Readable } from "node:stream";
 import path from "node:path";
 import { z } from "zod";
 import { WorkflowService, type WorkflowActor } from "./workflowService.js";
+import { PackageRecords } from "./packageRecords.js";
 import { ResultService } from "./results.js";
 import { AssetService } from "./assets.js";
 import {
@@ -29,7 +30,7 @@ import {
 } from "./services/errors.js";
 import { json, money, fingerprint } from "./schemas.js";
 import { requireRun, type UsageReservation } from "./budget.js";
-import { packageCatalog } from "./packages.js";
+import { bundledPackageRoot, packageCatalog } from "./packages.js";
 import { workflowModelDefaults } from "./modelDefaults.js";
 import { reuseRequest } from "./reuse.js";
 import {
@@ -43,6 +44,7 @@ type AsyncRoute = (req: Request, res: Response) => Promise<unknown>;
 export interface LiveWorkflowControllerDependencies {
   service: WorkflowService;
   assets: AssetService;
+  records?: PackageRecords;
   groupAccess(groupId: number, userId: number): Promise<WorkflowActor>;
   groupChoices(
     userId: number,
@@ -75,13 +77,10 @@ export async function createLiveWorkflowsController() {
     new ModelGateway(store),
     new ConnectorService(store, secrets),
   );
+  const assets = new AssetService(store,
+    process.env.YP_LIVE_WORKFLOW_DATA_ROOT ?? path.resolve(".live-workflow-data"));
   return new LiveWorkflowsController({
-    service,
-    assets: new AssetService(
-      store,
-      process.env.YP_LIVE_WORKFLOW_DATA_ROOT ??
-        path.resolve(".live-workflow-data"),
-    ),
+    service, assets, records: new PackageRecords(models.sequelize, assets),
     ...access,
   });
 }
@@ -229,6 +228,45 @@ export class LiveWorkflowsController {
       }
       next();
     });
+    // Serve the reviewed application build. Run snapshots supply data only.
+    const analyzerBuild = path.join(bundledPackageRoot, "skills-first/ui/build");
+    this.router.use("/package-views/skills-first/assets",
+      express.static(path.join(analyzerBuild, "assets"), { immutable: true, maxAge: "1y", index: false }));
+    const analyzerPath = "/groups/:groupId/runs/:id/analyzer";
+    for (const [suffix, action] of [
+      ["view", "view"], ["status", "status"], ["revision", "revision"], ["analysis-tree", "areas"],
+      ["analysis-tree/:area", "tree"], ["query", "query"],
+    ] as const) {
+      this.route(action === "query" ? "post" : "get", analyzerPath + "/" + suffix, async (req, res) => {
+        await this.actor(req);
+        const id = z.string().uuid().parse(req.params.id);
+        const records = this.dependencies.records;
+        if (!records) throw new NotFoundError("Package view", id);
+        res.setHeader("Cache-Control", "private, no-store");
+        if (res.destroyed) return;
+        const pending = new AbortController();
+        const disconnect = () => pending.abort();
+        res.once("close", disconnect);
+        let result;
+        try {
+          result = await records.analyzer(
+            this.group(req), id, action, action === "tree" ? req.params.area : req.body,
+            stamp => res.setHeader("X-Workflow-Stage", stamp), pending.signal,
+          );
+        } catch (error) {
+          if (pending.signal.aborted && error === pending.signal.reason) return;
+          throw error;
+        } finally {
+          res.off("close", disconnect);
+        }
+        if (res.destroyed) return;
+        if (action !== "view") return result;
+        res.setHeader("X-Frame-Options", "SAMEORIGIN");
+        res.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'");
+        await new Promise<void>((resolve, reject) => res.sendFile(path.join(analyzerBuild, "index.html"),
+          error => error ? reject(error) : resolve()));
+      });
+    }
     this.route("get", "/catalog", async (req) => {
       if (!req.user) throw new ForbiddenError();
       return {
@@ -588,6 +626,21 @@ export class LiveWorkflowsController {
         });
       },
     );
+    for (const detail of [false, true]) {
+      const route = "/groups/:groupId/runs/:id/records" + (detail ? "/:recordId" : "");
+      this.route("get", route, async (req, res) => {
+        await this.actor(req);
+        res.setHeader("Cache-Control", "private, no-store");
+        const groupId = this.group(req);
+        const runId = z.string().uuid().parse(req.params.id);
+        const records = this.dependencies.records;
+        if (!records) throw new NotFoundError("Package view", runId);
+        return detail
+          ? records.detail(groupId, runId, z.string().min(1).max(600).parse(req.params.recordId), req.query,
+              stamp => res.setHeader("X-Workflow-Stage", stamp))
+          : records.page(groupId, runId, req.query);
+      });
+    }
     this.route("get", "/groups/:groupId/runs/:id/results", async (req) => {
       await this.actor(req);
       return new ResultService(this.store, this.assets).page(
@@ -851,6 +904,11 @@ export class LiveWorkflowsController {
             data,
             `progress:${randomUUID()}`,
           );
+          if (data.complete && data.stageOutput && this.dependencies.records) {
+            // The stage is durable. A failed derived index can be rebuilt on the next read.
+            void this.dependencies.records.synchronize(groupId, runId).catch(() =>
+              console.warn("Package record indexing deferred for run", runId));
+          }
           return { ok: true };
         }
         const body = z

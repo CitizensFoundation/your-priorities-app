@@ -17,6 +17,7 @@ const [normalize, levels, analyze, research, rewrite, exportResults] =
   );
 const evaluate = await loadEvaluator();
 import { researchResponse } from "./researchFixture.js";
+import { reviewedFinding } from "../skillsFirstAnalyzer/provenance.js";
 import { ConnectorService } from "../connectors.js";
 import { SecretBox } from "../secrets.js";
 import { estimateFromTrial, type UsageReservation } from "../budget.js";
@@ -954,6 +955,34 @@ test("empty research can use its remaining follow-up budget and synthesis sees o
   assert.equal(followups, 1);
   assert.deepEqual(result[0].errors, []);
   assert.equal(result[0].analysis.research.education.status, "known");
+  const finding = result[0].degreeAnalysis.deepResearchResults[0];
+  assert.equal(reviewedFinding(result[0], finding), true);
+  const fresh = (await normalize(context("normalize"), result)) as any[];
+  const imported = fresh[0].degreeAnalysis.deepResearchResults[0];
+  assert.equal(imported.status, "unknown");
+  assert.equal(imported.evidenceQuote, finding.evidenceQuote);
+  assert.equal(
+    reviewedFinding(fresh[0], { ...imported, status: "known" }),
+    false,
+  );
+  // A fresh review can substantiate the exact same imported claim even
+  // when the evidence ID assigned by the prior synthesis differs.
+  imported.evidenceId = "old-passage-id";
+  const reviewed = (await research(
+    context("education", {
+      configuration: { queriesPerRound: 1, maxSources: 1, maxFollowupRounds: 0 },
+      connector: async () => ({
+        pages: [{ url: finding.sourceUrl, markdown: finding.evidenceQuote }],
+      }),
+      model: async (_key, system, value) => researchResponse(system, value),
+    }),
+    fresh,
+  )) as any[];
+  assert.deepEqual(reviewed[0].errors, []);
+  const confirmed = reviewed[0].degreeAnalysis.deepResearchResults;
+  assert.equal(confirmed.length, 1);
+  assert.notEqual(confirmed[0].evidenceId, "old-passage-id");
+  assert.equal(reviewedFinding(reviewed[0], confirmed[0]), true);
   assert.equal(
     result[0].degreeAnalysis.deepResearchResults[0].sourceUrl,
     "https://fixture.example/2",

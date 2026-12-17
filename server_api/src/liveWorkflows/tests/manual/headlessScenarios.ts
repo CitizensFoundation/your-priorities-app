@@ -29,7 +29,7 @@ export const exportFixturePath = new URL(
   import.meta.url,
 ).pathname;
 const step = (text: string) => console.info(`[headless] ${text}`);
-const stages = ["normalize", "levels", "analyze", "rewrite", "export"];
+const stages = ["normalize", "levels", "analyze", "desirable", "rewrite", "export"];
 
 export async function save(
   directory: string,

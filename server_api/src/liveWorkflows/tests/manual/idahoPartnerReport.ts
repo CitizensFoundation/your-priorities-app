@@ -23,7 +23,6 @@ const columns = JSON.parse(
     "utf8",
   ),
 ) as Record<"core" | "license" | "legal", { header: string; path: string }[]>;
-const allColumns = [...columns.core, ...columns.license, ...columns.legal];
 const degrees = [
   "none",
   "High school",
@@ -47,6 +46,7 @@ const booleans = new Set([
   "needsCollegeDegree",
   "includesMultipleJobLevelsWithDifferentEducationalRequirements",
   "isDegreeMandatory",
+  "isDegreeDesirable",
   "hasAlternativeQualifications",
   "multipleQualificationPaths",
   "isDegreeAbsolutelyRequired",
@@ -81,8 +81,14 @@ const csvTable = (rows: unknown[][]) =>
   rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 
 /** Audit the partner's contract independently of producer schemas. Never turn unknown into false/n/a. */
-export function auditPartnerCsv(csv: Buffer | string) {
+export function auditPartnerCsv(csv: Buffer | string, legacyRun = false) {
   const table: string[][] = parse(csv, { bom: true });
+  // A frozen pre-Q2a export keeps its original headers. Consolidating its parts
+  // with the current exporter adds the new, unassessed field.
+  const core = legacyRun && !table[1]?.includes("isDegreeDesirable")
+    ? columns.core.filter((column) => column.header !== "isDegreeDesirable")
+    : columns.core;
+  const allColumns = [...core, ...columns.license, ...columns.legal];
   assert.deepEqual(
     table[1],
     allColumns.map((column) => column.header),
@@ -142,9 +148,9 @@ export function auditPartnerCsv(csv: Buffer | string) {
         ? "Correct when no processing error occurred"
         : sourceFields.has(column.header)
           ? "Not a column in the supplied Idaho CSV; needs supplied source/manual/category data, not an invented value"
-          : index >= columns.core.length + columns.license.length
+          : index >= core.length + columns.license.length
             ? "Requires a supported retrieved legal finding; inspect per-record research coverage and gaps"
-            : index >= columns.core.length
+            : index >= core.length
               ? "Requires license/research evidence and, for WVU or manual fields, a supplied comparison dataset"
               : [
                     "licenseType",
@@ -297,7 +303,8 @@ export async function writePartnerBundle(options: {
   const csv = await readFile(
     path.join(directory, "idaho-trial-results.csv"),
   ).catch(() => undefined);
-  const audit = csv ? auditPartnerCsv(csv) : null;
+  const legacyRun = run?.graph.nodes.every((node) => node.id !== "desirable") ?? false;
+  const audit = csv ? auditPartnerCsv(csv, legacyRun) : null;
   const delivery = JSON.parse(
     await readFile(path.join(output, "export-delivery.json"), "utf8").catch(
       () => "null",
@@ -308,7 +315,7 @@ export async function writePartnerBundle(options: {
     note?: string;
   } | null;
   const coverage = run ? partnerStageCoverage(run, records) : [];
-  const quality = idahoQuality(records);
+  const quality = idahoQuality(records, legacyRun);
   if (data.rows.length === 50) {
     await writeFile(
       path.join(directory, "flagged-originals.csv"),
@@ -379,7 +386,7 @@ export async function writePartnerBundle(options: {
   const unavailableDocuments = coverage.flatMap((stage) =>
     stage.records.flatMap((row) =>
       row.unavailableDocuments.map(
-        (doc) => `- ${row.name} (${stage.nodeId}) · ${doc.url}`,
+        (doc) => `- ${row.name} (${stage.nodeId}) · ${doc.reason === "supplemental_document_bad_gateway" ? "HTTP 502" : "timeout"} · ${doc.url}`,
       ),
     ),
   );
@@ -443,7 +450,7 @@ export async function writePartnerBundle(options: {
       : delivery?.consolidated
         ? "idaho-trial-results.xlsx and .csv consolidate all production parts using the production formatter. Unchanged browser-downloaded originals are in production-exports/; see export-delivery.json. The consolidated files have"
         : "idaho-trial-results.xlsx and .csv are the exact production artifacts downloaded in the browser, with";
-  const readme = `Idaho Skills First — first ${data.rows.length} records\n\n${options.mode === "offline" ? "OFFLINE REHEARSAL: MODEL RESULTS AND COSTS ARE SIMULATED.\n\n" : "Live model and Firecrawl run.\n\n"}Execution: ${options.executionPassed ? "passed" : "incomplete / failed"}. Partner filter compatibility: ${audit?.filterReady ? "passed the supplied checks" : "NEEDS REVIEW — see contract-issues.csv"}.\n\nInput: exactly the first ${data.rows.length} CSV data records, preserving original order and repeated class codes. These contain ${new Set(data.rows.map((row: IdahoRow) => row["Class Code"])).size} distinct class codes; repeated codes are distinct source rows, not duplicates to discard. Levels may create additional output records. Research/license joins may create additional spreadsheet rows.\n\nScope: adaptation, normalization, level splitting/verification, all seven analysis tasks, license research, education/statute research, rewriting with independent review, dataset comparison, license/education comparison, and export. stage-coverage.json records what actually completed and each job's missing evidence. Running a stage does not establish a legal conclusion.\n\nThe original Idaho CSV has only Class Code, Class Title, Pay Schedule, Pay Grade, FLSA Code, Summary, Duties and Responsibilities, and Qualifications. It does not supply work week, bargaining unit, department, source URL, CSC revisions, occupational categories or manual notes. Pay grade is not a dollar salary range. No WVU/manual reference dataset was supplied: comparison stages may report missing evidence. Unknown booleans have NOT been replaced with FALSE, and unresolved consistency checks have NOT been relabelled n/a. Those are filter-contract issues requiring resolution before import.\n\nOutputs: ${exportDescription}${csv ? " 75 master columns (Unique ID first, then the original 74 columns) and two header rows (descriptions, then field names)." : ""} JSON retains original texts, findings, reviews, citations and research gaps. field-completeness.csv covers all 75 columns; contract-issues.csv lists disallowed values and blank required booleans. The workbook includes Documents, legal research and review/provenance sheets. Screenshots record the UI states reached during this run.\n\nCosts: settled processing ${usd(costs?.totals.settledMicros)}; unresolved reservations ${usd(costs?.totals.reservedMicros)}; Codex estimated ${usd(costs?.totalCodexEstimatedMicros)}. Firecrawl credits ${costs?.firecrawl.credits ?? "unavailable"}; their allocated plan cost is included in processing, not an additional charge. Agent breakdown: agent-costs.csv. Processing cap ${usd(options.processingCapMicros ?? 5_000_000)}. Run mode: ${run?.mode ?? "unstarted"}.\n\n${options.error ? `Run issue: ${redactManualText(String(options.error))}\n\n` : ""}Share this for-partners folder. Private harness diagnostics and the resumable run archive are kept in its parent directory. SHA256SUMS.json lists every included artifact.\n`;
+  const readme = `Idaho Skills First — first ${data.rows.length} records\n\n${options.mode === "offline" ? "OFFLINE REHEARSAL: MODEL RESULTS AND COSTS ARE SIMULATED.\n\n" : "Live model and Firecrawl run.\n\n"}Execution: ${options.executionPassed ? "passed" : "incomplete / failed"}. Partner filter compatibility: ${audit?.filterReady ? "passed the supplied checks" : "NEEDS REVIEW — see contract-issues.csv"}.\n\nInput: exactly the first ${data.rows.length} CSV data records, preserving original order and repeated class codes. These contain ${new Set(data.rows.map((row: IdahoRow) => row["Class Code"])).size} distinct class codes; repeated codes are distinct source rows, not duplicates to discard. Levels may create additional output records. Research/license joins may create additional spreadsheet rows.\n\nScope: adaptation, normalization, level splitting/verification, all seven analysis tasks, ${legacyRun ? "" : "the independent Q2a degree preference check, "}license research, education/statute research, rewriting with independent review, dataset comparison, license/education comparison, and export. stage-coverage.json records what actually completed and each job's missing evidence. Running a stage does not establish a legal conclusion.\n\nThe original Idaho CSV has only Class Code, Class Title, Pay Schedule, Pay Grade, FLSA Code, Summary, Duties and Responsibilities, and Qualifications. It does not supply work week, bargaining unit, department, source URL, CSC revisions, occupational categories or manual notes. Pay grade is not a dollar salary range. No WVU/manual reference dataset was supplied: comparison stages may report missing evidence. Unknown booleans have NOT been replaced with FALSE, and unresolved consistency checks have NOT been relabelled n/a. Those are filter-contract issues requiring resolution before import.\n\nOutputs: ${exportDescription}${audit ? ` ${audit.columns} master columns (Unique ID first) and two header rows (descriptions, then field names).` : ""} JSON retains original texts, findings, reviews, citations and research gaps. field-completeness.csv covers all exported columns; contract-issues.csv lists disallowed values and blank required booleans. The workbook includes Documents, legal research and review/provenance sheets. Screenshots record the UI states reached during this run.\n\nCosts: settled processing ${usd(costs?.totals.settledMicros)}; unresolved reservations ${usd(costs?.totals.reservedMicros)}; Codex estimated ${usd(costs?.totalCodexEstimatedMicros)}. Firecrawl credits ${costs?.firecrawl.credits ?? "unavailable"}; their allocated plan cost is included in processing, not an additional charge. Agent breakdown: agent-costs.csv. Processing cap ${usd(options.processingCapMicros ?? 5_000_000)}. Run mode: ${run?.mode ?? "unstarted"}.\n\n${options.error ? `Run issue: ${redactManualText(String(options.error))}\n\n` : ""}Share this for-partners folder. Private harness diagnostics and the resumable run archive are kept in its parent directory. SHA256SUMS.json lists every included artifact.\n`;
   const clarifiedReadme =
     summary.allAgentsCompleted && !options.executionPassed
       ? readme.replace(
@@ -457,7 +464,7 @@ export async function writePartnerBundle(options: {
       ? `PILOT RESULTS ONLY. The upload contains ${data.rows.length} jobs. These results cover the ${run.inputCount} sampled jobs. The full batch was not approved.\n\n`
       : "") +
       clarifiedReadme +
-      (unavailableDocuments.length ? "\nSupplemental documents that timed out\n" + unavailableDocuments.join("\n") + "\n" : "") +
+      (unavailableDocuments.length ? "\nUnavailable supplemental documents\n" + unavailableDocuments.join("\n") + "\n" : "") +
       (unansweredSearches.length
         ? "\nUnanswered follow-up searches\nThe following searches timed out. Earlier evidence remains available for each job.\n" +
           unansweredSearches.join("\n") +

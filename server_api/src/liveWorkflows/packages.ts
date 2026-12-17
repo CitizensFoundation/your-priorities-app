@@ -1,10 +1,14 @@
 import { open, readdir, lstat, realpath } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { graphSchema, fingerprint, identifier } from "./schemas.js";
 import { z } from "zod";
-import { packageManifest } from "./runner/packageContract.js";
+import {
+  executionManifest,
+  manifestSchema,
+  packageManifest,
+} from "./runner/packageContract.js";
 import { orderedAgents } from "./graph.js";
 
 export const sourceFilesSchema = z.record(
@@ -23,7 +27,10 @@ export interface PackageSnapshot {
   runtimeImage?: string;
 }
 
-export async function readPackage(root: string): Promise<PackageSnapshot> {
+export async function readPackage(
+  root: string,
+  approvedHash?: string,
+): Promise<PackageSnapshot> {
   const canonicalRoot = await realpath(root);
   if (canonicalRoot !== path.resolve(root))
     throw new Error("Package roots cannot contain symlinks");
@@ -63,9 +70,12 @@ export async function readPackage(root: string): Promise<PackageSnapshot> {
     }
   }
   await walk(root);
-  return validatePackage(files);
+  return validatePackage(files, approvedHash);
 }
-export function validatePackage(value: unknown): PackageSnapshot {
+export function validatePackage(
+  value: unknown,
+  approvedHash?: string,
+): PackageSnapshot {
   const files = sourceFilesSchema.parse(value);
   if (
     Object.keys(files).length > 500 ||
@@ -73,11 +83,15 @@ export function validatePackage(value: unknown): PackageSnapshot {
   )
     throw new Error("Package exceeds snapshot limits");
   const graph = graphSchema.parse(JSON.parse(files["graph.json"]));
-  packageManifest(files);
+  // Only byte-identical, previously accepted source may carry legacy view
+  // metadata. Any edit returns the entire package to the current contract.
+  const hash = fingerprint(files);
+  if (hash === approvedHash) executionManifest(files);
+  else packageManifest(files);
   for (const node of graph.nodes)
     if (node.entrypoint && !files[node.entrypoint])
       throw new Error(`Missing agent source: ${node.entrypoint}`);
-  return { files, graph, hash: fingerprint(files) };
+  return { files, graph, hash };
 }
 
 /** Apply defaults only at workspace creation, preserving explicit package choices. */
@@ -121,9 +135,11 @@ export function selectedAgents(
 export async function skillsFirstPackage() {
   return loadPackage("skills-first");
 }
-const packageRoot = () =>
-  process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT ??
-  fileURLToPath(new URL("../../workflow-packages", import.meta.url));
+// Published API tarballs move the compiled modules up one directory.
+const publishedRoot = fileURLToPath(new URL("../workflow-packages", import.meta.url));
+export const bundledPackageRoot = existsSync(path.join(publishedRoot, "skills-first/manifest.json"))
+  ? publishedRoot : fileURLToPath(new URL("../../workflow-packages", import.meta.url));
+const packageRoot = () => process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT ?? bundledPackageRoot;
 export async function loadPackage(id: string) {
   identifier.refine((value) => !value.includes("..")).parse(id);
   return readPackage(path.join(packageRoot(), id));
@@ -147,4 +163,59 @@ export async function packageCatalog(): Promise<
     catalog.push(manifest);
   }
   return catalog;
+}
+
+// View discovery is best effort. An incompatible legacy value must never
+// be interpreted as a missing view eligible for a compatibility upgrade.
+function readViewManifest(manifest: unknown) {
+  if (typeof manifest === "string") {
+    try {
+      manifest = JSON.parse(manifest);
+    } catch {
+      return undefined;
+    }
+  }
+  const parsed = manifestSchema.safeParse(manifest);
+  return parsed.success ? parsed.data : undefined;
+}
+
+export async function resolveFrozenPackageView(
+  packageId: string,
+  manifest: unknown,
+): Promise<YpPackageView | undefined> {
+  const frozen = readViewManifest(manifest);
+  return frozen && resolvePackageView(packageId, frozen);
+}
+
+/** Historical runs keep their frozen source. An installed package may explicitly
+ * declare its current read-only view compatible with an older output version. */
+export async function resolvePackageView(
+  packageId: string,
+  manifest: ReturnType<typeof packageManifest>,
+): Promise<YpPackageView | undefined> {
+  if (manifest.id !== packageId) return undefined;
+  const filename = path.join(packageRoot(), identifier.parse(packageId), "manifest.json");
+  let text: string;
+  try {
+    // An optional upgrade must not block workspace access, even if the
+    // installation was replaced by a directory, symlink or named pipe.
+    const handle = await open(
+      filename,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > 1_000_000) return manifest.view;
+      text = await handle.readFile("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return manifest.view;
+  }
+  const installed = readViewManifest(text);
+  if (installed?.id === packageId && installed.view?.compatibleVersions.includes(manifest.version) &&
+      (!manifest.view || (installed.view.component === manifest.view.component && installed.view.version > manifest.view.version)))
+    return installed.view;
+  return manifest.view;
 }

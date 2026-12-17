@@ -3,8 +3,9 @@ import { promisify } from "node:util";
 import { readPackage } from "../packages.js";
 import { packageValidators } from "./packageContract.js";
 
-const { files } = await readPackage("/package");
-packageValidators(files);
+const approvedHash = process.argv[2];
+const { files } = await readPackage("/package", approvedHash);
+packageValidators(files, approvedHash);
 await promisify(execFile)(
   process.execPath,
   [

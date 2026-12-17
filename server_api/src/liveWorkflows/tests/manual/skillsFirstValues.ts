@@ -6,7 +6,7 @@ import { parse } from "csv-parse/sync";
 import { stableRequestId } from "../../runner/socketClient.js";
 import { modelJson } from "../../runner/modelJson.js";
 import type { UsageReservation } from "../../budget.js";
-import { analysisNames } from "./verification.js";
+import { allAnalysisNames, hasAcceptedRewrite, predatesQ2a } from "./verification.js";
 
 const object = (value: unknown): Record<string, any> =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -61,6 +61,9 @@ const projections: Record<string, Record<string, string>> = {
       ]),
     ),
     degreePreferenceQuote: "degreeAnalysis.degreePreferenceQuote",
+  },
+  desirable: {
+    isDegreeDesirable: "degreeAnalysis.degreeRequirementStatus.isDegreeDesirable",
   },
   licenses: Object.fromEntries(
     [
@@ -162,6 +165,7 @@ export async function verifySkillsFirstValues(input: {
     } else equal(recordId, field, actual, expected);
   };
   const jobs = (memory.jobDescriptions ?? []) as Record<string, unknown>[];
+  const legacy = predatesQ2a(jobs);
   equal(null, "memory.jobDescriptions", jobs, input.records);
   equal(
     null,
@@ -171,12 +175,7 @@ export async function verifySkillsFirstValues(input: {
       (job.errors as string[]).map((error) => `${job.id}: ${error}`),
     ),
   );
-  const accepted = jobs.filter(
-    (job) =>
-      job.rewrittenText &&
-      !(job.errors as string[]).length &&
-      object(object(job.analysis).rewriteValidation).allChecksPassed === true,
-  );
+  const accepted = jobs.filter(hasAcceptedRewrite);
   equal(
     null,
     "memory.rewrittenJobDescriptions",
@@ -188,6 +187,17 @@ export async function verifySkillsFirstValues(input: {
   for (const job of jobs) {
     const id = String(job.id),
       analysis = object(job.analysis);
+    const rejectedPreference =
+      !analysis.desirable && object(analysis.rejectedAnalysis).task === "desirable";
+    if (rejectedPreference) {
+      // Rejection supersedes the legacy mandatory quote even if the provider
+      // response could not be parsed or there is no settled receipt.
+      for (const path of [
+        "degreeAnalysis.degreeRequirementStatus.isDegreeDesirable",
+        "degreeAnalysis.degreePreferenceQuote",
+      ])
+        equal(id, path, at(job, path), null);
+    }
     const code =
       String(job.titleCode ?? "").trim() || String(job.classCode ?? "").trim();
     const title = String(job.level ? (job.parentName ?? job.name) : job.name);
@@ -216,10 +226,12 @@ export async function verifySkillsFirstValues(input: {
       for (const row of rows as Record<string, unknown>[])
         equal(id, `${collection}.uniqueId`, row.uniqueId, job.uniqueId);
     }
-    for (const task of analysisNames) {
+    for (const task of allAnalysisNames) {
+      if (legacy && task === "desirable") continue;
+      const nodeId = task === "desirable" ? "desirable" : "analyze";
       const entry = ledger.get(
         stableRequestId(
-          `${input.analysisRunId ?? input.runId}:analyze:${id}:${task}`,
+          `${input.analysisRunId ?? input.runId}:${nodeId}:${id}:${task}`,
         ),
       );
       if (!entry) {
@@ -300,6 +312,20 @@ export async function verifySkillsFirstValues(input: {
         verifiedQuotes++;
       }
       for (const [field, target] of Object.entries(projections[task] ?? {})) {
+        if (
+          task === "mandatory" &&
+          field === "degreePreferenceQuote" &&
+          (analysis.desirable || rejectedPreference)
+        )
+          continue;
+        if (task === "desirable") {
+          equal(
+            id,
+            "degreeAnalysis.degreePreferenceQuote",
+            at(job, "degreeAnalysis.degreePreferenceQuote"),
+            resolvedRaw.evidence[0] ?? null,
+          );
+        }
         let value = at(expectedFindings, field);
         if (task === "consistency" && field === "validationChecks") {
           // Independently verify the deterministic rule as well as the unchanged
@@ -408,6 +434,9 @@ export async function verifySkillsFirstValues(input: {
       "utf8",
     ),
   ) as Record<"core" | "license" | "legal", { header: string; path: string }[]>;
+  const csv = parse(input.csv) as string[][];
+  if (legacy && !csv[1]?.includes("isDegreeDesirable"))
+    columns.core = columns.core.filter((c) => c.header !== "isDegreeDesirable");
   const headers = [...columns.core, ...columns.license, ...columns.legal].map(
     (c) => c.header,
   );
@@ -416,7 +445,6 @@ export async function verifySkillsFirstValues(input: {
     input.xlsx as unknown as Parameters<typeof book.xlsx.load>[0],
   );
   const master = book.getWorksheet("merged (master + legal)")!;
-  const csv = parse(input.csv) as string[][];
   const readCell = (sheet: ExcelJS.Worksheet, row: number, column: number) => {
     // Reconstruct long cells using the renderer's lossless overflow sheet.
     const overflow = book.getWorksheet("Long cell text");
@@ -514,6 +542,11 @@ export async function verifySkillsFirstValues(input: {
         ? "Supplied description only. Not stated does not establish that no external requirement applies."
         : null,
     ];
+    const passages = at(job, "analysis.desirable.evidence");
+    if (Array.isArray(passages)) {
+      for (const [i, passage] of passages.slice(1).entries())
+        equalExcel(id, `xlsx.Documents.preference.${i + 2}`, readCell(documents, row, 17 + i), passage);
+    }
     expected.forEach((value, i) => {
       const actual = readCell(documents, row, i + 1);
       equalExcel(

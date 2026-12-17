@@ -15,6 +15,7 @@ import {
 } from "./documentEvidence.js";
 import {
   RecordError,
+  analysisStatus,
   asJson,
   object,
   processJobs,
@@ -189,15 +190,7 @@ export const run: Agent = async (context, input) => {
         throw new RecordError(error.message, job);
       }
     }
-    job.status = Object.values(job.analysis).some(
-      (v) =>
-        v &&
-        typeof v === "object" &&
-        !Array.isArray(v) &&
-        v.status === "unknown",
-    )
-      ? "unknown"
-      : "complete";
+    job.status = analysisStatus(job);
     return job;
   });
 };

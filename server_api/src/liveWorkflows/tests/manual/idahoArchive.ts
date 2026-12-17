@@ -135,7 +135,13 @@ export async function restoreIdahoBaseline(
     verifyBytes(asset, bytes);
     files.set(asset.id, bytes);
   }
-  for (const id of ["adapt-import", "normalize", "levels", "analyze"]) {
+  for (const id of [
+    "adapt-import",
+    "normalize",
+    "levels",
+    "analyze",
+    ...(run.nodeIds.includes("desirable") ? ["desirable"] : []),
+  ]) {
     const stage = run.stageOutputs![id];
     assert.equal(
       fingerprints[id],

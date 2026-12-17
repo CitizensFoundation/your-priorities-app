@@ -31,7 +31,7 @@ test("reuse fingerprints track upstream code, helpers, graph, data, models and r
   )!.configuration.maxSources = 6;
   changed.files["graph.json"] = JSON.stringify(changed.graph);
   const next = stageFingerprints(changed, options);
-  for (const id of ["normalize", "levels", "analyze"])
+  for (const id of ["normalize", "levels", "analyze", "desirable"])
     assert.equal(next[id], original[id], id);
   for (const id of ["licenses", "education", "rewrite", "export"])
     assert.notEqual(next[id], original[id], id);

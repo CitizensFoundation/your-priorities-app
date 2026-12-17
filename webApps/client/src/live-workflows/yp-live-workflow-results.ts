@@ -407,6 +407,11 @@ export class YpLiveWorkflowResults extends LitElement {
     const degree = job.degreeAnalysis!,
       status = degree.degreeRequirementStatus;
     const license = degree.professionalLicenseRequirement;
+    const preference = (row.analysis as { desirable?: { evidence?: unknown } } | undefined)
+      ?.desirable?.evidence;
+    const preferencePassages = Array.isArray(preference)
+      ? preference.filter((item): item is string => typeof item === "string")
+      : degree.degreePreferenceQuote ? [degree.degreePreferenceQuote] : [];
     const checks = Object.values(degree.validationChecks ?? {});
     const count = (value: string) =>
       checks.filter((check) => check === value).length;
@@ -460,6 +465,7 @@ export class YpLiveWorkflowResults extends LitElement {
         ["Title code", job.titleCode],
         ["Highest stated education", degree.maximumDegreeRequirement],
         ["Degree mandatory", status?.isDegreeMandatory],
+        ["Degree desirable", status?.isDegreeDesirable],
         ["Alternative qualifications", status?.hasAlternativeQualifications],
         ["License required", license?.isLicenseRequired],
         ["Consistency checks", validationSummary],
@@ -497,8 +503,9 @@ export class YpLiveWorkflowResults extends LitElement {
         ]
           .filter(Boolean)
           .map((explanation) => html`<p>${explanation}</p>`)}
-        ${degree.degreePreferenceQuote
-          ? html`<blockquote>${degree.degreePreferenceQuote}</blockquote>`
+        ${preferencePassages.length
+          ? html`<strong>Degree preference evidence</strong>
+              ${preferencePassages.map((passage) => html`<blockquote>${passage}</blockquote>`)}`
           : nothing}
         <p>
           <strong>Barriers:</strong> ${degree.barriersToNonDegreeApplicants ??

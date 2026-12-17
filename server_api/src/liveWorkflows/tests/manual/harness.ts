@@ -17,6 +17,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { DataTypes, Sequelize } from "sequelize";
 import { WebSocketServer } from "ws";
 import { LiveWorkflowsController } from "../../controller.js";
+import { PackageRecords } from "../../packageRecords.js";
 import { migrateLiveWorkflows } from "../../migrate.js";
 import { SequelizeWorkflowStore } from "../../store.js";
 import { WorkflowService } from "../../workflowService.js";
@@ -110,6 +111,7 @@ export async function startManualHarness(
       firecrawlFetch: typeof fetch;
       allowFollowupSearchTimeouts?: boolean;
       restoredDocumentTimeoutRun?: string;
+      authorizedSearchReplacementRun?: string;
       live?: boolean;
       processing?: typeof offlineProcessing;
     };
@@ -320,6 +322,7 @@ export async function startManualHarness(
           options.connectors.firecrawlFetch,
           options.connectors.allowFollowupSearchTimeouts,
           options.connectors.restoredDocumentTimeoutRun,
+          options.connectors.authorizedSearchReplacementRun,
         )
       : (new Proxy(
           {},
@@ -351,6 +354,7 @@ export async function startManualHarness(
     controller = new LiveWorkflowsController({
       service,
       assets,
+      records: new PackageRecords(database, assets),
       groupAccess:
         groupCreation?.groupAccess ??
         (async (groupId, userId) => {

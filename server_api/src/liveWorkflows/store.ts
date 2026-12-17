@@ -1,6 +1,7 @@
 import {
   DataTypes,
   Op,
+  QueryTypes,
   type Sequelize,
   type Model,
   type Transaction,
@@ -13,6 +14,7 @@ export interface WorkflowTransaction {
   put<T>(kind: string, id: string, data: T): Promise<void>;
   remove(kind: string, id: string): Promise<void>;
   list<T>(kind: string): Promise<T[]>;
+  sourceManifests(hashes: string[]): Promise<Map<string, string>>;
   emit(
     type: string,
     data: Record<string, YpWorkflowJson>,
@@ -115,6 +117,19 @@ export class SequelizeWorkflowStore implements WorkflowStore {
             transaction,
           })
         )?.get("data") as T | undefined,
+      sourceManifests: async (hashes) => {
+        // Avoid loading every historical package's TypeScript and schemas on each refresh.
+        if (!hashes.length) return new Map();
+        const manifests = await this.sequelize.query<{ id: string; manifest: string | null }>(
+          `SELECT id, data->'files'->>'manifest.json' AS manifest
+           FROM yp_live_workflow_documents WHERE "groupId"=$1 AND kind='source' AND id=ANY($2::text[])`,
+          { bind: [groupId, hashes], transaction, type: QueryTypes.SELECT },
+        );
+        const result = new Map<string, string>();
+        for (const { id, manifest } of manifests)
+          if (manifest) result.set(id, manifest);
+        return result;
+      },
       put: async (kind, id, data) => {
         await this.Document.upsert(
           { groupId, kind, id, data },
@@ -126,6 +141,16 @@ export class SequelizeWorkflowStore implements WorkflowStore {
           where: documentWhere(kind, id),
           transaction,
         });
+        if (kind === "asset") {
+          await this.sequelize.query(
+            `WITH invalidated AS (
+              DELETE FROM yp_live_workflow_documents WHERE "groupId"=$1 AND kind='record-index'
+                AND (data->'assetIds') @> jsonb_build_array($2::text) RETURNING id
+            ) DELETE FROM yp_live_workflow_records WHERE "groupId"=$1
+              AND "runId" IN (SELECT id::uuid FROM invalidated)`,
+            {bind:[groupId, id], transaction},
+          );
+        }
       },
       list: async <T>(kind: string) =>
         (

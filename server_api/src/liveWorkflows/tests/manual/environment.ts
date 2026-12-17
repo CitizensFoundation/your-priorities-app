@@ -25,19 +25,25 @@ export const manualFirecrawlKeyName = "YP_WORKFLOW_MANUAL_FIRECRAWL_KEY";
 export async function importManualKey(
   filename: string,
   env: NodeJS.ProcessEnv = process.env,
+  source: "environment-or-file" | "file" = "environment-or-file",
 ) {
   const supplied = env[manualKeyName] || env.OPENAI_API_KEY;
-  if (supplied) {
+  if (source !== "file" && supplied) {
     env[manualKeyName] = supplied;
-    return;
+    return "environment" as const;
   }
   const values = await readManualCredentialAssignments(filename);
-  const key = values.OPENAI_API_KEY || values.PS_AGENT_OVERRIDE_OPENAI_API_KEY;
+  const key = values.OPENAI_API_KEY || (source === "file" ? undefined : values.PS_AGENT_OVERRIDE_OPENAI_API_KEY);
   if (!key?.trim())
     throw new Error(
-      "The import file needs OPENAI_API_KEY (or PS_AGENT_OVERRIDE_OPENAI_API_KEY).",
+      source === "file"
+        ? "The import file needs OPENAI_API_KEY."
+        : "The import file needs OPENAI_API_KEY (or PS_AGENT_OVERRIDE_OPENAI_API_KEY).",
     );
   env[manualKeyName] = key;
+  return values.OPENAI_API_KEY
+    ? "file:OPENAI_API_KEY" as const
+    : "file:PS_AGENT_OVERRIDE_OPENAI_API_KEY" as const;
 }
 
 /** Imports only Firecrawl; no unrelated values are installed or returned. */

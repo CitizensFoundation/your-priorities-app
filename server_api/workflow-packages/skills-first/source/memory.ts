@@ -1,5 +1,6 @@
 import { RecordError, record, asJson, type Job } from "./sdk.js";
 import { licenseComparison } from "./licenseComparisons.js";
+import { passedRewriteReview } from "./rewriteReview.js";
 export { record } from "./sdk.js";
 import { EducationType } from "./educationTypes.js";
 import { readingLevels } from "./readingLevels.js";
@@ -138,6 +139,7 @@ export function emptyDegreeAnalysis(): SkillsFirstJobDescription["degreeAnalysis
     degreePreferenceQuote: null,
     degreeRequirementStatus: {
       isDegreeMandatory: null,
+      isDegreeDesirable: null,
       hasAlternativeQualifications: null,
       alternativeQualifications: null,
       multipleQualificationPaths: null,
@@ -181,7 +183,12 @@ export function canonicalJob(input: Job): Job & SkillsFirstJobDescription {
   job.classification =
     strings(raw.classification) ??
     (typeof raw.classification === "string" ? [raw.classification] : null);
-  job.error = input.errors.length ? input.errors.join("; ") : text(raw.error);
+  // Older imports and checkpoints can have only the singular error. Keep
+  // processing, failure counts and the displayed message in agreement.
+  const legacyError = text(raw.error);
+  if (!job.errors.length && legacyError?.trim()) job.errors.push(legacyError);
+  job.error = job.errors.length ? job.errors.join("; ") : null;
+  if (job.errors.length) job.status = "unknown";
   job.multiLevelJob = boolean(raw.multiLevelJob) ?? (input.level ? true : null);
   job.cscRevised = boolean(raw.cscRevised);
   const categories = Array.isArray(raw.occupationalCategory)
@@ -231,6 +238,7 @@ export function canonicalJob(input: Job): Job & SkillsFirstJobDescription {
     mandatoryStatusExplanations: degree.mandatoryStatusExplanations,
     degreePreferenceQuote: degree.degreePreferenceQuote,
   });
+  projectFindings(job, "desirable", record(degree.degreeRequirementStatus));
   projectFindings(
     job,
     "licenses",
@@ -256,6 +264,7 @@ export function canonicalJob(input: Job): Job & SkillsFirstJobDescription {
   for (const task of [
     "degrees",
     "mandatory",
+    "desirable",
     "licenses",
     "barriers",
     "consistency",
@@ -268,7 +277,7 @@ export function canonicalJob(input: Job): Job & SkillsFirstJobDescription {
       const current =
         task === "degrees"
           ? record(job.degreeAnalysis)
-          : task === "mandatory"
+          : task === "mandatory" || task === "desirable"
             ? {
                 ...job.degreeAnalysis.degreeRequirementStatus,
                 mandatoryStatusExplanations:
@@ -306,6 +315,15 @@ export function canonicalJob(input: Job): Job & SkillsFirstJobDescription {
           : {}),
       });
     }
+  // Replaying mandatory findings can restore an earlier preference quote.
+  // A failed Q2a supersedes that projection, without changing its audit trail.
+  if (
+    record(input.analysis.rejectedAnalysis).task === "desirable" &&
+    !input.analysis.desirable
+  ) {
+    job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable = null;
+    job.degreeAnalysis.degreePreferenceQuote = null;
+  }
   if (input.analysis.fleschKincaidGrade !== undefined)
     job.readabilityAnalysisTextTSNPM.fleschKincaidGrade = number(
       input.analysis.fleschKincaidGrade,
@@ -376,6 +394,15 @@ export function projectFindings(
     for (const key of explanationKeys)
       degree.mandatoryStatusExplanations[key] = text(explanations[key]);
     degree.degreePreferenceQuote = text(f.degreePreferenceQuote);
+  } else if (task === "desirable") {
+    degree.degreeRequirementStatus.isDegreeDesirable = boolean(f.isDegreeDesirable);
+    const evidence = strings(record(job.analysis.desirable).evidence);
+    // The legacy scalar can hold one passage only. Preserve the complete
+    // selection in analysis.desirable.evidence, including disjoint passages.
+    if (degree.degreeRequirementStatus.isDegreeDesirable && evidence?.length)
+      degree.degreePreferenceQuote = evidence[0];
+    else if (degree.degreeRequirementStatus.isDegreeDesirable === false)
+      degree.degreePreferenceQuote = null;
   } else if (task === "licenses") {
     for (const key of [
       "isLicenseRequired",
@@ -572,7 +599,7 @@ export function skillsFirstMemory(
       (job) =>
         job.rewrittenText &&
         !job.errors.length &&
-        record(job.analysis.rewriteValidation).allChecksPassed === true,
+        passedRewriteReview(job.analysis.rewriteValidation),
     ),
     llmErrors: jobDescriptions.flatMap((job) =>
       job.errors.map((error) => `${job.id}: ${error}`),

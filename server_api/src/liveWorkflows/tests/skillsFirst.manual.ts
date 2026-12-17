@@ -43,7 +43,7 @@ if (!values.offline && !values.live) {
         package: "skills-first",
         records: jobs.length,
         fixture: fixturePath,
-        stages: ["normalize", "levels", "analyze", "rewrite", "export"],
+        stages: ["normalize", "levels", "analyze", "desirable", "rewrite", "export"],
         credentialsRead: false,
         providerCalls: 0,
         modelDefaults: workflowModelDefaults,

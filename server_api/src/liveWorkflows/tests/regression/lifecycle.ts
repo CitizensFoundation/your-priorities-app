@@ -95,7 +95,7 @@ export function lifecycleScenario(
       assert.deepEqual(run.assetIds, [uploaded.id]);
       assert.deepEqual(
         new Set(run.nodeIds),
-        new Set(["normalize", "levels", "analyze", "rewrite", "export"]),
+        new Set(["normalize", "levels", "analyze", "desirable", "rewrite", "export"]),
       );
       for (const id of run.nodeIds)
         assert.equal(run.nodeStates[id].status, "completed", id);
@@ -108,8 +108,8 @@ export function lifecycleScenario(
       const usage = await harness.request<UsageReservation[]>("/usage");
       assert.equal(
         usage.length,
-        20,
-        "Two jobs each require level detection, seven analyses, rewrite and review",
+        22,
+        "Two jobs each require level detection, eight analyses, rewrite and review",
       );
       assert.equal(harness.processingCalls.length, usage.length);
       assert.equal(
@@ -190,8 +190,8 @@ export function lifecycleScenario(
         JSON.stringify(verification, null, 2),
       );
       assert.deepEqual(verification.missingOrChangedValues, []);
-      assert.equal(verification.masterColumns, 75);
-      assert.equal(verification.rawResponses, original.length * 7);
+      assert.equal(verification.masterColumns, 76);
+      assert.equal(verification.rawResponses, original.length * 8);
       for (const job of original)
         assert.ok(downloads.md.toString().includes(job.name));
       await check(

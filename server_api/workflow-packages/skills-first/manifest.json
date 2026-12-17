@@ -2,7 +2,7 @@
   "id": "skills-first",
   "name": "Skills First",
   "assistantName": "Skills First Assistant",
-  "version": "1.4.1",
+  "version": "1.7.2",
   "runtime": "yp-live-workflow-v1",
   "sdkVersion": 1,
   "modelRoles": [
@@ -15,6 +15,7 @@
     "normalize.ts",
     "levels.ts",
     "analysis.ts",
+    "desirable.ts",
     "research.ts",
     "research.ts",
     "rewrite.ts",
@@ -31,5 +32,624 @@
     "firecrawl"
   ],
   "inputSchema": "schemas/input.json",
-  "outputSchema": "schemas/output.json"
+  "outputSchema": "schemas/output.json",
+  "view": {
+    "component": "skills-first",
+    "label": "Job Requirements",
+    "version": 5,
+    "compatibleVersions": [
+      "1.4.1",
+      "1.5.0",
+      "1.6.0",
+      "1.7.0",
+      "1.7.1"
+    ],
+    "stages": [
+      "normalize",
+      "levels",
+      "analyze",
+      "desirable",
+      "licenses",
+      "education",
+      "rewrite",
+      "compare",
+      "compare-license",
+      "export"
+    ],
+    "recordType": "job",
+    "identity": "uniqueId",
+    "fields": [
+      {
+        "key": "name",
+        "label": "Job title",
+        "path": "name"
+      },
+      {
+        "key": "titleCode",
+        "label": "Title code",
+        "path": "titleCode"
+      },
+      {
+        "key": "jurisdiction",
+        "label": "Jurisdiction",
+        "path": "jurisdiction"
+      },
+      {
+        "key": "uniqueId",
+        "label": "Unique ID",
+        "path": "uniqueId"
+      },
+      {
+        "key": "degreeRequired",
+        "label": "Degree absolutely required",
+        "path": "degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired"
+      },
+      {
+        "key": "maximumDegree",
+        "label": "Highest degree mentioned",
+        "path": "degreeAnalysis.maximumDegreeRequirement"
+      },
+      {
+        "key": "degreeExplanation",
+        "label": "Degree explanation",
+        "path": "degreeAnalysis.mandatoryStatusExplanations.degreeRequirementExplanation"
+      },
+      {
+        "key": "licenseStatus",
+        "label": "License evidence status",
+        "path": "analysis.licenses.status"
+      },
+      {
+        "key": "unverifiedLicenseDecision",
+        "label": "Unverified license answer",
+        "path": "degreeAnalysis.professionalLicenseRequirement.isLicenseRequired"
+      },
+      {
+        "key": "occupationalLicense",
+        "label": "Occupational license required",
+        "path": "degreeAnalysis.professionalLicenseRequirement.isLicenseRequired",
+        "excludeValues": {
+          "path": "degreeAnalysis.professionalLicenseRequirement.licenseType",
+          "values": [
+            "driver license",
+            "drivers license",
+            "driver licence",
+            "drivers licence"
+          ]
+        }
+      },
+      {
+        "key": "licenseRequired",
+        "label": "License required",
+        "path": "degreeAnalysis.professionalLicenseRequirement.isLicenseRequired"
+      },
+      {
+        "key": "licenseType",
+        "label": "License type",
+        "path": "degreeAnalysis.professionalLicenseRequirement.licenseType"
+      },
+      {
+        "key": "authority",
+        "label": "Issuing authority",
+        "path": "degreeAnalysis.professionalLicenseRequirement.issuingAuthority"
+      },
+      {
+        "key": "hasFindings",
+        "label": "Has legal findings",
+        "path": "degreeAnalysis.deepResearchResults",
+        "nonempty": true,
+        "requires": "analysis.research"
+      },
+      {
+        "key": "educationStatus",
+        "label": "Education research status",
+        "path": "analysis.research.education.status"
+      },
+      {
+        "key": "sourceUrl",
+        "label": "Job description URL",
+        "path": "url"
+      },
+      {
+        "key": "agentId",
+        "label": "agentId",
+        "path": "agentId"
+      },
+      {
+        "key": "variant",
+        "label": "variant",
+        "path": "variant"
+      },
+      {
+        "key": "classOfService",
+        "label": "classOfService",
+        "path": "classOfService"
+      },
+      {
+        "key": "workWeek",
+        "label": "workWeek",
+        "path": "workWeek"
+      },
+      {
+        "key": "bargainUnit",
+        "label": "bargainUnit",
+        "path": "bargainUnit"
+      },
+      {
+        "key": "classCode",
+        "label": "classCode",
+        "path": "classCode"
+      },
+      {
+        "key": "salaryRange",
+        "label": "salaryRange",
+        "path": "salaryRange"
+      },
+      {
+        "key": "workMonth",
+        "label": "workMonth",
+        "path": "workMonth"
+      },
+      {
+        "key": "deptCode",
+        "label": "deptCode",
+        "path": "deptCode"
+      },
+      {
+        "key": "url",
+        "label": "url",
+        "path": "url"
+      },
+      {
+        "key": "classification",
+        "label": "classification",
+        "path": "classification"
+      },
+      {
+        "key": "error",
+        "label": "error",
+        "path": "errors",
+        "fallbackPath": "error"
+      },
+      {
+        "key": "multiLevelJob",
+        "label": "multiLevelJob",
+        "path": "multiLevelJob"
+      },
+      {
+        "key": "cscRevised",
+        "label": "cscRevised",
+        "path": "cscRevised"
+      },
+      {
+        "key": "notes",
+        "label": "notes",
+        "path": "notes"
+      },
+      {
+        "key": "mainCategory",
+        "label": "mainCategory",
+        "path": "occupationalCategory.mainCategory"
+      },
+      {
+        "key": "subCategory",
+        "label": "subCategory",
+        "path": "occupationalCategory.subCategory"
+      },
+      {
+        "key": "needsCollegeDegree",
+        "label": "needsCollegeDegree",
+        "path": "degreeAnalysis.needsCollegeDegree"
+      },
+      {
+        "key": "maximumDegreeRequirement",
+        "label": "maximumDegreeRequirement",
+        "path": "degreeAnalysis.maximumDegreeRequirement"
+      },
+      {
+        "key": "includesMultipleJobLevelsWithDifferentEducationalRequirements",
+        "label": "includesMultipleJobLevelsWithDifferentEducationalRequirements",
+        "path": "degreeAnalysis.includesMultipleJobLevelsWithDifferentEducationalRequirements"
+      },
+      {
+        "key": "degreeExtractionStatus",
+        "label": "Degree extraction status",
+        "path": "analysis.degrees.status"
+      },
+      {
+        "key": "mandatoryDegreeLevel",
+        "label": "Highest mandatory degree",
+        "path": "degreeAnalysis.educationRequirements",
+        "rankedItem": {
+          "field": "type",
+          "order": ["Doctoral degree", "Master's degree", "Bachelor's degree", "Associate's degree"],
+          "whenAny": [
+            { "field": "isMandatory", "equals": true },
+            { "field": "requirementStatus", "equals": "mandatory" }
+          ]
+        }
+      },
+      {
+        "key": "educationRequirements",
+        "label": "educationRequirements",
+        "path": "degreeAnalysis.educationRequirements",
+        "itemFields": [
+          "type",
+          "evidenceQuote"
+        ]
+      },
+      {
+        "key": "isDegreeMandatory",
+        "label": "isDegreeMandatory",
+        "path": "degreeAnalysis.degreeRequirementStatus.isDegreeMandatory"
+      },
+      {
+        "key": "isDegreeDesirable",
+        "label": "Degree or credential desirable",
+        "path": "degreeAnalysis.degreeRequirementStatus.isDegreeDesirable"
+      },
+      {
+        "key": "degreePreferenceEvidence",
+        "label": "Degree preference passages",
+        "path": "analysis.desirable.evidence"
+      },
+      {
+        "key": "hasAlternativeQualifications",
+        "label": "hasAlternativeQualifications",
+        "path": "degreeAnalysis.degreeRequirementStatus.hasAlternativeQualifications"
+      },
+      {
+        "key": "alternativeQualifications",
+        "label": "alternativeQualifications",
+        "path": "degreeAnalysis.degreeRequirementStatus.alternativeQualifications"
+      },
+      {
+        "key": "multipleQualificationPaths",
+        "label": "multipleQualificationPaths",
+        "path": "degreeAnalysis.degreeRequirementStatus.multipleQualificationPaths"
+      },
+      {
+        "key": "mandatoryStatus",
+        "label": "Mandatory degree evidence status",
+        "path": "analysis.mandatory.status"
+      },
+      {
+        "key": "importedMandatoryProposal",
+        "label": "Imported proposal for mandatory degree or credential",
+        "path": "analysis.importedMandatoryProposal.isDegreeMandatory"
+      },
+      {
+        "key": "importedAbsoluteDegreeProposal",
+        "label": "Imported proposal for absolute degree requirement",
+        "path": "analysis.importedMandatoryProposal.isDegreeAbsolutelyRequired"
+      },
+      {
+        "key": "unverifiedDegreeDecision",
+        "label": "Unverified degree answer",
+        "path": "degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired"
+      },
+      {
+        "key": "isDegreeAbsolutelyRequired",
+        "label": "isDegreeAbsolutelyRequired",
+        "path": "degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired"
+      },
+      {
+        "key": "substitutionPossible",
+        "label": "substitutionPossible",
+        "path": "degreeAnalysis.degreeRequirementStatus.substitutionPossible"
+      },
+      {
+        "key": "degreeRequirementExplanation",
+        "label": "degreeRequirementExplanation",
+        "path": "degreeAnalysis.mandatoryStatusExplanations.degreeRequirementExplanation"
+      },
+      {
+        "key": "bothTrueExplanation",
+        "label": "bothTrueExplanation",
+        "path": "degreeAnalysis.mandatoryStatusExplanations.bothTrueExplanation"
+      },
+      {
+        "key": "bothFalseExplanation",
+        "label": "bothFalseExplanation",
+        "path": "degreeAnalysis.mandatoryStatusExplanations.bothFalseExplanation"
+      },
+      {
+        "key": "isLicenseRequired",
+        "label": "isLicenseRequired",
+        "path": "degreeAnalysis.professionalLicenseRequirement.isLicenseRequired"
+      },
+      {
+        "key": "licenseDescription",
+        "label": "licenseDescription",
+        "path": "degreeAnalysis.professionalLicenseRequirement.licenseDescription"
+      },
+      {
+        "key": "issuingAuthority",
+        "label": "issuingAuthority",
+        "path": "degreeAnalysis.professionalLicenseRequirement.issuingAuthority"
+      },
+      {
+        "key": "includesDegreeRequirement",
+        "label": "includesDegreeRequirement",
+        "path": "degreeAnalysis.professionalLicenseRequirement.includesDegreeRequirement"
+      },
+      {
+        "key": "barriersToNonDegreeApplicants",
+        "label": "barriersToNonDegreeApplicants",
+        "path": "degreeAnalysis.barriersToNonDegreeApplicants"
+      },
+      {
+        "key": "cscRevisedConsistency",
+        "label": "cscRevisedConsistency",
+        "path": "degreeAnalysis.validationChecks.cscRevisedConsistency"
+      },
+      {
+        "key": "requiredAlternativeExplanationConsistency",
+        "label": "requiredAlternativeExplanationConsistency",
+        "path": "degreeAnalysis.validationChecks.requiredAlternativeExplanationConsistency"
+      },
+      {
+        "key": "barriersToNonDegreeApplicantsConsistency",
+        "label": "barriersToNonDegreeApplicantsConsistency",
+        "path": "degreeAnalysis.validationChecks.barriersToNonDegreeApplicantsConsistency"
+      },
+      {
+        "key": "licenseIncludesDegreeRequirementConsistency",
+        "label": "licenseIncludesDegreeRequirementConsistency",
+        "path": "degreeAnalysis.validationChecks.licenseIncludesDegreeRequirementConsistency"
+      },
+      {
+        "key": "alternativesIfTrueConsistency",
+        "label": "alternativesIfTrueConsistency",
+        "path": "degreeAnalysis.validationChecks.alternativesIfTrueConsistency"
+      },
+      {
+        "key": "degreeMandatoryConsistency",
+        "label": "degreeMandatoryConsistency",
+        "path": "degreeAnalysis.validationChecks.degreeMandatoryConsistency"
+      },
+      {
+        "key": "alternativeQualificationsConsistency",
+        "label": "alternativeQualificationsConsistency",
+        "path": "degreeAnalysis.validationChecks.alternativeQualificationsConsistency"
+      },
+      {
+        "key": "educationRequirementsConsistency",
+        "label": "educationRequirementsConsistency",
+        "path": "degreeAnalysis.validationChecks.educationRequirementsConsistency"
+      },
+      {
+        "key": "needsCollegeDegreeConsistency",
+        "label": "needsCollegeDegreeConsistency",
+        "path": "degreeAnalysis.validationChecks.needsCollegeDegreeConsistency"
+      },
+      {
+        "key": "difficultPassages",
+        "label": "difficultPassages",
+        "path": "readingLevelGradeAnalysis.difficultPassages"
+      },
+      {
+        "key": "readabilityLevel",
+        "label": "readabilityLevel",
+        "path": "readingLevelGradeAnalysis.readabilityLevel"
+      },
+      {
+        "key": "fleschKincaidGrade",
+        "label": "fleschKincaidGrade",
+        "path": "readabilityAnalysisTextTSNPM.fleschKincaidGrade"
+      },
+      {
+        "key": "validationScore",
+        "label": "validationScore",
+        "path": "validationScore"
+      },
+      {
+        "key": "levelName",
+        "label": "Job level",
+        "path": "level.name"
+      }
+    ],
+    "filters": [
+      "degreeRequired",
+      "isDegreeDesirable",
+      "maximumDegree",
+      "licenseRequired",
+      "occupationalLicense",
+      "hasFindings",
+      "educationStatus"
+    ],
+    "sorts": [
+      "name",
+      "titleCode",
+      "maximumDegree"
+    ],
+    "children": [
+      {
+        "recordType": "finding",
+        "label": "Legal findings",
+        "path": "degreeAnalysis.deepResearchResults",
+        "fields": [
+          {
+            "key": "jobTitle",
+            "label": "Job title",
+            "path": "jobTitle"
+          },
+          {
+            "key": "reasoning",
+            "label": "Reasoning",
+            "path": "reasoning"
+          },
+          {
+            "key": "evidenceQuote",
+            "label": "Source passage",
+            "path": "evidenceQuote"
+          },
+          {
+            "key": "sourceUrl",
+            "label": "Source URL",
+            "path": "sourceUrl"
+          },
+          {
+            "key": "typeOfOfficialDocument",
+            "label": "Document type",
+            "path": "typeOfOfficialDocument"
+          },
+          {
+            "key": "matchTypeForJobTitle",
+            "label": "Title match",
+            "path": "matchTypeForJobTitle"
+          },
+          {
+            "key": "statedDegreeRequirement",
+            "label": "Stated degree requirement",
+            "path": "statedDegreeRequirement"
+          },
+          {
+            "key": "status",
+            "label": "Reviewed evidence status",
+            "path": "status"
+          },
+          {
+            "key": "jobTitleLegal",
+            "label": "Job Title",
+            "path": "jobTitle"
+          },
+          {
+            "key": "degreeRequirementType",
+            "label": "Degree Requirement Type",
+            "path": "degreeRequirementType"
+          },
+          {
+            "key": "typeOfDegreeRequirement",
+            "label": "Type Of Degree Requirement",
+            "path": "typeOfDegreeRequirement"
+          },
+          {
+            "key": "mandatoryDegreeRequirementStatus",
+            "label": "Mandatory Degree Requirement Status",
+            "path": "mandatoryDegreeRequirementStatus"
+          },
+          {
+            "key": "titleCodeLegal",
+            "label": "Title Code",
+            "path": "titleCode"
+          }
+        ]
+      },
+      {
+        "recordType": "citation",
+        "label": "Citations",
+        "path": "citations",
+        "fields": [
+          {
+            "key": "url",
+            "label": "Source URL",
+            "path": "url"
+          },
+          {
+            "key": "quote",
+            "label": "Quoted passage",
+            "path": "quote"
+          },
+          {
+            "key": "retrievedAt",
+            "label": "Retrieved",
+            "path": "retrievedAt"
+          }
+        ]
+      },
+      {
+        "recordType": "comparison",
+        "label": "License comparisons",
+        "path": "licenseComparisons",
+        "fields": [
+          {
+            "key": "licenseType",
+            "label": "License type",
+            "path": "licenseType"
+          },
+          {
+            "key": "researchEducationRequirement",
+            "label": "Education requirement",
+            "path": "researchEducationRequirement"
+          },
+          {
+            "key": "combinedManualAndResearch",
+            "label": "Reviewed education requirement",
+            "path": "combinedManualAndResearch"
+          },
+          {
+            "key": "recommendedAction",
+            "label": "Recommended action",
+            "path": "recommendedAction"
+          },
+          {
+            "key": "sourceUrl",
+            "label": "Source URL",
+            "path": "sourceUrl"
+          },
+          {
+            "key": "skillsFirstLicenceType",
+            "label": "Skills First Licence Type",
+            "path": "licenseType"
+          },
+          {
+            "key": "matchingWVUProfession",
+            "label": "Matchin WVU Profession",
+            "path": "matchingWvuProfession"
+          },
+          {
+            "key": "wvuEducationRequirement",
+            "label": "WVU Education Requirement",
+            "path": "wvuEducationRequirement"
+          },
+          {
+            "key": "drEducationRequirement",
+            "label": "DR Education Requirement",
+            "path": "researchEducationRequirement"
+          },
+          {
+            "key": "drResultMatchingWVU",
+            "label": "DR result is likely Matching to WVU",
+            "path": "researchMatchesWvu"
+          },
+          {
+            "key": "explanationDRvsWVU",
+            "label": "Explanation DR compared to WVU",
+            "path": "researchComparisonExplanation"
+          },
+          {
+            "key": "manualMinimumEducationReq",
+            "label": "Manual Minimum Education Req.",
+            "path": "manualMinimumEducationRequirement"
+          },
+          {
+            "key": "combinedManualDR",
+            "label": "Combined Manual & DR",
+            "path": "combinedManualAndResearch"
+          },
+          {
+            "key": "drVsManualMatching",
+            "label": "DR Vs Manual Matching",
+            "path": "researchMatchesManual"
+          },
+          {
+            "key": "wvuVsDeepresearchManualReview",
+            "label": "WVU VS Deepresearch requiring manual review",
+            "path": "requiresManualReview"
+          },
+          {
+            "key": "sourceLink",
+            "label": "Source link",
+            "path": "sourceUrl"
+          },
+          {
+            "key": "notesLegal",
+            "label": "Notes",
+            "path": "notes"
+          }
+        ]
+      }
+    ]
+  }
 }

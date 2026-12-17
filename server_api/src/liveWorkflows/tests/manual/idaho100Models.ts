@@ -28,6 +28,7 @@ export const idaho100Roles: Record<string, Record<string, string>> = {
     consistency: sol,
     readingLevel: luna,
   },
+  desirable: { default: terra },
   licenses: research,
   education: research,
   rewrite: { default: astra, review: sol },

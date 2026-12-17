@@ -37,6 +37,16 @@ export class MemoryWorkflowStore implements WorkflowStore {
         state,
         get: async <T>(kind: string, id: string) =>
           documents.get(`${kind}:${id}`) as T | undefined,
+        sourceManifests: async (hashes) => {
+          const result = new Map<string, string>();
+          for (const hash of hashes) {
+            const source = documents.get(`source:${hash}`) as
+              { files?: Record<string, string> } | undefined;
+            const manifest = source?.files?.["manifest.json"];
+            if (manifest) result.set(hash, manifest);
+          }
+          return result;
+        },
         put: async (kind, id, data) => {
           documents.set(`${kind}:${id}`, structuredClone(data));
         },

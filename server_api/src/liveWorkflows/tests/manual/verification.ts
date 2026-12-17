@@ -11,6 +11,54 @@ export const analysisNames = [
   "consistency",
   "readingLevel",
 ];
+export const allAnalysisNames = [...analysisNames, "desirable"];
+
+/** Inspect the original records before a modern formatter adds the Q2a column.
+ * A blank field still identifies a current run, even if the task was skipped. */
+export function predatesQ2a(records: Record<string, unknown>[]) {
+  return (
+    records.length > 0 &&
+    records.every((row) => {
+      const degree = row.degreeAnalysis as
+        YpSkillsFirstJobDescription["degreeAnalysis"] | undefined;
+      const analysis = row.analysis as
+        | { desirable?: unknown; rejectedAnalysis?: { task?: string } }
+        | undefined;
+      return (
+        !Object.hasOwn(
+          degree?.degreeRequirementStatus ?? {},
+          "isDegreeDesirable",
+        ) &&
+        !Object.hasOwn(analysis ?? {}, "desirable") &&
+        analysis?.rejectedAnalysis?.task !== "desirable"
+      );
+    })
+  );
+}
+
+// Check the five named results independently of the package's export code.
+const rewriteReview = z.object({
+  allChecksPassed: z.literal(true),
+  checks: z.array(z.object({ name: z.string(), passed: z.literal(true) })),
+});
+export function hasAcceptedRewrite(job: Record<string, unknown>) {
+  if (
+    typeof job.rewrittenText !== "string" ||
+    !job.rewrittenText.trim() ||
+    !Array.isArray(job.errors) ||
+    job.errors.length
+  ) return false;
+  const review = rewriteReview.safeParse(
+    (job.analysis as Record<string, unknown> | undefined)?.rewriteValidation,
+  );
+  return review.success && [
+    "dutyPreservation",
+    "legalRequirements",
+    "inclusiveLanguage",
+    "readability",
+    "factualAccuracy",
+  ].every((name) => review.data.checks.some((check) => check.name === name));
+}
 export interface ManualJob {
   id: string;
   name: string;
@@ -67,7 +115,7 @@ export function verifySkillsFirstOutput(input: ManualJob[], output: unknown) {
       row.rewrittenText?.trim(),
       `Missing proposed rewrite for ${original.id}`,
     );
-    for (const name of analysisNames) {
+    for (const name of allAnalysisNames) {
       assert.ok(
         row.analysis[name],
         `Missing ${name} analysis for ${original.id}`,

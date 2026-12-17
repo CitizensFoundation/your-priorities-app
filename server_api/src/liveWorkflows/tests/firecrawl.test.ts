@@ -224,11 +224,76 @@ test("the Firecrawl response reader stops when its byte limit is crossed", async
   );
 });
 
+test("a run-authorized search replacement retains the original hold and can dispatch only once", async () => {
+  const { fixture } = await import("./memoryStore.js");
+  const { ConnectorService } = await import("../connectors.js");
+  const { SecretBox } = await import("../secrets.js");
+  for (const scenario of ["recovered", "second-502", "no-authorization"]) {
+    const { store, run } = await fixture();
+    const box = new SecretBox(Buffer.alloc(32, 3).toString("base64"));
+    await store.transact(1, tx => tx.put("run-connector", run.id + ":web", {
+      binding, secret: box.seal({ apiKey: "fixture" }, "connector:1:web"), createdBy: 10,
+    }));
+    let dispatches = 0;
+    const service = new ConnectorService(store, box, async () => {
+      if (++dispatches === 1 || scenario === "second-502") return new Response("", { status: 502 });
+      return Response.json({ success: true, creditsUsed: 1, data: { web: [] } });
+    }, false, undefined, scenario === "no-authorization" ? undefined : run.id);
+    const request = {
+      id: input.sourceRequestId, runId: run.id, nodeId: run.nodeIds[0], recordId: "job-1",
+      binding: "web", operation: "search", input: { query: "job classification", limit: 1 },
+    };
+    if (scenario === "recovered") {
+      const result = await service.request(1, request);
+      assert.deepEqual(await service.request(1, request), result);
+      await assert.rejects(service.request(1, { ...request, input: { query: "other", limit: 1 } }), /changed/);
+    } else {
+      await assert.rejects(service.request(1, request), /502/);
+      await assert.rejects(service.request(1, request), /pending or unknown/);
+    }
+    assert.equal(dispatches, scenario === "no-authorization" ? 1 : 2);
+    const receipts = await store.transact(1, tx => tx.list<UsageReservation>("usage"));
+    const original = receipts.find(r => r.id === request.id)!;
+    assert.equal(original.status, "unknown");
+    assert.equal(original.maximumMicros, 12000);
+    if (scenario === "no-authorization") {
+      assert.equal(original.replacementRequestId, undefined);
+    } else {
+      const replacement = receipts.find(r => r.id === original.replacementRequestId)!;
+      assert.equal(replacement.replacesRequestId, original.id);
+      assert.equal(replacement.status, scenario === "recovered" ? "settled" : "unknown");
+      const before = await store.transact(1, tx => tx.get<YpWorkflowRun>("run", run.id));
+      assert.equal(before?.replacedSearchReservedMicros, 12000);
+      assert.equal(before.reservedMicros, scenario === "recovered" ? 12000 : 24000);
+      if (scenario === "recovered") {
+        const restarted = new ConnectorService(store, box, async () => {
+          dispatches++;
+          throw new Error("Replay must not dispatch another search");
+        });
+        assert.deepEqual(await restarted.request(1, request), replacement.result);
+        await assert.rejects(
+          restarted.request(1, { ...request, input: { query: "changed", limit: 1 } }),
+          /changed/,
+        );
+        await service.budget.settle(1, original.id, 2000, { creditsUsed: 2 }, true);
+        const after = await store.transact(1, tx => tx.get<YpWorkflowRun>("run", run.id));
+        assert.equal(after?.reservedMicros, 0);
+        assert.equal(after.replacedSearchReservedMicros, 0);
+        assert.equal(after.spentMicros, 3000);
+        assert.deepEqual(await restarted.request(1, request), replacement.result);
+        assert.equal(dispatches, 2);
+      }
+    }
+  }
+});
+
 test("supplemental document timeouts retain earlier excerpts, one reservation and no duplicate request", async () => {
   const { fixture } = await import("./memoryStore.js");
   const { ConnectorService } = await import("../connectors.js");
   const { SecretBox } = await import("../secrets.js");
-  for (const status of [200, 408, 504, 522, 524, 429, 500]) {
+  for (const responseCase of [200, 408, 502, 504, 522, 524, 429, 500, "legacy"] as const) {
+    const legacy = responseCase === "legacy";
+    const status = legacy ? 502 : responseCase;
     const { store, run } = await fixture();
     const node = run.graph.nodes[0];
     node.configuration = {
@@ -263,7 +328,7 @@ test("supplemental document timeouts retain earlier excerpts, one reservation an
               },
             })
           : new Response("", { status });
-    });
+    }, false, status === 502 ? run.id : undefined);
     const base = {
       runId: run.id,
       nodeId: node.id,
@@ -294,8 +359,35 @@ test("supplemental document timeouts retain earlier excerpts, one reservation an
       );
       continue;
     }
+    if (legacy)
+      await store.transact(1, (tx) =>
+        tx.put("source", run.sourceHash, {
+          files: {
+            "manifest.json": JSON.stringify({
+              id: "skills-first",
+              version: "1.4.1",
+            }),
+          },
+        }),
+      );
     const result = (await service.request(1, request)) as Record<string, any>;
-    assert.equal(result.evidenceGap, "supplemental_document_timeout");
+    if (legacy) {
+      assert.equal(
+        result.coverage.evidenceGap,
+        "supplemental_document_timeout",
+      );
+      assert.equal(
+        result.coverage.recoveryReason,
+        "supplemental_document_bad_gateway",
+      );
+    }
+    assert.equal(
+      result.evidenceGap,
+      status === 502 && !legacy
+        ? "supplemental_document_bad_gateway"
+        : "supplemental_document_timeout",
+    );
+    if (status === 502) assert.equal(result.coverage.statusCode, 502);
     assert.equal(result.markdown, "Prior excerpt.");
     assert.equal(result.coverage.sourceRequestId, input.sourceRequestId);
     assert.deepEqual(await service.request(1, request), result);

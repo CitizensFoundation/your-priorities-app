@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
 import { canonicalJob, emptyDegreeAnalysis } from "./memory.js";
 import {
+  legalClaimKey,
+  pendingClaimKeys,
+  setPendingClaims,
+} from "./legalClaims.js";
+import {
   asJson,
   boundedInteger,
   jobs,
   object,
   processJobs,
   promptJob,
+  record,
   RecordError,
   type Agent,
   type Job,
@@ -105,6 +111,15 @@ export const run: Agent = async (context, input) => {
     if (parent.errors.length || !parent.analysis.levelSplit || parent.level)
       return [parent];
     const levels = object(parent.analysis.levelSplit).levels as Json[];
+    const pending: Job["analysis"] = {};
+    for (const task of ["degrees", "mandatory", "licenses"]) {
+      if (record(parent.analysis[task]).status === "unknown")
+        pending[task] = { status: "unknown" };
+    }
+    const claims = pendingClaimKeys(parent.analysis);
+    for (const claim of parent.degreeAnalysis?.deepResearchResults ?? [])
+      if (claim.status !== "known") claims.add(legalClaimKey(claim));
+    setPendingClaims(pending, claims);
     return levels.map((value, index) => {
       const level = object(value);
       const id = `level-${createHash("sha256")
@@ -123,7 +138,7 @@ export const run: Agent = async (context, input) => {
           index: index + 1,
           count: levels.length,
         },
-        analysis: {},
+        analysis: pending,
         citations: [],
         multiLevelJob: true,
         classification: null,

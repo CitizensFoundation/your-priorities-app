@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { WorkflowService } from "../workflowService.js";
 import { ModelGateway } from "../modelGateway.js";
 import { builtinProcessingModels } from "../modelCatalog.js";
@@ -20,7 +23,9 @@ import { assistantSettings } from "../modelDefaults.js";
 import { turnStartParams } from "../vm/codex/appServerRequests.js";
 import { resolveAuthEnvironment } from "../vm/codex/codexAuth.js";
 import type { VmSessionStartPayload } from "../contracts/index.js";
-import type { PackageSnapshot } from "../packages.js";
+import { skillsFirstPackage, type PackageSnapshot } from "../packages.js";
+import { packageManifest } from "../runner/packageContract.js";
+import { loadAgent } from "./skillsFirstFixture.js";
 
 async function setup(
   dispatch: (command: {
@@ -53,6 +58,92 @@ async function setup(
   );
   return { store, service };
 }
+test("historical views follow the frozen source across workspace revisions and compatible upgrades", async () => {
+  const { service, store } = await setup();
+  const manifest = packageManifest((await skillsFirstPackage()).files);
+  const historical = {
+    ...manifest.view!,
+    component: "historical",
+    label: "Archive",
+    stages: ["analyze"],
+  };
+  await store.transact(1, async (tx) => {
+    const original = (await tx.get<YpWorkflowRun>("run", runId))!;
+    for (const [hash, version, view] of [
+      ["original", manifest.version, historical],
+      ["compatible", "1.4.1", undefined],
+      ["incompatible", "0.0.2", undefined],
+      ["legacy-view", "1.4.1", "table"],
+    ] as const) {
+      const id = randomUUID();
+      await tx.put("source", hash, {
+        files: {
+          "manifest.json": JSON.stringify({ ...manifest, version, view }),
+        },
+      });
+      await tx.put("run", id, { ...original, id, sourceHash: hash });
+    }
+  });
+  for (const current of [undefined, manifest.view, "table"]) {
+    await store.transact(1, (tx) =>
+      tx.put("workspace", "manifest", { ...manifest, view: current }),
+    );
+    const result = await service.snapshot(1, { userId: 10, admin: true });
+    assert.ok(result.runs.some((run) => run.sourceHash === "legacy-view"));
+    assert.deepEqual(result.packageViewsBySource, {
+      original: historical,
+      compatible: manifest.view,
+    });
+    assert.equal(result.packageView, undefined);
+  }
+});
+
+test("historical views survive a broken installed package while fresh loads reject it", async (t) => {
+  const { store, service } = await setup();
+  const seed = await skillsFirstPackage();
+  const manifest = packageManifest(seed.files);
+  await store.transact(1, async (tx) => {
+    const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+    await tx.put("seed", "initial", seed);
+    await tx.put("source", run.sourceHash, seed);
+  });
+  const previous = process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT;
+  const root = await mkdtemp(path.join(tmpdir(), "yp-view-install-"));
+  t.after(async () => {
+    if (previous === undefined)
+      delete process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT;
+    else process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const installation = path.join(root, manifest.id);
+  await mkdir(installation);
+  await writeFile(
+    path.join(installation, "graph.json"),
+    seed.files["graph.json"],
+  );
+  process.env.YP_LIVE_WORKFLOW_PACKAGE_ROOT = root;
+  for (const [text, name] of [
+    ["{", "SyntaxError"],
+    [JSON.stringify({ ...manifest, view: "table" }), "ZodError"],
+  ]) {
+    await writeFile(path.join(installation, "manifest.json"), text);
+    const snapshot = await service.snapshot(1, { userId: 10, admin: true });
+    const run = snapshot.runs.find((r) => r.id === runId)!;
+    assert.deepEqual(
+      snapshot.packageViewsBySource?.[run.sourceHash],
+      manifest.view,
+    );
+    await assert.rejects(skillsFirstPackage, { name });
+  }
+  const filename = path.join(installation, "manifest.json");
+  await rm(filename);
+  await mkdir(filename);
+  const snapshot = await service.snapshot(1, { userId: 10, admin: true });
+  const run = snapshot.runs.find((r) => r.id === runId)!;
+  assert.deepEqual(snapshot.packageViewsBySource?.[run.sourceHash], manifest.view);
+  await assert.rejects(skillsFirstPackage);
+});
+
 test("new workspaces default both models to Luna; changing Codex leaves agent selections and materialized source intact", async () => {
   const commands: { messageType: string; data: Record<string, unknown> }[] = [];
   const { store, service } = await setup(async (command) => {
@@ -1418,6 +1509,92 @@ test("failed records stay visible after final progress and cannot support a bulk
     /failed records/,
   );
 });
+test("multipart export review failures reach the host and block trial approval", async () => {
+  const f = await approvalFixture();
+  const graph = JSON.parse(f.files["graph.json"]) as YpWorkflowGraph;
+  graph.nodes[0].id = "export";
+  graph.nodes[0].entrypoint = "source/export.ts";
+  f.files["graph.json"] = JSON.stringify(graph);
+  f.files["source/export.ts"] = f.files["source/analysis.ts"];
+  const trial = await f.service.draftRun(1, f.actor, "trial", [f.asset.id], 3);
+  await f.service.startRun(1, f.actor, trial.id);
+  const publish = await loadAgent("export");
+  const failures: number[] = [];
+  await publish(
+    {
+      nodeId: "export",
+      mode: "trial",
+      configuration: {},
+      model: async () => assert.fail("Unexpected model call"),
+      connector: async () => assert.fail("Unexpected connector write"),
+      checkpoint: async () => {},
+      restore: async () => undefined,
+      cancelled: async () => false,
+      artifact: async () => {},
+      progress: async (processed, total, child, failedRecords) => {
+        assert.equal(child, undefined);
+        assert.ok(failedRecords !== undefined);
+        failures.push(failedRecords);
+        await f.service.runnerEvent(
+          1,
+          hostId,
+          trial.id,
+          "node.progress",
+          {
+            nodeId: "export",
+            processed,
+            total,
+            failedRecords,
+          },
+          "export-" + processed,
+        );
+      },
+    },
+    ["pending", "unknown", "complete"].map((status, index) => ({
+      id: String(index),
+      status,
+      name: "Job " + index,
+      text: "x".repeat(550_000),
+      jurisdiction: "Idaho",
+      source: "fixture",
+      errors: [],
+      citations: [],
+      analysis: {},
+      ...(index === 1 ? {} : { rewrittenText: "Unreviewed" }),
+    })),
+  );
+  assert.deepEqual(failures, [1, 1, 2]);
+  await f.service.runnerEvent(
+    1,
+    hostId,
+    trial.id,
+    "node.progress",
+    {
+      nodeId: "export",
+      processed: 3,
+      total: 3,
+      complete: true,
+    },
+    "export-complete",
+  );
+  await f.service.runnerEvent(
+    1,
+    hostId,
+    trial.id,
+    "run.completed",
+    {},
+    "finish",
+  );
+  const finished = await f.store.transact(1, (tx) =>
+    tx.get<YpWorkflowRun>("run", trial.id),
+  );
+  assert.equal(finished!.nodeStates.export.failedRecords, 2);
+  await assert.rejects(
+    f.service.draftRun(1, f.actor, "bulk", [f.asset.id]),
+    /failed records/,
+  );
+});
+
 test("agent caps can only be raised explicitly within the run allowance when resuming", async () => {
   const { store, service } = await setup();
   await store.transact(1, async (tx) => {
@@ -1530,6 +1707,53 @@ test("a targeted trial cannot approve a broader set of agents", async () => {
   );
   assert.equal(bulk.estimate?.trialRunId, trial.id);
 });
+test("restoring a frozen legacy view preserves the exact source and keeps subsequent edits strict", async () => {
+  const f = await approvalFixture();
+  const manifest = JSON.parse(f.files["manifest.json"]);
+  f.files["manifest.json"] = JSON.stringify({
+    ...manifest,
+    id: "skills-first",
+    version: "1.4.1",
+    view: "table",
+  });
+  const hash = fingerprint(f.files);
+  const revision = await f.store.transact(1, async (tx) => {
+    await tx.put("source", hash, {
+      hash,
+      files: f.files,
+      graph: tx.state.graph,
+    });
+    return tx.state.revision;
+  });
+  // A draft cannot self-declare compatibility simply by choosing an old version.
+  await assert.rejects(f.service.packageSnapshot(1), /view/);
+  const dispatch = f.service.broker.dispatchCommand;
+  f.service.broker.dispatchCommand = async (command) => {
+    const data = command.data as {
+      approvedHash?: string;
+      files?: Record<string, string>;
+    };
+    assert.equal(data.approvedHash, hash);
+    if (command.messageType === "workflow.restore") {
+      assert.equal(fingerprint(data.files), hash);
+      return { data: { hash, backup: ".package-backup-fixture" } };
+    }
+    return dispatch(command);
+  };
+  await f.service.restoreRevision(1, f.actor, hash, revision);
+  assert.equal((await f.service.packageSnapshot(1)).hash, hash);
+  const snapshot = await f.service.snapshot(1, f.actor);
+  assert.equal(snapshot.packageView, undefined);
+  assert.equal(
+    (await f.service.revision(1, hash)).files["manifest.json"],
+    f.files["manifest.json"],
+  );
+  f.files["source/analysis.ts"] += "\n// edited";
+  await assert.rejects(f.service.packageSnapshot(1), /view/);
+  f.files["manifest.json"] = JSON.stringify(manifest);
+  assert.notEqual((await f.service.packageSnapshot(1)).hash, hash);
+});
+
 test("revision restore checks operator, draft version and active work, preserving saved sources", async () => {
   const f = await approvalFixture();
   const original = await f.service.packageSnapshot(1);

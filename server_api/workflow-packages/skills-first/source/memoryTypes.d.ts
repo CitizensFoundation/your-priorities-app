@@ -8,6 +8,7 @@ export interface SkillsFirstEducationRequirement {
 }
 export interface SkillsFirstDegreeStatus {
   isDegreeMandatory: boolean | null;
+  isDegreeDesirable: boolean | null;
   hasAlternativeQualifications: boolean | null;
   alternativeQualifications: string[] | null;
   multipleQualificationPaths: boolean | null;

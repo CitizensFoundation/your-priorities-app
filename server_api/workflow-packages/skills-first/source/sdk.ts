@@ -65,6 +65,30 @@ export function record(value: unknown): Record<string, unknown> {
     ? (value as Record<string, unknown>)
     : {};
 }
+export function analysisStatus(job: Job): "unknown" | "complete" {
+  const { analysis, degreeAnalysis } = job;
+  // Research is keyed by graph node. Only the final result of each task
+  // decides completion, not individual attempts in its review history.
+  const unresolved = (task: unknown) => record(task).status === "unknown";
+  const research = analysis.research;
+  const unresolvedResearch =
+    research !== undefined &&
+    (research === null ||
+      typeof research !== "object" ||
+      Array.isArray(research) ||
+      Object.values(research).some((stage) => record(stage).status !== "known"));
+  // Fresh imports retain findings without their original task envelopes.
+  const unresolvedFinding = degreeAnalysis?.deepResearchResults.some(
+    (row) => row.status !== "known",
+  );
+  return job.errors.length > 0 ||
+    Object.values(analysis).some(unresolved) ||
+    unresolvedResearch ||
+    analysis.rewriteDisposition === "original_for_review" ||
+    unresolvedFinding
+    ? "unknown"
+    : "complete";
+}
 export function object(value: Json): Record<string, Json> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new RecordError("Expected an object");
@@ -108,6 +132,12 @@ export function promptJob(job: Job) {
     cscRevised,
     rewrittenText,
   } = job;
+  // Imported proposals belong in local review artifacts, not in a new assessment.
+  const {
+    importedMandatoryProposal: _proposal,
+    importedLegalReview: _review,
+    ...currentAnalysis
+  } = analysis;
   // A whitelist also excludes arbitrary original CSV columns carried on legacy records.
   return {
     id,
@@ -116,7 +146,7 @@ export function promptJob(job: Job) {
     source,
     jurisdiction,
     status,
-    analysis,
+    analysis: currentAnalysis,
     citations,
     errors,
     parentId,

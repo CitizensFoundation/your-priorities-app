@@ -32,7 +32,10 @@ interface YpWorkflowUsage {
   maximumMicros: number;
   actualMicros?: number;
   creditUsage?: YpWorkflowCreditUsage;
-  evidenceGap?: "followup_search_timeout" | "supplemental_document_timeout";
+  evidenceGap?: "followup_search_timeout" | "supplemental_document_timeout" | "supplemental_document_bad_gateway";
+  /** Separately metered replacement for an explicitly authorized Firecrawl search. */
+  replacementRequestId?: string;
+  replacesRequestId?: string;
 }
 interface YpWorkflowFirecrawlBalance {
   remainingCredits: number;
@@ -236,8 +239,10 @@ interface YpWorkflowRun {
   budgetMicros: number;
   spentMicros: number;
   reservedMicros: number;
-  /** Portion of reservedMicros held for optional research searches and supplemental documents that timed out. */
+  /** Portion of reservedMicros retained for optional retrievals with an unresolved provider charge. */
   followupTimeoutReservedMicros?: number;
+  /** Original search holds retained after a replacement has been authorized. */
+  replacedSearchReservedMicros?: number;
   nodeStates: Record<
     string,
     {
@@ -316,6 +321,9 @@ interface YpWorkflowConnector {
   settings: Record<string, YpWorkflowJson>;
 }
 interface YpWorkflowSnapshot {
+  /** Workspace preview before the first run. Runs use their immutable sources. */
+  packageView?: YpPackageView;
+  packageViewsBySource?: Record<string, YpPackageView>;
   workspace: YpWorkflowState;
   assistantName?: string;
   assets: YpWorkflowAsset[];
@@ -350,4 +358,45 @@ interface YpWorkflowConnectionProposal {
   status: "pending" | "approved" | "rejected";
   decidedBy?: number;
   decidedAt?: string;
+}
+
+interface YpPackageViewField {
+  key: string;
+  path: string;
+  label: string;
+  nonempty?: boolean;
+  itemFields?: string[];
+  fallbackPath?: string;
+  rankedItem?: { field: string; order: string[]; whenAny: { field: string; equals: string | boolean }[] };
+  requires?: string;
+  excludeValues?: { path: string; values: string[] };
+}
+interface YpPackageView {
+  component: string;
+  label: string;
+  version: number;
+  compatibleVersions: string[];
+  stages: string[];
+  recordType: string;
+  identity: string;
+  fields: YpPackageViewField[];
+  filters: string[];
+  sorts: string[];
+  children: { recordType: string; path: string; label: string; fields: YpPackageViewField[] }[];
+}
+type YpViewValue = string | boolean | number | null;
+interface YpViewRecord {
+  recordId: string;
+  recordType: string;
+  parentRecordId: string | null;
+  identity: string;
+  data: Record<string, YpViewValue>;
+}
+interface YpRecordPage {
+  stageStamp: string;
+  view: YpPackageView;
+  stage: string | null;
+  rows: YpViewRecord[];
+  total: number;
+  facets: { field: string; value: YpViewValue; count: number }[];
 }

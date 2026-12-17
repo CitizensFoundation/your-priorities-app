@@ -224,7 +224,7 @@ export async function runManualScenario(
       "The trial exceeded its allowance",
     );
     assert.equal(run.reservedMicros, 0, "Unsettled cost reservations remain");
-    for (const id of ["normalize", "levels", "analyze", "rewrite", "export"])
+    for (const id of ["normalize", "levels", "analyze", "desirable", "rewrite", "export"])
       assert.equal(
         run.nodeStates[id]?.status,
         "completed",
@@ -277,7 +277,7 @@ export async function runManualScenario(
         for (const job of importedJobs) {
           const row = rows.find((row) => row.name === job.name);
           assert.ok(row);
-          assert.equal(Object.keys(row).length, 75);
+          assert.equal(Object.keys(row).length, 76);
         }
       }
       if (extension === "md")

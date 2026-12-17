@@ -1,0 +1,155 @@
+/* ============================================================
+   Skills-First Analyzer — theme overrides
+   ------------------------------------------------------------
+   Sits ON TOP of meridian-tokens.css. Swaps the warm-paper
+   background for a cooler cream, and the editorial terracotta/
+   sage/olive area accents for muted versions of the
+   Skills-First Analyzer's blue / green / rust.
+   ------------------------------------------------------------
+   Don't add new tokens here — override existing ones so every
+   downstream `var(--…)` reference Just Works.
+   ============================================================ */
+
+:root {
+  /* ---------- Background scale ----------
+     DEFAULTS come from the `cool-paper` body-data palette below.
+     This block sets the OTHER fixed bits (ink, accents, semantic).
+     The five palettes (cool-paper / slate / chalk / parchment / ink)
+     override --paper-*  and --border-hair via body[data-palette].
+  */
+
+  /* ---------- Ink scale ----------
+     Cool ink — reads crisp on any of the five paper palettes.
+  */
+  --ink-0:   #1A1814;
+  --ink-1:   #2D2920;
+  --ink-2:   #5C5447;
+  --ink-3:   #8C8474;
+  --ink-4:   #B5AC9A;
+
+  /* ---------- Accent (default = Degree blue) ----------
+     The Skills-First live site uses Tailwind blue-700 (~#1D4ED8).
+     "More shaded" = pull it a notch toward indigo and drop
+     saturation a touch so it reads with the report's gravity.
+  */
+  --terracotta-50:  #E6EBF5;
+  --terracotta-100: #C9D3E9;
+  --terracotta-300: #6B85C2;
+  --terracotta-500: #2F4FA6;  /* primary accent (Degree) */
+  --terracotta-700: #1F3577;
+  --terracotta-900: #16264F;
+
+  /* ---------- Semantic — License (green) ----------
+     Was sage. Now a muted forest-emerald that lines up with
+     the live site's #059669 but with less candy.
+  */
+  --sage-500: #2D7A5A;
+  --sage-100: #DFEDE5;
+
+  /* ---------- Semantic — Legal (rust) ----------
+     Was olive. Now the oxblood / brick-rust from the report
+     swatches. Reads as serious, not citrusy.
+  */
+  --olive-500: #A24830;
+  --olive-100: #F2E0D7;
+
+  /* ---------- Other semantic ----------
+     Keep amber/rust roles for status pills.
+  */
+  --amber-500: #B17518;
+  --amber-100: #F4E2BE;
+  --rust-500:  #9C3A2A;
+  --rust-100:  #F2D6CC;
+
+  /* ---------- Aliases that read off the above ----------
+     These re-resolve automatically because the upstream tokens
+     reference the new values.
+  */
+  --bg-page:     var(--paper-0);
+  --bg-surface:  var(--paper-1);
+  --bg-inset:    var(--paper-2);
+  --bg-overlay:  rgba(26, 24, 20, 0.50);
+
+  --border-hair: #DDD6C5;
+  --border-soft: rgba(26, 24, 20, 0.10);
+  --border-hard: rgba(26, 24, 20, 0.22);
+
+  /* Default accent stays terracotta-keyed (now blue). The other
+     two areas pick their accents from the ACCENTS map in components/bits.ts. */
+  --accent:       var(--terracotta-500);
+  --accent-hover: var(--terracotta-700);
+  --accent-soft:  var(--terracotta-50);
+  --on-accent:    #FFFFFF;
+
+  --link:       var(--terracotta-700);
+  --link-hover: var(--terracotta-900);
+}
+
+/* Set default palette on body if none chosen. */
+body:not([data-palette]) {
+  --paper-0: #F3F5F8;
+  --paper-1: #E9ECF1;
+  --paper-2: #DCE1E8;
+  --paper-3: #C1C8D2;
+  --border-hair: #D2D7DF;
+}
+
+/* ===========================================================
+   Palette swatches — switchable via body[data-palette].
+   Each palette is a coordinated set: bg / surface / inset /
+   hairline. Ink scale stays constant (cool ink reads on any).
+   =========================================================== */
+
+/* (1) cool-paper — neutral off-white with the faintest blue undertone.
+   Reads as "contemporary policy report". Default. */
+body[data-palette="cool-paper"] {
+  --paper-0: #F3F5F8;
+  --paper-1: #E9ECF1;
+  --paper-2: #DCE1E8;
+  --paper-3: #C1C8D2;
+  --border-hair: #D2D7DF;
+}
+
+/* (2) slate — cooler still, almost a pale civic blue-gray. */
+body[data-palette="slate"] {
+  --paper-0: #EDF1F5;
+  --paper-1: #E1E7ED;
+  --paper-2: #D2DAE2;
+  --paper-3: #B5BFCC;
+  --border-hair: #C7CFD8;
+}
+
+/* (3) chalk — nearly pure white with a hair of warmth. The most
+   neutral option. Lines and ink do the work, not the background. */
+body[data-palette="chalk"] {
+  --paper-0: #FAFAF8;
+  --paper-1: #F2F2EE;
+  --paper-2: #E6E5DF;
+  --paper-3: #C9C7BD;
+  --border-hair: #DCDAD2;
+}
+
+/* (4) parchment — kept-warm cream (close to v2's warm paper but a
+   touch lighter). For nostalgia. */
+body[data-palette="parchment"] {
+  --paper-0: #F7F5EF;
+  --paper-1: #EFECE3;
+  --paper-2: #E3DFD0;
+  --paper-3: #CFC8B3;
+  --border-hair: #DDD6C5;
+}
+
+/* (5) ink-on-cream — high-contrast inverted: deep ink page,
+   cream type. For nighttime / focus mode. Optional. */
+body[data-palette="ink"] {
+  --paper-0: #161310;
+  --paper-1: #221E1A;
+  --paper-2: #2E2924;
+  --paper-3: #4A423A;
+  --border-hair: #2E2924;
+  --ink-0:   #F7F5EF;
+  --ink-1:   #E8E2D4;
+  --ink-2:   #B9B0A0;
+  --ink-3:   #807767;
+  --ink-4:   #4E463A;
+}

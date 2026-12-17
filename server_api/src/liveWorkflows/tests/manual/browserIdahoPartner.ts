@@ -617,7 +617,7 @@ export async function driveBrowserIdahoPartner(
       JSON.stringify(valueVerification.missingOrChangedValues),
     );
     check(
-      "Provider findings survive canonical memory, all 75 CSV/Excel columns, document fields and review details",
+      "Provider findings survive canonical memory, all CSV/Excel columns, document fields and review details",
     );
     await button("Results").click();
     const byId = new Map(rows.map((row) => [String(row.id), row]));
@@ -651,6 +651,10 @@ export async function driveBrowserIdahoPartner(
           [
             "Degree mandatory",
             job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
+          ],
+          [
+            "Degree desirable",
+            job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,
           ],
           [
             "Alternative qualifications",
@@ -758,7 +762,7 @@ export async function driveBrowserIdahoPartner(
     assert.equal(
       quality.analyzed,
       rows.length,
-      "Every record must complete all seven analyses",
+      "Every record must complete all analyses",
     );
     assert.equal(
       quality.acceptedRewrites + (data.rows.length === 50 ? quality.flaggedOriginals : 0),

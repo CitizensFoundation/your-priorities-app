@@ -174,6 +174,12 @@ export const run: Agent = async (context, input) => {
   return `Offline rehearsal: started all agents on a ten-record sample in trial ${run.id}. Missing reference data remains unknown.`;
 }
 
+function partnerStages(run: YpWorkflowRun) {
+  return run.graph.nodes.some((node) => node.id === "desirable")
+    ? idahoResearchStages
+    : idahoResearchStages.filter((id) => id !== "desirable");
+}
+
 export function verifyPartnerSelection(
   data: PartnerData,
   uploadId: string,
@@ -189,8 +195,8 @@ export function verifyPartnerSelection(
     assert.equal(run.sample?.populationCount, expected.size);
     assert.deepEqual(new Set(run.sample.recordIds), new Set(expected.keys()));
   }
-  assert.deepEqual(run.nodeIds, idahoResearchStages);
-  for (const id of idahoResearchStages)
+  assert.deepEqual(run.nodeIds, partnerStages(run));
+  for (const id of partnerStages(run))
     assert.equal(run.nodeStates[id]?.status, "completed");
   assert.ok(Array.isArray(adapted));
   assert.equal(adapted.length, expected.size);
@@ -228,7 +234,7 @@ export function partnerStageCoverage(
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  return idahoResearchStages.map((nodeId) => ({
+  return partnerStages(run).map((nodeId) => ({
     nodeId,
     status: run.nodeStates[nodeId]?.status ?? "not_run",
     failedRecords: run.nodeStates[nodeId]?.failedRecords ?? 0,
@@ -251,11 +257,13 @@ export function partnerStageCoverage(
               .filter(
                 (s) =>
                   object(s.coverage).evidenceGap ===
-                  "supplemental_document_timeout",
+                  "supplemental_document_timeout" ||
+                  object(s.coverage).evidenceGap === "supplemental_document_bad_gateway",
               )
               .map((s) => ({
                 url: s.url,
                 requestId: object(s.coverage).requestId,
+                reason: object(s.coverage).recoveryReason ?? object(s.coverage).evidenceGap,
               }))
           : [],
         status: result.status ?? null,

@@ -97,6 +97,7 @@ const run = {
     "flow-levels": { records: 5, at: new Date().toISOString() },
   },
 } as YpWorkflowRun;
+run.sourceHash = seed.hash;
 const initialNodeStates = structuredClone(run.nodeStates);
 const initialMessages = structuredClone(run.agentMessages);
 state.activeRunId = run.id;
@@ -160,6 +161,7 @@ let connected = false,
   proposalStatus: YpWorkflowConnectionProposal["status"] = "pending";
 const snapshot = (): YpWorkflowSnapshot => ({
   workspace: state,
+  packageViewsBySource: { [seed.hash]: packageManifest(seed.files).view! },
   assistantName: packageManifest(seed.files).assistantName,
   runs: [run, comparison],
   assets: [
@@ -210,12 +212,17 @@ const resultRows = Array.from({ length: 25 }, (_, i) =>
   canonicalJob({
     id: `job-${i}`,
     name: `Technician ${i}`,
-    text: "Original description",
+    text: "Original description.\nPreferred qualifications:\nField experience.\nA diploma is preferred.",
     titleCode: `00${i}`,
     source: "UI fixture",
     jurisdiction: "Fixture jurisdiction",
     citations: [],
     analysis: {
+      desirable: {
+        status: "known",
+        findings: { isDegreeDesirable: true },
+        evidence: ["Preferred qualifications:", "A diploma is preferred."],
+      },
       mandatory: {
         status: "unknown",
         findings: { isDegreeMandatory: false },

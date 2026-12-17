@@ -1,0 +1,16 @@
+{
+  "NJ": {
+    "legal_lic_ug_total": {
+      "report_count": 292,
+      "label": "Published NJ report (pre-reconciliation)"
+    },
+    "legal_total_mandated": {
+      "report_count": 329,
+      "label": "Published NJ report (292 + 37)"
+    },
+    "legal_gap_329_minus_229": {
+      "report_count": 100,
+      "label": "Published NJ report (329 - 229)"
+    }
+  }
+}

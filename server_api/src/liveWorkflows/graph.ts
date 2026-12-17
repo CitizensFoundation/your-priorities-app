@@ -48,6 +48,15 @@ export function reconnectEnabledTemplateAgents(
         template.nodes.find((n) => n.id === e.source)?.kind === "agent" &&
         template.nodes.find((n) => n.id === e.target)?.kind === "agent",
     );
+    // Older Skills First drafts have analyze → rewrite as the bypass.
+    // Only collapse the new linear preference step when it is absent from
+    // both saved and submitted graphs. Preserve all safety checks below.
+    if (component.has("licenses") && !agent("desirable") &&
+        !previous.nodes.some(n => n.id === "desirable") &&
+        template.edges.some(e => e.source === "analyze" && e.target === "desirable")) {
+      const index = edges.findIndex(e => e.source === "desirable" && e.target === "licenses");
+      if (index >= 0) edges[index] = { ...edges[index], source: "analyze" };
+    }
     const incoming = edges.filter((e) => !component.has(e.source));
     const outgoing = edges.filter((e) => !component.has(e.target));
     // A terminal or source agent has no optional middle chain to reconnect.

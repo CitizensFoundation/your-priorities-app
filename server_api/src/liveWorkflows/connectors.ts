@@ -6,6 +6,7 @@ import { drive_v3 } from "googleapis/build/src/apis/drive/v3.js";
 import { z } from "zod";
 import { col, where, Op } from "sequelize";
 import { SecretBox } from "./secrets.js";
+import type { PackageSnapshot } from "./packages.js";
 import type { WorkflowStore } from "./store.js";
 import {
   boundedFirecrawlJson,
@@ -21,7 +22,7 @@ import {
   ForbiddenError,
   ValidationError,
 } from "./services/errors.js";
-import { connectorSchema, identifier, json, money } from "./schemas.js";
+import { connectorSchema, fingerprint, identifier, json, money } from "./schemas.js";
 import { sheetsWriteRange } from "./connectorRanges.js";
 import { commitConnection } from "./connectionSetup.js";
 
@@ -44,6 +45,28 @@ export const connectorRequestSchema = z
   .strict();
 class FirecrawlDeadlineError extends Error {}
 class FirecrawlHttpTimeout extends Error {}
+class FirecrawlBadGateway extends Error {}
+function badGatewayDocument(
+  fallback: Record<string, YpWorkflowJson>,
+  legacy: boolean,
+) {
+  // Frozen agents check both the response and its nested coverage for the old
+  // signal. Keep the real failure on coverage and on the metered receipt.
+  const evidenceGap = legacy
+    ? "supplemental_document_timeout"
+    : "supplemental_document_bad_gateway";
+  return {
+    ...fallback,
+    evidenceGap,
+    coverage: {
+      ...(fallback.coverage as Record<string, YpWorkflowJson>),
+      evidenceGap,
+      recoveryReason: "supplemental_document_bad_gateway",
+      reasons: ["firecrawl-http-502"],
+      statusCode: 502,
+    },
+  };
+}
 const documentTimeoutStatuses = new Set([408, 504, 522, 524]);
 function transportTimeout(error: unknown) {
   const code =
@@ -68,6 +91,7 @@ export class ConnectorService {
     private readonly firecrawlFetch: typeof fetch = fetch,
     private readonly allowFollowupSearchTimeouts = false,
     private readonly restoredDocumentTimeoutRun?: string,
+    private readonly authorizedSearchReplacementRun?: string,
   ) {
     this.budget = new BudgetService(store);
   }
@@ -177,10 +201,13 @@ export class ConnectorService {
   }
   async request(groupId: number, value: unknown): Promise<YpWorkflowJson> {
     const request = connectorRequestSchema.parse(value);
-    const { run, connector } = await this.store.transact(
+    const { run, connector, priorSearch } = await this.store.transact(
       groupId,
       async (tx) => ({
         run: await tx.get<YpWorkflowRun>("run", request.runId),
+        priorSearch: request.operation === "search"
+          ? await tx.get<UsageReservation>("usage", request.id)
+          : undefined,
         connector: await tx.get<StoredConnector>(
           "run-connector",
           `${request.runId}:${request.binding}`,
@@ -370,11 +397,26 @@ export class ConnectorService {
               Number(connector.binding.settings.maxCreditsPerRequest),
           )
         : 0;
+    const firecrawlSearch =
+      connector.binding.kind === "firecrawl" && request.operation === "search";
+    const authorizedSearch =
+      firecrawlSearch && run.id === this.authorizedSearchReplacementRun;
+    const billingRequest = { ...request, bindingConfig: connector.binding };
+    // A persisted replacement was already authorized. Follow it even after
+    // restart, including when the original has since been settled for billing.
+    if (firecrawlSearch && priorSearch?.replacementRequestId) {
+      if (priorSearch.fingerprint !== fingerprint(billingRequest))
+        throw new ConflictError("Search replacement inputs changed");
+      return this.request(groupId, {
+        ...request,
+        id: priorSearch.replacementRequestId,
+      });
+    }
     const { reservation, cached } = await this.budget.reserve(groupId, {
       ...request,
       requestLimit,
       maximumMicros,
-      request: { ...request, bindingConfig: connector.binding },
+      request: billingRequest,
       description: `${connector.binding.kind}:${request.operation}`,
       ...(connector.binding.kind === "firecrawl"
         ? {
@@ -390,16 +432,35 @@ export class ConnectorService {
           }
         : {}),
     });
+    const unavailableDocument = async (
+      fallback: Record<string, YpWorkflowJson>,
+    ) => {
+      const snapshot = await this.store.transact(groupId, (tx) =>
+        tx.get<PackageSnapshot>("source", run.sourceHash),
+      );
+      const raw = snapshot?.files["manifest.json"];
+      const manifest = raw ? JSON.parse(raw) : undefined;
+      const legacy =
+        manifest?.id === "skills-first" &&
+        ["1.4.1", "1.5.0", "1.6.0", "1.7.0"].includes(manifest.version);
+      return badGatewayDocument(fallback, legacy);
+    };
     const timeoutGap = {
       evidenceGap: "followup_search_timeout",
       requestId: request.id,
     };
-    if (cached && reservation.evidenceGap === "supplemental_document_timeout") {
+    if (
+      cached &&
+      (reservation.evidenceGap === "supplemental_document_timeout" ||
+        reservation.evidenceGap === "supplemental_document_bad_gateway")
+    ) {
       if (!supplementalDocument)
         throw new ConflictError(
-          "The supplemental document timeout policy is required to resume",
+          "The supplemental document recovery policy is required to resume",
         );
-      return supplementalDocument;
+      return reservation.evidenceGap === "supplemental_document_bad_gateway"
+        ? unavailableDocument(supplementalDocument)
+        : supplementalDocument;
     }
     if (cached)
       return reservation.evidenceGap
@@ -456,6 +517,24 @@ export class ConnectorService {
       await this.budget.settle(groupId, request.id, actual, result);
       return result;
     } catch (error) {
+      if (authorizedSearch && !reservation.replacesRequestId && error instanceof FirecrawlBadGateway) {
+        const id = await this.budget.authorizeSearchReplacement(groupId, run.id, request.id, reservation.fingerprint);
+        return this.request(groupId, { ...request, id });
+      }
+      if (
+        supplementalDocument &&
+        error instanceof FirecrawlBadGateway &&
+        run.id === this.restoredDocumentTimeoutRun
+      ) {
+        const gap = await this.budget.unknown(
+          groupId,
+          request.id,
+          "supplemental_document_bad_gateway",
+        );
+        if (gap === "supplemental_document_bad_gateway")
+          return unavailableDocument(supplementalDocument);
+        throw error;
+      }
       if (
         supplementalDocument &&
         (error instanceof FirecrawlDeadlineError ||
@@ -769,6 +848,10 @@ export class ConnectorService {
           body: JSON.stringify(body),
         },
       );
+      if ((operation === "scrape" || operation === "search") && response.status === 502) {
+        await response.body?.cancel().catch(() => {});
+        throw new FirecrawlBadGateway("Firecrawl request failed (502)");
+      }
       if (
         operation === "scrape" &&
         documentTimeoutStatuses.has(response.status)
