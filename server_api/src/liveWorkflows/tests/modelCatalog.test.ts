@@ -12,8 +12,8 @@ import { fixtureModelsJson } from "./modelFixture.js";
 
 test("workflow models use backend seeding prices and stay below its long-context price threshold", () => {
   const catalog = builtinProcessingModels("all");
-  assert.equal(catalog.length, 19);
-  assert.equal(builtinProcessingModels().length, 7);
+  assert.equal(catalog.length, 21);
+  assert.equal(builtinProcessingModels().length, 8);
   assert.equal(new Set(catalog.map((model) => model.id)).size, catalog.length);
   const seeded = openAiGpt6Models();
   assert.equal(seeded.length, catalog.length);
@@ -70,6 +70,25 @@ test("workflow models use backend seeding prices and stay below its long-context
   assert.ok(gateway.catalog().every((model) => !("keyEnv" in model)));
 });
 
+test("GPT-6.3 Astra uses Standard and Priority rates above and below 272K input tokens", () => {
+  const models = openAiGpt6Models();
+  for (const [id, input, cached, output, longInput, longCached, longOutput] of [
+    ["gpt-6.3-astra", 8, 0.4, 40, 16, 0.8, 60],
+    ["gpt-6.3-astra-priority", 16, 0.8, 80, 32, 1.6, 120],
+  ] as const) {
+    const model = models.find(({ configuration }) => configuration.model === id);
+    assert.ok(model);
+    const { prices } = model.configuration;
+    assert.equal(prices.costInTokensPerMillion, input);
+    assert.equal(prices.costInCachedContextTokensPerMillion, cached);
+    assert.equal(prices.costOutTokensPerMillion, output);
+    assert.equal(prices.longContextTokenThreshold, 272_001);
+    assert.equal(prices.longContextCostInTokensPerMillion, longInput);
+    assert.equal(prices.longContextCostInCachedContextTokensPerMillion, longCached);
+    assert.equal(prices.longContextCostOutTokensPerMillion, longOutput);
+  }
+});
+
 test("the default catalog exposes seeded OpenAI tiers and custom tiers need complete routing and fallback prices", (t) => {
   const previous = process.env.YP_LIVE_WORKFLOW_MODELS;
   delete process.env.YP_LIVE_WORKFLOW_MODELS;
@@ -77,12 +96,12 @@ test("the default catalog exposes seeded OpenAI tiers and custom tiers need comp
     if (previous === undefined) delete process.env.YP_LIVE_WORKFLOW_MODELS;
     else process.env.YP_LIVE_WORKFLOW_MODELS = previous;
   });
-  assert.equal(processingModelDefinitions().length, 19);
+  assert.equal(processingModelDefinitions().length, 21);
   for (const tier of ["fast", "flex"] as const) {
     const catalog = builtinProcessingModels(tier);
-    assert.equal(catalog.length, tier === "fast" ? 7 : 5);
+    assert.equal(catalog.length, tier === "fast" ? 8 : 5);
     assert.ok(catalog.some((model) => model.apiModel === "gpt-6.1-terra"));
-    for (const apiModel of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
+    for (const apiModel of ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]) {
       assert.equal(catalog.some((model) => model.apiModel === apiModel), tier === "fast");
     }
     for (const model of catalog) {

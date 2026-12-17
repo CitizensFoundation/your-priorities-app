@@ -1,27 +1,20 @@
+import { exec } from 'node:child_process';
+import fs from 'node:fs';
+import async from 'async';
+import _ from 'lodash';
+import randomstring from 'randomstring';
+import { parse as parseYaml } from 'yaml';
+import models from '../models/index.cjs';
+import log from '../utils/logger.cjs';
+
 var reallyUploadImages = true;
-
-var bcrypt = require('bcrypt');
-var models = require('../models/index.cjs');
-var async = require('async');
-var http = require('http');
-var url = require('url');
-var fs = require('fs');
-var https = require('https');
-var temp = require('temp');
-temp.track();
-var _ = require('lodash');
-YAML = require('yamljs');
-var wordwrap = require('wordwrap')(100);
-
-var randomstring = require("randomstring");
-var filename = process.argv[2];
-
-var exec = require('child_process').exec;
-var spawn = require('child_process').spawn;
+const filename = process.argv[2];
+// Use the same loopback address as the domain and user spreadsheet imports.
+const localAddress = '127.0.0.1';
 
 log.info(filename);
 
-var json = JSON.parse(require('fs').readFileSync(filename, 'utf8'));
+var json = JSON.parse(fs.readFileSync(filename, 'utf8'));
 
 var domain = json['domain'];
 
@@ -274,7 +267,7 @@ var s3Upload = function(filePath, itemType, userId, callback) {
         original_filename: 'image.png',
         formats: JSON.stringify(models.Image.createFormatsFromVersions(versions)),
         user_agent: 'Script',
-        ip_address: '127.0.0.1'
+        ip_address: localAddress
       });
       image.save().then(function() {
         log.info('Uploading Image Saved');
@@ -349,7 +342,7 @@ var uploadImage = function(fileUrl, itemType, userId, callback) {
 async.series([
   function(seriesCallback){
     log.info('Processing domain '+domain);
-    domain['ip_address'] = ip.address();
+    domain['ip_address'] = localAddress;
     domain['user_agent'] = 'yrpri script';
     if (!domain.default_locate) {
       domain['default_locale'] = 'en';
@@ -410,7 +403,7 @@ async.series([
               name: "Betri Hverfi 2012",
               description: "Betri Hverfi 2012",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "betri-hverfi-2012",
               access: 0
@@ -433,7 +426,7 @@ async.series([
               name: "Betri Hverfi 2013",
               description: "Betri Hverfi 2013",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "betri-hverfi-2013",
               access: 0
@@ -456,7 +449,7 @@ async.series([
               name: "Betri Hverfi 2014",
               description: "Betri Hverfi 2014",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "betri-hverfi-2014",
               access: 0
@@ -479,7 +472,7 @@ async.series([
               name: "Betri Hverfi 2015",
               description: "Betri Hverfi 2015",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "betri-hverfi-2015",
               access: 0
@@ -502,7 +495,7 @@ async.series([
               name: "Þín rödd í ráðum borgarinnar",
               description: "Þín rödd í ráðum borgarinnar",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "thin-rodd",
               access: 0
@@ -538,7 +531,7 @@ async.series([
               name: "World Countries",
               description: "World Countries",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "world-countries",
               access: 0
@@ -562,7 +555,7 @@ async.series([
               name: "NHS Citizen",
               description: "NHS Citizen",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "world-countries",
               access: 0
@@ -586,7 +579,7 @@ async.series([
               name: "Zero Heroes",
               description: "Zero Heroes",
               domain_id: currentDomain.id,
-              ip_address: ip.address(),
+              ip_address: localAddress,
               user_agent: 'yrpri script',
               hostname: "world-countries",
               access: 0
@@ -714,7 +707,7 @@ async.series([
             callback(err);
           });
       } else {
-        incoming['ip_address'] = ip.address();
+        incoming['ip_address'] = localAddress;
         incoming['user_agent'] = 'yrpri script';
         incoming['domain_id'] = currentDomain.id;
 
@@ -766,7 +759,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(groups, function(incoming, callback) {
       log.info('Processing group ' + JSON.stringify(incoming));
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
 
@@ -940,7 +933,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(categories, function(incoming, callback) {
       log.info('Uploading Processing category ' + incoming);
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['group_id'] = allGroupsByOldIds[incoming['group_id']];
@@ -989,7 +982,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(posts, function(incoming, callback) {
       log.info('Processing post ' + incoming);
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['group_id'] = allGroupsByOldIds[incoming['group_id']];
@@ -1031,7 +1024,7 @@ async.series([
     async.eachSeries(post_revisions, function(incoming, callback) {
       log.info('Processing post revision ' + incoming);
 
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['post_id'] = allPostsByOldIds[incoming['post_id']];
@@ -1071,7 +1064,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(post_status_changes, function(incoming, callback) {
       log.info('Processing post status change ' + incoming);
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['post_id'] = allPostsByOldIds[incoming['post_id']];
@@ -1125,7 +1118,7 @@ async.series([
       models.Endorsement.build(incoming).save().then(function (endorsement) {
         if (endorsement) {
           allEndorsementsByOldIds[oldId] = endorsement.id;
-          req = {
+          const req = {
             user: allUsersModelByNewIds[endorsement.user_id],
             ypDomain: currentDomain
           };
@@ -1156,7 +1149,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(points, function(incoming, callback) {
       log.info('Processing point ' + JSON.stringify(incoming));
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['post_id'] = allPostsByOldIds[incoming['post_id']];
@@ -1206,7 +1199,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(point_revisions, function(incoming, callback) {
       log.info('Processing point revision ' + incoming);
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['point_id'] = allPointsByOldIds[incoming['point_id']];
@@ -1242,7 +1235,7 @@ async.series([
   function(seriesCallback){
     async.eachSeries(point_qualities, function(incoming, callback) {
       log.info('Processing point quality ' + incoming);
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['point_id'] = allPointsByOldIds[incoming['point_id']];
@@ -1296,7 +1289,7 @@ async.series([
       log.info('Processing comments ' + incoming);
       incoming['user_id'] = allUsersByOldIds[incoming['user_id']];
       incoming['post_id'] = allPostsByOldIds[incoming['post_id']];
-      incoming['ip_address'] = ip.address();
+      incoming['ip_address'] = localAddress;
       incoming['user_agent'] = 'yrpri script';
       incoming['value'] = 0;
 
@@ -1388,8 +1381,8 @@ async.series([
         incoming['group_id'] = null;
       }
       //incoming['domain_id'] = currentDomain.id;
-      incoming['content'] = YAML.parse(incoming['content']);
-      incoming['title'] = YAML.parse(incoming['title']);
+      incoming['content'] = parseYaml(incoming['content']);
+      incoming['title'] = parseYaml(incoming['title']);
       incoming['published'] = true;
 
       var oldId = incoming['id'];

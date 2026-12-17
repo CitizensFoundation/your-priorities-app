@@ -74,6 +74,16 @@ export function openAiGpt6Models(): {
       outputPrice: 10,
       supportsFlex: false,
     },
+    {
+      // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+      name: "GPT-6.3 Astra",
+      model: "gpt-6.3-astra",
+      modelSize: PsAiModelSize.Large,
+      inputPrice: 8,
+      cachedInputPrice: 0.4,
+      outputPrice: 40,
+      supportsFlex: false,
+    },
   ];
   const tiers: {
     nameSuffix: string;
