@@ -1,8 +1,18 @@
-"use strict";
+import type { FraudJob } from "../../../workers/jobTypes.js";
 
-const MAX_FRAUD_IDS_TO_DELETE = 1000;
+type Validation = { error?: string; idsToDelete: number[] };
+export const isActionType = (
+  type: string,
+): type is Exclude<FraudJob["type"], "delete-job"> =>
+  validActionTypes.has(type);
 
-const validActionTypes = new Set(["get-items", "delete-one-item", "delete-items"]);
+export const MAX_FRAUD_IDS_TO_DELETE = 1000;
+
+const validActionTypes = new Set([
+  "get-items",
+  "delete-one-item",
+  "delete-items",
+]);
 const validCollectionTypes = new Set([
   "endorsements",
   "ratings",
@@ -26,7 +36,7 @@ const pointMethods = new Set([
   "byIpUserAgentPointId",
 ]);
 
-const normalizeIdValue = (value) => {
+const normalizeIdValue = (value: unknown) => {
   if (typeof value === "number") {
     return Number.isSafeInteger(value) && value > 0 ? value : null;
   } else if (typeof value === "string") {
@@ -42,7 +52,7 @@ const normalizeIdValue = (value) => {
   }
 };
 
-const validateIdsToDelete = (idsToDelete) => {
+export const validateIdsToDelete = (idsToDelete: unknown): Validation => {
   if (idsToDelete === undefined || idsToDelete === null) {
     return { idsToDelete: [] };
   }
@@ -61,7 +71,7 @@ const validateIdsToDelete = (idsToDelete) => {
     };
   }
 
-  const seenIds = new Set();
+  const seenIds = new Set<number>();
   const normalizedIds = [];
 
   for (let i = 0; i < idsToDelete.length; i++) {
@@ -83,11 +93,11 @@ const validateIdsToDelete = (idsToDelete) => {
   return { idsToDelete: normalizedIds };
 };
 
-const normalizeIdsToDelete = (idsToDelete) => {
+export const normalizeIdsToDelete = (idsToDelete: unknown) => {
   return validateIdsToDelete(idsToDelete).idsToDelete;
 };
 
-const getValidMethodsForCollectionType = (collectionType) => {
+const getValidMethodsForCollectionType = (collectionType: string) => {
   if (collectionType === "pointQualities") {
     return pointMethods;
   } else if (collectionType === "posts") {
@@ -97,13 +107,18 @@ const getValidMethodsForCollectionType = (collectionType) => {
   }
 };
 
-const validateFraudActionRequest = ({
+export const validateFraudActionRequest = ({
   type,
   selectedMethod,
   collectionType,
   idsToDelete,
-}) => {
-  if (!validActionTypes.has(type)) {
+}: {
+  type: string;
+  selectedMethod: string;
+  collectionType: string;
+  idsToDelete?: unknown;
+}): Validation => {
+  if (!isActionType(type)) {
     return {
       error: "invalid_fraud_action_type",
       idsToDelete: [],
@@ -162,11 +177,4 @@ const validateFraudActionRequest = ({
   return {
     idsToDelete: normalizedIdsToDelete,
   };
-};
-
-module.exports = {
-  MAX_FRAUD_IDS_TO_DELETE,
-  normalizeIdsToDelete,
-  validateFraudActionRequest,
-  validateIdsToDelete,
 };

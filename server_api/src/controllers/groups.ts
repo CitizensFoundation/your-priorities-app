@@ -6,7 +6,7 @@ import { GroupAttachmentsController } from "./groups/GroupAttachmentsController.
 import { GroupNewsController } from "./groups/GroupNewsController.js";
 import { GroupMembershipController } from "./groups/GroupMembershipController.js";
 import { GroupInvitationsController } from "./groups/GroupInvitationsController.js";
-import { GroupPagesController } from "./groups/GroupPagesController.js";
+import { PageActions } from "./shared/PageActions.js";
 import { GroupCreationController } from "./groups/GroupCreationController.js";
 import { GroupBulkRemovalController } from "./groups/GroupBulkRemovalController.js";
 import { GroupReportsController } from "./groups/GroupReportsController.js";
@@ -23,10 +23,12 @@ import { GroupMarketingController } from "./groups/GroupMarketingController.js";
 import { GroupSurveyController } from "./groups/GroupSurveyController.js";
 import { GroupAnalyticsController } from "./groups/GroupAnalyticsController.js";
 import { GroupTemplatesController } from "./groups/GroupTemplatesController.js";
-import { GroupCampaignsController } from "./groups/GroupCampaignsController.js";
+import { CollectionCampaigns } from "./shared/CollectionCampaigns.js";
 import { GroupContentController } from "./groups/GroupContentController.js";
 
 const router: Router = Router();
+const pages = new PageActions("group");
+const campaigns = new CollectionCampaigns("group");
 
 router.post(
   "/:id/getPresignedAttachmentURL",
@@ -60,11 +62,7 @@ router.post(
   auth.can("edit group"),
   GroupInvitationsController.inviteUser,
 );
-router.post(
-  "/:groupId/add_page",
-  auth.can("edit group"),
-  GroupPagesController.add,
-);
+router.post("/:groupId/add_page", auth.can("edit group"), pages.add);
 router.post(
   "/:domainId/create_community_for_group",
   auth.can("create community"),
@@ -130,16 +128,8 @@ router.post(
   auth.can("edit group"),
   GroupMembershipController.addPromoter,
 );
-router.get(
-  "/:groupId/pages",
-  auth.can("view group"),
-  GroupPagesController.list,
-);
-router.get(
-  "/:groupId/pages_for_admin",
-  auth.can("edit group"),
-  GroupPagesController.forAdmin,
-);
+router.get("/:groupId/pages", auth.can("view group"), pages.list);
+router.get("/:groupId/pages_for_admin", auth.can("edit group"), pages.forAdmin);
 router.put(
   "/:groupId/:type/start_report_creation",
   auth.can("edit group"),
@@ -175,27 +165,27 @@ router.get(
 router.put(
   "/:groupId/:pageId/update_page_locale",
   auth.can("edit group"),
-  GroupPagesController.updateLocale,
+  pages.updateLocale,
 );
 router.put(
   "/:groupId/:pageId/update_page_weight",
   auth.can("edit group"),
-  GroupPagesController.updateWeight,
+  pages.updateWeight,
 );
 router.put(
   "/:groupId/:pageId/publish_page",
   auth.can("edit group"),
-  GroupPagesController.publish,
+  pages.publish,
 );
 router.put(
   "/:groupId/:pageId/un_publish_page",
   auth.can("edit group"),
-  GroupPagesController.unpublish,
+  pages.unpublish,
 );
 router.delete(
   "/:groupId/:pageId/delete_page",
   auth.can("edit group"),
-  GroupPagesController.remove,
+  pages.remove,
 );
 router.post(
   "/:groupId/post/news_story",
@@ -464,22 +454,22 @@ router.get(
 router.get(
   "/:groupId/get_campaigns",
   auth.can("edit group marketing"),
-  GroupCampaignsController.list,
+  campaigns.list,
 );
 router.post(
   "/:groupId/create_campaign",
   auth.can("edit group marketing"),
-  GroupCampaignsController.create,
+  campaigns.create,
 );
 router.put(
   "/:groupId/:campaignId/update_campaign",
   auth.can("edit group marketing"),
-  GroupCampaignsController.update,
+  campaigns.update,
 );
 router.delete(
   "/:groupId/:campaignId/delete_campaign",
   auth.can("edit group marketing"),
-  GroupCampaignsController.remove,
+  campaigns.remove,
 );
 router.get(
   "/:groupId/get_posts_with_public_private",

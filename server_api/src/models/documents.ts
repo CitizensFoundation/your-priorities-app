@@ -5,7 +5,13 @@ export type DomainConfiguration = Partial<YpDomainConfiguration> & {
   customSAMLErrorHTML?: string;
   useNewVersion?: boolean;
 };
-export type CommunityConfiguration = Partial<YpCommunityConfiguration>;
+export type CommunityConfiguration = Omit<
+  Partial<YpCommunityConfiguration>,
+  "ssnLoginListDataId"
+> & {
+  ssnLoginListDataId?: number | null;
+  registrationQuestionsJson?: YpStructuredQuestionData[] | null;
+};
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
 export type PostData = NonNullable<YpPostData["data"]> & ModeratedData;
 type PostPublicFields = NonNullable<YpPostData["public_data"]>;

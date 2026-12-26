@@ -30,7 +30,7 @@ const fraudScannerNotifierPath = require.resolve(
   "../services/engine/moderation/fraud/FraudScannerNotifier.cjs"
 );
 const validationPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudRequestValidation.cjs"
+  "../services/engine/moderation/fraud/FraudRequestValidation.js"
 );
 const fraudAuditReportPath = require.resolve(
   "../services/engine/moderation/fraud/CreateFraudAuditReport.cjs"

@@ -310,9 +310,8 @@ export default function defineCommunity(
     column,
     done,
   ) {
-    if (direction === "up") req.ypDomain.increment(column);
-    else if (direction === "down") req.ypDomain.decrement(column);
-    done();
+    const method = direction === "up" ? "increment" : "decrement";
+    req.ypDomain[method](column).then(() => done(), (error) => done(error));
   };
 
   Community.prototype.setupLogoImage = function (body, done) {
