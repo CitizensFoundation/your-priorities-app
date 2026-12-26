@@ -53,7 +53,14 @@ export type PublicPostData = Omit<
     error?: string | null;
   };
 };
-export type PublicPointData = YpPointPublicData;
+export type PublicPointData = YpPointPublicData & {
+  admin_comment?: {
+    userName?: string;
+    userId?: number;
+    createdAt?: string | Date;
+  };
+  transcript?: { text?: string };
+};
 export type UserProfile = Partial<YpUserProfileData> & {
   isAnonymousUser?: boolean;
   trackingParameters?: unknown;

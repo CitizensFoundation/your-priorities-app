@@ -1,3 +1,4 @@
+import { checkExports } from "./http/exports.js";
 import { checkModeration } from "./http/moderation.js";
 import { checkAnalytics } from "./http/analytics.js";
 import { checkMetadata, mountMetadata } from "./http/metadata.js";
@@ -212,6 +213,7 @@ export async function checkHttp(
     };
     await checkMedia(fixture);
     await checkGroups(fixture);
+    await checkExports(fixture);
     await checkCollections(fixture);
     await checkContributions(fixture);
     await checkUsers(fixture);
