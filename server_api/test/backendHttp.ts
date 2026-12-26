@@ -1,3 +1,4 @@
+import { checkNews } from "./http/news.js";
 import { checkCopies } from "./http/copy.js";
 import { checkTranslations } from "./http/translations.js";
 import { checkExports } from "./http/exports.js";
@@ -217,6 +218,7 @@ export async function checkHttp(
     await checkGroups(fixture);
     await checkExports(fixture);
     await checkCollections(fixture);
+    await checkNews(fixture);
     await checkContributions(fixture);
     await checkUsers(fixture);
     await checkManagement(fixture);

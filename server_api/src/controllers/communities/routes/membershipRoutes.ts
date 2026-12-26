@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { CommunityDetailsController } from "../CommunityDetailsController.js";
-import { CommunityNewsController } from "../CommunityNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { CommunityMembershipController } from "../CommunityMembershipController.js";
 import { CommunityInvitationsController } from "../CommunityInvitationsController.js";
 import { CommunityBulkRemovalController } from "../CommunityBulkRemovalController.js";
@@ -15,7 +15,7 @@ export function registerMembershipRoutes(router: Router) {
   router.delete(
     "/:communityId/:activityId/delete_activity",
     auth.can("edit community"),
-    CommunityNewsController.removeActivity,
+    CollectionNews.removeActivity("community"),
   );
   router.delete(
     "/:communityId/user_membership",

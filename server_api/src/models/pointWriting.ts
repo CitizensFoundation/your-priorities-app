@@ -1,4 +1,4 @@
-import type { Transaction } from "sequelize";
+import { EmptyResultError, type Transaction } from "sequelize";
 import { getFingerprintDataFromBody } from "../utils/fingerprint_data.js";
 import type { BackendSequelize, ModelRegistry } from "./types.js";
 import type { Attributes } from "./attributes.js";
@@ -60,20 +60,25 @@ async function resolveGrouping(
   transaction: Transaction,
 ) {
   if (fields.post_id) {
-    const post = await models.Post.findByPk(fields.post_id, {
+    const post = await models.Post.findOne({
       transaction,
       attributes: ["group_id"],
-      include: [{ model: models.Group, attributes: ["id"], required: true }],
+      where: {
+        id: fields.post_id,
+        ...(fields.group_id && { group_id: fields.group_id }),
+      },
+      rejectOnEmpty: true,
     });
-    if (!post?.Group) throw new Error("No group for post");
-    fields.group_id = post.Group.id;
+    if (!post.group_id) throw new EmptyResultError("No group for post");
+    fields.group_id = post.group_id;
   }
   if (fields.group_id) {
     const group = await models.Group.findByPk(fields.group_id, {
       transaction,
       attributes: ["community_id"],
+      rejectOnEmpty: true,
     });
-    if (group?.community_id) fields.community_id = group.community_id;
+    if (group.community_id) fields.community_id = group.community_id;
     else if (fields.post_id) throw new Error("No community for post");
   }
   if (fields.community_id) {

@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { GroupAttachmentsController } from "../GroupAttachmentsController.js";
-import { GroupNewsController } from "../GroupNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { GroupMembershipController } from "../GroupMembershipController.js";
 import { GroupInvitationsController } from "../GroupInvitationsController.js";
 import { PageActions } from "../../shared/PageActions.js";
@@ -18,7 +18,7 @@ export function registerMembershipRoutes(router: Router) {
   router.delete(
     "/:groupId/:activityId/delete_activity",
     auth.can("edit group"),
-    GroupNewsController.removeActivity,
+    CollectionNews.removeActivity("group"),
   );
   router.delete(
     "/:groupId/user_membership",

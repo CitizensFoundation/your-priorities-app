@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import { CollectionImages } from "../../shared/CollectionImages.js";
 import auth from "../../../authorization.cjs";
-import { GroupNewsController } from "../GroupNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { PageActions } from "../../shared/PageActions.js";
 import { GroupReportsController } from "../GroupReportsController.js";
 
@@ -74,12 +74,12 @@ export function registerPublishingRoutes(router: Router) {
     "/:groupId/post/news_story",
     auth.isLoggedInNoAnonymousCheck,
     auth.can("add to group"),
-    GroupNewsController.postStory,
+    CollectionNews.create("post"),
   );
   router.post(
     "/:groupId/news_story",
     auth.isLoggedInNoAnonymousCheck,
     auth.can("add to group"),
-    GroupNewsController.createStory,
+    CollectionNews.create("group"),
   );
 }

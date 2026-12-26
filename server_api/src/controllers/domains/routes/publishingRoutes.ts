@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { DomainDetailsController } from "../DomainDetailsController.js";
-import { DomainNewsController } from "../DomainNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { PageActions } from "../../shared/PageActions.js";
 import { DomainMembersController } from "../DomainMembersController.js";
 
@@ -15,7 +15,7 @@ export function registerPublishingRoutes(router: Router) {
   router.delete(
     "/:domainId/:activityId/delete_activity",
     auth.can("edit domain"),
-    DomainNewsController.removeActivity,
+    CollectionNews.removeActivity("domain"),
   );
   router.get("/:domainId/pages", auth.can("view domain"), pages.list);
   router.get(
@@ -63,6 +63,6 @@ export function registerPublishingRoutes(router: Router) {
     "/:domainId/news_story",
     auth.isLoggedInNoAnonymousCheck,
     auth.can("view domain"),
-    DomainNewsController.create,
+    CollectionNews.create("domain"),
   );
 }

@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { DomainDetailsController } from "../DomainDetailsController.js";
-import { DomainNewsController } from "../DomainNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { DomainEditingController } from "../DomainEditingController.js";
 
 export function registerSettingsRoutes(router: Router) {
@@ -26,5 +26,5 @@ export function registerSettingsRoutes(router: Router) {
     auth.can("edit domain"),
     DomainEditingController.remove,
   );
-  router.get(":id/news", auth.can("view domain"), DomainNewsController.list);
+  router.get(":id/news", auth.can("view domain"), CollectionNews.domainNews);
 }

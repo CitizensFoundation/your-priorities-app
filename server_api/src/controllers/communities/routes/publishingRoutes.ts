@@ -1,7 +1,7 @@
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { CommunityDetailsController } from "../CommunityDetailsController.js";
-import { CommunityNewsController } from "../CommunityNewsController.js";
+import { CollectionNews } from "../../shared/CollectionNews.js";
 import { PageActions } from "../../shared/PageActions.js";
 import { CommunityMembersController } from "../CommunityMembersController.js";
 import { CommunityPostsController } from "../CommunityPostsController.js";
@@ -45,7 +45,7 @@ export function registerPublishingRoutes(router: Router) {
     "/:communityId/news_story",
     auth.isLoggedInNoAnonymousCheck,
     auth.can("view community"),
-    CommunityNewsController.create,
+    CollectionNews.create("community"),
   );
   router.get(
     "/:communityId/admin_users",
