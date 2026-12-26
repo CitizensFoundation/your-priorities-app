@@ -297,6 +297,123 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     assert.equal(notification.user_id, user.id);
     assert.ok(await notification.hasAcActivity(activity.id));
 
+    await ctx.test(
+      "post creation links both revisions and search, comments, reports and attachments round-trip",
+      async () => {
+        const waitFor = (start: (done: (error?: unknown) => void) => void) =>
+          new Promise<void>((resolve, reject) =>
+            start((error) => (error ? reject(error) : resolve())),
+          );
+        const request = {
+          user: { id: user.id, email: user.email },
+          ypDomain: domain,
+          clientIp: client.ip_address,
+          useragent: { source: client.user_agent },
+          body: {
+            pointFor: "An initial point",
+            pointBaseId: "browser",
+            pointConf: "0.9",
+            userLocale: "en",
+          },
+        } as YpRequest;
+        const post = await models.Post.create({
+          ...client,
+          group_id: group.id,
+          user_id: user.id,
+          content_type: models.Post.CONTENT_IDEA,
+          name: "Botanical garden",
+          description: "Community garden",
+          status: "published",
+        });
+        deliveries.length = 0;
+        await waitFor((done) =>
+          post.setupAfterSave(request, {} as import("express").Response, done),
+        );
+        assert.deepEqual(deliveries, [
+          "process-moderation",
+          "process-similarities",
+        ]);
+        assert.equal((await post.getPostRevisions())[0]?.name, post.name);
+        assert.equal((await post.reload()).counter_points, 1);
+        const [point] = await post.getPoints();
+        assert.equal(
+          (await point.getPointRevisions())[0]?.content,
+          request.body.pointFor,
+        );
+        assert.equal(point.data?.browserFingerprintConfidence, 0.9);
+        assert.equal((await group.reload()).counter_points, 1);
+        await models.Post.addFullTextIndex();
+        await models.Post.addFullTextIndex();
+        assert.deepEqual(
+          (await models.Post.search("botan gard", group.id)).map(
+            (row) => row.id,
+          ),
+          [post.id],
+        );
+        assert.deepEqual(await models.Post.search("garden", group.id + 1), []);
+        const video = await models.Video.create({
+          ...client,
+          user_id: user.id,
+          viewable: true,
+        });
+        await post.addPostVideo(video);
+        await point.addPointVideo(video);
+        await waitFor((done) => models.Post.setVideosForPosts([post], done));
+        await waitFor((done) => models.Point.setVideosForPoints([point], done));
+        assert.deepEqual(
+          post.PostVideos?.map((v) => v.id),
+          [video.id],
+        );
+        assert.deepEqual(
+          point.PointVideos?.map((v) => v.id),
+          [video.id],
+        );
+        deliveries.length = 0;
+        await waitFor((done) =>
+          models.Point.createComment(
+            request,
+            {
+              parent_point_id: String(point.id),
+              comment: { content: "Reply" },
+            },
+            done,
+          ),
+        );
+        assert.deepEqual(deliveries, ["process-moderation", "delayed-job"]);
+        const reply = await models.Point.findOne({
+          where: { parent_point_id: point.id },
+        });
+        assert.equal(reply?.post_id, post.id);
+        assert.equal(reply?.community_id, community.id);
+        assert.equal(reply?.domain_id, domain.id);
+        assert.equal((await reply.getPointRevisions())[0].content, "Reply");
+        deliveries.length = 0;
+        await waitFor((done) =>
+          models.Point.createNewsStory(
+            request,
+            {
+              group_id: group.id,
+              point: { content: "Notice" },
+              subType: "bulkOperation",
+            },
+            done,
+          ),
+        );
+        assert.deepEqual(deliveries, ["delayed-job"]);
+        deliveries.length = 0;
+        request.disableNotification = true;
+        await waitFor((done) => post.report(request, "user", done));
+        await waitFor((done) => post.report(request, "fromUser", done));
+        await waitFor((done) => point.report(request, "user", post, done));
+        assert.deepEqual(deliveries, [
+          "process-moderation",
+          "process-moderation",
+        ]);
+        assert.equal((await post.reload()).counter_flags, 2);
+        assert.equal(post.data?.moderation?.lastReportedBy?.length, 2);
+      },
+    );
+
     const page = { published: true, content: { en: "text" } };
     await models.Page.bulkCreate([
       { ...page, title: { en: "D" }, domain_id: domain.id },

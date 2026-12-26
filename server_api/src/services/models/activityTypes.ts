@@ -12,6 +12,7 @@ export interface ActivityOptions {
   communityId?: DbId | null;
   domainId?: DbId | null;
   groupId?: DbId | null;
+  imageId?: DbId | null;
   pointId?: DbId | null;
   postId?: DbId | null;
   pointQualityId?: DbId | null;
@@ -19,7 +20,7 @@ export interface ActivityOptions {
   endorsementId?: DbId | null;
   ratingId?: DbId | null;
   actor?: Record<string, unknown>;
-  context?: Record<string, unknown>;
+  context?: Record<string, unknown> | null;
   object?: Record<string, unknown>;
   access?: number;
 }

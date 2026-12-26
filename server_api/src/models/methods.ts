@@ -1,3 +1,5 @@
+import type { Post, Point, Video, AcActivity } from "./instances.js";
+import type { NewsInput, CommentInput } from "./pointWriting.js";
 import type { IdentityMethods, PasswordCallback } from "./userIdentity.js";
 import type { ModelRegistry } from "./types.js";
 import type { Group } from "./instances.js";
@@ -60,7 +62,36 @@ type PageRead = (
   done: Done<Page[]>,
 ) => void;
 
+type PostCounter = Extract<
+  Counter,
+  keyof Attributes["Group"] & keyof Attributes["Community"]
+>;
 export interface InstanceMethods {
+  Post: CollectionCounters<PostCounter> & {
+    simple(): Pick<Post, "id" | "name">;
+    setupModerationData(): void;
+    report(req: YpRequest | null, source: string, done: Done): void;
+    updateAllExternalCountersBy(
+      req: YpRequest,
+      direction: "up" | "down",
+      column: PostCounter,
+      amount: number | null,
+      done: Done,
+    ): void;
+    setupHeaderImage(body: ImageSelection, done: Done): void;
+    setupImages(body: ImageSelection, done: Done): void;
+    getImageFormatUrl(formatId: number): string | undefined;
+    setupAfterSave(req: YpRequest, res: Response, done: Done): void;
+  };
+  Point: {
+    setupModerationData(): void;
+    report(
+      req: YpRequest | null,
+      source: string,
+      post: Post | null | undefined,
+      done: Done,
+    ): void;
+  };
   User: {
     simple(): Pick<User, "id" | "name" | "email">;
     setLocale(
@@ -169,8 +200,45 @@ export interface StaticMethods {
     destroyJobAsync(jobId: DbId): Promise<number>;
   };
   Post: {
-    addFullTextIndex(): void;
+    defaultAttributesPublic: string[];
+    CONTENT_IDEA: number;
+    CONTENT_STORY: number;
+    CONTENT_NEWSFEED: number;
+    CONTENT_PERSON: number;
+    CONTENT_BLOG: number;
+    CONTENT_QUESTION: number;
+    CONTENT_SURVEY: number;
+    CONTENT_AGENT_CONVERSATION: number;
+    setOrganizationUsersForPosts(posts: Post[], done: Done): void;
+    setVideosForPosts(posts: Post[], done: Done): void;
+    getVideosForPosts(ids: DbId[], done: Done<Video[]>): void;
+    addVideosToAllPosts(posts: Post[], videos: Video[]): void;
+    addVideosToAllActivityPosts(
+      activities: AcActivity[],
+      videos: Video[],
+    ): void;
+    search(
+      query: string,
+      groupId: DbId,
+      modelCategory?: ModelRegistry["Category"],
+    ): Promise<Post[]>;
+    addFullTextIndex(): Promise<void>;
     getSearchVector(): string;
+  };
+  Point: {
+    defaultAttributesPublic: string[];
+    CONTENT_DEBATE: number;
+    CONTENT_NEWS_STORY: number;
+    CONTENT_COMMENT: number;
+    setOrganizationUsersForPoints(points: Point[], done: Done): void;
+    setVideosForPoints(points: Point[], done: Done): void;
+    getVideosForPoints(ids: DbId[], done: Done<Video[]>): void;
+    addVideosToAllActivityPoints(
+      activities: AcActivity[],
+      videos: Video[],
+    ): void;
+    createComment(req: YpRequest, input: CommentInput, done: Done): void;
+    createNewsStory(req: YpRequest, input: NewsInput, done: Done<Point>): void;
   };
   Domain: {
     defaultAttributesPublic: string[];
