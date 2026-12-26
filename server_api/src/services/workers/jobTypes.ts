@@ -140,6 +140,7 @@ export interface ReportJob {
   fileEnding?: string;
   translateLanguage?: string;
   questionId?: Id;
+  utmSource?: string;
   selectedFraudAuditId?: Id;
   groupId?: Id;
   communityId?: Id;

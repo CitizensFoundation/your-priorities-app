@@ -207,6 +207,11 @@ export async function checkCollections({
         { where: { id: scanId } },
       );
       const progress = path + "/" + scanId + "/endorsement_fraud_action_status";
+      assert.equal(
+        (await request(path + "/" + scanId + "/report_creation_progress"))
+          .status,
+        403,
+      );
       assert.equal((await request(progress)).status, 200);
       assert.deepEqual(jobs.at(-1), {
         name: "process-fraud-action",

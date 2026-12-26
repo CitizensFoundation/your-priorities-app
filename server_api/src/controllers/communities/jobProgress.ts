@@ -29,7 +29,13 @@ export function jobProgress(kind: "fraud" | "report"): ApiHandler {
         !("communityId" in metadata) ||
         !("userId" in metadata) ||
         Number(metadata.communityId) !== communityId ||
-        Number(metadata.userId) !== req.user.id
+        Number(metadata.userId) !== req.user.id ||
+        (kind === "fraud"
+          ? !("idsToDelete" in metadata)
+          : !("reportType" in metadata) ||
+            (metadata.reportType !== "start-fraud-audit-report-generation" &&
+              metadata.reportType !==
+                "start-xls-users-community-report-generation"))
       )
         return res.sendStatus(403);
       if (

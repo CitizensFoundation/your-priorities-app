@@ -12,6 +12,47 @@ export async function checkGroups({
   redisClient,
 }: HttpFixture) {
   await ctx.test(
+    "group report progress is scoped to the owner, group and report kind",
+    async () => {
+      const path = "/groups/" + group.id + "/";
+      for (const extension of ["xls", "docx"]) {
+        const response = await request(
+          path + extension + "/start_report_creation",
+          "PUT",
+          {},
+        );
+        assert.equal(response.status, 200);
+        const { jobId } = (await response.json()) as { jobId: number };
+        const progress = path + jobId + "/report_creation_progress";
+        assert.equal((await request(progress)).status, 200);
+        assert.equal(
+          (
+            await request(
+              "/allOurIdeas/" +
+                group.id +
+                "/" +
+                jobId +
+                "/report_creation_progress",
+            )
+          ).status,
+          403,
+        );
+        const job = await db.AcBackgroundJob.findByPk(jobId, {
+          rejectOnEmpty: true,
+        });
+        const meta = job.internal_data;
+        for (const changes of [
+          { groupId: group.id + 1 },
+          { userId: user.id + 1 },
+          { reportType: "start-aoi-xls-report-generation" },
+        ]) {
+          await job.update({ internal_data: { ...meta, ...changes } });
+          assert.equal((await request(progress)).status, 403);
+        }
+      }
+    },
+  );
+  await ctx.test(
     "creating a group registers the owner and queues moderation in order",
     async () => {
       const start = jobs.length;

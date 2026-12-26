@@ -145,8 +145,28 @@ export async function checkPairwise({
   );
 
   await ctx.test(
-    "All Our Ideas report returns the job id used for progress",
-    async () => {
+    "All Our Ideas binds the question, report and progress to the group and requester",
+    async (t) => {
+      const original = (await group.reload()).configuration;
+      t.after(async () => {
+        await group.update({ configuration: original });
+      });
+      await group.update({
+        configuration: {
+          ...original,
+          allOurIdeas: { earl: { active: true, question_id: 52 } },
+        },
+      });
+      assert.equal(
+        (
+          await request(
+            base + "/answers/start_report_creation?questionId=53",
+            "PUT",
+            {},
+          )
+        ).status,
+        400,
+      );
       const response = await request(
         base + "/answers/start_report_creation?questionId=52",
         "PUT",
@@ -167,7 +187,28 @@ export async function checkPairwise({
       });
       const status = await request(`${base}/${jobId}/report_creation_progress`);
       assert.equal(status.status, 200);
-      assert.partialDeepStrictEqual(await status.json(), { id: jobId });
+      assert.deepEqual(await status.json(), {
+        id: jobId,
+        data: {},
+        progress: 5,
+        error: null,
+      });
+      const job = await db.AcBackgroundJob.findByPk(jobId, {
+        rejectOnEmpty: true,
+      });
+      const path = base + "/" + jobId + "/report_creation_progress";
+      await job.update({
+        internal_data: { ...job.internal_data, userId: user.id + 1 },
+      });
+      assert.equal((await request(path)).status, 403);
+      await job.update({
+        internal_data: {
+          ...job.internal_data,
+          userId: user.id,
+          groupId: group.id + 1,
+        },
+      });
+      assert.equal((await request(path)).status, 403);
     },
   );
 

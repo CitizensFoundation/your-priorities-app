@@ -1,76 +1,20 @@
+import {
+  startGroupReport,
+  groupReportProgress,
+} from "../shared/groupReports.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import toJson from "../../utils/to_json.js";
-import _ from "lodash";
 import moment from "moment";
 import sanitizeFilename from "sanitize-filename";
-import queue from "../../services/workers/queue.cjs";
-import { type ApiHandler, userSummary } from "../../httpTypes.js";
+import { type ApiHandler } from "../../httpTypes.js";
 import export_utilsModule from "../../utils/export_utils.cjs";
 const { getExportFileDataForGroup } = export_utilsModule;
 import docx_utilsModule from "../../utils/docx_utils.cjs";
 const { exportGroupToDocx } = docx_utilsModule;
 
 export class GroupReportsController {
-  static readonly start: ApiHandler = function (req, res) {
-    if (!req.user) return res.sendStatus(401);
-    const userId = req.user.id;
-    const reportType =
-      req.params.type === "docx"
-        ? "start-docx-report-generation"
-        : req.params.type === "xls"
-          ? "start-xls-report-generation"
-          : undefined;
-    if (!reportType) return res.sendStatus(400);
-    models.AcBackgroundJob.createJob({}, {}, (error, jobId) => {
-      if (error || jobId === undefined) {
-        log.error("Could not create backgroundJob", {
-          err: error,
-          context: "start_report_creation",
-          user: toJson(userSummary(req.user)),
-        });
-        res.sendStatus(500);
-      } else {
-        queue.add(
-          "process-reports",
-          {
-            type: reportType,
-            userId,
-            exportType: req.params.type,
-            translateLanguage:
-              typeof req.query.translateLanguage === "string"
-                ? req.query.translateLanguage
-                : undefined,
-            jobId,
-            groupId: req.params.groupId,
-          },
-          "critical",
-        );
-
-        res.send({ jobId });
-      }
-    });
-  };
-
-  static readonly progress: ApiHandler = function (req, res) {
-    models.AcBackgroundJob.findOne({
-      where: {
-        id: req.params.jobId,
-      },
-      attributes: ["id", "progress", "error", "data"],
-    })
-      .then((job) => {
-        res.send(job);
-      })
-      .catch((error) => {
-        log.error("Could not get backgroundJob", {
-          err: error,
-          context: "start_report_creation",
-          user: toJson(userSummary(req.user)),
-        });
-        res.sendStatus(500);
-      });
-  };
+  static readonly start = startGroupReport(false);
+  static readonly progress = groupReportProgress(false);
 
   private static exportFile(format: "csv" | "docx"): ApiHandler {
     return async (req, res) => {
