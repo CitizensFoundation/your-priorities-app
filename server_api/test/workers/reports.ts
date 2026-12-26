@@ -34,6 +34,16 @@ export async function checkReports(
       res.end();
       return;
     }
+    if (url.pathname === "/logo.png") {
+      res.setHeader("content-type", "image/png");
+      res.end(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      );
+      return;
+    }
     requests.push(url.pathname + url.search);
     res.setHeader("content-type", "application/json");
     if (url.pathname === "/questions/52/choices.json") {
@@ -221,7 +231,7 @@ export async function checkReports(
         assert.ok(all.name.length <= 31);
       },
     );
-    await checkGroupReports(fixture, { makeJob, generate, spreadsheet });
+    await checkGroupReports(fixture, { makeJob, generate, spreadsheet, base });
     const pairwise = () =>
       makeJob({
         type: "start-aoi-xls-report-generation",

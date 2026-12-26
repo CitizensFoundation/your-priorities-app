@@ -1,3 +1,4 @@
+import JSZip from "jszip";
 import assert from "node:assert/strict";
 import { parse } from "csv-parse/sync";
 import type { HttpFixture } from "../backendHttp.js";
@@ -76,6 +77,62 @@ export async function checkExports({
       }
       await community.removeCommunityUser(sample);
       await domain.removeDomainAdmin(user);
+    },
+  );
+
+  await ctx.test(
+    "direct CSV and DOCX group downloads agree on legacy answers and exclude deleted content",
+    async (t) => {
+      const original = (await group.reload()).configuration;
+      t.after(async () => {
+        await group.update({ configuration: original });
+      });
+      await group.update({
+        configuration: { structuredQuestions: "Where,50,Why,100" },
+      });
+      const common = {
+        ip_address: "192.0.2.200",
+        user_agent: "test",
+        status: "published",
+        group_id: group.id,
+        user_id: user.id,
+        content_type: 0,
+        description: "Legacy",
+      };
+      const post = await db.Post.create({
+        ...common,
+        name: 'Quote "1", Street',
+        location: { latitude: 0, longitude: 10 },
+        public_data: { structuredAnswers: "A, B%!#xLine A\nLine B" },
+      });
+      await db.Post.create({
+        ...common,
+        name: "Deleted content",
+        deleted: true,
+      });
+      const base = "/groups/" + group.id + "/export_group";
+      const [headers, ...rows] = await csv(base);
+      const row = rows.find((row) => Number(row[1]) === post.id);
+      assert.ok(row);
+      assert.equal(row[headers.indexOf("Where")], "A, B");
+      assert.equal(row[headers.indexOf("Why")], "Line A\nLine B");
+      assert.equal(row[headers.indexOf("Post Name")], post.name);
+      assert.equal(row[headers.indexOf("Latitude")], "0");
+      assert.equal(
+        row[headers.indexOf("Url")],
+        "https://" + domain.domain_name + "/post/" + post.id,
+      );
+      assert.ok(!rows.flat().includes("Deleted content"));
+      const response = await request(base + "_docx");
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-disposition") ?? "", /\.docx/);
+      const file = await JSZip.loadAsync(await response.arrayBuffer());
+      const text = await file.file("word/document.xml")!.async("string");
+      assert.match(text, /A, B/);
+      assert.match(text, /Line B/);
+      assert.ok(text.includes(domain.domain_name + "/post/" + post.id));
+      assert.doesNotMatch(text, /Deleted content/);
+      await post.update({ deleted: true });
     },
   );
 }

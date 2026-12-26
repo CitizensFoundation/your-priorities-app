@@ -1,10 +1,9 @@
 import { worker, unknownJob } from "./handler.js";
-import { completed } from "../../utils/callback.js";
 import { createReport } from "../engine/reports/commonUtils.js";
 import { exportChoiceVotes } from "../engine/reports/xlsAllOurIdeasExport.js";
 import { createFraudAuditReport } from "../engine/moderation/fraud/CreateFraudAuditReport.js";
 import { createXlsCommunityUsersReport } from "../engine/reports/xls_community_users_report.js";
-import docx from "../engine/reports/docx_group_report.cjs";
+import { createDocxReport } from "../engine/reports/docx_group_report.js";
 import { createXlsReport } from "../engine/reports/xls_group_report.js";
 
 export default worker<"process-reports">(async (job) => {
@@ -16,7 +15,7 @@ export default worker<"process-reports">(async (job) => {
     case "start-xls-users-community-report-generation":
       return createReport(job, createXlsCommunityUsersReport);
     case "start-docx-report-generation":
-      return completed((done) => docx.createDocxReport(job, done));
+      return createReport(job, createDocxReport);
     case "start-xls-report-generation":
       return createReport(job, createXlsReport);
     default:

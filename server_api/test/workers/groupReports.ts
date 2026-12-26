@@ -1,3 +1,9 @@
+import JSZip from "jszip";
+import type {
+  TranslationRequest,
+  TranslationSource,
+  TranslationDone,
+} from "../../src/services/models/translation/types.js";
 import assert from "node:assert/strict";
 import type ExcelJS from "exceljs";
 import type { ReportJob } from "../../src/services/workers/jobTypes.js";
@@ -5,6 +11,7 @@ import type { WorkerFixture } from "./index.js";
 import { deletionFixture } from "./deletion.js";
 
 interface ReportTest {
+  base: string;
   makeJob: (job: Omit<ReportJob, "jobId" | "userId">) => Promise<ReportJob>;
   generate: (job: ReportJob) => Promise<Buffer>;
   spreadsheet: (job: ReportJob) => Promise<ExcelJS.Workbook>;
@@ -12,7 +19,7 @@ interface ReportTest {
 
 export async function checkGroupReports(
   fixture: WorkerFixture,
-  { makeJob, generate, spreadsheet }: ReportTest,
+  { makeJob, generate, spreadsheet, base }: ReportTest,
 ) {
   const { ctx, db, user } = fixture;
   const { client, group, post, point, author } = await deletionFixture(
@@ -148,6 +155,58 @@ export async function checkGroupReports(
       assert.match(content, /Official response/);
       assert.match(content, /Latest point text/);
       assert.match(content, /No revisions/);
+    },
+  );
+
+  await ctx.test(
+    "queued Word report embeds the logo, falls back on missing translations and contains each category",
+    async (t) => {
+      const logo = await db.Image.create({
+        ...client,
+        formats: JSON.stringify([base + "/logo.png"]),
+      });
+      await group.addGroupLogoImage(logo);
+      t.mock.method(
+        db.AcTranslationCache,
+        "getTranslation",
+        async (
+          req: TranslationRequest,
+          _row: TranslationSource,
+          done: TranslationDone,
+        ) => {
+          const values = new Map([
+            ["groupName", "Test title"],
+            ["pointContent", "Translated reply"],
+            ["pointAdminCommentContent", "Translated response"],
+          ]);
+          const content = values.get(String(req.query.textType));
+          if (content) done(null, { content });
+          else done(new Error("no translation available"));
+        },
+      );
+      const job = await makeJob({
+        type: "start-docx-report-generation",
+        groupId: group.id,
+        exportType: "docx",
+        translateLanguage: "fr",
+      });
+      const file = await JSZip.loadAsync(await generate(job));
+      const text = await file.file("word/document.xml")!.async("string");
+      for (const expected of [
+        "Test title",
+        "Translated reply",
+        "Translated response",
+        "Transport",
+        "Posts without a category",
+        "Region A",
+        "No revisions",
+        "Fallback",
+        "0,-55",
+      ]) {
+        assert.ok(text.includes(expected), "Missing " + expected);
+      }
+      assert.doesNotMatch(text, /Secret title|First point draft/);
+      assert.equal(file.file(/^word\/media\/.*\.png$/).length, 1);
     },
   );
 }
