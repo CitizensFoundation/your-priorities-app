@@ -177,7 +177,6 @@ export class YpQueue {
       log.error("Job Failed", {
         id: job?.id ?? null,
         name: job?.name ?? null,
-        data: job?.data ?? null,
         error,
       });
     });

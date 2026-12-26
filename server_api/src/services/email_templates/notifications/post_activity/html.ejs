@@ -1,11 +1,11 @@
 <%- include('../header.html.ejs') %>
 
 <% if (activity.type == 'activity.post.new') { %>
-  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 16pt;padding-top: 8px;"><%= post.id == user.id ? t('notification.email.postNewsSelf') : t('notification.email.postNew') %></h1>
+  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 16pt;padding-top: 8px;"><%= post.user_id == user.id ? t('notification.email.postNewsSelf') : t('notification.email.postNew') %></h1>
 <% } if (activity.type == 'activity.post.endorsement.new') { %>
-  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 14pt;padding-top: 8px;"><%= post.id == user.id ? t('notification.email.postEndorsementSelf') : t('notification.email.postEndorsement') %></h1>
+  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 14pt;padding-top: 8px;"><%= post.user_id == user.id ? t('notification.email.postEndorsementSelf') : t('notification.email.postEndorsement') %></h1>
 <% } if (activity.type == 'activity.post.opposition.new') { %>
-  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 14pt;padding-top: 8px;"><%= post.id == user.id ? t('notification.email.postOppositionSelf') : t('notification.email.postOpposition') %></h1>
+  <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 14pt;padding-top: 8px;"><%= post.user_id == user.id ? t('notification.email.postOppositionSelf') : t('notification.email.postOpposition') %></h1>
 <% } if (activity.type == 'activity.report.content') { %>
   <h1 style="font-weight: 600;line-height: 1.1em;margin: 0;font-size: 16pt;padding-top: 8px;"><%= t('notification.email.postReport') %></h1>
 <% } %>

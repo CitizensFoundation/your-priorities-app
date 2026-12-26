@@ -192,4 +192,33 @@ export async function checkDelivery({
       });
     },
   );
+  await ctx.test(
+    "the dormant digest command counts only overdue linked notifications and never delivers them",
+    async () => {
+      const { pendingDigests } =
+        await import("../../src/services/engine/notifications/process_delayed_notifications.js");
+      const note = await db.AcNotification.findOne({
+        where: { user_id: user.id },
+        rejectOnEmpty: true,
+      });
+      const batch = await db.AcDelayedNotification.create({
+        frequency: 4,
+        type: note.type,
+        user_id: user.id,
+        method: 2,
+      });
+      await batch.addAcNotification(note);
+      const count = jobs.length;
+      const totals = await pendingDigests(
+        db,
+        new Date(Date.now() + 15 * 24 * 3600 * 1000),
+      );
+      assert.deepEqual(
+        totals.map((t) => t.count),
+        [0, 0, 0, 1, 0],
+      );
+      assert.equal((await batch.reload()).delivered, false);
+      assert.equal(jobs.length, count);
+    },
+  );
 }

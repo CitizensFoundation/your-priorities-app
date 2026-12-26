@@ -118,6 +118,7 @@ export interface EmailJob {
   isReportingContent?: boolean;
   bulkStatusUpdateId?: Id;
   status_changed_to?: string | null;
+  emailContents?: string;
   emailHeader?: string;
   emailFooter?: string;
   header?: string;

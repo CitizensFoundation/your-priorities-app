@@ -10,7 +10,7 @@ import deletions from "./deletions.cjs";
 import delayedJobs from "./delayed_jobs.js";
 import anonymizations from "./anonymizations.cjs";
 import moderation from "./moderation.cjs";
-import email from "./email.cjs";
+import email from "./email.js";
 import queue from "./queue.cjs";
 import speechToText from "./speech_to_text.cjs";
 import similarities from "./similarities.js";
@@ -81,7 +81,7 @@ i18n.use(Backend).init(
     await registerWorkers(
       queue,
       {
-        "send-one-email": (data, done) => email.sendOne(data, done),
+        "send-one-email": (data, done) => email.process(data, done),
         "process-notification-delivery": (data, done) =>
           notification_delivery.process(data, done),
         "process-activity": (data, done) => activity.process(data, done),
