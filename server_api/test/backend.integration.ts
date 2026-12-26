@@ -2,7 +2,7 @@ import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { Sequelize } from "sequelize";
+import { checkHttp } from "./backendHttp.js";
 
 for (const key of [
   "FORCE_DB_SYNC",
@@ -56,18 +56,25 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     database?.endsWith("_test"),
     "Use a new, empty YP_TEST_DATABASE_NAME ending in _test",
   );
-  const sequelize = new Sequelize({
-    dialect: "postgres",
-    host: process.env.YP_TEST_DATABASE_HOST ?? "127.0.0.1",
-    port: Number(process.env.YP_TEST_DATABASE_PORT ?? 5432),
-    username: process.env.YP_TEST_DATABASE_USERNAME,
-    password: process.env.YP_TEST_DATABASE_PASSWORD,
-    database,
-    logging: false,
-  });
+  // Point the app's model singleton at the same disposable database as the
+  // integration fixture. Never inherit development connection settings here.
+  for (const key of [
+    "DATABASE_NAME",
+    "DATABASE_HOST",
+    "DATABASE_PORT",
+    "DATABASE_USERNAME",
+    "DATABASE_PASSWORD",
+  ]) {
+    const value = process.env["YP_TEST_" + key];
+    if (value === undefined) delete process.env["YP_DEV_" + key];
+    else process.env["YP_DEV_" + key] = value;
+  }
+  process.env.YP_DEV_DATABASE_HOST ??= "127.0.0.1";
+  process.env.DB_POOL_MIN = "0";
+  const { default: models } = await import("../src/models/index.cjs");
+  const { sequelize } = models;
   try {
-    const { registerModels } = await import("../src/models/registry.js");
-    const models = registerModels(sequelize);
+    assert.equal(sequelize.getDatabaseName(), database);
     const query = sequelize.getQueryInterface();
     assert.deepEqual(
       await query.showAllTables(),
@@ -77,7 +84,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     await sequelize.sync();
     const tables = await query.showAllTables();
     assert.equal(tables.length, 81);
-    for (const model of Object.values(models))
+    for (const model of Object.values(sequelize.models))
       assert.ok(tables.includes(model.tableName), model.tableName);
 
     const client = { ip_address: "127.0.0.1", user_agent: "port test" };
@@ -636,6 +643,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       /sms/,
     );
     assert.equal(await models.AcListUser.count(), 0);
+    await checkHttp(ctx, models, user, domain, community, group);
   } finally {
     await sequelize.close();
   }

@@ -1,6 +1,6 @@
 import type { Community, Domain } from "./models/instances.js";
 import type { RedisClientType } from "@redis/client";
-import type { Request, Response } from "express";
+import type { Request, Response, RequestHandler } from "express";
 import type sso from "passport-sso";
 
 export interface LoginProvider {
@@ -52,6 +52,7 @@ declare module "express-session" {
 
 // Named API parameters have one value. Express also supports wildcard arrays.
 export type YpRequest = Request<Record<string, string>>;
+export type ApiHandler = RequestHandler<Record<string, string>>;
 
 /** Narrow the session before using its id in controllers that permit guests elsewhere. */
 export function requireUser(
