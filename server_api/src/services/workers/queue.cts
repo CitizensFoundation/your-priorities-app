@@ -1,3 +1,4 @@
-// Keep one queue per process for scripts and the manual workflow fixture.
-import queue from "./queue.js";
+// A single application queue for TypeScript, CommonJS and tsx loaders.
+import { YpQueue } from "./queue.js";
+const queue = new YpQueue();
 export = queue;

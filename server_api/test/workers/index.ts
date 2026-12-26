@@ -1,0 +1,11 @@
+import type { HttpFixture } from "../backendHttp.js";
+import { checkDelayed } from "./delayed.js";
+
+export type WorkerFixture = Pick<
+  HttpFixture,
+  "ctx" | "db" | "user" | "domain" | "community" | "group" | "jobs"
+>;
+
+export async function checkWorkers(fixture: WorkerFixture) {
+  await checkDelayed(fixture);
+}

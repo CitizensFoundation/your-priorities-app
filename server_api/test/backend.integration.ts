@@ -2,6 +2,7 @@ import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { checkWorkers } from "./workers/index.js";
 import { checkHttp, type QueuedJob } from "./backendHttp.js";
 
 for (const key of [
@@ -13,6 +14,10 @@ for (const key of [
 ]) {
   delete process.env[key];
 }
+// Ensure any late-loaded worker can only use the disposable Redis endpoint.
+if (process.env.YP_TEST_REDIS_URL)
+  process.env.REDIS_URL = process.env.YP_TEST_REDIS_URL;
+process.env.MAIN_WORKER_QUEUE_NAME = "backend-test-" + randomUUID();
 process.env.NODE_ENV = "test";
 process.env.WINSTON_LOG_LEVEL = "none";
 process.env.AWS_EC2_METADATA_DISABLED = "true";
@@ -21,6 +26,7 @@ for (const key of [
   "AC_ANALYTICS_POST_ACTIONS_ENABLED",
   "AC_ANALYTICS_KEY",
   "OPENAI_API_KEY",
+  "PLAUSIBLE_API_KEY",
   "PAIRWISE_API_HOST",
   "PAIRWISE_USERNAME",
   "PAIRWISE_PASSWORD",
@@ -277,6 +283,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
 
     const { default: applicationQueue } =
       await import("../src/services/workers/queue.cjs");
+    ctx.after(() => applicationQueue.close());
     const deliveries: string[] = [];
     const jobs: QueuedJob[] = [];
     ctx.mock.method(
@@ -661,6 +668,15 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     );
     assert.equal(await models.AcListUser.count(), 0);
     await checkHttp(ctx, models, user, domain, community, group, jobs);
+    await checkWorkers({
+      ctx,
+      db: models,
+      user,
+      domain,
+      community,
+      group,
+      jobs,
+    });
   } finally {
     await sequelize.close();
   }

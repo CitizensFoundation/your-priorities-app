@@ -94,3 +94,33 @@ export interface NotificationMethods {
     done: Done,
   ): void;
 }
+
+export interface ClientActivityData {
+  domainId?: DbId | null;
+  communityId?: DbId | null;
+  groupId?: DbId | null;
+  userId?: DbId | null;
+  postId?: DbId | null;
+  pointId?: DbId | null;
+  body: {
+    type: string;
+    object?: string | Record<string, unknown>;
+    actor?: unknown;
+    target?: unknown;
+    path_name?: string;
+    context?: unknown;
+    event_time?: string | number;
+    sessionId?: string;
+    user_agent?: string;
+    userLocale?: string;
+    userAutoTranslate?: boolean;
+    server_timestamp?: number;
+    url?: string;
+    screen_width?: string | number;
+    referrer?: string;
+    ipAddress?: string;
+    useTypeNameUnchanged?: boolean;
+    originalQueryString?: string;
+    props?: unknown;
+  };
+}

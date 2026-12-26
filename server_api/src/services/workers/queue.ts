@@ -188,5 +188,3 @@ export class YpQueue {
     worker.on("error", (error) => reportError("Worker Error", error));
   }
 }
-
-export default new YpQueue();

@@ -1,4 +1,7 @@
-import type { ActivityOptions } from "../models/activityTypes.js";
+import type {
+  ActivityOptions,
+  ClientActivityData,
+} from "../models/activityTypes.js";
 // Some existing producers send route parameters as decimal strings. Redis may
 // still hold jobs produced by an older web process during a rolling release.
 type Id = number | string;
@@ -146,7 +149,7 @@ export type TranscriptJob = {
 );
 
 export type DelayedJob =
-  | { type: "create-activity-from-app"; workData: { body: object } }
+  | { type: "create-activity-from-app"; workData: ClientActivityData }
   | { type: "create-priority-activity"; workData: ActivityOptions }
   | { type: "recount-group-folder"; groupId: Id };
 
