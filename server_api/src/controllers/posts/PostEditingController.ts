@@ -1,3 +1,4 @@
+import { movePost } from "../../services/engine/posts/movePost.js";
 import models from "../../models/index.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
@@ -61,15 +62,7 @@ export class PostEditingController {
           lock: transaction.LOCK.UPDATE,
         });
         if (!post) return false;
-        await post.update({ group_id: group.id }, { transaction });
-        await models.Point.update(target, {
-          where: { post_id: post.id, status: "published" },
-          transaction,
-        });
-        await models.AcActivity.update(target, {
-          where: { post_id: post.id },
-          transaction,
-        });
+        await movePost(post, target, transaction);
         return true;
       });
       res.sendStatus(moved ? 200 : 404);

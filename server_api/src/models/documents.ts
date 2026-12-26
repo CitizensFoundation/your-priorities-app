@@ -94,12 +94,17 @@ export interface PrivateProfile {
 }
 
 export interface BulkConfig {
+  templates?: Record<string, unknown>;
   groups: { id: number; name: string; posts: BulkPost[] }[];
   emailHeader?: string;
   emailFooter?: string;
 }
 
 export interface BulkPost {
+  changeStatusTo?: number | string | null;
+  selectedTemplateName?: string | null;
+  templateName?: string | null;
+  customMessage?: string | null;
   id: number;
   name: string;
   location: YpLocationData | null;

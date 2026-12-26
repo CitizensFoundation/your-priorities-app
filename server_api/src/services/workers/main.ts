@@ -5,7 +5,7 @@ import path from "node:path";
 import activity from "./activity.js";
 import notification_delivery from "./notification_delivery.js";
 import notification_news_feed from "./notification_news_feed.js";
-import bulk_status_update from "./bulk_status_update.cjs";
+import bulk_status_update from "./bulk_status_update.js";
 import deletions from "./deletions.cjs";
 import delayedJobs from "./delayed_jobs.js";
 import anonymizations from "./anonymizations.cjs";

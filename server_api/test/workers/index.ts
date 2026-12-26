@@ -1,3 +1,4 @@
+import { checkBulkStatus } from "./bulkStatus.js";
 import { checkActivity } from "./activity.js";
 import type { HttpFixture } from "../backendHttp.js";
 import { checkDelayed } from "./delayed.js";
@@ -10,4 +11,5 @@ export type WorkerFixture = Pick<
 export async function checkWorkers(fixture: WorkerFixture) {
   await checkDelayed(fixture);
   await checkActivity(fixture);
+  await checkBulkStatus(fixture);
 }

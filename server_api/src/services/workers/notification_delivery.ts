@@ -1,3 +1,4 @@
+import { processBulkStatusUpdate } from "./bulk_status_update.js";
 import models from "../../models/index.cjs";
 import {
   loadDelivery,
@@ -46,8 +47,10 @@ function report(delivery: Delivery) {
 }
 
 export default worker<"process-notification-delivery">(async (job) => {
+  // Historically the HTTP endpoint sent a bulk id to this queue.
+  // Never dispatch mail or modify posts for that legacy payload.
   if (!("id" in job))
-    throw new Error("Notification delivery requires a notification id");
+    return processBulkStatusUpdate({ ...job, verifyMode: true });
   const delivery = await loadDelivery(job.id);
   const { notification, activity, group, community } = delivery;
   const target = address(delivery);
