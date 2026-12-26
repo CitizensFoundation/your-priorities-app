@@ -1,18 +1,19 @@
-"use strict";
+import type { ModelRegistry } from "../models/types.js";
+import { getCommonWhereOptions } from "../services/engine/news_feeds/news_feeds_utils.js";
+import { notificationPage } from "../services/controllers/notifications/page.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { Op } from "sequelize";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { Op } = require("sequelize");
-
-const sourceRoot = path.resolve(__dirname, "..");
-const thisFile = path.resolve(__filename);
+const sourceRoot = path.resolve(import.meta.dirname, "..");
+const thisFile = path.resolve(import.meta.filename);
 const sourceExtensions = new Set([".js", ".cjs", ".ts", ".cts"]);
 const legacyOperatorPattern =
   /["']?\$(?:gt|gte|lt|lte|in|and|or|eq|ne|is|not|between|notBetween|like|contains|any)["']?\s*:/g;
 
-const collectSourceFiles = (directory) =>
+const collectSourceFiles = (directory: string): string[] =>
   fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const entryPath = path.join(directory, entry.name);
 
@@ -52,9 +53,6 @@ test("source uses symbol-based Sequelize operators", () => {
 });
 
 test("news-feed query composition preserves Sequelize symbols", () => {
-  const {
-    getCommonWhereOptions,
-  } = require("../services/engine/news_feeds/news_feeds_utils.js");
   const beforeDate = new Date("2025-01-01T00:00:00.000Z");
   const beforeFilter = new Date("2024-01-01T00:00:00.000Z");
   const where = getCommonWhereOptions({
@@ -63,21 +61,22 @@ test("news-feed query composition preserves Sequelize symbols", () => {
     beforeFilter,
   });
 
-  assert.equal(where.status, "active");
-  assert.equal(where.deleted, false);
-  assert.equal(where[Op.and][0].created_at[Op.lt], beforeDate);
-  assert.equal(where[Op.and][1].created_at[Op.lt], beforeFilter);
+  assert.deepEqual(where, {
+    status: "active",
+    deleted: false,
+    [Op.and]: [
+      { created_at: { [Op.lt]: beforeDate } },
+      { created_at: { [Op.lt]: beforeFilter } },
+    ],
+  });
 });
 
 test("notification pagination preserves date operator symbols", async () => {
-  const {
-    notificationPage,
-  } = require("../services/controllers/notifications/page.js");
-  const firstQueryWhere = [];
+  const firstQueryWhere: unknown[] = [];
   let findAllCallCount = 0;
   const models = {
     AcNotification: {
-      findAll(options) {
+      findAll(options: { where: unknown }) {
         const isFirstQuery = findAllCallCount++ % 2 === 0;
         if (isFirstQuery) {
           firstQueryWhere.push(options.where);
@@ -93,7 +92,10 @@ test("notification pagination preserves date operator symbols", async () => {
       },
     },
     AcActivity: {
-      setOrganizationUsersForActivities(_activities, callback) {
+      setOrganizationUsersForActivities(
+        _activities: unknown,
+        callback: () => void,
+      ) {
         callback();
       },
     },
@@ -104,18 +106,20 @@ test("notification pagination preserves date operator symbols", async () => {
     Group: {},
     Point: {},
   };
-  const runRequest = (query) => notificationPage(models, 42, query);
+  const runRequest = (query: Parameters<typeof notificationPage>[2]) =>
+    notificationPage(models as unknown as ModelRegistry, 42, query);
 
   await runRequest({ beforeDate: "2025-01-01T00:00:00.000Z" });
   await runRequest({ afterDate: "2024-01-01T00:00:00.000Z" });
 
-  assert.equal(firstQueryWhere[0].user_id, 42);
-  assert.equal(
-    firstQueryWhere[0].updated_at[Op.lt].toISOString(),
-    "2025-01-01T00:00:00.000Z",
-  );
-  assert.equal(
-    firstQueryWhere[1].updated_at[Op.gt].toISOString(),
-    "2024-01-01T00:00:00.000Z",
-  );
+  assert.deepEqual(firstQueryWhere, [
+    {
+      user_id: 42,
+      updated_at: { [Op.lt]: new Date("2025-01-01T00:00:00.000Z") },
+    },
+    {
+      user_id: 42,
+      updated_at: { [Op.gt]: new Date("2024-01-01T00:00:00.000Z") },
+    },
+  ]);
 });

@@ -1,15 +1,16 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import JSZip from "jszip";
+import {
+  markdownToDocx,
+  MAX_MARKDOWN_REPORT_LENGTH,
+} from "../utils/markdownToDocx.js";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const JSZip = require("jszip");
-const { markdownToDocx, MAX_MARKDOWN_REPORT_LENGTH } = require("../utils/markdownToDocx.ts");
-
-const unpackDocument = async (buffer) => {
+const unpackDocument = async (buffer: Buffer) => {
   const zip = await JSZip.loadAsync(buffer);
-  const documentXml = await zip.file("word/document.xml").async("string");
+  const documentXml = await zip.file("word/document.xml")!.async("string");
   const relationshipsXml = await zip
-    .file("word/_rels/document.xml.rels")
+    .file("word/_rels/document.xml.rels")!
     .async("string");
   return { zip, documentXml, relationshipsXml };
 };
@@ -73,15 +74,14 @@ test("keeps report images as links and never embeds image data", async () => {
   assert.doesNotMatch(relationshipsXml, /data:image/i);
   assert.equal(
     Object.keys(zip.files).some((name) => name.startsWith("word/media/")),
-    false
+    false,
   );
   assert.doesNotMatch(documentXml, /<w:drawing>/);
 });
 
 test("rejects oversized reports before parsing them", async () => {
-
   await assert.rejects(
     markdownToDocx("x".repeat(MAX_MARKDOWN_REPORT_LENGTH + 1)),
-    /exceeds 1000000 characters/
+    /exceeds 1000000 characters/,
   );
 });

@@ -1,17 +1,18 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-
-const {
+import {
   getAspectRatioForImageSize,
   getDefaultImageSizeForOptions,
   normalizeImageGenerationProfileOptions,
   normalizeImageGenerationOptions,
-} = require("../services/llms/imageGeneration/imageModelConfig.js");
+} from "../services/llms/imageGeneration/imageModelConfig.js";
 
-const withEnv = (updates, fn) => {
-  const originals = {};
+const withEnv = (
+  updates: Record<string, string | undefined>,
+  fn: () => void,
+) => {
+  const originals: Record<string, string | undefined> = {};
   for (const key of Object.keys(updates)) {
     originals[key] = process.env[key];
     if (updates[key] === undefined) {
@@ -241,11 +242,14 @@ test("GPT Image 2.5 variants accept custom sizes and extended quality", () => {
 
 test("OpenAI image model env override reaches default options and both profiles", () => {
   withEnv({ OPENAI_IMAGE_MODEL_NAME: "gpt-image-2.5-sunburst" }, () => {
-    assert.equal(
-      normalizeImageGenerationOptions(undefined, undefined).imageModel,
-      "gpt-image-2.5-sunburst",
-    );
-    for (const context of ["aoiIconPublic", "aoiIconAdmin", "regularAiImage"]) {
+    const defaults = normalizeImageGenerationOptions(undefined, undefined);
+    assert.equal(defaults.error, undefined);
+    assert.equal(defaults.imageModel, "gpt-image-2.5-sunburst");
+    for (const context of [
+      "aoiIconPublic",
+      "aoiIconAdmin",
+      "regularAiImage",
+    ] as const) {
       const options = normalizeImageGenerationProfileOptions(
         undefined,
         context,
@@ -261,10 +265,9 @@ test("OpenAI image model env override reaches default options and both profiles"
         context === "regularAiImage" ? "2048x1152" : "1024x1024",
       );
     }
-    assert.equal(
-      normalizeImageGenerationOptions("openai", "gpt-image-2").imageModel,
-      "gpt-image-2",
-    );
+    const explicit = normalizeImageGenerationOptions("openai", "gpt-image-2");
+    assert.equal(explicit.error, undefined);
+    assert.equal(explicit.imageModel, "gpt-image-2");
   });
 });
 

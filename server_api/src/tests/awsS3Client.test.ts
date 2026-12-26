@@ -1,17 +1,15 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { S3Client, HeadBucketCommand } from "@aws-sdk/client-s3";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { S3Client, HeadBucketCommand } = require("@aws-sdk/client-s3");
-
-const {
+import {
   createS3Client,
   getBucketRegion,
   getPresignedPutObjectUrl,
   getPresignedPutObjectUrlForBucket,
-} = require("../utils/awsS3Client.js");
+} from "../utils/awsS3Client.js";
 
-const withAwsEnv = async (fn) => {
+const withAwsEnv = async (fn: () => Promise<void>) => {
   const originalEnv = {
     AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
     AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
@@ -75,7 +73,10 @@ test("accelerated clients can presign without a custom endpoint conflict", async
       ContentType: "audio/mp4",
     });
 
-    assert.match(url, /^https:\/\/bucket\.s3-accelerate\.amazonaws\.com\/key\?/);
+    assert.match(
+      url,
+      /^https:\/\/bucket\.s3-accelerate\.amazonaws\.com\/key\?/,
+    );
   });
 });
 
@@ -100,13 +101,13 @@ test("bucket-specific presigned URLs use the discovered bucket region", async (t
     const sendMock = t.mock.method(
       S3Client.prototype,
       "send",
-      async (command) => {
+      async (command: unknown) => {
         assert.ok(command instanceof HeadBucketCommand);
         assert.deepEqual(command.input, {
           Bucket: "dynamic-region-upload-bucket",
         });
         return { BucketRegion: "eu-west-1" };
-      }
+      },
     );
 
     const url = await getPresignedPutObjectUrlForBucket(
@@ -119,17 +120,14 @@ test("bucket-specific presigned URLs use the discovered bucket region", async (t
       {
         endpoint: "s3-accelerate.amazonaws.com",
         useAccelerateEndpoint: true,
-      }
+      },
     );
 
     assert.match(
       url,
-      /^https:\/\/dynamic-region-upload-bucket\.s3-accelerate\.amazonaws\.com\/key\?/
+      /^https:\/\/dynamic-region-upload-bucket\.s3-accelerate\.amazonaws\.com\/key\?/,
     );
-    assert.match(
-      url,
-      /X-Amz-Credential=[^&]*%2Feu-west-1%2Fs3%2Faws4_request/
-    );
+    assert.match(url, /X-Amz-Credential=[^&]*%2Feu-west-1%2Fs3%2Faws4_request/);
     assert.equal(sendMock.mock.callCount(), 1);
 
     const cachedRegion = await getBucketRegion("dynamic-region-upload-bucket", {
@@ -145,13 +143,13 @@ test("bucket region lookup reads S3 redirect headers from errors", async (t) => 
   await withAwsEnv(async () => {
     delete process.env.S3_REGION;
     const sendMock = t.mock.method(S3Client.prototype, "send", async () => {
-      const error = new Error("Moved Permanently");
-      error.$response = {
-        headers: {
-          "x-amz-bucket-region": "eu-central-1",
+      throw Object.assign(new Error("Moved Permanently"), {
+        $response: {
+          headers: {
+            "x-amz-bucket-region": "eu-central-1",
+          },
         },
-      };
-      throw error;
+      });
     });
 
     const region = await getBucketRegion("redirect-region-bucket");

@@ -1,13 +1,27 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
+import type { ModelRegistry } from "../models/types.js";
+import type { Community, Domain } from "../models/instances.js";
+import type { YpRequest } from "../httpTypes.js";
+import test from "node:test";
+import assert from "node:assert/strict";
 process.env.NODE_ENV = "test";
 delete process.env.FORCE_DB_SYNC;
 delete process.env.FORCE_DB_INDEX_SYNC;
-const { createImageGuard } = require("../utils/ai_image_generation_guard.js");
+const { createImageGuard } =
+  await import("../utils/ai_image_generation_guard.js");
 
-const loadGuard = ({ community, domain }) => ({
+const loadGuard = ({
+  community,
+  domain,
+}: {
+  community?: Pick<
+    Community,
+    "id" | "user_id" | "only_admins_can_create_groups" | "hasCommunityAdmins"
+  >;
+  domain?: Pick<
+    Domain,
+    "id" | "only_admins_can_create_communities" | "hasDomainAdmins"
+  >;
+}) => ({
   validateImageGenerationStartRequest: createImageGuard({
     Community: {
       async findOne() {
@@ -19,20 +33,19 @@ const loadGuard = ({ community, domain }) => ({
         return domain;
       },
     },
-  }),
+  } as unknown as ModelRegistry),
 });
 
 const allowedRedisClient = {
   async eval() {
     return [1, 1, 0];
   },
-};
+} as unknown as YpRequest["redisClient"];
 
 test("allows logged-in regular domain image generation when community creation is open", async () => {
   const guard = loadGuard({
     domain: {
       id: 3,
-      user_id: 10,
       only_admins_can_create_communities: false,
       async hasDomainAdmins() {
         return false;
@@ -63,7 +76,6 @@ test("denies non-admin regular domain image generation when only admins can crea
   const guard = loadGuard({
     domain: {
       id: 3,
-      user_id: 10,
       only_admins_can_create_communities: true,
       async hasDomainAdmins() {
         return false;
