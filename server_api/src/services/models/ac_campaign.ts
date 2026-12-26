@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import type { BackendSequelize, ColumnTypes } from "../../models/types.js";
 import queue from "../workers/queue.cjs";
 
@@ -28,46 +29,87 @@ export default function defineAcCampaign(
     AcCampaign.belongsTo(models.User, { foreignKey: "user_id" });
   };
 
-  AcCampaign.updateCampaignAndUser = async ({ yc, yu }, key, done) => {
+  AcCampaign.updateCampaignAndUser = async ({ yc, yu, groupId }, key, done) => {
     try {
-      const [campaign, recipient] = await Promise.all([
-        AcCampaign.findByPk(yc),
-        sequelize.models.AcListUser.findByPk(yu),
-      ]);
-      if (!campaign) return done("Tracking campaign not found");
-      if (!recipient) return done("Tracking list user not found");
-      campaign.data = {
-        ...campaign.data,
-        [key]: (campaign.data?.[key] ?? 0) + 1,
-      };
-      const counters = recipient.data ?? {
-        openCount: 0,
-        completeCount: 0,
-        sentCount: 0,
-      };
-      recipient.data = { ...counters, [key]: (counters[key] ?? 0) + 1 };
-      await Promise.all([campaign.save(), recipient.save()]);
+      await sequelize.transaction(async (transaction) => {
+        const campaign = await AcCampaign.findByPk(yc, {
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+          rejectOnEmpty: true,
+        });
+        if (groupId !== undefined) {
+          await sequelize.models.AcList.findOne({
+            where: { id: campaign.ac_list_id, group_id: groupId },
+            attributes: ["id"],
+            transaction,
+            rejectOnEmpty: true,
+          });
+        }
+        const recipient = await sequelize.models.AcListUser.findOne({
+          where: { id: yu, ac_list_id: campaign.ac_list_id },
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+          rejectOnEmpty: true,
+        });
+        campaign.data = {
+          ...campaign.data,
+          [key]: (campaign.data?.[key] ?? 0) + 1,
+        };
+        const counters = recipient.data ?? {
+          openCount: 0,
+          completeCount: 0,
+          sentCount: 0,
+        };
+        recipient.data = { ...counters, [key]: (counters[key] ?? 0) + 1 };
+        await campaign.save({ transaction });
+        await recipient.save({ transaction });
+      });
     } catch (error) {
       return done(error);
     }
     done();
   };
 
-  AcCampaign.sendCampaign = (campaignId, done) => {
-    sequelize.models.AcBackgroundJob.createJob({}, {}, (error, jobId) => {
-      if (error || !jobId)
-        return done(error ?? new Error("Missing campaign job id"));
+  AcCampaign.sendCampaign = async (campaignId, done) => {
+    try {
+      const campaign = await AcCampaign.findByPk(campaignId, {
+        attributes: ["id", "ac_list_id", "user_id"],
+        rejectOnEmpty: true,
+      });
+      const list = await sequelize.models.AcList.findByPk(campaign.ac_list_id, {
+        attributes: ["group_id"],
+        rejectOnEmpty: true,
+      });
+      const job = await sequelize.models.AcBackgroundJob.createJobAsync(
+        {},
+        {
+          type: "send-campaign",
+          campaignId: campaign.id,
+          userId: campaign.user_id,
+          groupId: list.group_id,
+        },
+      );
       queue.add(
         "process-marketing",
-        { type: "send-campaign", jobId, campaignId },
+        { type: "send-campaign", jobId: job.id, campaignId },
         "medium",
       );
-      done();
-    });
+    } catch (error) {
+      return done(error);
+    }
+    done();
   };
 
-  AcCampaign.getSendStatus = (jobId, done) => {
-    sequelize.models.AcBackgroundJob.findByPk(jobId, {
+  AcCampaign.getSendStatus = (jobId, done, scope) => {
+    sequelize.models.AcBackgroundJob.findOne({
+      where: {
+        id: jobId,
+        ...(scope && {
+          internal_data: {
+            [Op.contains]: { type: "send-campaign", ...scope },
+          },
+        }),
+      },
       attributes: ["id", "progress", "error", "data"],
     }).then(
       (job) => done(null, job),

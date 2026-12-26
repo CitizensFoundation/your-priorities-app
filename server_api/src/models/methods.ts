@@ -197,12 +197,16 @@ export interface StaticMethods {
   };
   AcCampaign: {
     updateCampaignAndUser(
-      parameters: { yu: DbId; yc: DbId },
+      parameters: { yu: DbId; yc: DbId; groupId?: DbId },
       key: "openCount" | "completeCount",
       done: Done,
     ): Promise<void>;
-    sendCampaign(campaignId: DbId, done: Done): void;
-    getSendStatus(jobId: DbId, done: Done<AcBackgroundJob | null>): void;
+    sendCampaign(campaignId: DbId, done: Done): Promise<void>;
+    getSendStatus(
+      jobId: DbId,
+      done: Done<AcBackgroundJob | null>,
+      scope?: { groupId: number; userId: number },
+    ): void;
   };
   AcBackgroundJob: {
     createJob(data: object, internalData: object, done: Done<number>): void;

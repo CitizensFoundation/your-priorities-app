@@ -1,3 +1,4 @@
+import { checkCampaigns } from "./http/campaigns.js";
 import { checkNews } from "./http/news.js";
 import { checkCopies } from "./http/copy.js";
 import { checkTranslations } from "./http/translations.js";
@@ -216,6 +217,7 @@ export async function checkHttp(
     };
     await checkMedia(fixture);
     await checkGroups(fixture);
+    await checkCampaigns(fixture);
     await checkExports(fixture);
     await checkCollections(fixture);
     await checkNews(fixture);

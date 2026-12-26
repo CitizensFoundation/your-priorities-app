@@ -8,3 +8,10 @@ export function isValidDbId(dbId: unknown): boolean {
     return false;
   }
 }
+
+export function positiveDbId(value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return;
+  if (!/^\d+$/.test(String(value))) return;
+  const id = Number(value);
+  if (id > 0 && Number.isSafeInteger(id)) return id;
+}

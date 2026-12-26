@@ -25,11 +25,16 @@ export class GroupMarketingController {
     "Group",
     "getCampaignSendStatus",
     async (req, res) => {
-      res.send(
-        await resultOf((done) =>
-          models.AcCampaign.getSendStatus(req.params.jobId, done),
-        ),
+      if (!req.user) return res.sendStatus(401);
+      const scope = {
+        groupId: Number(req.params.groupId),
+        userId: req.user.id,
+      };
+      const job = await resultOf((done) =>
+        models.AcCampaign.getSendStatus(req.params.jobId, done, scope),
       );
+      if (!job) return res.sendStatus(404);
+      res.send(job);
     },
   );
   static readonly campaigns = action(
