@@ -634,17 +634,9 @@ const badBotsList = [
   /zgrab/
 ];
 
-const isBadBot = (ua) => badBotsList.some((rx) => rx.test(ua));
+const isBadBot = (ua: string) => badBotsList.some((rx) => rx.test(ua));
 
-const isBadBotTest = (ua) => badBotsList.forEach(rx => {
-  if (rx.test(ua)) {
-    const a = 123;
-  } else {
-    const b = 123;
-  }
-})
-
-const robotsTxt = (req) => `User-agent: 01h4x.com
+const robotsTxt = (req: { hostname: string }) => `User-agent: 01h4x.com
 Disallow:/
 User-agent: 360Spider
 Disallow:/
@@ -1924,11 +1916,11 @@ Disallow:
 Sitemap: https://${req.hostname}/sitemap.xml
 `;
 
-const botsWithJavascript = (ua) => {
+const botsWithJavascript = (ua: string) => {
   return /Googlebot|AdsBot-Google|Google Page Speed|Chrome-Lighthouse/.test(ua);
 };
 
-const isCustomBot = (ua) => {
+const isCustomBot = (ua: string) => {
   return /^(facebookexternalhit)|(web\/snippet)|(Twitterbot)|(Slackbot)|(Embedly)|(LinkedInBot)|(Pinterest)|(XING-contenttabreceiver)/gi.test(
     ua
   );

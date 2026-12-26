@@ -50,7 +50,7 @@ import nonSPArouter from "./controllers/nonSpa.cjs";
 import generateSitemap from "./utils/sitemap_generator.cjs";
 import generateManifest from "./utils/manifest_generator.cjs";
 import toJson from "./utils/to_json.cjs";
-import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.cjs";
+import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.js";
 //@ts-ignore
 import sso from "passport-sso";
 import cors from "cors";

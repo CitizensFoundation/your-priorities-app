@@ -11,7 +11,7 @@ const {
   UrlPreviewError,
   getUrlPreview,
   sanitizeUrlForLogging,
-} = require("../services/urlPreviewService.cjs");
+} = require("../services/urlPreviewService.js");
 const {
   getFingerprintDataFromBody,
 } = require("../utils/fingerprint_data.cjs");

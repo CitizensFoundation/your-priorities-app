@@ -1,4 +1,22 @@
-"use strict";
+import type {
+  YpAiGenerateImageTypes,
+  YpImageGenerationOptions,
+} from "./iImageGenerator.js";
+
+interface ImageProfile {
+  imageProvider: YpAiGenerateImageProvider;
+  imageModel: string;
+  imageSize: string;
+  imageQuality: YpAiGenerateImageQuality;
+  imageType: YpAiGenerateImageTypes;
+  generationContexts: YpAiImageGenerationContext[];
+}
+
+interface NormalizedOptions extends YpImageGenerationOptions {
+  imageProvider: YpAiGenerateImageProvider;
+  imageModel: string;
+  error?: never;
+}
 
 const defaultOpenAiImageModel = "gpt-image-2.5-flare";
 const defaultImagenImageModel = "imagen-4.0-generate-001";
@@ -6,7 +24,12 @@ const defaultGptImage2LandscapeSize = "2048x1152";
 const defaultAoiIconProfileName = "aoiIcon";
 const defaultRegularAiImageProfileName = "regularAiImage";
 
-const imageProviders = ["openai", "azureOpenai", "flux", "imagen"];
+const imageProviders: YpAiGenerateImageProvider[] = [
+  "openai",
+  "azureOpenai",
+  "flux",
+  "imagen",
+];
 const openAiGptImageModels = [
   "gpt-image-2.5-flare",
   "gpt-image-2.5-sunburst",
@@ -15,7 +38,7 @@ const openAiGptImageModels = [
   "gpt-image-1-mini",
 ];
 // DALL-E is retired on OpenAI; Azure uses its own configured deployment.
-const openAiDalleImageModels = [];
+const openAiDalleImageModels: string[] = [];
 const openAiCustomSizeImageModels = [
   "gpt-image-2.5-flare",
   "gpt-image-2.5-sunburst",
@@ -40,7 +63,7 @@ const imagenImageModels = [
   "imagen-3.0-fast-generate-001",
 ];
 const imagenAspectRatios = ["1:1", "3:4", "4:3", "9:16", "16:9"];
-const imagenResolutionAspectRatios = {
+const imagenResolutionAspectRatios: Record<string, string> = {
   "1024x1024": "1:1",
   "2048x2048": "1:1",
   "896x1280": "3:4",
@@ -66,7 +89,10 @@ const supportedAspectRatioSizes = [
   "9:21",
 ];
 
-const imageGenerationProfiles = {
+const imageGenerationProfiles: Record<
+  YpAiImageGenerationProfile,
+  ImageProfile
+> = {
   [defaultAoiIconProfileName]: {
     imageProvider: "openai",
     imageModel: defaultOpenAiImageModel,
@@ -85,8 +111,10 @@ const imageGenerationProfiles = {
   },
 };
 
-const uniqueDefined = (values) => [...new Set(values.filter(Boolean))];
-const parsePixelSize = (imageSize) => {
+const uniqueDefined = (values: (string | undefined)[]) => [
+  ...new Set(values.filter((value): value is string => !!value)),
+];
+const parsePixelSize = (imageSize: string) => {
   const match = /^(\d+)x(\d+)$/.exec(imageSize || "");
   if (!match) return undefined;
   return {
@@ -94,9 +122,9 @@ const parsePixelSize = (imageSize) => {
     height: Number(match[2]),
   };
 };
-const greatestCommonDivisor = (a, b) =>
+const greatestCommonDivisor = (a: number, b: number): number =>
   b === 0 ? a : greatestCommonDivisor(b, a % b);
-const getAspectRatioForImageSize = (imageSize) => {
+const getAspectRatioForImageSize = (imageSize?: string) => {
   if (!imageSize) return undefined;
   if (imagenResolutionAspectRatios[imageSize]) {
     return imagenResolutionAspectRatios[imageSize];
@@ -110,7 +138,7 @@ const getAspectRatioForImageSize = (imageSize) => {
   return `${parsedSize.width / divisor}:${parsedSize.height / divisor}`;
 };
 
-const isValidGptImage2Size = (imageSize) => {
+const isValidGptImage2Size = (imageSize: string) => {
   if (imageSize === "auto") return true;
   const parsedSize = parsePixelSize(imageSize);
   if (!parsedSize) return false;
@@ -132,15 +160,15 @@ const isValidGptImage2Size = (imageSize) => {
   );
 };
 
-const isValidAspectRatioSize = (imageSize) =>
+const isValidAspectRatioSize = (imageSize: string) =>
   supportedAspectRatioSizes.includes(imageSize) ||
   Boolean(parsePixelSize(imageSize));
-const isValidImagenImageSize = (imageSize) => {
+const isValidImagenImageSize = (imageSize: string) => {
   const aspectRatio = getAspectRatioForImageSize(imageSize);
   return Boolean(aspectRatio && imagenAspectRatios.includes(aspectRatio));
 };
 
-const getAllowedImageModels = (imageProvider) => {
+const getAllowedImageModels = (imageProvider: YpAiGenerateImageProvider) => {
   switch (imageProvider) {
     case "openai":
       return [...openAiGptImageModels, ...openAiDalleImageModels];
@@ -157,7 +185,15 @@ const getAllowedImageModels = (imageProvider) => {
   }
 };
 
-const getDefaultImageModelForProvider = (imageProvider) => {
+function getDefaultImageModelForProvider(
+  imageProvider: "openai" | "imagen",
+): string;
+function getDefaultImageModelForProvider(
+  imageProvider: YpAiGenerateImageProvider,
+): string | undefined;
+function getDefaultImageModelForProvider(
+  imageProvider: YpAiGenerateImageProvider,
+) {
   switch (imageProvider) {
     case "openai":
       return process.env.OPENAI_IMAGE_MODEL_NAME || defaultOpenAiImageModel;
@@ -170,12 +206,12 @@ const getDefaultImageModelForProvider = (imageProvider) => {
     default:
       return undefined;
   }
-};
+}
 
 const getDefaultImageSizeForOptions = (
-  imageProvider,
-  imageModel,
-  imageType,
+  imageProvider: YpAiGenerateImageProvider,
+  imageModel: string,
+  imageType: YpAiGenerateImageTypes,
 ) => {
   if (
     imageProvider === "openai" &&
@@ -199,7 +235,10 @@ const getDefaultImageSizeForOptions = (
   return undefined;
 };
 
-const getDefaultImageQualityForOptions = (imageProvider, imageModel) => {
+const getDefaultImageQualityForOptions = (
+  imageProvider: YpAiGenerateImageProvider,
+  imageModel: string,
+) => {
   if (imageProvider === "openai" && openAiGptImageModels.includes(imageModel)) {
     return "medium";
   }
@@ -215,7 +254,11 @@ const getDefaultImageQualityForOptions = (imageProvider, imageModel) => {
   return undefined;
 };
 
-const validateImageSize = (imageProvider, imageModel, imageSize) => {
+const validateImageSize = (
+  imageProvider: YpAiGenerateImageProvider,
+  imageModel: string,
+  imageSize?: string,
+) => {
   if (!imageSize) return undefined;
 
   if (
@@ -256,7 +299,11 @@ const validateImageSize = (imageProvider, imageModel, imageSize) => {
   return undefined;
 };
 
-const validateImageQuality = (imageProvider, imageModel, imageQuality) => {
+const validateImageQuality = (
+  imageProvider: YpAiGenerateImageProvider,
+  imageModel: string,
+  imageQuality?: string,
+) => {
   if (!imageQuality) return undefined;
 
   if (imageProvider === "openai" && openAiGptImageModels.includes(imageModel)) {
@@ -282,11 +329,11 @@ const validateImageQuality = (imageProvider, imageModel, imageQuality) => {
 };
 
 const normalizeImageGenerationOptions = (
-  imageProvider,
-  imageModel,
-  imageSize,
-  imageQuality,
-) => {
+  imageProvider?: YpAiGenerateImageProvider,
+  imageModel?: string,
+  imageSize?: string,
+  imageQuality?: string,
+): NormalizedOptions | { error: string } => {
   const normalizedProvider = imageProvider || "openai";
 
   if (!imageProviders.includes(normalizedProvider)) {
@@ -336,7 +383,9 @@ const normalizeImageGenerationOptions = (
   };
 };
 
-const getDefaultImageGenerationProfileName = (generationContext) => {
+const getDefaultImageGenerationProfileName = (
+  generationContext: YpAiImageGenerationContext,
+) => {
   switch (generationContext) {
     case "aoiIconPublic":
     case "aoiIconAdmin":
@@ -348,22 +397,26 @@ const getDefaultImageGenerationProfileName = (generationContext) => {
   }
 };
 
+const isImageProfile = (name: string): name is YpAiImageGenerationProfile =>
+  Object.hasOwn(imageGenerationProfiles, name);
+
 const normalizeImageGenerationProfileOptions = (
-  imageGenerationProfile,
-  generationContext,
-  imageType,
-) => {
+  imageGenerationProfile: string | undefined,
+  generationContext: YpAiImageGenerationContext,
+  imageType?: YpAiGenerateImageTypes,
+):
+  | (NormalizedOptions & { imageGenerationProfile: YpAiImageGenerationProfile })
+  | { error: string } => {
   const profileName =
     imageGenerationProfile ||
     getDefaultImageGenerationProfileName(generationContext);
-  const profile = imageGenerationProfiles[profileName];
-
-  if (!profile) {
+  if (!profileName || !isImageProfile(profileName)) {
     return {
       error: `Unsupported image generation profile: ${profileName}`,
     };
   }
 
+  const profile = imageGenerationProfiles[profileName];
   if (!profile.generationContexts.includes(generationContext)) {
     return {
       error: `Image generation profile ${profileName} is not allowed for ${generationContext}`,
@@ -399,7 +452,7 @@ const normalizeImageGenerationProfileOptions = (
     profile.imageQuality,
   );
 
-  if (options.error) return options;
+  if (options.error !== undefined) return options;
 
   return {
     ...options,
@@ -407,7 +460,12 @@ const normalizeImageGenerationProfileOptions = (
   };
 };
 
-module.exports = {
+const isOpenAiGptImageModel = (imageModel: string) =>
+  openAiGptImageModels.includes(imageModel);
+const isOpenAiDalleImageModel = (imageModel: string) =>
+  openAiDalleImageModels.includes(imageModel);
+
+export {
   defaultOpenAiImageModel,
   defaultImagenImageModel,
   defaultGptImage2LandscapeSize,
@@ -430,10 +488,8 @@ module.exports = {
   getDefaultImageModelForProvider,
   getDefaultImageSizeForOptions,
   getDefaultImageQualityForOptions,
-  isOpenAiGptImageModel: (imageModel) =>
-    openAiGptImageModels.includes(imageModel),
-  isOpenAiDalleImageModel: (imageModel) =>
-    openAiDalleImageModels.includes(imageModel),
+  isOpenAiGptImageModel,
+  isOpenAiDalleImageModel,
   normalizeImageGenerationOptions,
   normalizeImageGenerationProfileOptions,
 };

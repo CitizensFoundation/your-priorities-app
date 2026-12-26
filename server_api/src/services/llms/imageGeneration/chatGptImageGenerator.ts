@@ -6,13 +6,11 @@ import {
   YpImageGenerationOptions,
 } from "./iImageGenerator.js";
 import log from "../../../utils/loggerTs.js";
-import imageModelConfig from "./imageModelConfig.cjs";
-
-const {
+import {
   getDefaultImageModelForProvider,
   getDefaultImageQualityForOptions,
   getDefaultImageSizeForOptions,
-} = imageModelConfig;
+} from "./imageModelConfig.js";
 
 export class ChatGptImageGenerator implements IImageGenerator {
   private readonly maxRetryCount = 3;

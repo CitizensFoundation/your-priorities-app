@@ -1,3 +1,10 @@
+declare namespace Express {
+  // Workflow sessions may carry only an id. Passport can hydrate the full user.
+  interface User extends Partial<YpUserData> {
+    id: number;
+  }
+}
+
 declare module 'logger';
 declare module 'iso-639-1';
 declare module 'newrelic';

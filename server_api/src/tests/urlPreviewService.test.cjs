@@ -12,14 +12,14 @@ const {
   isPublicAddress,
   parseAndValidateUrl,
   sanitizeUrlForLogging,
-} = require("../services/urlPreviewService.cjs");
+} = require("../services/urlPreviewService.js");
 const {
   DEFAULT_MAX_REQUESTS,
   DEFAULT_WINDOW_MS,
   createUrlPreviewRateLimitOptions,
   sendRateLimitResponse,
   urlPreviewRateLimitKey,
-} = require("../services/urlPreviewRateLimiter.cjs");
+} = require("../services/urlPreviewRateLimiter.js");
 
 const PUBLIC_IPV4 = "93.184.216.34";
 

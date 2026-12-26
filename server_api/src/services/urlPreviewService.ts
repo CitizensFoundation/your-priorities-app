@@ -1,11 +1,32 @@
-"use strict";
+import dns, { type LookupAddress, type LookupAllOptions } from "node:dns";
+import type { LookupFunction } from "node:net";
+import { getEncoding } from "encoding-sniffer";
+import ipaddr from "ipaddr.js";
+import iconv from "iconv-lite";
+import { Agent, fetch, type Dispatcher, type Response } from "undici";
+import ogs from "open-graph-scraper";
 
-const dns = require("node:dns");
-const { getEncoding } = require("encoding-sniffer");
-const ipaddr = require("ipaddr.js");
-const iconv = require("iconv-lite");
-const { Agent, fetch } = require("undici");
-const ogs = require("open-graph-scraper");
+interface DispatcherOptions {
+  addresses: LookupAddress[];
+  timeoutMs: number;
+  maxBytes: number;
+}
+
+type Resolver = (
+  hostname: string,
+  options: LookupAllOptions,
+) => Promise<LookupAddress[]>;
+
+interface PreviewOptions {
+  timeoutMs?: number;
+  maxBytes?: number;
+  maxRedirects?: number;
+  signal?: AbortSignal;
+  resolver?: Resolver;
+  fetchFn?: typeof fetch;
+  dispatcherFactory?: (options: DispatcherOptions) => Dispatcher;
+  scraper?: typeof ogs;
+}
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
@@ -13,10 +34,7 @@ const DEFAULT_MAX_REDIRECTS = 3;
 const MAX_URL_LENGTH = 2083;
 const ALLOWED_PORTS = new Set(["80", "443"]);
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-const ALLOWED_CONTENT_TYPES = new Set([
-  "text/html",
-  "application/xhtml+xml",
-]);
+const ALLOWED_CONTENT_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 
 const ERROR_DEFINITIONS = Object.freeze({
   INVALID_PREVIEW_URL: {
@@ -50,12 +68,27 @@ const ERROR_DEFINITIONS = Object.freeze({
 });
 
 class UrlPreviewError extends Error {
-  constructor(code, options = {}) {
+  readonly code: keyof typeof ERROR_DEFINITIONS;
+  readonly status: number;
+  readonly safeTarget: string | null;
+  readonly redirectCount: number;
+
+  constructor(
+    code: keyof typeof ERROR_DEFINITIONS,
+    options: {
+      cause?: unknown;
+      safeTarget?: string;
+      redirectCount?: number;
+    } = {},
+  ) {
     const definition = ERROR_DEFINITIONS[code];
     if (!definition) {
       throw new Error(`Unknown URL preview error code: ${code}`);
     }
-    super(definition.message, options.cause ? { cause: options.cause } : undefined);
+    super(
+      definition.message,
+      options.cause ? { cause: options.cause } : undefined,
+    );
     this.name = "UrlPreviewError";
     this.code = code;
     this.status = definition.status;
@@ -64,12 +97,12 @@ class UrlPreviewError extends Error {
   }
 }
 
-const stripIpv6Brackets = (hostname) =>
+const stripIpv6Brackets = (hostname: string) =>
   hostname.startsWith("[") && hostname.endsWith("]")
     ? hostname.slice(1, -1)
     : hostname;
 
-const sanitizeUrlForLogging = (urlIn) => {
+const sanitizeUrlForLogging = (urlIn: unknown) => {
   try {
     if (typeof urlIn !== "string") return "[invalid-url]";
     const parsed = new URL(urlIn);
@@ -80,7 +113,7 @@ const sanitizeUrlForLogging = (urlIn) => {
   }
 };
 
-const parseAndValidateUrl = (urlIn) => {
+const parseAndValidateUrl = (urlIn: unknown) => {
   if (
     typeof urlIn !== "string" ||
     urlIn.length === 0 ||
@@ -107,7 +140,8 @@ const parseAndValidateUrl = (urlIn) => {
     });
   }
 
-  const effectivePort = parsed.port || (parsed.protocol === "https:" ? "443" : "80");
+  const effectivePort =
+    parsed.port || (parsed.protocol === "https:" ? "443" : "80");
   if (!ALLOWED_PORTS.has(effectivePort)) {
     throw new UrlPreviewError("INVALID_PREVIEW_URL", {
       safeTarget: parsed.origin,
@@ -118,7 +152,7 @@ const parseAndValidateUrl = (urlIn) => {
   return parsed;
 };
 
-const isPublicAddress = (address) => {
+const isPublicAddress = (address: string) => {
   try {
     return ipaddr.process(address).range() === "unicast";
   } catch (_error) {
@@ -126,19 +160,23 @@ const isPublicAddress = (address) => {
   }
 };
 
-const normalizeLookupResults = (results) => {
+const normalizeLookupResults = (results: LookupAddress[]) => {
   if (!Array.isArray(results)) return [];
   return results
     .filter(
       (result) =>
         result &&
         typeof result.address === "string" &&
-        (result.family === 4 || result.family === 6)
+        (result.family === 4 || result.family === 6),
     )
     .map((result) => ({ address: result.address, family: result.family }));
 };
 
-const resolveAndValidateHost = async (url, resolver, signal) => {
+const resolveAndValidateHost = async (
+  url: URL,
+  resolver: Resolver,
+  signal: AbortSignal,
+) => {
   const hostname = stripIpv6Brackets(url.hostname);
   let addresses;
 
@@ -154,7 +192,7 @@ const resolveAndValidateHost = async (url, resolver, signal) => {
     try {
       addresses = await raceWithSignal(
         resolver(hostname, { all: true, verbatim: true }),
-        signal
+        signal,
       );
     } catch (error) {
       if (isTimeoutError(error, signal)) {
@@ -184,29 +222,40 @@ const resolveAndValidateHost = async (url, resolver, signal) => {
   return normalized;
 };
 
-const createPinnedLookup = (addresses) => (_hostname, options, callback) => {
-  const lookupOptions =
-    typeof options === "number" ? { family: options } : options || {};
-  const requestedFamily = Number(lookupOptions.family) || 0;
-  const candidates = requestedFamily
-    ? addresses.filter((address) => address.family === requestedFamily)
-    : addresses;
+const createPinnedLookup =
+  (addresses: LookupAddress[]): LookupFunction =>
+  (_hostname, options, callback) => {
+    const lookupOptions =
+      typeof options === "number" ? { family: options } : options || {};
+    const requestedFamily = Number(lookupOptions.family) || 0;
+    const candidates = requestedFamily
+      ? addresses.filter((address) => address.family === requestedFamily)
+      : addresses;
 
-  if (candidates.length === 0) {
-    const error = new Error("No validated address is available for this family");
-    error.code = "ENOTFOUND";
-    callback(error);
-    return;
-  }
+    if (candidates.length === 0) {
+      const error: NodeJS.ErrnoException = new Error(
+        "No validated address is available for this family",
+      );
+      error.code = "ENOTFOUND";
+      callback(error, []);
+      return;
+    }
 
-  if (lookupOptions.all) {
-    callback(null, candidates.map((address) => ({ ...address })));
-  } else {
-    callback(null, candidates[0].address, candidates[0].family);
-  }
-};
+    if (lookupOptions.all) {
+      callback(
+        null,
+        candidates.map((address) => ({ ...address })),
+      );
+    } else {
+      callback(null, candidates[0].address, candidates[0].family);
+    }
+  };
 
-const createPinnedDispatcher = ({ addresses, timeoutMs, maxBytes }) =>
+const createPinnedDispatcher = ({
+  addresses,
+  timeoutMs,
+  maxBytes,
+}: DispatcherOptions) =>
   new Agent({
     connect: {
       lookup: createPinnedLookup(addresses),
@@ -220,7 +269,7 @@ const createPinnedDispatcher = ({ addresses, timeoutMs, maxBytes }) =>
     maxResponseSize: maxBytes,
   });
 
-const closeDispatcher = async (dispatcher) => {
+const closeDispatcher = async (dispatcher: Dispatcher) => {
   if (!dispatcher) return;
   try {
     if (typeof dispatcher.close === "function") {
@@ -233,7 +282,7 @@ const closeDispatcher = async (dispatcher) => {
   }
 };
 
-const cancelResponseBody = async (response) => {
+const cancelResponseBody = async (response: Response) => {
   try {
     if (response.body && typeof response.body.cancel === "function") {
       await response.body.cancel();
@@ -243,11 +292,14 @@ const cancelResponseBody = async (response) => {
   }
 };
 
-const raceWithSignal = (promise, signal) => {
+const raceWithSignal = <T>(
+  promise: Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> => {
   if (!signal) return promise;
   if (signal.aborted) return Promise.reject(signal.reason);
 
-  return new Promise((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
     Promise.resolve(promise).then(
@@ -258,19 +310,24 @@ const raceWithSignal = (promise, signal) => {
       (error) => {
         signal.removeEventListener("abort", onAbort);
         reject(error);
-      }
+      },
     );
   });
 };
 
-const hasErrorCode = (error, codes) => {
-  const seen = new Set();
+const hasErrorCode = (error: unknown, codes: ReadonlySet<string>) => {
+  const seen = new Set<object>();
   let current = error;
 
-  while (current && !seen.has(current)) {
-    if (codes.has(current.code)) return true;
+  while (current && typeof current === "object" && !seen.has(current)) {
+    if (
+      "code" in current &&
+      typeof current.code === "string" &&
+      codes.has(current.code)
+    )
+      return true;
     seen.add(current);
-    current = current.cause;
+    current = "cause" in current ? current.cause : undefined;
   }
 
   return false;
@@ -282,20 +339,20 @@ const timeoutErrorCodes = new Set([
   "UND_ERR_BODY_TIMEOUT",
 ]);
 
-const isTimeoutError = (error, signal) =>
+const isTimeoutError = (error: unknown, signal: AbortSignal) =>
   signal?.aborted ||
-  error?.name === "TimeoutError" ||
-  error?.name === "AbortError" ||
+  (typeof error === "object" &&
+    error !== null &&
+    "name" in error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")) ||
   hasErrorCode(error, timeoutErrorCodes);
 
-const responseTooLargeErrorCodes = new Set([
-  "UND_ERR_RES_EXCEEDED_MAX_SIZE",
-]);
+const responseTooLargeErrorCodes = new Set(["UND_ERR_RES_EXCEEDED_MAX_SIZE"]);
 
-const isResponseTooLargeError = (error) =>
+const isResponseTooLargeError = (error: unknown) =>
   hasErrorCode(error, responseTooLargeErrorCodes);
 
-const readBoundedBody = async (response, maxBytes) => {
+const readBoundedBody = async (response: Response, maxBytes: number) => {
   const declaredLength = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
     await cancelResponseBody(response);
@@ -305,7 +362,7 @@ const readBoundedBody = async (response, maxBytes) => {
     throw new UrlPreviewError("PREVIEW_FETCH_FAILED");
   }
 
-  const chunks = [];
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response.body) {
     const buffer = Buffer.from(chunk);
@@ -318,7 +375,7 @@ const readBoundedBody = async (response, maxBytes) => {
   return { buffer: Buffer.concat(chunks, size), size };
 };
 
-const decodeHtml = (buffer, contentType) => {
+const decodeHtml = (buffer: Buffer, contentType: string) => {
   const charsetMatch = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType);
   const encoding = getEncoding(buffer, {
     transportLayerEncodingLabel: charsetMatch?.[1],
@@ -327,14 +384,16 @@ const decodeHtml = (buffer, contentType) => {
   return iconv.decode(buffer, encoding);
 };
 
-const fetchPublicHtml = async (urlIn, options = {}) => {
+const fetchPublicHtml = async (
+  urlIn: unknown,
+  options: PreviewOptions = {},
+) => {
   const timeoutMs = options.timeoutMs || DEFAULT_TIMEOUT_MS;
   const maxBytes = options.maxBytes || DEFAULT_MAX_BYTES;
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   const resolver = options.resolver || dns.promises.lookup;
   const fetchFn = options.fetchFn || fetch;
-  const dispatcherFactory =
-    options.dispatcherFactory || createPinnedDispatcher;
+  const dispatcherFactory = options.dispatcherFactory || createPinnedDispatcher;
   const signal = options.signal || AbortSignal.timeout(timeoutMs);
   const requestUrl = parseAndValidateUrl(urlIn).toString();
   let currentUrl = new URL(requestUrl);
@@ -342,7 +401,11 @@ const fetchPublicHtml = async (urlIn, options = {}) => {
 
   while (true) {
     currentUrl = parseAndValidateUrl(currentUrl.toString());
-    const addresses = await resolveAndValidateHost(currentUrl, resolver, signal);
+    const addresses = await resolveAndValidateHost(
+      currentUrl,
+      resolver,
+      signal,
+    );
     const dispatcher = dispatcherFactory({ addresses, timeoutMs, maxBytes });
     let response;
 
@@ -397,7 +460,10 @@ const fetchPublicHtml = async (urlIn, options = {}) => {
       }
 
       const contentTypeHeader = response.headers.get("content-type") || "";
-      const contentType = contentTypeHeader.split(";", 1)[0].trim().toLowerCase();
+      const contentType = contentTypeHeader
+        .split(";", 1)[0]
+        .trim()
+        .toLowerCase();
       if (!ALLOWED_CONTENT_TYPES.has(contentType)) {
         await cancelResponseBody(response);
         throw new UrlPreviewError("UNSUPPORTED_PREVIEW_CONTENT_TYPE", {
@@ -441,7 +507,7 @@ const fetchPublicHtml = async (urlIn, options = {}) => {
   }
 };
 
-const getUrlPreview = async (urlIn, options = {}) => {
+const getUrlPreview = async (urlIn: unknown, options: PreviewOptions = {}) => {
   const fetched = await fetchPublicHtml(urlIn, options);
   const scraper = options.scraper || ogs;
   try {
@@ -467,7 +533,7 @@ const getUrlPreview = async (urlIn, options = {}) => {
   }
 };
 
-module.exports = {
+export {
   DEFAULT_MAX_BYTES,
   DEFAULT_MAX_REDIRECTS,
   DEFAULT_TIMEOUT_MS,

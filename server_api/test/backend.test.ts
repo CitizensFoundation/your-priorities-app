@@ -5,6 +5,13 @@ import { basename, resolve } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
+import {
+  robotsTxt,
+  botsWithJavascript,
+  isBadBot,
+  isCustomBot,
+} from "../src/bot_control.js";
+import { normalizeImageGenerationProfileOptions } from "../src/services/llms/imageGeneration/imageModelConfig.js";
 import * as t from "@babel/types";
 import type { Request, RequestHandler, Response } from "express";
 import type { Model, ModelStatic } from "sequelize";
@@ -137,7 +144,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 166, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 162, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -244,3 +251,23 @@ test(
     );
   },
 );
+
+test("bot classification and host-specific robots directives", () => {
+  assert.ok(isBadBot("zgrab/1.0"));
+  assert.equal(isBadBot("Mozilla/5.0"), false);
+  assert.ok(botsWithJavascript("Chrome-Lighthouse"));
+  assert.ok(isCustomBot("Twitterbot"));
+  assert.match(
+    robotsTxt({ hostname: "example.test" }),
+    /Sitemap: https:\/\/example\.test\/sitemap\.xml/,
+  );
+});
+
+test("unknown image profiles do not inherit object properties", () => {
+  const result = normalizeImageGenerationProfileOptions(
+    "constructor",
+    "regularAiImage",
+    "logo",
+  );
+  assert.match(result.error ?? "", /Unsupported image generation profile/);
+});

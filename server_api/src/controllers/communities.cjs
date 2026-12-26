@@ -38,7 +38,7 @@ const { copyGroup, copyCommunity } = require("../utils/copy_utils.cjs");
 const { recountCommunity } = require("../utils/recount_utils.cjs");
 const {
   normalizeImageGenerationProfileOptions,
-} = require("../services/llms/imageGeneration/imageModelConfig.cjs");
+} = require("../services/llms/imageGeneration/imageModelConfig.js");
 const {
   validateImageGenerationStartRequest,
   canPollImageGenerationJob,

@@ -26,7 +26,7 @@ const getParsedSimilaritiesContent = require('../services/engine/analytics/manag
 const crypto = require('crypto');
 const {
   normalizeImageGenerationProfileOptions,
-} = require("../services/llms/imageGeneration/imageModelConfig.cjs");
+} = require("../services/llms/imageGeneration/imageModelConfig.js");
 const {
   validateImageGenerationStartRequest,
   canPollImageGenerationJob,

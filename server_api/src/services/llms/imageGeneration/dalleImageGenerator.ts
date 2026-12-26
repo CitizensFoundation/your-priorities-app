@@ -5,12 +5,10 @@ import {
   YpImageGenerationOptions,
 } from "./iImageGenerator.js";
 import log from "../../../utils/loggerTs.js";
-import imageModelConfig from "./imageModelConfig.cjs";
-
-const {
+import {
   getDefaultImageQualityForOptions,
   getDefaultImageSizeForOptions,
-} = imageModelConfig;
+} from "./imageModelConfig.js";
 
 export class DalleImageGenerator implements IImageGenerator {
   private maxRetryCount = 3;

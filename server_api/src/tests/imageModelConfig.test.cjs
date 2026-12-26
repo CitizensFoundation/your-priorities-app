@@ -8,7 +8,7 @@ const {
   getDefaultImageSizeForOptions,
   normalizeImageGenerationProfileOptions,
   normalizeImageGenerationOptions,
-} = require("../services/llms/imageGeneration/imageModelConfig.cjs");
+} = require("../services/llms/imageGeneration/imageModelConfig.js");
 
 const withEnv = (updates, fn) => {
   const originals = {};

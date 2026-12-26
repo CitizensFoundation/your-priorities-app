@@ -36,7 +36,7 @@ const {
 } = require("../services/utils/translation_helpers.cjs");
 const {
   normalizeImageGenerationProfileOptions,
-} = require("../services/llms/imageGeneration/imageModelConfig.cjs");
+} = require("../services/llms/imageGeneration/imageModelConfig.js");
 const {
   validateImageGenerationStartRequest,
   canPollImageGenerationJob,

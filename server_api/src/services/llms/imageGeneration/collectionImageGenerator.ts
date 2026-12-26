@@ -5,7 +5,6 @@ import axios from "axios";
 import {
   IImageGenerator,
   YpAiGenerateImageTypes,
-  YpImageGenerationOptions,
 } from "./iImageGenerator.js";
 import { FluxImageGenerator } from "./fluxImageGenerator.js";
 import { DalleImageGenerator } from "./dalleImageGenerator.js";
@@ -17,18 +16,17 @@ import log from "../../../utils/loggerTs.js";
 import models from "../../../models/index.cjs";
 import { ImagenImageGenerator } from "./imagenImageGenerator.js";
 import { ChatGptImageGenerator } from "./chatGptImageGenerator.js";
-import imageModelConfig from "./imageModelConfig.cjs";
+import {
+  isOpenAiDalleImageModel,
+  isOpenAiGptImageModel,
+  normalizeImageGenerationOptions,
+} from "./imageModelConfig.js";
 // For reference, in your code:
 const dbModels: any = models;
 const Image = dbModels.Image as ImageClass;
 const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
 
 const disableFlux = false;
-const {
-  isOpenAiDalleImageModel,
-  isOpenAiGptImageModel,
-  normalizeImageGenerationOptions,
-} = imageModelConfig;
 
 export class CollectionImageGenerator {
   protected s3Service: S3Service;
@@ -89,20 +87,16 @@ export class CollectionImageGenerator {
 
       try {
         let imageGenerator: IImageGenerator;
-        const rawImageOptions = normalizeImageGenerationOptions(
+        const imageOptions = normalizeImageGenerationOptions(
           workPackage.imageProvider,
           workPackage.imageModel,
           workPackage.imageSize,
           workPackage.imageQuality
         );
 
-        if (rawImageOptions.error) {
-          return reject(rawImageOptions.error);
+        if (imageOptions.error !== undefined) {
+          return reject(imageOptions.error);
         }
-        const imageOptions = rawImageOptions as YpImageGenerationOptions & {
-          imageProvider: "openai" | "azureOpenai" | "flux" | "imagen";
-          imageModel: string;
-        };
 
         if (imageOptions.imageProvider === "imagen") {
           if (!this.imagenImageGenerator) {
