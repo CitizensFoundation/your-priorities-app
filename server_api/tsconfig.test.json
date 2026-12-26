@@ -11,6 +11,7 @@
     "test/backendCommands.test.ts",
     "test/backend.test.ts",
     "test/backend.integration.ts",
+    "test/isolated.ts",
     "test/aoi-analysis.test.ts",
     "test/backendAgents.test.ts",
     "test/backendMail.test.ts",
