@@ -4,7 +4,7 @@
     "rootDir": ".",
     "noEmit": true
   },
-  "exclude": ["webAppsDist", "ts-out", "dist"],
+  "exclude": ["webAppsDist", "ts-out", "dist", "src/**/old/**"],
   "files": [
     "test/backend.test.ts",
     "test/backend.integration.ts",

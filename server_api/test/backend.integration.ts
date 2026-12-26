@@ -1,3 +1,4 @@
+import { checkWorkerStartup } from "./workers/startup.js";
 import { checkCommands } from "./scripts/index.js";
 import { checkStartup } from "./http/startup.js";
 import type { YpRequest } from "../src/httpTypes.js";
@@ -677,6 +678,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     const fixture = { ctx, db: models, user, domain, community, group, jobs };
     await checkWorkers(fixture);
     await checkCommands(fixture);
+    await checkWorkerStartup(ctx);
   } finally {
     await sequelize.close();
   }

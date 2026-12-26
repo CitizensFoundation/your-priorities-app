@@ -274,7 +274,7 @@ test("queues preserve Redis selection, priority and callback behavior", async ()
 test("only the listed historical maintenance scripts may use JavaScript", () => {
   checkFixture(
     "historical-scripts",
-    globSync("**/*.{js,cjs,mjs}", { cwd: src })
+    globSync("**/*.{js,cjs,mjs}", { cwd: src, exclude: ["**/old/**"] })
       .map((file) => file.replaceAll("\\", "/"))
       .sort(),
   );

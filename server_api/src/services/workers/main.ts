@@ -22,94 +22,93 @@ import { registerWorkers } from "./registry.js";
 
 const localesPath = path.resolve(import.meta.dirname, "../locales");
 
-i18n.use(Backend).init(
-  {
-    preload: [
-      "en",
-      "fr",
-      "mk",
-      "cy",
-      "sk",
-      "bg",
-      "cs",
-      "it",
-      "da",
-      "kl",
-      "th",
-      "es",
-      "cnr",
-      "lv",
-      "et",
-      "el",
-      "sv",
-      "sq",
-      "uz",
-      "uk",
-      "ca",
-      "hr",
-      "ro",
-      "ru",
-      "ro_md",
-      "pt_br",
-      "hu",
-      "tr",
-      "is",
-      "nl",
-      "no",
-      "pl",
-      "zh_tw",
-      "ky",
-    ],
+// Do not accept work until the database and the translation resources are ready.
+await Promise.all([
+  models.initialization,
+  i18n.use(Backend).init(
+    {
+      preload: [
+        "en",
+        "fr",
+        "mk",
+        "cy",
+        "sk",
+        "bg",
+        "cs",
+        "it",
+        "da",
+        "kl",
+        "th",
+        "es",
+        "cnr",
+        "lv",
+        "et",
+        "el",
+        "sv",
+        "sq",
+        "uz",
+        "uk",
+        "ca",
+        "hr",
+        "ro",
+        "ru",
+        "ro_md",
+        "pt_br",
+        "hu",
+        "tr",
+        "is",
+        "nl",
+        "no",
+        "pl",
+        "zh_tw",
+        "ky",
+      ],
 
-    fallbackLng: "en",
-    lowerCaseLng: true,
+      fallbackLng: "en",
+      lowerCaseLng: true,
 
-    // this is the defaults
-    backend: {
-      // path where resources get loaded from
-      loadPath: localesPath + "/{{lng}}/translation.json",
+      // this is the defaults
+      backend: {
+        // path where resources get loaded from
+        loadPath: localesPath + "/{{lng}}/translation.json",
 
-      // path to post missing resources
-      addPath: localesPath + "/{{lng}}/translation.missing.json",
+        // path to post missing resources
+        addPath: localesPath + "/{{lng}}/translation.missing.json",
 
-      // jsonIndent to use when storing json files
-      jsonIndent: 2,
+        // jsonIndent to use when storing json files
+        jsonIndent: 2,
+      },
     },
+    (err) => {
+      if (err)
+        log.warn("Some worker translations could not be loaded", { err });
+    },
+  ),
+]);
+await registerWorkers(
+  queue,
+  {
+    "send-one-email": (data, done) => email.process(data, done),
+    "process-notification-delivery": (data, done) =>
+      notification_delivery.process(data, done),
+    "process-activity": (data, done) => activity.process(data, done),
+    "delayed-job": (data, done) => delayedJobs.process(data, done),
+    "process-notification-news-feed": (data, done) =>
+      notification_news_feed.process(data, done),
+    "process-bulk-status-update": (data, done) =>
+      bulk_status_update.process(data, done),
+    "process-deletion": (data, done) => deletions.process(data, done),
+    "process-anonymization": (data, done) => anonymizations.process(data, done),
+    "process-voice-to-text": (data, done) => speechToText.process(data, done),
+    "process-moderation": (data, done) => moderation.process(data, done),
+    "process-similarities": (data, done) => similarities.process(data, done),
+    "process-fraud-action": (data, done) => fraudManagement.process(data, done),
+    "process-reports": (data, done) => reports.process(data, done),
+    "process-marketing": (data, done) => marketing.process(data, done),
   },
-  async (err) => {
-    log.info("Have Loaded i18n", { err: err });
-
-    await models.initialization;
-    await registerWorkers(
-      queue,
-      {
-        "send-one-email": (data, done) => email.process(data, done),
-        "process-notification-delivery": (data, done) =>
-          notification_delivery.process(data, done),
-        "process-activity": (data, done) => activity.process(data, done),
-        "delayed-job": (data, done) => delayedJobs.process(data, done),
-        "process-notification-news-feed": (data, done) =>
-          notification_news_feed.process(data, done),
-        "process-bulk-status-update": (data, done) =>
-          bulk_status_update.process(data, done),
-        "process-deletion": (data, done) => deletions.process(data, done),
-        "process-anonymization": (data, done) =>
-          anonymizations.process(data, done),
-        "process-voice-to-text": (data, done) =>
-          speechToText.process(data, done),
-        "process-moderation": (data, done) => moderation.process(data, done),
-        "process-similarities": (data, done) =>
-          similarities.process(data, done),
-        "process-fraud-action": (data, done) =>
-          fraudManagement.process(data, done),
-        "process-reports": (data, done) => reports.process(data, done),
-        "process-marketing": (data, done) => marketing.process(data, done),
-      },
-      async () => {
-        const { GenerativeAiWorker } = await import("./generativeAi.js");
-        const worker = new GenerativeAiWorker();
-        return (data, done) => worker.process(data, done);
-      },
-    );
+  async () => {
+    const { GenerativeAiWorker } = await import("./generativeAi.js");
+    const worker = new GenerativeAiWorker();
+    return (data, done) => worker.process(data, done);
   },
 );
