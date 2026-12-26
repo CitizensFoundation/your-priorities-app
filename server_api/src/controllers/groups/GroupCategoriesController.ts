@@ -1,8 +1,7 @@
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import toJson from "../../utils/to_json.js";
 import _ from "lodash";
-import { type ApiHandler } from "../../httpTypes.js";
+import { type ApiHandler, userSummary } from "../../httpTypes.js";
 import { Op } from "sequelize";
 import { sendGroupOrError } from "./responses.js";
 
@@ -17,7 +16,7 @@ export class GroupCategoriesController {
           log.info("Group Categories Viewed", {
             group: req.params.id,
             context: "view",
-            user: toJson(req.user),
+            user: userSummary(req.user),
           });
           res.send(categories);
         } else {

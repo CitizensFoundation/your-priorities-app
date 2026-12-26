@@ -231,7 +231,6 @@ export default function defineCommunity(
             req.ypCommunity = community;
             next();
           } else {
-            //log.warn('Cant find community', { user: toJson(req.user), context: 'setYpCommunity', err: 'Community not found', errorStatus: 404 });
             req.ypCommunity = {
               id: null,
               hostname: "not_found",

@@ -10,7 +10,7 @@ import parseDomain from "../src/utils/parse_domain.js";
 import truncate from "../src/services/utils/truncate_text.js";
 import { normalizeRedisUrl } from "../src/utils/redisUrl.js";
 import { getFingerprintDataFromBody } from "../src/utils/fingerprint_data.js";
-import { requireUser } from "../src/httpTypes.js";
+import { requireUser, userSummary } from "../src/httpTypes.js";
 import { pathToFileURL } from "node:url";
 import { registerWorkers } from "../src/services/workers/registry.js";
 import {
@@ -430,6 +430,14 @@ test("API and worker logs retain their respective serialization policies", () =>
   assert.equal(modelToJson(raw), null);
   assert.equal(toJson(undefined), null);
   assert.equal(modelToJson(undefined), null);
+  const identity = { id: 42, name: "Tester", email: "test@example.invalid" };
+  const account = {
+    ...identity,
+    DestinationSSN: "private",
+    toJSON: () => ({ ...identity, token: "private" }),
+  };
+  assert.deepEqual(userSummary(account), identity);
+  assert.equal(userSummary(undefined), null);
 });
 
 test("link parsing, notification truncation and fingerprint fallbacks stay compatible", () => {

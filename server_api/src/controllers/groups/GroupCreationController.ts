@@ -1,8 +1,7 @@
 import { completed } from "../../utils/callback.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import toJson from "../../utils/to_json.js";
-import { type ApiHandler } from "../../httpTypes.js";
+import { type ApiHandler, userSummary } from "../../httpTypes.js";
 import { v4 as uuidv4 } from "uuid";
 import { createGroup } from "./creation.js";
 
@@ -10,7 +9,7 @@ export class GroupCreationController {
   static readonly createWithCommunity: ApiHandler = async function (req, res) {
     log.info("Creating Community for Group", {
       context: "create",
-      user: toJson(req.user),
+      user: userSummary(req.user),
     });
     if (!req.user) return res.sendStatus(401);
     const userId = req.user.id;
