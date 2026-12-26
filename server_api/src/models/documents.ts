@@ -18,6 +18,7 @@ export type CommunityConfiguration = HomeScreen &
   Omit<Partial<YpCommunityConfiguration>, "ssnLoginListDataId"> & {
     muteNotificationsForEndorsements?: boolean;
     ssnLoginListDataId?: number | null;
+    recalculateCountersRecursively?: boolean;
     externalId?: string;
     projectId?: string | number;
     registrationQuestionsJson?: YpStructuredQuestionData[] | null;

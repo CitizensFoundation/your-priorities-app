@@ -1,3 +1,4 @@
+import { checkRecountCommands } from "./recount.js";
 import { checkCopyCommands } from "./copy.js";
 import { checkSettingsCommands } from "./settings.js";
 import { checkBulkCommands } from "./bulk.js";
@@ -11,4 +12,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkBulkCommands(fixture);
   await checkSettingsCommands(fixture);
   await checkCopyCommands(fixture);
+  await checkRecountCommands(fixture);
 }
