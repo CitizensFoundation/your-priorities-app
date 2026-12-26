@@ -1,3 +1,4 @@
+import { checkVotingCommands } from "./voting.js";
 import { checkContentCommands } from "./content.js";
 import { checkCsvCommands } from "./csv.js";
 import { checkProcessCommands } from "./process.js";
@@ -31,4 +32,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkProcessCommands(fixture);
   await checkCsvCommands(fixture);
   await checkContentCommands(fixture);
+  await checkVotingCommands(fixture);
 }
