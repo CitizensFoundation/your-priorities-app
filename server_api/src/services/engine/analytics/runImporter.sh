@@ -1,1 +1,10 @@
-AC_ANALYTICS_BASE_URL=http://localhost:5000/api/v1/ AC_ANALYTICS_CLUSTER_ID=1 AC_ANALYTICS_KEY=O93lFi3GzyjHOTXT  NODE_OPTIONS="--max-old-space-size=8072" node importer.js
+#!/bin/sh
+set -eu
+: "${AC_ANALYTICS_BASE_URL:?Set AC_ANALYTICS_BASE_URL}"
+: "${AC_ANALYTICS_KEY:?Set AC_ANALYTICS_KEY}"
+: "${AC_ANALYTICS_CLUSTER_ID:?Set AC_ANALYTICS_CLUSTER_ID}"
+cd "$(dirname "$0")"
+if [ -f importer.js ]; then
+  exec node --max-old-space-size=8072 importer.js "$@"
+fi
+exec node --max-old-space-size=8072 --import tsx importer.ts "$@"

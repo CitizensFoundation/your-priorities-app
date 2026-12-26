@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { HttpFixture } from "../backendHttp.js";
@@ -226,6 +229,118 @@ export async function checkAnalytics({
         label: "test",
         userAutoTranslate: true,
       });
+
+      await t.test(
+        "analytics importer includes linked media and metadata for all five record types",
+        async () => {
+          const { importCollection } =
+            await import("../../src/services/engine/analytics/manager.js");
+          const { importAll } =
+            await import("../../src/services/engine/analytics/importer.js");
+          const video = await db.Video.create({
+            ...client,
+            formats: ["https://test.invalid/video.mp4"],
+            viewable: true,
+          });
+          await posts[0].addPostVideo(video);
+          await posts[0].update({
+            cover_media_type: "video",
+            public_data: { structuredAnswers: "Answer%!#xNext" },
+          });
+          const point = await db.Point.findOne({
+            where: { post_id: posts[0].id },
+            rejectOnEmpty: true,
+          });
+          const inputs = [
+            ["domains", domain.id],
+            ["communities", community.id],
+            ["groups", group.id],
+            ["posts", posts[0].id],
+            ["points", point.id],
+          ] as const;
+          for (const [kind, id] of inputs) {
+            await importCollection(kind, id);
+            const last = calls.at(-1)!;
+            assert.equal(last.url.pathname, `/${kind}/test/${id}`);
+            const payload = JSON.parse(last.body);
+            if (kind === "posts")
+              assert.partialDeepStrictEqual(payload, {
+                description: "Answer Next",
+                videoUrl: "https://test.invalid/video.mp4",
+                group_id: String(group.id),
+                publicAccess: false,
+              });
+            if (kind === "points")
+              assert.partialDeepStrictEqual(payload, {
+                content: "Point",
+                post_id: String(posts[0].id),
+              });
+          }
+          const start = calls.length;
+          await importAll(true);
+          assert.ok(calls.length > start);
+          assert.ok(
+            calls
+              .slice(start)
+              .every((row) => row.url.pathname.startsWith("/posts/test/")),
+          );
+        },
+      );
+    },
+  );
+
+  await ctx.test(
+    "activity CSV files retain relationships and generate independent identifiers for every export",
+    async (t) => {
+      const { communityCsv, writeCsv } =
+        await import("../../src/services/engine/analytics/export_anon_community_activities.js");
+      const dir = await mkdtemp(join(tmpdir(), "yp-csv-"));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      await community.addCommunityUser(user);
+      const post = posts[0];
+      await post.update({ name: 'An "example", here' });
+      const point = await db.Point.findOne({
+        where: { post_id: post.id },
+        rejectOnEmpty: true,
+      });
+      for (const type of [
+        "activity.point.new",
+        "activity.point.unhelpful.new",
+      ]) {
+        await db.AcActivity.create({
+          type,
+          status: "active",
+          user_id: user.id,
+          group_id: group.id,
+          post_id: post.id,
+          point_id: point.id,
+          community_id: community.id,
+          access: db.AcActivity.ACCESS_GROUP,
+        });
+      }
+      const english = async () => "Local translation";
+      const csv = await communityCsv(community.id, english);
+      assert.equal(csv.users.length, 2);
+      assert.equal(csv.activities.length, 3);
+      assert.equal(csv.points.length, 2);
+      assert.equal(csv.posts.length, 2);
+      assert.ok(csv.posts[1].includes('"An ""example"", here"'));
+      for (const row of csv.activities.slice(1)) {
+        assert.ok(row.includes(csv.users[1]));
+        assert.ok(row.includes(csv.posts[1].split(",")[0]));
+        assert.ok(row.includes(csv.points[1].split(",")[0]));
+      }
+      assert.notEqual(
+        csv.users[1],
+        (await communityCsv(community.id, english)).users[1],
+      );
+      const folder = join(dir, "out");
+      await writeCsv(folder, csv);
+      assert.equal(
+        await readFile(join(folder, "posts.csv"), "utf8"),
+        csv.posts.join("\n") + "\n",
+      );
+      await assert.rejects(writeCsv(folder, csv), /EEXIST/);
     },
   );
 }
