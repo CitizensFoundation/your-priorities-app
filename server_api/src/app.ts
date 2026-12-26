@@ -37,7 +37,7 @@ import organizations from "./controllers/organizations.js";
 import points from "./controllers/points.js";
 import users from "./controllers/users.js";
 import categories from "./controllers/categories.js";
-import images from "./controllers/images.cjs";
+import images from "./controllers/images.js";
 import externalIds from "./controllers/externalIds.js";
 import ratings from "./controllers/ratings.js";
 import bulkStatusUpdates from "./controllers/bulkStatusUpdates.js";

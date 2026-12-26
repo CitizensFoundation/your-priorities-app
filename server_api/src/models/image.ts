@@ -1,3 +1,4 @@
+import { hasRemainingCollectionAssociations } from "./imageAssociations.js";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 import log from "../utils/loggerTs.js";
 
@@ -167,7 +168,6 @@ export default function defineImage(
           url.hostname = process.env.CLOUDFLARE_IMAGE_PROXY_DOMAIN;
           urlToImage = url.toString();
         }
-        log.error("urlToImage", urlToImage);
         formats.push(urlToImage);
       }
     }
@@ -220,39 +220,6 @@ export default function defineImage(
     });
 
     return formats;
-  };
-
-  const getBelongsToManyAssociations = () => {
-    return Object.entries(Image.associations || {}).filter(
-      ([, association]) => association.associationType === "BelongsToMany",
-    );
-  };
-
-  const hasRemainingCollectionAssociations = async (imageId: number) => {
-    const includes = getBelongsToManyAssociations().map(
-      ([associationName]) => ({
-        association: associationName,
-        required: false,
-        through: { attributes: [] },
-      }),
-    );
-
-    if (!includes.length) {
-      return false;
-    }
-
-    const imageWithAssociations = await Image.findByPk(imageId, {
-      include: includes,
-    });
-
-    if (!imageWithAssociations) {
-      return false;
-    }
-
-    return includes.some(({ association }) => {
-      const associatedRecords = Reflect.get(imageWithAssociations, association);
-      return Array.isArray(associatedRecords) && associatedRecords.length > 0;
-    });
   };
 
   Image.removeImageFromCollection = async (req, res) => {
@@ -389,14 +356,14 @@ export default function defineImage(
 
       if (!removed && removeByUserIdOnly && isOwnedByRequestUser) {
         remainingCollectionAssociations =
-          await hasRemainingCollectionAssociations(image.id);
+          await hasRemainingCollectionAssociations(Image, image.id);
         removed = !remainingCollectionAssociations;
       }
 
       if (removed) {
         if (remainingCollectionAssociations === undefined) {
           remainingCollectionAssociations =
-            await hasRemainingCollectionAssociations(image.id);
+            await hasRemainingCollectionAssociations(Image, image.id);
         }
 
         if (remainingCollectionAssociations) {

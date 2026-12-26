@@ -15,6 +15,7 @@ import type {
 import { checkMedia } from "./http/media.js";
 import { checkUsers } from "./http/users.js";
 import { checkManagement } from "./http/management.js";
+import { checkImages } from "./http/images.js";
 import { checkGroups } from "./http/groups.js";
 import { checkContributions } from "./http/contributions.js";
 import { checkCollections } from "./http/collections.js";
@@ -134,6 +135,7 @@ export async function checkHttp(
     next(error);
   };
   app.use(errors);
+  app.use("/images", (await import("../src/controllers/images.js")).default);
   const server = app.listen(0, "127.0.0.1");
   try {
     await once(server, "listening");
@@ -176,6 +178,7 @@ export async function checkHttp(
     await checkContributions(fixture);
     await checkUsers(fixture);
     await checkManagement(fixture);
+    await checkImages(fixture);
   } finally {
     server.close();
     await once(server, "close");

@@ -24,3 +24,36 @@ export function lastImageUrl(images: Image[] | undefined, formatId: number) {
   const urls: string[] = JSON.parse(formats);
   if (urls?.length) return urls[formatId];
 }
+
+export async function hasRemainingCollectionAssociations(
+  Image: Table<"Image">,
+  imageId: number,
+  transaction?: import("sequelize").Transaction,
+) {
+  const associations = Object.entries(Image.associations || {}).filter(
+    ([, association]) => association.associationType === "BelongsToMany",
+  );
+  const includes = associations.map(([associationName]) => ({
+    association: associationName,
+    required: false,
+    through: { attributes: [] },
+  }));
+
+  if (!includes.length) {
+    return false;
+  }
+
+  const imageWithAssociations = await Image.findByPk(imageId, {
+    transaction,
+    include: includes,
+  });
+
+  if (!imageWithAssociations) {
+    return false;
+  }
+
+  return includes.some(({ association }) => {
+    const associatedRecords = Reflect.get(imageWithAssociations, association);
+    return Array.isArray(associatedRecords) && associatedRecords.length > 0;
+  });
+}
