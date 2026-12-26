@@ -8,11 +8,8 @@ import type {
 
 import log from "../utils/logger.cjs";
 
-const fs = require("fs");
-const path = require("path");
-const env = process.env.NODE_ENV || "development";
-const _ = require("lodash");
-const { Sequelize, DataTypes } = require("sequelize");
+import { registerModels } from "./registry.js";
+const { Sequelize } = require("sequelize");
 
 let sequelize: SequelizeBaseType;
 
@@ -170,7 +167,6 @@ log.info(
 // -----------------------------------------------------------------------------
 // Model loading
 // -----------------------------------------------------------------------------
-const db = {} as DeclaredYpModels;
 
 async function createCompoundIndexes(indexCommands: string[]) {
   for (const command of indexCommands) {
@@ -271,44 +267,7 @@ const compoundIndexCommands = [
   `CREATE INDEX posts_idx2_counter_sum_group_id_category_id_deleted ON posts ((counter_endorsements_up-counter_endorsements_down),group_id,category_id,deleted)`,
 ];
 
-// Load local models (.cjs only)
-fs.readdirSync(__dirname)
-  .filter(
-    (file: string) =>
-      file.indexOf(".") !== 0 &&
-      file.endsWith(".cjs") &&
-      !file.endsWith(".d.cjs") &&
-      !file.endsWith(".d.cts") &&
-      file !== "index.cjs"
-  )
-  .forEach((file: string) => {
-    const model = require(path.join(__dirname, file))(sequelize, DataTypes);
-    db[model.name as keyof DeclaredYpModels] = model;
-  });
-
-// Load from ActiveCitizen services/models (.cjs only)
-const acDirname = path.join(__dirname, "..", "services", "models");
-fs.readdirSync(acDirname)
-  .filter(
-    (file: string) =>
-      file.indexOf(".") !== 0 &&
-      file.endsWith(".cjs") &&
-      !file.endsWith(".d.cjs") &&
-      !file.endsWith(".d.cts")
-  )
-  .forEach((file: string) => {
-    const model = require(path.join(acDirname, file))(sequelize, DataTypes);
-    db[model.name as keyof DeclaredYpModels] = model;
-  });
-
-// Wire up associations
-Object.keys(db).forEach((modelName: string) => {
-  if ("associate" in db[modelName as keyof DeclaredYpModels]) {
-    (db[modelName as keyof DeclaredYpModels] as any).associate(
-      db as unknown as DeclaredYpModels
-    );
-  }
-});
+const db: DeclaredYpModels = { ...registerModels(sequelize), sequelize, Sequelize };
 
 // Sync & index creation
 if (process.env.FORCE_DB_SYNC || process.env.NODE_ENV === "development") {
@@ -319,9 +278,5 @@ if (process.env.FORCE_DB_SYNC || process.env.NODE_ENV === "development") {
 } else if (process.env.FORCE_DB_INDEX_SYNC) {
   createCompoundIndexes(compoundIndexCommands);
 }
-
-// Expose
-db.sequelize = sequelize;
-db.Sequelize = Sequelize;
 
 export = db;

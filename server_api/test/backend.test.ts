@@ -20,7 +20,7 @@ import {
 } from "../src/bot_control.js";
 import { normalizeImageGenerationProfileOptions } from "../src/services/llms/imageGeneration/imageModelConfig.js";
 import type { Request, RequestHandler, Response } from "express";
-import type { Model, ModelStatic } from "sequelize";
+import { Sequelize, type Model, type ModelStatic } from "sequelize";
 
 // This file runs in its own test process. Never sync a developer database, send
 // errors to Airbrake, or initialize the web app's HTML cache while loading routers.
@@ -69,6 +69,40 @@ test("model factories register the same tables, associations and foreign keys", 
     }
   }
   checkFixture("models", lines);
+});
+
+test("an independent registry defines the same columns without touching the app connection", async () => {
+  const { registerModels } = await import("../src/models/registry.js");
+  const connection = new Sequelize({ dialect: "postgres", logging: false });
+  try {
+    const isolated = registerModels(connection);
+    assert.notEqual(isolated.User, models.User);
+    assert.equal(isolated.User.sequelize, connection);
+    assert.equal(models.User.sequelize, models.sequelize);
+    const columns = Object.entries(isolated).map(([name, model]) => {
+      const fields = (model as ModelStatic<Model>).rawAttributes;
+      return (
+        name +
+        " " +
+        Object.keys(fields)
+          .sort()
+          .map((key) => {
+            const { field, type, allowNull } = fields[key];
+            const column = field === key ? key : key + "=" + field;
+            return (
+              column +
+              ":" +
+              (typeof type === "string" ? type : type.key) +
+              (allowNull === false ? "!" : "")
+            );
+          })
+          .join(", ")
+      );
+    });
+    checkFixture("columns", columns);
+  } finally {
+    await connection.close();
+  }
 });
 
 interface RouteLayer {

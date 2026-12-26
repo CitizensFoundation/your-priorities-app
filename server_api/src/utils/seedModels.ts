@@ -1,14 +1,9 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { registerModels } from "../models/registry.js";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { Sequelize, DataTypes, Op, ModelCtor } from "sequelize";
+import { Sequelize, Op, ModelCtor } from "sequelize";
 import { sequelize as psSequelize } from "@policysynth/agents/dbModels/index.js";
 import log from "./loggerTs.js";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 // PolicySynth Models
 import { PsAiModel } from "@policysynth/agents/dbModels/aiModel.js";
@@ -102,7 +97,6 @@ if (env === "production") {
   }
 }
 
-const mainDb: { [key: string]: any } = {};
 
 // Compound index commands from server_api/models/index.cjs
 const mainCompoundIndexCommands: string[] = [
@@ -191,70 +185,7 @@ async function createMainCompoundIndexes(
 async function syncMainDatabase() {
   log.info("Starting main database synchronization...");
 
-  const modelsPath = path.join(__dirname, "../models");
-  const modelFiles = fs
-    .readdirSync(modelsPath)
-    .filter(
-      (file) =>
-        file.indexOf(".") !== 0 &&
-        file.endsWith(".cjs") &&
-        !file.endsWith(".d.cjs") &&
-        !file.endsWith(".d.cts") &&
-        file !== "index.cjs"
-    );
-
-  for (const file of modelFiles) {
-    const filePath = path.join(modelsPath, file);
-    const fileUrl = pathToFileURL(filePath).href;
-    try {
-      const module = await import(fileUrl);
-      const modelFactory = module.default; // Assuming the .cjs files use module.exports = ...
-      const model = modelFactory(mainSequelize, DataTypes);
-      mainDb[model.name] = model;
-    } catch (err) {
-      log.error(`Error importing model ${file}:`, err);
-      throw err; // Re-throw to stop the process if a model fails to load
-    }
-  }
-
-  const acModelsPath = path.join(__dirname, "../services/models");
-  if (fs.existsSync(acModelsPath)) {
-    const acModelFiles = fs
-      .readdirSync(acModelsPath)
-      .filter(
-        (file) =>
-          file.indexOf(".") !== 0 &&
-          file.endsWith(".cjs") &&
-          !file.endsWith(".d.cjs") &&
-          !file.endsWith(".d.cts")
-      );
-    for (const file of acModelFiles) {
-      const filePath = path.join(acModelsPath, file);
-      const fileUrl = pathToFileURL(filePath).href;
-      try {
-        const module = await import(fileUrl);
-        const modelFactory = module.default; // Assuming the .cjs files use module.exports = ...
-        const model = modelFactory(mainSequelize, DataTypes);
-        mainDb[model.name] = model;
-      } catch (err) {
-        log.error(`Error importing services model ${file}:`, err);
-        throw err; // Re-throw to stop the process if a model fails to load
-      }
-    }
-  } else {
-    log.warn(
-      `Directory not found, skipping services models: ${acModelsPath}`
-    );
-  }
-
-  Object.keys(mainDb).forEach((modelName) => {
-    if (
-      mainDb[modelName] &&
-      typeof mainDb[modelName].associate === "function"
-    ) {
-      mainDb[modelName].associate(mainDb);
-    }
-  });
+  const mainDb = registerModels(mainSequelize);
 
   // This script is intended for creating a new database, so always force sync.
   await mainSequelize.sync({ force: true });
@@ -272,6 +203,7 @@ async function syncMainDatabase() {
     );
   }
   log.info("Main database synchronization finished.");
+  return mainDb;
 }
 
 async function syncPolicySynthDatabase() {
@@ -346,7 +278,7 @@ async function seedAllModels() {
   }
 
   try {
-    await syncMainDatabase();
+    const mainDb = await syncMainDatabase();
     await syncPolicySynthDatabase();
 
     log.info("--- Databases Synchronized ---");

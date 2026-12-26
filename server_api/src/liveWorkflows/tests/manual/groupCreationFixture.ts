@@ -4,10 +4,9 @@
  */
 import assert from "node:assert/strict";
 import Module, { createRequire } from "node:module";
-import { readdir } from "node:fs/promises";
 import path from "node:path";
 import type { Express, RequestHandler } from "express";
-import { DataTypes, Sequelize } from "sequelize";
+import { Sequelize } from "sequelize";
 import { apiRoot } from "./environment.js";
 
 const require = createRequire(import.meta.url);
@@ -45,18 +44,11 @@ export async function groupCreationFixture(
         queuedJobs.push(name);
       },
     });
-    for (const directory of ["src/models", "src/services/models"]) {
-      const absolute = path.join(apiRoot, directory);
-      for (const filename of (await readdir(absolute)).sort()) {
-        if (!filename.endsWith(".cjs") || filename === "index.cjs") continue;
-        const model = require(path.join(absolute, filename))(
-          database,
-          DataTypes,
-        );
-        models[model.name] = model;
-      }
-    }
-    for (const model of Object.values(models)) model.associate?.(models);
+    // Load after substituting the queue. Use the same registry as the application.
+    const { registerModels } = require(
+      path.join(apiRoot, "src/models/registry.ts"),
+    ) as typeof import("../../../models/registry.js");
+    Object.assign(models, registerModels(database));
     await database.sync();
     const user = await models.User.create({
       id: userId,
