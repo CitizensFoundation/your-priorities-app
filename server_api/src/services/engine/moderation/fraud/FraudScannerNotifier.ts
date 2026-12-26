@@ -2,11 +2,9 @@ import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import Backend from "i18next-fs-backend";
 import i18n from "../../../utils/i18n.js";
-import models from "../../../../models/index.cjs";
+import { runCommand } from "../../../../scripts/command.js";
 import type { Community } from "../../../../models/instances.js";
-import queue from "../../../workers/queue.cjs";
 import { collections, methodsFor } from "./FraudRequestValidation.js";
-import { fraudRows, ratingDimensions } from "./rows.js";
 import { scanGroups } from "./scoring.js";
 import type { Collection } from "./types.js";
 
@@ -30,6 +28,7 @@ function communityLink(community: Community) {
 }
 
 async function countFor(communityId: number, collectionType: Collection) {
+  const { fraudRows, ratingDimensions } = await import("./rows.js");
   const rows = await fraudRows(collectionType, communityId);
   const dimensions =
     collectionType === "ratings" ? await ratingDimensions(rows) : undefined;
@@ -66,6 +65,8 @@ export class FraudScannerNotifier {
     const admins = community.CommunityAdmins ?? [];
     if (!admins.length || !results.length || isDeepStrictEqual(old, results))
       return;
+    const { default: queue } = await import("../../../workers/queue.cjs");
+    const { default: models } = await import("../../../../models/index.cjs");
     const changes = results.map((result) => {
       const previous = old.find(
         (row) => row.collectionType === result.collectionType,
@@ -123,6 +124,7 @@ export class FraudScannerNotifier {
   }
 
   async scanAndNotify() {
+    const { default: models } = await import("../../../../models/index.cjs");
     const communities = await models.Community.findAll({
       where: { "configuration.enableFraudDetection": true },
       attributes: ["id", "name", "data", "hostname"],
@@ -142,23 +144,17 @@ export class FraudScannerNotifier {
 }
 
 export async function runFraudScannerNotifier() {
-  await i18n
-    .use(Backend)
-    .init({
-      lng: "en",
-      fallbackLng: "en",
-      backend: {
-        loadPath: path.resolve(
-          import.meta.dirname,
-          "../../../locales/{{lng}}/translation.json",
-        ),
-      },
-    });
+  await i18n.use(Backend).init({
+    lng: "en",
+    fallbackLng: "en",
+    backend: {
+      loadPath: path.resolve(
+        import.meta.dirname,
+        "../../../locales/{{lng}}/translation.json",
+      ),
+    },
+  });
   await new FraudScannerNotifier().scanAndNotify();
 }
 
-if (import.meta.main) {
-  void runFraudScannerNotifier().finally(() =>
-    Promise.all([models.sequelize.close(), queue.close()]),
-  );
-}
+if (import.meta.main) await runCommand(runFraudScannerNotifier);

@@ -104,6 +104,11 @@ scripts/undeleteGroupAndAllContent.ts
 scripts/undeletePost.ts
 scripts/unlinkSsn.ts
 scripts/updateFromAlthingi.ts
+services/engine/analytics/export_anon_community_activities.ts
+services/engine/analytics/importer.ts
+services/engine/moderation/fraud/FraudScannerNotifier.ts
+services/engine/notifications/process_delayed_notifications.ts
+services/engine/recommendations/events_importer.ts
 services/scripts/analytics/setup_all_plausible_goals.ts
 services/scripts/kue_status.ts
 services/scripts/kue_watch_stuck_jobs.ts

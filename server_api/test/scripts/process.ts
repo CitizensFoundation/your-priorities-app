@@ -24,13 +24,17 @@ export async function checkProcessCommands(fixture: WorkerFixture) {
         YP_DEV_DATABASE_USERNAME: process.env.YP_TEST_DATABASE_USERNAME,
         YP_DEV_DATABASE_PASSWORD: process.env.YP_TEST_DATABASE_PASSWORD,
         REDIS_URL: process.env.YP_TEST_REDIS_URL,
+        MAIN_WORKER_QUEUE_NAME: process.env.MAIN_WORKER_QUEUE_NAME,
       };
-      const run = (name: string, ...args: string[]) =>
+      assert.ok(env.REDIS_URL);
+      const runSource = (name: string, ...args: string[]) =>
         promisify(execFile)(
           process.execPath,
-          ["--import", "tsx", "src/scripts/" + name + ".ts", ...args],
+          ["--import", "tsx", "src/" + name + ".ts", ...args],
           { env, timeout: 30000 },
         );
+      const run = (name: string, ...args: string[]) =>
+        runSource("scripts/" + name, ...args);
       await run("database/sync_database");
       await run("changeOfficalStatus", String(post.id), "6");
       assert.equal((await post.reload()).official_status, 6);
@@ -42,6 +46,17 @@ export async function checkProcessCommands(fixture: WorkerFixture) {
         run("changeOfficalStatus", String(post.id), "6bad"),
         { code: 1 },
       );
+      const csv = await run("exportRatingsForPost", String(post.id));
+      assert.ok(csv.stdout.startsWith('"Id","PostId","TypeIndex","Value"\n'));
+      const queues = await runSource("services/scripts/kue_status");
+      const { jobNames } =
+        await import("../../src/services/workers/registry.js");
+      const states: { name: string }[] = JSON.parse(queues.stdout);
+      assert.deepEqual(
+        states.map((row) => row.name),
+        jobNames,
+      );
+      assert.ok(!queues.stdout.includes(env.REDIS_URL));
       const fields = await db.sequelize
         .getQueryInterface()
         .describeTable("posts");

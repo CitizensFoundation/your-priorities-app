@@ -1,5 +1,5 @@
 import { Op } from "sequelize";
-import models from "../../../models/index.cjs";
+import { runCommand } from "../../../scripts/command.js";
 import { eventsEnabled, sendActions } from "./client.js";
 
 interface EventRecord {
@@ -36,6 +36,7 @@ async function sendBatches<T extends EventRecord>(
 
 export async function importAll() {
   if (!eventsEnabled()) return;
+  const { default: models } = await import("../../../models/index.cjs");
   const base = ["id", "user_id", "created_at", "ip_address", "user_agent"];
   const attributes = [...base, "value"];
   const post = { model: models.Post, attributes: ["id"], required: true };
@@ -92,9 +93,5 @@ export async function importAll() {
 }
 
 if (import.meta.main) {
-  try {
-    await importAll();
-  } finally {
-    await models.sequelize.close();
-  }
+  if (eventsEnabled()) await runCommand(importAll);
 }

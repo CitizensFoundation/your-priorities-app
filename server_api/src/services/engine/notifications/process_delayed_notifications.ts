@@ -1,3 +1,4 @@
+import { runCommand } from "../../../scripts/command.js";
 import { Op } from "sequelize";
 import moment from "moment";
 import type { Database } from "../../../models/types.js";
@@ -34,11 +35,5 @@ export async function pendingDigests(db: Database, now = new Date()) {
   }
   return totals;
 }
-if (import.meta.main) {
-  const { default: db } = await import("../../../models/index.cjs");
-  try {
-    console.table(await pendingDigests(db));
-  } finally {
-    await db.sequelize.close();
-  }
-}
+if (import.meta.main)
+  await runCommand(async (db) => console.table(await pendingDigests(db)));

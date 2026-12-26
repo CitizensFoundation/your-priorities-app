@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Op } from "sequelize";
-import models from "../../../models/index.cjs";
+import { argument, positiveInt, runCommand } from "../../../scripts/command.js";
+import type { Database } from "../../../models/types.js";
 import type { Point, Post } from "../../../models/instances.js";
 import { resultOf } from "../../../utils/callback.js";
 
@@ -34,7 +35,11 @@ function quote(text: string) {
   return '"' + (/^[=+\-@]/.test(clean) ? "'" : "") + clean + '"';
 }
 
-async function translate(textType: string, row: Post | Point) {
+async function translate(
+  models: Database,
+  textType: string,
+  row: Post | Point,
+) {
   try {
     const value = await resultOf<{ content: string | null }>((done) =>
       models.AcTranslationCache.getTranslation(
@@ -50,7 +55,12 @@ async function translate(textType: string, row: Post | Point) {
 }
 
 /** IDs are local to this export. Post and point text can still identify people. */
-export async function communityCsv(communityId: number, english = translate) {
+export async function communityCsv(
+  communityId: number,
+  translation?: (textType: string, row: Post | Point) => Promise<string>,
+) {
+  const { default: models } = await import("../../../models/index.cjs");
+  const english = translation ?? translate.bind(null, models);
   const community = await models.Community.findByPk(communityId, {
     attributes: ["id"],
     rejectOnEmpty: true,
@@ -172,14 +182,9 @@ export async function writeCsv(
   }
 }
 
-if (import.meta.main) {
-  try {
-    const id = Number(process.argv[2]);
-    const folder = process.argv[3];
-    if (!Number.isSafeInteger(id) || id < 1 || !folder)
-      throw new Error("Pass a community ID and a new output directory");
+if (import.meta.main)
+  await runCommand(async (_db, args) => {
+    const id = positiveInt(args[0], "community ID");
+    const folder = argument(args[1], "new output directory");
     await writeCsv(folder, await communityCsv(id));
-  } finally {
-    await models.sequelize.close();
-  }
-}
+  });
