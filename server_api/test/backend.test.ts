@@ -136,7 +136,7 @@ test("Express routes retain their order, permissions and middleware count", asyn
         ? new module.AllOurIdeasController(new Map()).router
         : module.default;
     lines.push(file.replace(/\.\w+$/, ""));
-    for (const { route } of router.stack as RouteLayer[]) {
+    for (const { route } of router.stack as unknown as RouteLayer[]) {
       const handlers = route.stack.map(
         ({ handle }) => guards.get(handle) ?? "-",
       );
@@ -151,6 +151,67 @@ test("Express routes retain their order, permissions and middleware count", asyn
     }
   }
   checkFixture("routes", lines);
+
+  // Exercise the actual route declarations without starting the paid agent services.
+  const { Router } = await import("express");
+  const { registerAssistantRoutes } =
+    await import("../src/agents/controllers/assistants/routes.js");
+  const { registerAgentRoutes } =
+    await import("../src/agents/controllers/policySynth/routes.js");
+  const { registerSubscriptionRoutes, registerSecureSubscriptionRoutes } =
+    await import("../src/agents/controllers/subscriptions/routes.js");
+  const agentLines: string[] = [];
+  function record<T extends object>(
+    label: string,
+    register: (router: import("express").Router, actions: T) => void,
+  ) {
+    const router = Router();
+    const handlers = new Proxy(
+      {},
+      {
+        get(_target, key) {
+          const handler: RequestHandler = () => {
+            throw Error("Unexpected request during registration");
+          };
+          guards.set(handler, String(key));
+          return handler;
+        },
+      },
+    );
+    register(router, new Proxy({}, { get: () => handlers }) as T);
+    agentLines.push(label);
+    for (const { route } of router.stack as unknown as RouteLayer[]) {
+      const handlers = route.stack.map(
+        ({ handle }) => guards.get(handle) ?? handle.name,
+      );
+      agentLines.push(
+        "  " +
+          [
+            Object.keys(route.methods).join("|").toUpperCase(),
+            route.path,
+            ...handlers,
+          ].join(" "),
+      );
+    }
+  }
+  record("assistantsController", registerAssistantRoutes);
+  record("policySynthAgents", registerAgentRoutes);
+  // The app does not mount subscriptions. Its three action names have never
+  // been registered with authorized. Record only their declarations and fail
+  // closed if a test accidentally invokes one of these placeholder guards.
+  ctx.mock.method(auth, "can", (...actions: string[]) => {
+    const guard: RequestHandler = () => {
+      throw new Error("Inactive subscription route");
+    };
+    guards.set(guard, actions.join("|"));
+    return guard;
+  });
+  record("agentSubscriptionController", registerSubscriptionRoutes);
+  record(
+    "agentSubscriptionController secure",
+    registerSecureSubscriptionRoutes,
+  );
+  checkFixture("agent-routes", agentLines);
 });
 
 test("worker job names and concurrency stay compatible with existing queues", async () => {

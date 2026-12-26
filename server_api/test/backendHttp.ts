@@ -12,6 +12,7 @@ import type {
   Group,
 } from "../src/models/instances.js";
 
+import { checkMemory, mountMemory } from "./http/memory.js";
 import { checkPairwise } from "./http/pairwise.js";
 import { checkMedia } from "./http/media.js";
 import { checkUsers } from "./http/users.js";
@@ -68,6 +69,7 @@ export async function checkHttp(
   const prefix = randomUUID() + ":";
   const redisClient = {
     get: (key: string) => redis.get(prefix + key),
+    set: (key: string, value: string) => redis.set(prefix + key, value),
     ttl: (key: string) => redis.ttl(prefix + key),
     setEx: (key: string, seconds: number, value: string) =>
       redis.setEx(prefix + key, seconds, value),
@@ -161,6 +163,7 @@ export async function checkHttp(
   const { AllOurIdeasController } =
     await import("../src/controllers/allOurIdeas.js");
   app.use("/allOurIdeas", new AllOurIdeasController(new Map()).router);
+  mountMemory(app);
   const auth = (await import("../src/authorization.cjs")).default;
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (error instanceof auth.UnauthorizedError) return res.sendStatus(401);
@@ -213,6 +216,7 @@ export async function checkHttp(
     await checkFeeds(fixture);
     await checkPages(fixture);
     await checkPairwise(fixture);
+    await checkMemory(fixture);
   } finally {
     server.close();
     await once(server, "close");

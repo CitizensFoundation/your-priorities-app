@@ -14,7 +14,7 @@ const servicePath = path.resolve(
 );
 const controllerPath = path.resolve(
   __dirname,
-  "../agents/controllers/assistantsController.ts"
+  "../agents/controllers/assistants/routes.ts"
 );
 const workflowManagerPath = path.resolve(
   __dirname,
@@ -53,6 +53,8 @@ const loadAccessService = ({ findRun, findSubscription } = {}) => {
   const module = { exports: {} };
   const mockedRequire = (request) => {
     switch (request) {
+      case "./assistantKeys.js":
+        return require("../agents/services/assistantKeys.ts");
       case "sequelize":
         return { Transaction: { LOCK: { UPDATE: "UPDATE" } } };
       case "@policysynth/agents/dbModels/sequelize.js":
@@ -312,7 +314,7 @@ test("route registration guards sensitive endpoints and removes obsolete ones", 
 
   for (const [route, handler] of guardedRoutes) {
     const start = source.indexOf(`"${route}"`);
-    const end = source.indexOf(`this.${handler}.bind(this)`, start);
+    const end = source.indexOf(`.${handler}`, start);
     assert.notEqual(start, -1, `missing route ${route}`);
     assert.notEqual(end, -1, `missing handler ${handler}`);
     assert.match(
@@ -325,22 +327,12 @@ test("route registration guards sensitive endpoints and removes obsolete ones", 
   assert.doesNotMatch(source, /\/:groupId\/:agentId\/startWorkflowAgent/);
   assert.doesNotMatch(source, /\/:groupId\/:agentId\/startNextWorkflowStep/);
   assert.doesNotMatch(source, /\/:groupId\/:agentId\/stopCurrentWorkflowStep/);
-  assert.doesNotMatch(source, /YpSubscription\.destroy/);
+  for(const name of fs.readdirSync(path.dirname(controllerPath))){
+    if(name.endsWith(".ts"))assert.doesNotMatch(fs.readFileSync(path.join(path.dirname(controllerPath), name), "utf8"), /YpSubscription\.destroy/);
+  }
 });
 
-test("assistant instances are cleaned up on disconnect and initialization failure", () => {
-  const controllerSource = fs.readFileSync(controllerPath, "utf8");
+test("voice sessions await initialization", () => {
   const voiceAssistantSource = fs.readFileSync(voiceAssistantBasePath, "utf8");
-
-  assert.match(controllerSource, /socket\.once\("close", handler\)/);
-  assert.match(controllerSource, /socket\.once\("error", handler\)/);
-  assert.match(
-    controllerSource,
-    /void assistant\.conversation\(chatLog\)\.catch/
-  );
-  assert.match(
-    controllerSource,
-    /cleanupAssistantForMemory\(assistantMemoryKey, assistantInstance\)/
-  );
   assert.match(voiceAssistantSource, /await this\.createVoiceBot\(\)/);
 });

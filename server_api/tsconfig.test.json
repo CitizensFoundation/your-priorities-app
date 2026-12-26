@@ -7,6 +7,7 @@
   "files": [
     "test/backend.test.ts",
     "test/backend.integration.ts",
-    "test/aoi-analysis.test.ts"
+    "test/aoi-analysis.test.ts",
+    "test/backendAgents.test.ts"
   ]
 }
