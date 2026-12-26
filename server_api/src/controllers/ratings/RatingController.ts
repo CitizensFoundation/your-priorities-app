@@ -1,3 +1,4 @@
+import { refreshRating } from "../../utils/contentCounters.js";
 import models from "../../models/index.cjs";
 import { action } from "../shared/action.js";
 import { completed, resultOf } from "../../utils/callback.js";
@@ -38,17 +39,7 @@ async function changeRating(
       rating.data = getFingerprintDataFromBody(req.body, "rating");
     }
     await rating.save({ transaction });
-    // Count only active rows. A prior rating of zero is still a vote.
-    const count = await models.Rating.count({ where, transaction });
-    const sum = count
-      ? Number(await models.Rating.sum("value", { where, transaction }))
-      : 0;
-    const totals = { count, sum, averageRating: count ? sum / count : null };
-    post.public_data = {
-      ...post.public_data,
-      ratings: { ...post.public_data?.ratings, [index]: totals },
-    };
-    await post.save({ transaction });
+    await refreshRating(post,index,transaction);
     return { rating, post };
   });
 }

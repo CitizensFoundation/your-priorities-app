@@ -8,33 +8,18 @@ const path = require("node:path");
 const modelsPath = path.resolve(__dirname, "../models/index.cjs");
 const recountUtilsPath = require.resolve("../utils/recount_utils.js");
 const loggerPath = require.resolve("../utils/logger.cjs");
-const fraudDeleteBasePath = require.resolve(
-  "../services/engine/moderation/fraud/FraudDeleteBase.cjs"
-);
-const fraudDeleteEndorsementsPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudDeleteEndorsements.cjs"
-);
-const fraudDeleteRatingsPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudDeleteRatings.cjs"
-);
-const fraudGetBasePath = require.resolve(
-  "../services/engine/moderation/fraud/FraudGetBase.cjs"
-);
-const fraudGetPostsPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudGetPosts.cjs"
-);
-const fraudBasePath = require.resolve(
-  "../services/engine/moderation/fraud/FraudBase.cjs"
-);
-const fraudScannerNotifierPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudScannerNotifier.cjs"
-);
-const validationPath = require.resolve(
-  "../services/engine/moderation/fraud/FraudRequestValidation.js"
-);
-const fraudAuditReportPath = require.resolve(
-  "../services/engine/moderation/fraud/CreateFraudAuditReport.cjs"
-);
+const fraudDeletePath =
+  require.resolve("../services/engine/moderation/fraud/FraudDelete.js");
+const { compress } = require("../services/engine/moderation/fraud/compress.js");
+const {
+  scanGroups,
+} = require("../services/engine/moderation/fraud/scoring.js");
+const fraudScannerNotifierPath =
+  require.resolve("../services/engine/moderation/fraud/FraudScannerNotifier.js");
+const validationPath =
+  require.resolve("../services/engine/moderation/fraud/FraudRequestValidation.js");
+const fraudAuditReportPath =
+  require.resolve("../services/engine/moderation/fraud/CreateFraudAuditReport.cjs");
 const queuePath = require.resolve("../services/workers/queue.cjs");
 
 const injectMockModule = (modulePath, moduleExports) => {
@@ -51,24 +36,24 @@ const loadFraudModules = (fakeModels = {}, fakeRecountUtils) => {
     modelsPath,
     recountUtilsPath,
     loggerPath,
-    fraudDeleteBasePath,
-    fraudDeleteEndorsementsPath,
-    fraudDeleteRatingsPath,
-    fraudGetBasePath,
-    fraudGetPostsPath,
-    fraudBasePath,
+    fraudDeletePath,
     fraudScannerNotifierPath,
     fraudAuditReportPath,
     queuePath,
   ];
-  const originals = new Map(pathsToRestore.map(path => [path, require.cache[path]]));
+  const originals = new Map(
+    pathsToRestore.map((path) => [path, require.cache[path]]),
+  );
 
   injectMockModule(modelsPath, fakeModels);
-  injectMockModule(recountUtilsPath, fakeRecountUtils || {
-    recountCommunity: (_communityId, done) => done(),
-    recountPoints: (_pointIds, done) => done(),
-    recountPosts: (_postIds, done) => done(),
-  });
+  injectMockModule(
+    recountUtilsPath,
+    fakeRecountUtils || {
+      recountCommunity: (_communityId, done) => done(),
+      recountPoints: (_pointIds, done) => done(),
+      recountPosts: (_postIds, done) => done(),
+    },
+  );
   injectMockModule(loggerPath, {
     error() {},
     info() {},
@@ -86,12 +71,7 @@ const loadFraudModules = (fakeModels = {}, fakeRecountUtils) => {
   };
 
   for (const modulePath of [
-    fraudDeleteBasePath,
-    fraudDeleteEndorsementsPath,
-    fraudDeleteRatingsPath,
-    fraudGetBasePath,
-    fraudGetPostsPath,
-    fraudBasePath,
+    fraudDeletePath,
     fraudScannerNotifierPath,
     fraudAuditReportPath,
   ]) {
@@ -101,10 +81,7 @@ const loadFraudModules = (fakeModels = {}, fakeRecountUtils) => {
   const scannerModule = require(fraudScannerNotifierPath);
 
   return {
-    FraudDeleteBase: require(fraudDeleteBasePath),
-    FraudDeleteRatings: require(fraudDeleteRatingsPath),
-    FraudGetBase: require(fraudGetBasePath),
-    FraudGetPosts: require(fraudGetPostsPath),
+    FraudDelete: require(fraudDeletePath).FraudDelete,
     FraudScannerNotifier: scannerModule.FraudScannerNotifier,
     FraudAuditReport: require(fraudAuditReportPath).FraudAuditReport,
     runFraudScannerNotifier: scannerModule.runFraudScannerNotifier,
@@ -132,10 +109,7 @@ const makeFraudItem = (overrides = {}) => {
     user_agent: "test-agent",
     ip_address: "127.0.0.1",
     data: {},
-    dataValues: {
-      backgroundColor: "#ffffff",
-      confidenceScore: "80%",
-    },
+    confidenceScore: "80%",
     User: {
       id: 20,
       email: "user@example.com",
@@ -150,69 +124,60 @@ const makeFraudItem = (overrides = {}) => {
 };
 
 test("fraud scan compression tolerates missing user associations", (t) => {
-  const { FraudGetBase, restore } = loadFraudModules();
-  t.after(restore);
-
-  const engine = new FraudGetBase({ collectionType: "ratings" });
-  engine.dataToProcess = [
-    {
-      key: "127.0.0.1:fingerprint",
-      items: [
-        makeFraudItem({
-          User: null,
-        }),
-      ],
-    },
-  ];
-
-  assert.doesNotThrow(() => engine.customCompress());
-  assert.deepEqual(engine.dataToProcess.cEmails, [""]);
-  assert.deepEqual(engine.dataToProcess.cNames, [""]);
-  assert.equal(engine.dataToProcess.items[0].User.email, 0);
-  assert.equal(engine.dataToProcess.items[0].User.name, 0);
+  const engine = compress(
+    [
+      {
+        key: "127.0.0.1:fingerprint",
+        items: [
+          makeFraudItem({
+            User: null,
+          }),
+        ],
+      },
+    ],
+    "ratings",
+  );
+  assert.deepEqual(engine.cEmails, [""]);
+  assert.deepEqual(engine.cNames, [""]);
+  assert.equal(engine.items[0].User.email, 0);
+  assert.equal(engine.items[0].User.name, 0);
 });
 
 test("fraud scan compression tolerates missing parent associations", (t) => {
-  const { FraudGetBase, restore } = loadFraudModules();
-  t.after(restore);
+  const ratingsEngine = compress(
+    [
+      {
+        key: "127.0.0.1:fingerprint",
+        items: [
+          makeFraudItem({
+            Post: null,
+          }),
+        ],
+      },
+    ],
+    "ratings",
+  );
+  assert.deepEqual(ratingsEngine.cPostNames, [""]);
+  assert.equal(ratingsEngine.items[0].Post.name, 0);
 
-  const ratingsEngine = new FraudGetBase({ collectionType: "ratings" });
-  ratingsEngine.dataToProcess = [
-    {
-      key: "127.0.0.1:fingerprint",
-      items: [
-        makeFraudItem({
-          Post: null,
-        }),
-      ],
-    },
-  ];
-
-  assert.doesNotThrow(() => ratingsEngine.customCompress());
-  assert.deepEqual(ratingsEngine.dataToProcess.cPostNames, [""]);
-  assert.equal(ratingsEngine.dataToProcess.items[0].Post.name, 0);
-
-  const pointQualityEngine = new FraudGetBase({ collectionType: "pointQualities" });
-  pointQualityEngine.dataToProcess = [
-    {
-      key: "127.0.0.1:fingerprint",
-      items: [
-        makeFraudItem({
-          Point: null,
-        }),
-      ],
-    },
-  ];
-
-  assert.doesNotThrow(() => pointQualityEngine.customCompress());
-  assert.deepEqual(pointQualityEngine.dataToProcess.cPostNames, [""]);
-  assert.equal(pointQualityEngine.dataToProcess.items[0].Point.Post.name, 0);
+  const pointQualityEngine = compress(
+    [
+      {
+        key: "127.0.0.1:fingerprint",
+        items: [
+          makeFraudItem({
+            Point: null,
+          }),
+        ],
+      },
+    ],
+    "pointQualities",
+  );
+  assert.deepEqual(pointQualityEngine.cPostNames, [""]);
+  assert.equal(pointQualityEngine.items[0].Point.Post.name, 0);
 });
 
 test("post fraud detection counts post rows by id", (t) => {
-  const { FraudGetPosts, restore } = loadFraudModules();
-  t.after(restore);
-
   const postItems = Array.from({ length: 20 }, (_value, index) => {
     return makeFraudItem({
       id: index + 1,
@@ -223,33 +188,31 @@ test("post fraud detection counts post rows by id", (t) => {
       },
     });
   });
-  const groupedItems = {
-    "127.0.0.1:fingerprint": postItems,
-  };
-  const engine = new FraudGetPosts({ collectionType: "posts" });
-
-  const byIpFingerprint = engine.getTopItems(groupedItems, "byIpFingerprint");
-  const byIpAddress = engine.getTopItems(groupedItems, "byIpAddress");
+  const byIpFingerprint = scanGroups(postItems, {
+    collectionType: "posts",
+    selectedMethod: "byIpFingerprint",
+  });
+  const byIpAddress = scanGroups(postItems, {
+    collectionType: "posts",
+    selectedMethod: "byIpAddress",
+  });
 
   assert.equal(byIpFingerprint.length, 1);
-  assert.equal(byIpFingerprint[0].count, 20);
+  assert.equal(byIpFingerprint[0].items.length, 20);
   assert.equal(byIpAddress.length, 1);
-  assert.equal(byIpAddress[0].count, 20);
+  assert.equal(byIpAddress[0].items.length, 20);
 });
 
 test("fraud scanner notifier is safe to import", (t) => {
   const originalExit = process.exit;
   let exitCalled = false;
-  process.exit = ((code) => {
+  process.exit = (code) => {
     exitCalled = true;
     throw new Error(`Unexpected process.exit(${code})`);
-  });
+  };
 
-  const {
-    FraudScannerNotifier,
-    runFraudScannerNotifier,
-    restore,
-  } = loadFraudModules();
+  const { FraudScannerNotifier, runFraudScannerNotifier, restore } =
+    loadFraudModules();
 
   t.after(() => {
     process.exit = originalExit;
@@ -262,10 +225,10 @@ test("fraud scanner notifier is safe to import", (t) => {
 });
 
 test("fraud delete grouping tolerates missing user associations", (t) => {
-  const { FraudDeleteBase, restore } = loadFraudModules();
+  const { FraudDelete, restore } = loadFraudModules();
   t.after(restore);
 
-  const engine = new FraudDeleteBase({ type: "delete-items" });
+  const engine = new FraudDelete({ type: "delete-items" });
   const itemsToDelete = engine.getAllItemsExceptOne([
     makeFraudItem({
       id: 1,
@@ -284,10 +247,13 @@ test("fraud delete grouping tolerates missing user associations", (t) => {
 });
 
 test("rating fraud deletion preserves one row per custom rating dimension", (t) => {
-  const { FraudDeleteRatings, restore } = loadFraudModules();
+  const { FraudDelete, restore } = loadFraudModules();
   t.after(restore);
 
-  const engine = new FraudDeleteRatings({ type: "delete-items" });
+  const engine = new FraudDelete({
+    type: "delete-items",
+    collectionType: "ratings",
+  });
   const itemsToDelete = engine.getAllItemsExceptOne([
     makeFraudItem({
       id: 1,
@@ -311,7 +277,10 @@ test("rating fraud deletion preserves one row per custom rating dimension", (t) 
     }),
   ]);
 
-  assert.deepEqual(itemsToDelete.map(item => item.id), [2, 4]);
+  assert.deepEqual(
+    itemsToDelete.map((item) => item.id),
+    [2, 4],
+  );
 });
 
 test("fraud deletion and audit log share one transaction", async (t) => {
@@ -329,6 +298,13 @@ test("fraud deletion and audit log share one transaction", async (t) => {
         return {
           internal_data: {
             idsToDelete: [1, 2],
+            userId: 2,
+            communityId: 3,
+          },
+          async update(values, options) {
+            seenTransactions.push(options.transaction);
+            assert.equal(values.progress, 100);
+            assert.equal(values.internal_data.auditLogId, 123);
           },
         };
       },
@@ -383,23 +359,18 @@ test("fraud deletion and audit log share one transaction", async (t) => {
     },
   };
 
-  const { FraudDeleteBase, restore } = loadFraudModules(fakeModels, fakeRecountUtils);
+  const { FraudDelete, restore } = loadFraudModules(
+    fakeModels,
+    fakeRecountUtils,
+  );
   t.after(restore);
 
-  class TestFraudDelete extends FraudDeleteBase {
+  class TestFraudDelete extends FraudDelete {
     async getItemsById() {
       return [
         makeFraudItem({ id: 1, created_at: "2026-01-01T00:00:00.000Z" }),
         makeFraudItem({ id: 2, created_at: "2026-01-02T00:00:00.000Z" }),
       ];
-    }
-
-    setupDataToProcess() {
-      this.dataToProcess = {
-        group: {
-          items: this.items,
-        },
-      };
     }
 
     async destroyChunkItems(_items, transactionArg) {
@@ -410,22 +381,23 @@ test("fraud deletion and audit log share one transaction", async (t) => {
   const engine = new TestFraudDelete({
     type: "delete-items",
     jobId: 1,
+    collectionType: "endorsements",
+    selectedMethod: "byIpAddress",
     userId: 2,
     communityId: 3,
   });
 
   await engine.deleteItems();
-  assert.equal(seenTransactions.length, 6);
-  assert.ok(seenTransactions.every(item => item === transaction));
+  assert.equal(seenTransactions.length, 8);
+  assert.ok(seenTransactions.every((item) => item === transaction));
   assert.deepEqual(auditLogData.deleteData.idsToDelete, [2]);
   assert.deepEqual(auditLogData.deleteData.requestedIdsToDelete, [1, 2]);
 });
 
 test("fraud action request validation rejects unsafe and invalid inputs", () => {
-  const {
-    MAX_FRAUD_IDS_TO_DELETE,
-    validateFraudActionRequest,
-  } = require(validationPath);
+  const { MAX_FRAUD_IDS_TO_DELETE, validateFraudActionRequest } = require(
+    validationPath,
+  );
 
   assert.equal(
     validateFraudActionRequest({
@@ -433,7 +405,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       selectedMethod: "byIpAddress",
       collectionType: "ratings",
     }).error,
-    "invalid_fraud_action_type"
+    "invalid_fraud_action_type",
   );
 
   assert.equal(
@@ -442,7 +414,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       selectedMethod: "byIpFingerprintPointId",
       collectionType: "ratings",
     }).error,
-    "invalid_fraud_detection_method"
+    "invalid_fraud_detection_method",
   );
 
   assert.equal(
@@ -451,7 +423,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       selectedMethod: "byIpFingerprintPostId",
       collectionType: "posts",
     }).error,
-    "invalid_fraud_detection_method"
+    "invalid_fraud_detection_method",
   );
 
   assert.equal(
@@ -461,7 +433,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [1, 2],
     }).error,
-    "single_delete_requires_one_id"
+    "single_delete_requires_one_id",
   );
 
   assert.equal(
@@ -471,7 +443,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [],
     }).error,
-    "delete_requires_ids"
+    "delete_requires_ids",
   );
 
   assert.equal(
@@ -481,7 +453,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: "1",
     }).error,
-    "invalid_ids_to_delete"
+    "invalid_ids_to_delete",
   );
 
   assert.equal(
@@ -491,7 +463,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [1, 0],
     }).error,
-    "invalid_ids_to_delete"
+    "invalid_ids_to_delete",
   );
 
   assert.equal(
@@ -501,7 +473,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [1, "bad"],
     }).error,
-    "invalid_ids_to_delete"
+    "invalid_ids_to_delete",
   );
 
   assert.equal(
@@ -509,9 +481,12 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       type: "delete-items",
       selectedMethod: "byIpAddress",
       collectionType: "ratings",
-      idsToDelete: Array.from({ length: MAX_FRAUD_IDS_TO_DELETE + 1 }, (_value, index) => index + 1),
+      idsToDelete: Array.from(
+        { length: MAX_FRAUD_IDS_TO_DELETE + 1 },
+        (_value, index) => index + 1,
+      ),
     }).error,
-    "too_many_ids_to_delete"
+    "too_many_ids_to_delete",
   );
 
   assert.equal(
@@ -521,7 +496,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [1],
     }).error,
-    "bulk_delete_missing_fingerprint_disabled"
+    "bulk_delete_missing_fingerprint_disabled",
   );
 
   assert.deepEqual(
@@ -531,7 +506,7 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "ratings",
       idsToDelete: [3, "2", 3, "2"],
     }),
-    { idsToDelete: [3, 2] }
+    { idsToDelete: [3, 2] },
   );
 
   assert.deepEqual(
@@ -541,12 +516,13 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
       collectionType: "pointQualities",
       idsToDelete: [1],
     }),
-    { idsToDelete: [1] }
+    { idsToDelete: [1] },
   );
 });
 
 test("fraud audit report validates community ownership and xlsx metadata", (t) => {
-  const { FraudAuditReport, sanitizeWorksheetName, restore } = loadFraudModules();
+  const { FraudAuditReport, sanitizeWorksheetName, restore } =
+    loadFraudModules();
   t.after(restore);
 
   const report = new FraudAuditReport({
@@ -563,33 +539,40 @@ test("fraud audit report validates community ownership and xlsx metadata", (t) =
     },
   });
 
-  assert.doesNotThrow(() => report.validateAuditReportCommunity({
-    data: {
-      workPackage: {
-        communityId: "10",
-      },
-    },
-  }));
-  assert.throws(
-    () => report.validateAuditReportCommunity({
+  assert.doesNotThrow(() =>
+    report.validateAuditReportCommunity({
       data: {
         workPackage: {
-          communityId: 11,
+          communityId: "10",
         },
       },
     }),
-    /does not belong/
+  );
+  assert.throws(
+    () =>
+      report.validateAuditReportCommunity({
+        data: {
+          workPackage: {
+            communityId: 11,
+          },
+        },
+      }),
+    /does not belong/,
   );
 
   report.setupFilename();
   assert.ok(report.workPackage.filename.endsWith(".xlsx"));
   assert.equal(report.workPackage.fileEnding, "xlsx");
 
-  const worksheetName = sanitizeWorksheetName("Community Users 10 Admin [With] / Invalid * Long Long Long Long");
+  const worksheetName = sanitizeWorksheetName(
+    "Community Users 10 Admin [With] / Invalid * Long Long Long Long",
+  );
   assert.ok(worksheetName.length <= 31);
   assert.equal(/[\\/\*\?:\[\]]/.test(worksheetName), false);
 
-  const apostropheBoundaryName = sanitizeWorksheetName("Community Users 10 ABCDEFGHIJK'LMNO");
+  const apostropheBoundaryName = sanitizeWorksheetName(
+    "Community Users 10 ABCDEFGHIJK'LMNO",
+  );
   assert.ok(apostropheBoundaryName.length <= 31);
   assert.equal(apostropheBoundaryName.endsWith("'"), false);
   assert.equal(apostropheBoundaryName.startsWith("'"), false);

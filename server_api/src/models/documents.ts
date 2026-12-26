@@ -153,6 +153,15 @@ export interface Moderation extends YpToxicityScore {
   reasoningScore?: number;
   respectScore?: number;
 }
+export interface CommunityData extends ModeratedData {
+  fraudDeletionsAuditLogs?: {
+    logId: number;
+    date: Date | string;
+    userName: string;
+  }[];
+  lastFraudScanResults?: { collectionType: string; count: number }[];
+}
+
 export interface ModeratedData {
   labels?: { images?: object[] };
   moderation?: Moderation;

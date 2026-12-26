@@ -1,5 +1,5 @@
 import type { MediaMeta } from "./media/types.js";
-import type { ModeratedData } from "./documents.js";
+import type { CommunityData, ModeratedData } from "./documents.js";
 import type {
   DomainConfiguration,
   SecretKeys,
@@ -97,7 +97,7 @@ export interface Attributes {
     other_social_media_info: Record<string, unknown> | null;
     configuration: CommunityConfiguration | null;
     language: string | null;
-    data: ModeratedData | null;
+    data: CommunityData | null;
     domain_id: number | null;
     user_id: number | null;
   };

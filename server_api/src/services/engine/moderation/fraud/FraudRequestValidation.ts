@@ -1,3 +1,4 @@
+import type { Collection, Method } from "./types.js";
 import type { FraudJob } from "../../../workers/jobTypes.js";
 
 type Validation = { error?: string; idsToDelete: number[] };
@@ -13,28 +14,30 @@ const validActionTypes = new Set([
   "delete-one-item",
   "delete-items",
 ]);
-const validCollectionTypes = new Set([
+export const collections: Collection[] = [
   "endorsements",
   "ratings",
   "pointQualities",
   "points",
   "posts",
-]);
-const commonMethods = new Set([
+];
+export const isCollection = (value: string): value is Collection =>
+  collections.some((c) => c === value);
+const commonMethods: Method[] = [
   "byIpFingerprint",
   "byMissingBrowserFingerprint",
   "byIpAddress",
-]);
-const postMethods = new Set([
+];
+const postMethods: Method[] = [
   ...commonMethods,
   "byIpFingerprintPostId",
   "byIpUserAgentPostId",
-]);
-const pointMethods = new Set([
+];
+const pointMethods: Method[] = [
   ...commonMethods,
   "byIpFingerprintPointId",
   "byIpUserAgentPointId",
-]);
+];
 
 const normalizeIdValue = (value: unknown) => {
   if (typeof value === "number") {
@@ -97,7 +100,7 @@ export const normalizeIdsToDelete = (idsToDelete: unknown) => {
   return validateIdsToDelete(idsToDelete).idsToDelete;
 };
 
-const getValidMethodsForCollectionType = (collectionType: string) => {
+export const methodsFor = (collectionType: Collection) => {
   if (collectionType === "pointQualities") {
     return pointMethods;
   } else if (collectionType === "posts") {
@@ -106,6 +109,11 @@ const getValidMethodsForCollectionType = (collectionType: string) => {
     return postMethods;
   }
 };
+
+export const isMethod = (
+  collection: Collection,
+  method: string,
+): method is Method => methodsFor(collection).some((value) => value === method);
 
 export const validateFraudActionRequest = ({
   type,
@@ -125,15 +133,14 @@ export const validateFraudActionRequest = ({
     };
   }
 
-  if (!validCollectionTypes.has(collectionType)) {
+  if (!isCollection(collectionType)) {
     return {
       error: "invalid_fraud_collection_type",
       idsToDelete: [],
     };
   }
 
-  const validMethods = getValidMethodsForCollectionType(collectionType);
-  if (!validMethods.has(selectedMethod)) {
+  if (!isMethod(collectionType, selectedMethod)) {
     return {
       error: "invalid_fraud_detection_method",
       idsToDelete: [],

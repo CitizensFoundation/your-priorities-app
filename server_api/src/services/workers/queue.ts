@@ -134,9 +134,23 @@ export class YpQueue {
     priority?: PriorityArgument,
     options?: JobsOptions,
   ) {
-    void this.getQueue(name)
-      .add(name, workPackage, jobOptions(priority, options))
-      .catch((error: Error) => reportError("Queue Error", error));
+    void this.enqueue(name, workPackage, priority, options).catch(
+      (error: Error) => reportError("Queue Error", error),
+    );
+  }
+
+  // Batch commands must wait for Redis to accept a job before closing the queue.
+  async enqueue<Name extends JobName>(
+    name: Name,
+    workPackage: JobPayloads[Name],
+    priority?: PriorityArgument,
+    options?: JobsOptions,
+  ) {
+    await this.getQueue(name).add(
+      name,
+      workPackage,
+      jobOptions(priority, options),
+    );
   }
 
   getQueue(name: JobName) {

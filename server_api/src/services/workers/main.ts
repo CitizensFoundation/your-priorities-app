@@ -16,7 +16,7 @@ import speechToText from "./speech_to_text.js";
 import similarities from "./similarities.js";
 import reports from "./reports.cjs";
 import marketing from "./marketing.js";
-import fraudManagement from "./fraud_management.cjs";
+import fraudManagement from "./fraud_management.js";
 import { registerWorkers } from "./registry.js";
 
 const localesPath = path.resolve(import.meta.dirname, "../locales");

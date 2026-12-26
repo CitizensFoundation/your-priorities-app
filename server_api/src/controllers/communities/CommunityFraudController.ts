@@ -39,7 +39,14 @@ export class CommunityFraudController {
       const userId = req.user.id;
       const { id: jobId } = await models.AcBackgroundJob.createJobAsync(
         {},
-        { idsToDelete: validation.idsToDelete, communityId, userId },
+        {
+          idsToDelete: validation.idsToDelete,
+          communityId,
+          userId,
+          type,
+          collectionType,
+          selectedMethod,
+        },
       );
       queue.add(
         "process-fraud-action",

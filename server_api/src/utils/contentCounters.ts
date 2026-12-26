@@ -1,6 +1,26 @@
+import type { Post } from "../models/instances.js";
 import { Op, type Transaction } from "sequelize";
 import models from "../models/index.cjs";
 import type { DbId } from "../models/methods.js";
+
+export async function refreshRating(
+  post: Post,
+  index: number,
+  transaction: Transaction,
+) {
+  const where = { post_id: post.id, type_index: index };
+  // Count only active rows. A prior rating of zero is still a vote.
+  const count = await models.Rating.count({ where, transaction });
+  const sum = count
+    ? Number(await models.Rating.sum("value", { where, transaction }))
+    : 0;
+  const totals = { count, sum, averageRating: count ? sum / count : null };
+  post.public_data = {
+    ...post.public_data,
+    ratings: { ...post.public_data?.ratings, [index]: totals },
+  };
+  await post.save({ transaction });
+}
 
 export async function refreshPost(post_id: DbId, transaction?: Transaction) {
   const counter_endorsements_up = await models.Endorsement.count({
