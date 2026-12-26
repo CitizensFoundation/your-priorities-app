@@ -129,7 +129,7 @@ export function copyCommunity(
   );
 }
 
-const structure: CopyOptions = {
+export const structure: Readonly<CopyOptions> = {
   copyGroups: true,
   skipUsers: true,
   skipEndorsementQualitiesAndRatings: true,

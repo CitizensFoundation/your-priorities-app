@@ -15,7 +15,7 @@ export async function inputText(value: string | undefined) {
 // anything, including rows that the legacy line splitter silently skipped.
 export async function inputRows(
   source: string | undefined,
-  width: number,
+  width: number | readonly number[],
   header: boolean | "optionalId" = true,
 ) {
   const text = await inputText(source);
@@ -25,8 +25,9 @@ export async function inputRows(
   } catch {
     throw new CommandError("Malformed CSV input");
   }
-  if (rows.some((row) => row.length !== width))
-    throw new CommandError("Expected " + width + " CSV columns");
+  const widths = typeof width === "number" ? [width] : width;
+  if (rows.some((row) => !widths.includes(row.length)))
+    throw new CommandError("Expected " + widths.join(" or ") + " CSV columns");
   if (
     header === true ||
     (header === "optionalId" &&
