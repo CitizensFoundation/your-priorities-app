@@ -90,7 +90,24 @@ export function cloneTranslationForGroup(
   );
 }
 
-// Retain the callback used by the standalone configuration-copy scripts.
+export function copyConfigurationTranslations(
+  sourceId: DbId,
+  targetId: DbId,
+  transaction: Transaction,
+  includeSurvey: boolean,
+) {
+  return copyTranslations(
+    sourceId,
+    targetId,
+    {},
+    transaction,
+    includeSurvey
+      ? ["GroupRegQuestions", "GroupQuestions"]
+      : ["GroupRegQuestions"],
+  );
+}
+
+// Compatibility for callers still using the callback API.
 export function cloneTranslationForConfig(
   type: "GroupQuestions" | "GroupRegQuestions",
   sourceId: DbId,

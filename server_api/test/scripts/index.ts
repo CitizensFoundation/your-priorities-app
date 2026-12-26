@@ -1,3 +1,4 @@
+import { checkBatchCommands } from "./batch.js";
 import { checkReportsCommands } from "./reports.js";
 import { checkRecountCommands } from "./recount.js";
 import { checkCopyCommands } from "./copy.js";
@@ -15,4 +16,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkCopyCommands(fixture);
   await checkRecountCommands(fixture);
   await checkReportsCommands(fixture);
+  await checkBatchCommands(fixture);
 }
