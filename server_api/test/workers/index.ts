@@ -1,3 +1,4 @@
+import { checkCounts } from "./counts.js";
 import { checkSpeech } from "./speech.js";
 import { checkBulkStatus } from "./bulkStatus.js";
 import { checkActivity } from "./activity.js";
@@ -14,4 +15,5 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkActivity(fixture);
   await checkBulkStatus(fixture);
   await checkSpeech(fixture);
+  await checkCounts(fixture);
 }

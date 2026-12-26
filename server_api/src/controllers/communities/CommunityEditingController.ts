@@ -3,7 +3,7 @@ import type { Community } from "../../models/instances.js";
 import queue from "../../services/workers/queue.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
 import copyUtils from "../../utils/copy_utils.cjs";
-import recountUtils from "../../utils/recount_utils.cjs";
+import {refreshCommunity} from "../../utils/contentCounters.js";
 import { completed, resultOf } from "../../utils/callback.js";
 import { sendCommunityOrError } from "./responses.js";
 import { saveCommunity, updateIndex } from "./creation.js";
@@ -99,7 +99,7 @@ export class CommunityEditingController {
         ),
       );
       if (!copy) return res.sendStatus(500);
-      await completed((done) => recountUtils.recountCommunity(copy.id, done));
+      await refreshCommunity(copy.id);
       res.send({ id: copy.id });
     } catch (error) {
       sendCommunityOrError(res, null, "clone", req.user, error);

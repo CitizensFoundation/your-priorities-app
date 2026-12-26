@@ -4,9 +4,9 @@ const models = require("../../../../models/index.cjs");
 const FraudBase = require('./FraudBase.cjs');
 const log = require("../../../../utils/logger.cjs");
 
-const recountCommunity = require('../../../../utils/recount_utils.cjs').recountCommunity;
-const recountPosts = require('../../../../utils/recount_utils.cjs').recountPosts;
-const recountPoints = require('../../../../utils/recount_utils.cjs').recountPoints;
+const recountCommunity = require('../../../../utils/recount_utils.js').recountCommunity;
+const recountPosts = require('../../../../utils/recount_utils.js').recountPosts;
+const recountPoints = require('../../../../utils/recount_utils.js').recountPoints;
 
 class FraudDeleteBase extends FraudBase {
   constructor(workPackage){

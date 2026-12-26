@@ -6,7 +6,7 @@ const Module = require("node:module");
 const path = require("node:path");
 
 const modelsPath = path.resolve(__dirname, "../models/index.cjs");
-const recountUtilsPath = require.resolve("../utils/recount_utils.cjs");
+const recountUtilsPath = require.resolve("../utils/recount_utils.js");
 const loggerPath = require.resolve("../utils/logger.cjs");
 const fraudDeleteBasePath = require.resolve(
   "../services/engine/moderation/fraud/FraudDeleteBase.cjs"

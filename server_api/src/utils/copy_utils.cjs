@@ -14,7 +14,7 @@ const {
 const {
   cloneTranslationForPost,
 } = require("../services/utils/translation_cloning.cjs");
-const { recountCommunity } = require("./recount_utils.cjs");
+const { recountCommunity } = require("./recount_utils.js");
 
 const clonePagesForCollection = (
   model,

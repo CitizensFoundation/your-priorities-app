@@ -10,7 +10,7 @@ const communityIncludes = require('./get_moderation_items.cjs').communityInclude
 const groupIncludes = require('./get_moderation_items.cjs').groupIncludes;
 const userIncludes = require('./get_moderation_items.cjs').userIncludes;
 
-const recountCommunity = require('../../../utils/recount_utils.cjs').recountCommunity;
+const recountCommunity = require('../../../utils/recount_utils.js').recountCommunity;
 
 const moderationItemActionMaster = (req, res, options) => {
   getAnonymousUser((error, anonymousUser) => {
