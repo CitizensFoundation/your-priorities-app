@@ -1,3 +1,4 @@
+import { checkCopyCommands } from "./copy.js";
 import { checkSettingsCommands } from "./settings.js";
 import { checkBulkCommands } from "./bulk.js";
 import { checkCleanupCommands } from "./cleanup.js";
@@ -9,4 +10,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkCleanupCommands(fixture);
   await checkBulkCommands(fixture);
   await checkSettingsCommands(fixture);
+  await checkCopyCommands(fixture);
 }
