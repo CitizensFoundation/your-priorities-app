@@ -129,7 +129,7 @@ const setupImageModel = ({
   return { Image, post, group };
 };
 
-test("removeImageFromCollection detaches shared post header images without deleting the image", async (t) => {
+test("removeImageFromCollection detaches shared post header images without deleting the image", async () => {
   const imageRecord = {
     id: 42,
     deleted: false,
@@ -173,7 +173,7 @@ test("removeImageFromCollection detaches shared post header images without delet
   assert.deepEqual(res.body, { message: "Image removed from collection" });
 });
 
-test("removeImageFromCollection still deletes unshared post images", async (t) => {
+test("removeImageFromCollection still deletes unshared post images", async () => {
   const imageRecord = {
     id: 99,
     deleted: false,
@@ -217,7 +217,7 @@ test("removeImageFromCollection still deletes unshared post images", async (t) =
   assert.deepEqual(res.body, { message: "Image removed from collection" });
 });
 
-test("removeByUserIdOnly detaches the current collection before preserving shared images", async (t) => {
+test("removeByUserIdOnly detaches the current collection before preserving shared images", async () => {
   const imageRecord = {
     id: 77,
     user_id: 850,
@@ -268,7 +268,7 @@ test("removeByUserIdOnly detaches the current collection before preserving share
   assert.deepEqual(res.body, { message: "Image removed from collection" });
 });
 
-test("removeByUserIdOnly directly deletes unattached uploads owned by the current user", async (t) => {
+test("removeByUserIdOnly directly deletes unattached uploads owned by the current user", async () => {
   const imageRecord = {
     id: 88,
     user_id: 850,
@@ -315,7 +315,7 @@ test("removeByUserIdOnly directly deletes unattached uploads owned by the curren
   assert.deepEqual(res.body, { message: "Image removed from collection" });
 });
 
-test("removing the only post header image resets cover_media_type", async (t) => {
+test("removing the only post header image resets cover_media_type", async () => {
   const imageRecord = {
     id: 123,
     deleted: false,
@@ -361,7 +361,7 @@ test("removing the only post header image resets cover_media_type", async (t) =>
   assert.deepEqual(res.body, { message: "Image removed from collection" });
 });
 
-test("removing one post header image keeps cover_media_type when others remain", async (t) => {
+test("removing one post header image keeps cover_media_type when others remain", async () => {
   const imageRecord = {
     id: 124,
     deleted: false,

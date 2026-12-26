@@ -2,7 +2,7 @@ import type { Database } from "../../models/types.js";
 import { type Args, positiveInt, runCommand } from "../command.js";
 
 export async function copyPostWithOutAnyVotingOrActivities(
-  db: Database,
+  _db: Database,
   [post, group]: Args,
 ) {
   const { copyPost } = await import("../../utils/copy_utils.js");

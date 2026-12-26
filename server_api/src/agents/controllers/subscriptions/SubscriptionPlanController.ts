@@ -11,7 +11,7 @@ export class SubscriptionPlanController {
       "getPlans" | "createSubscriptions"
     >,
   ) {}
-  getPlans = async (req: YpRequest, res: express.Response) => {
+  getPlans = async (_req: YpRequest, res: express.Response) => {
     try {
       const plans = await this.subscriptionManager.getPlans();
       res.json(plans);

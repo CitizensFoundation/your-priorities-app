@@ -2,7 +2,7 @@ import type { Database } from "../../models/types.js";
 import { type Args, positiveInt, runCommand } from "../command.js";
 
 export async function copyCommunityToDomainWithEverything(
-  db: Database,
+  _db: Database,
   [community, domain]: Args,
 ) {
   const { copyCommunityWithEverything } =

@@ -41,7 +41,7 @@ export default function defineAcWatching(
     AcWatching.belongsTo(models.User, { as: "WatchingUser" });
   };
 
-  AcWatching.watchCommunity = function (community, user) {};
+  AcWatching.watchCommunity = function (_community, _user) {};
 
   return AcWatching;
 }

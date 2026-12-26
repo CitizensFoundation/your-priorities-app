@@ -404,7 +404,7 @@ export default function defineDomain(
   };
 
   Domain.extractDomain = (url) => {
-    let domain, host, dot;
+    let domain, dot;
     domain = url.split(":")[0];
     if (!Domain.isIpAddress(domain)) {
       if ((domain.match(/./g) || []).length > 1) {

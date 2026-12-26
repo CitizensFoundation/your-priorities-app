@@ -2,7 +2,7 @@ import type { Database } from "../../models/types.js";
 import { type Args, positiveInt, runCommand } from "../command.js";
 
 export async function copyCommunityToDomainNoUsersNoEndorsements(
-  db: Database,
+  _db: Database,
   [community, domain]: Args,
 ) {
   const { copyCommunityNoUsersNoEndorsements } =

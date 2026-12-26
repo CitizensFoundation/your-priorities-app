@@ -4,7 +4,7 @@ import { linkTo } from "./csvInput.js";
 import { saveCsv } from "./reports/csv.js";
 import { argumentsForPost } from "./reports/points.js";
 export async function exportPostsForGroup(
-  db: Database,
+  _db: Database,
   [value, prefix, file]: Args,
 ) {
   const { reportGroup, reportRows, postLinks } =

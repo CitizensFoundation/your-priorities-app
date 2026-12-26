@@ -408,7 +408,7 @@ export default function defineImage(
     }
   };
 
-  Image.getSharpGalleryVersions = (itemType) => {
+  Image.getSharpGalleryVersions = (_itemType) => {
     return [
       {
         height: 200,

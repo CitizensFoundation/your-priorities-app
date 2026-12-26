@@ -3,7 +3,6 @@ import { attachImage, lastImageUrl } from "./imageAssociations.js";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 import async from "async";
 import log from "../utils/loggerTs.js";
-import toJson from "../utils/to_json.js";
 import parseDomain from "../utils/parse_domain.js";
 import _ from "lodash";
 
@@ -190,7 +189,7 @@ export default function defineCommunity(
     "in_community_folder_id",
   ];
 
-  Community.setYpCommunity = (req, res, next) => {
+  Community.setYpCommunity = (req, _res, next) => {
     let hostname = null;
     const parsedDomain = parseDomain(req.headers.host ?? "");
 

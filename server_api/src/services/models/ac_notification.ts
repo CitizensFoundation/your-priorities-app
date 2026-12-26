@@ -170,7 +170,7 @@ export default function defineAcNotification(
   AcNotification.processNotification = (
     notification,
     user,
-    activity,
+    _activity,
     callback,
   ) => {
     let queuePriority: QueuePriority;
@@ -196,14 +196,10 @@ export default function defineAcNotification(
     if (callback) {
       notification.viewed = false;
       notification.changed("updated_at", true);
-      notification
-        .save()
-        .then((notificationIn) => {
-          callback();
-        })
-        .catch((error) => {
-          callback(error);
-        });
+      notification.save().then(
+        () => callback(),
+        (error) => callback(error),
+      );
     }
   };
 

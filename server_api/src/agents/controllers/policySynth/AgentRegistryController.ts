@@ -6,7 +6,7 @@ import { requireUser, type YpRequest } from "../../../httpTypes.js";
 
 export class AgentRegistryController {
   constructor(private readonly agentRegistryManager: AgentRegistryManager) {}
-  getActiveAiModels = async (req: YpRequest, res: express.Response) => {
+  getActiveAiModels = async (_req: YpRequest, res: express.Response) => {
     try {
       const activeAiModels = await PsAiModel.findAll({
         where: { "configuration.active": true },

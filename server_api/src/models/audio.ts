@@ -130,7 +130,7 @@ export default function defineAudio(
     startEncoding(media, options, res, (done) =>
       Audio.startTranscodingJob(media, done),
     );
-  Audio.getYrpriEncoderTranscodingJobStatus = (media, req, res) =>
+  Audio.getYrpriEncoderTranscodingJobStatus = (_media, req, res) =>
     encodingStatus(sequelize.models, req, res);
   Audio.getTranscodingJobStatus = (media, req, res) =>
     Audio.getYrpriEncoderTranscodingJobStatus(media, req, res);
@@ -150,7 +150,7 @@ export default function defineAudio(
     });
   };
 
-  Audio.completeUploadAndAddToPoint = async (req, res, options, done) => {
+  Audio.completeUploadAndAddToPoint = async (req, _res, options, done) => {
     try {
       const media = await load(options.audioId);
       if (!(await completeUpload(media, req)))

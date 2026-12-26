@@ -1,5 +1,4 @@
 import type { BackendSequelize, ColumnTypes } from "./types.js";
-import queue from "../services/workers/queue.cjs";
 
 export default function defineCampaign(
   sequelize: BackendSequelize,

@@ -1,7 +1,7 @@
 import { registerModels } from "../models/registry.js";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { Sequelize, Op, ModelCtor } from "sequelize";
+import { Sequelize, ModelCtor } from "sequelize";
 import { sequelize as psSequelize } from "@policysynth/agents/dbModels/index.js";
 import log from "./loggerTs.js";
 
