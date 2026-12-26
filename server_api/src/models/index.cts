@@ -190,12 +190,12 @@ const db: Database = { ...registerModels(sequelize), sequelize, Sequelize };
 
 // Sync & index creation
 if (process.env.FORCE_DB_SYNC || process.env.NODE_ENV === "development") {
-  sequelize.sync().then(async () => {
+  db.initialization = sequelize.sync().then(async () => {
     await createCompoundIndexes(compoundIndexCommands);
-    db.Post.addFullTextIndex();
+    await db.Post.addFullTextIndex();
   });
 } else if (process.env.FORCE_DB_INDEX_SYNC) {
-  createCompoundIndexes(compoundIndexCommands);
+  db.initialization = createCompoundIndexes(compoundIndexCommands);
 }
 
 export = db;

@@ -35,9 +35,13 @@ export function positiveInt(value: string | undefined, name: string) {
 // Importing a command must not start work. Only its entry point owns the pool.
 export async function runCommand(
   command: (db: Database, args: Args) => Promise<unknown>,
+  beforeConnect?: () => Promise<void>,
 ) {
-  const { default: db } = await import("../models/index.cjs");
+  let db: Database | undefined;
   try {
+    await beforeConnect?.();
+    db = (await import("../models/index.cjs")).default;
+    await db.initialization;
     const result = await command(db, process.argv.slice(2));
     log.info("Command completed", { result });
   } catch (error) {
@@ -50,8 +54,10 @@ export async function runCommand(
     );
     process.exitCode = 1;
   } finally {
-    const { default: queue } = await import("../services/workers/queue.cjs");
-    await Promise.all([queue.close(), db.sequelize.close()]);
+    if (db) {
+      const { default: queue } = await import("../services/workers/queue.cjs");
+      await Promise.all([queue.close(), db.sequelize.close()]);
+    }
   }
 }
 

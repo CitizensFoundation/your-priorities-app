@@ -1,3 +1,4 @@
+import models from "../../models/index.cjs";
 import i18n from "../utils/i18n.js";
 import Backend from "i18next-fs-backend";
 import log from "../../utils/loggerTs.js";
@@ -78,6 +79,7 @@ i18n.use(Backend).init(
   async (err) => {
     log.info("Have Loaded i18n", { err: err });
 
+    await models.initialization;
     await registerWorkers(
       queue,
       {

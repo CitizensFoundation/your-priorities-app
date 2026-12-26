@@ -1,3 +1,4 @@
+import { checkProcessCommands } from "./process.js";
 import { checkUtilitiesCommands } from "./utilities.js";
 import { checkLinkedCommands } from "./linked.js";
 import { checkTranslationCommands } from "./translation.js";
@@ -25,4 +26,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkTranslationCommands(fixture);
   await checkLinkedCommands(fixture);
   await checkUtilitiesCommands(fixture);
+  await checkProcessCommands(fixture);
 }

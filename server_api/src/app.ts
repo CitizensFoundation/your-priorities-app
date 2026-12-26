@@ -70,7 +70,10 @@ export class YourPrioritiesApi {
 
     // The preview limiter loads its Redis scripts when the routes mount.
     // Connect first, and let callers await the same startup exactly once.
-    this.ready = this.redisClient.connect().then(async () => {
+    this.ready = Promise.all([
+      this.redisClient.connect(),
+      models.initialization,
+    ]).then(async () => {
       mountRoutes(app, this.redisClient);
       await this.initializeEsControllers();
       mountErrors(app);

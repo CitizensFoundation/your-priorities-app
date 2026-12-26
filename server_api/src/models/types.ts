@@ -30,6 +30,7 @@ export type BackendSequelize = Omit<Sequelize, "models" | "define"> & {
 };
 
 export type Database = ModelRegistry & {
+  initialization?: Promise<void>;
   sequelize: Sequelize;
   Sequelize: typeof Sequelize;
 };
