@@ -1,14 +1,14 @@
-"use strict";
+import type { OAuthKeys } from "./documents.js";
+import type { LoginProvider } from "../httpTypes.js";
+import { attachImage, lastImageUrl } from "./imageAssociations.js";
+import type { BackendSequelize, ColumnTypes } from "./types.js";
+import async from "async";
+import log from "../utils/loggerTs.js";
+import toJson from "../utils/to_json.js";
+import parseDomain from "../utils/parse_domain.js";
+import queue from "../services/workers/queue.cjs";
 
-const async = require("async");
-const log = require("../utils/logger.cjs");
-const toJson = require("../utils/to_json.js").default;
-const parseDomain = require("../utils/parse_domain.js").default;
-var queue = require("../services/workers/queue.cjs");
-
-const Community = require("./community.cjs");
-
-const checkValidKeys = (keys) => {
+const checkValidKeys = (keys: OAuthKeys) => {
   return (
     keys.client_id &&
     keys.client_id != "" &&
@@ -18,7 +18,10 @@ const checkValidKeys = (keys) => {
   );
 };
 
-module.exports = (sequelize, DataTypes) => {
+export default function defineDomain(
+  sequelize: BackendSequelize,
+  DataTypes: ColumnTypes,
+) {
   const Domain = sequelize.define(
     "Domain",
     {
@@ -33,7 +36,6 @@ module.exports = (sequelize, DataTypes) => {
       default_locale: {
         type: DataTypes.STRING,
         allowNull: false,
-        default: "en",
       },
       description: DataTypes.TEXT,
       message_to_users: DataTypes.STRING,
@@ -78,9 +80,7 @@ module.exports = (sequelize, DataTypes) => {
           fields: ["deleted", "domain_name"],
         },
       ],
-
-      instanceMethods: {},
-    }
+    },
   );
 
   Domain.associate = (models) => {
@@ -138,10 +138,10 @@ module.exports = (sequelize, DataTypes) => {
   ];
 
   Domain.getLoginProviders = (req, domainIn, callback) => {
-    const providers = [];
+    const providers: LoginProvider[] = [];
 
     log.info(
-      `-------------------> getLoginProviders Checking local keys for domain ${domainIn.id}`
+      `-------------------> getLoginProviders Checking local keys for domain ${domainIn.id}`,
     );
 
     providers.push({
@@ -164,7 +164,7 @@ module.exports = (sequelize, DataTypes) => {
         log.info(
           `================> Processing domain ${domain.id} ${
             process.env.STAGING_SETUP ? "staging" : "production"
-          }`
+          }`,
         );
 
         let callbackDomainName;
@@ -253,7 +253,7 @@ module.exports = (sequelize, DataTypes) => {
           checkValidKeys(domain.secret_api_keys.oidc)
         ) {
           log.info(
-            `---------------------> OIDC keys found for domain ${domain.id}`
+            `---------------------> OIDC keys found for domain ${domain.id}`,
           );
           providers.push({
             name: "oidc-strategy-" + domain.id,
@@ -324,30 +324,17 @@ module.exports = (sequelize, DataTypes) => {
       },
       (error) => {
         callback(error, providers);
-      }
-    );
-  };
-
-  Domain.getLoginHosts = (domainIn, callback) => {
-    const hosts = [];
-    hosts.push("127.0.0.1");
-    hosts.push("localhost");
-
-    async.eachSeries(
-      [domainIn],
-      (domain, seriesCallback) => {
-        hosts.push(domain.domain_name);
-        seriesCallback();
       },
-      (error) => {
-        callback(error, hosts);
-      }
     );
   };
 
-  Domain.setYpDomain = (req, res, next) => {
+  Domain.getLoginHosts = (domain, done) => {
+    done(null, ["127.0.0.1", "localhost", domain.domain_name]);
+  };
+
+  Domain.setYpDomain = async (req, _res, next) => {
     let domainName;
-    const parsedDomain = parseDomain(req.headers.host);
+    const parsedDomain = parseDomain(req.headers.host ?? "localhost");
     if (parsedDomain && parsedDomain.domain) {
       if (parsedDomain.subdomain.indexOf(".") > -1) {
         let subdomain =
@@ -365,95 +352,55 @@ module.exports = (sequelize, DataTypes) => {
       domainName = "localhost";
     }
 
-    if (process.env.CREATE_NEW_DOMAINS_ON_DEMAND) {
-      sequelize.models.Domain.findOrCreate({
-        where: { domain_name: domainName },
-        defaults: {
-          access: sequelize.models.Domain.ACCESS_PUBLIC,
-          default_locale: "en",
-          name: "New Domain",
-          configuration: {},
-          user_agent: req.useragent.source,
-          ip_address: req.clientIp,
-        },
-      })
-        .then((results) => {
-          const [domain, created] = results;
-          if (created) {
-            log.info("Domain Created", {
-              domain: toJson(domain.simple()),
-              context: "create",
-            });
-            queue.add(
-              "process-similarities",
-              { type: "update-collection", domainId: domain.id },
-              "low"
-            );
-          } else {
-            //log.info('Domain Loaded', { domain: toJson(domain.simple()), context: 'create' });
-          }
-          req.ypDomain = domain;
-          if (
-            req.url.indexOf("/auth") > -1 ||
-            req.url.indexOf("/login") > -1 ||
-            req.url.indexOf("/logout") > -1 ||
-            req.url.indexOf("saml_assertion") > -1
-          ) {
-            sequelize.models.Domain.getLoginProviders(
-              req,
-              domain,
-              (error, providers) => {
-                req.ypDomain.loginProviders = providers;
-                sequelize.models.Domain.getLoginHosts(domain, (error, hosts) => {
-                  req.ypDomain.loginHosts = hosts;
-                  next();
-                });
-              }
-            );
-          } else {
-            next();
-          }
-        })
-        .catch((error) => {
-          next(error);
+    try {
+      const where = { domain_name: domainName };
+      if (process.env.CREATE_NEW_DOMAINS_ON_DEMAND) {
+        const [domain, created] = await Domain.findOrCreate({
+          where,
+          defaults: {
+            access: Domain.ACCESS_PUBLIC,
+            default_locale: "en",
+            name: "New Domain",
+            configuration: {},
+            user_agent: req.useragent?.source ?? "",
+            ip_address: req.clientIp ?? req.ip,
+          },
         });
-    } else {
-      sequelize.models.Domain.findOne({
-        where: { domain_name: domainName },
-      })
-        .then((domain) => {
-          if (domain) {
-            req.ypDomain = domain;
-            if (
-              req.url.indexOf("/auth") > -1 ||
-              req.url.indexOf("/login") > -1 ||
-              req.url.indexOf("/logout") > -1 ||
-              req.url.indexOf("saml_assertion") > -1
-            ) {
-              sequelize.models.Domain.getLoginProviders(
-                req,
-                domain,
-                (error, providers) => {
-                  log.info("Login Providers", { providers });
-                  req.ypDomain.loginProviders = providers;
-                  sequelize.models.Domain.getLoginHosts(domain, (error, hosts) => {
-                    req.ypDomain.loginHosts = hosts;
-                    next();
-                  });
-                }
-              );
-            } else {
-              next();
-            }
-          } else {
-            next(`Domain ${domainName} not found`);
-          }
-        })
-        .catch((error) => {
-          next(error);
+        if (created) {
+          log.info("Domain Created", {
+            domain: toJson(domain.simple()),
+            context: "create",
+          });
+          queue.add(
+            "process-similarities",
+            { type: "update-collection", domainId: domain.id },
+            "low",
+          );
+        }
+        req.ypDomain = domain;
+      } else {
+        const domain = await Domain.findOne({ where });
+        if (!domain) return next("Domain " + domainName + " not found");
+        req.ypDomain = domain;
+      }
+      if (
+        !["/auth", "/login", "/logout", "saml_assertion"].some((part) =>
+          req.url.includes(part),
+        )
+      )
+        return next();
+      Domain.getLoginProviders(req, req.ypDomain, (error, providers) => {
+        if (error) return next(error);
+        req.ypDomain.loginProviders = providers;
+        Domain.getLoginHosts(req.ypDomain, (error, hosts) => {
+          if (error) return next(error);
+          req.ypDomain.loginHosts = hosts;
+          next();
         });
+      });
+    } catch (error) {
+      next(error);
     }
-
   };
 
   Domain.extractDomain = (url) => {
@@ -485,7 +432,7 @@ module.exports = (sequelize, DataTypes) => {
   Domain.isIpAddress = (domain) => {
     if (
       /^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(
-        domain
+        domain,
       )
     ) {
       return true;
@@ -510,57 +457,36 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   Domain.prototype.setupLogoImage = function (body, done) {
-    if (body.uploadedLogoImageId) {
-      sequelize.models.Image.findOne({
-        where: { id: body.uploadedLogoImageId },
-      }).then((image) => {
-        if (image) this.addDomainLogoImage(image);
-        done();
-      });
-    } else done();
+    attachImage(
+      sequelize.models.Image,
+      body.uploadedLogoImageId,
+      (image) => this.addDomainLogoImage(image),
+      done,
+    );
   };
 
   Domain.prototype.setupHeaderImage = function (body, done) {
-    if (body.uploadedHeaderImageId) {
-      sequelize.models.Image.findOne({
-        where: { id: body.uploadedHeaderImageId },
-      }).then((image) => {
-        if (image) this.addDomainHeaderImage(image);
-        done();
-      });
-    } else done();
+    attachImage(
+      sequelize.models.Image,
+      body.uploadedHeaderImageId,
+      (image) => this.addDomainHeaderImage(image),
+      done,
+    );
   };
 
   Domain.prototype.getImageFormatUrl = function (formatId) {
-    if (this.DomainLogoImages && this.DomainLogoImages.length > 0) {
-      const formats = JSON.parse(
-        this.DomainLogoImages[this.DomainLogoImages.length - 1].formats
-      );
-      if (formats && formats.length > 0) return formats[formatId];
-    } else {
-      return "";
-    }
+    return lastImageUrl(this.DomainLogoImages, formatId);
   };
 
   Domain.prototype.setupImages = function (body, done) {
-    async.parallel(
+    async.parallel<void, unknown>(
       [
-        (callback) => {
-          this.setupLogoImage(body, (err) => {
-            callback(err);
-          });
-        },
-        (callback) => {
-          this.setupHeaderImage(body, (err) => {
-            callback(err);
-          });
-        },
+        (next) => this.setupLogoImage(body, next),
+        (next) => this.setupHeaderImage(body, next),
       ],
-      (err) => {
-        done(err);
-      }
+      (error) => done(error),
     );
   };
 
   return Domain;
-};
+}

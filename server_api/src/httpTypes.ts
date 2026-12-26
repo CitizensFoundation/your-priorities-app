@@ -1,3 +1,4 @@
+import type { Community, Domain } from "./models/instances.js";
 import type { RedisClientType } from "@redis/client";
 import type { Request, Response } from "express";
 import type sso from "passport-sso";
@@ -10,21 +11,24 @@ export interface LoginProvider {
   [option: string]: unknown;
 }
 
-export interface RequestDomain extends YpDomainData {
-  configuration: YpDomainConfiguration & {
-    useNewVersion?: boolean;
-    customSAMLErrorHTML?: string;
-  };
+export type RequestDomain = Domain & {
   loginHosts?: string[];
   loginProviders?: LoginProvider[];
-}
+};
+
+export type RequestCommunity =
+  | Community
+  | {
+      id: null;
+      hostname: "not_found" | "not_found_or_domain_level";
+    };
 
 declare global {
   namespace Express {
     interface Request {
       // Populated in the app middleware before mounting the API routers.
       ypDomain: RequestDomain;
-      ypCommunity?: YpCommunityData;
+      ypCommunity?: RequestCommunity;
       redisClient: RedisClientType;
       sso: typeof sso;
       clientAppPath?: string;

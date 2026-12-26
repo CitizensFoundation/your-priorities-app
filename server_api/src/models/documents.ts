@@ -6,7 +6,7 @@ export type DomainConfiguration = Partial<YpDomainConfiguration> & {
 };
 export type CommunityConfiguration = Partial<YpCommunityConfiguration>;
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
-export type PostData = NonNullable<YpPostData["data"]>;
+export type PostData = NonNullable<YpPostData["data"]> & ModeratedData;
 export type PublicPostData = Partial<NonNullable<YpPostData["public_data"]>>;
 export type PublicPointData = YpPointPublicData;
 export type UserProfile = Partial<YpUserProfileData> & {
@@ -14,8 +14,29 @@ export type UserProfile = Partial<YpUserProfileData> & {
 };
 export type NotificationSettings = Partial<AcNotificationSettingsData>;
 
+export interface OAuthKeys {
+  client_id?: string;
+  client_secret?: string;
+}
 export interface SecretKeys {
-  facebook?: { client_id: string; client_secret: string };
+  facebook?: OAuthKeys;
+  google?: OAuthKeys;
+  github?: OAuthKeys;
+  twitter?: OAuthKeys;
+  oidc?: OAuthKeys & {
+    issuer?: string;
+    authorizationURL?: string;
+    tokenURL?: string;
+    userInfoURL?: string;
+    endSessionURL?: string;
+  };
+  saml?: {
+    entryPoint?: string;
+    callbackUrl?: string;
+    issuer?: string;
+    identifierFormat?: string;
+    cert?: string;
+  };
 }
 export type PublicKeys = NonNullable<YpDomainData["public_api_keys"]>;
 export interface PrivateProfile {
@@ -48,3 +69,18 @@ export interface ListUserData {
 
 export type ActivityObject = Record<string, unknown>;
 export type ActivityContext = Record<string, unknown>;
+
+export interface ModerationReport {
+  date: Date | string;
+  source: string;
+  userId: number | null;
+  userEmail?: string | null;
+}
+export interface Moderation {
+  lastReportedBy?: ModerationReport[];
+  toxicityScore?: number;
+}
+export interface ModeratedData {
+  moderation?: Moderation;
+  [field: string]: unknown;
+}

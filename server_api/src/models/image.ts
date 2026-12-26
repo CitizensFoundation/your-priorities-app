@@ -1,12 +1,10 @@
-"use strict";
+import type { BackendSequelize, ColumnTypes } from "./types.js";
+import log from "../utils/loggerTs.js";
 
-const request = require("../utils/requestCompat.js").default.defaults({ encoding: null });
-const fs = require("fs");
-const randomstring = require("randomstring");
-const log = require("../utils/logger.cjs");
-const toJson = require("../utils/to_json.js").default;
-
-module.exports = (sequelize, DataTypes) => {
+export default function defineImage(
+  sequelize: BackendSequelize,
+  DataTypes: ColumnTypes,
+) {
   const Image = sequelize.define(
     "Image",
     {
@@ -77,7 +75,7 @@ module.exports = (sequelize, DataTypes) => {
           fields: ["deleted"],
         },
       ],
-    }
+    },
   );
 
   Image.associate = (models) => {
@@ -148,14 +146,22 @@ module.exports = (sequelize, DataTypes) => {
   Image.defaultAttributesPublic = ["id", "updated_at", "formats"];
 
   Image.createFormatsFromSharpFile = (sharpFile) => {
-    const formats = [];
-    Object.keys(sharpFile).forEach((key) => {
-      if (sharpFile[key].ACL && sharpFile[key].Location) {
-        let urlToImage = sharpFile[key].Location;
+    const formats: string[] = [];
+    for (const file of Object.values(sharpFile) as unknown[]) {
+      if (
+        file &&
+        typeof file === "object" &&
+        "ACL" in file &&
+        file.ACL &&
+        "Location" in file &&
+        typeof file.Location === "string" &&
+        file.Location
+      ) {
+        let urlToImage = file.Location;
         if (process.env.CLOUDFLARE_IMAGE_PROXY_DOMAIN) {
           urlToImage = urlToImage.replace(
             process.env.CLOUDFLARE_IMAGE_PROXY_DOMAIN + "/",
-            ""
+            "",
           );
           const url = new URL(urlToImage);
           url.hostname = process.env.CLOUDFLARE_IMAGE_PROXY_DOMAIN;
@@ -164,26 +170,26 @@ module.exports = (sequelize, DataTypes) => {
         log.error("urlToImage", urlToImage);
         formats.push(urlToImage);
       }
-    });
+    }
 
     formats.sort((a, b) => {
       const aSplit = a.split(".png");
       const bSplit = b.split(".png");
       const aLast = aSplit[0].split("-").pop();
       const bLast = bSplit[0].split("-").pop();
-      return aLast - bLast;
+      return Number(aLast) - Number(bLast);
     });
 
     return formats;
   };
 
   Image.createFormatsFromVersions = (versions) => {
-    const formats = [];
+    const formats: string[] = [];
     versions.forEach((version) => {
-      const n = version.url.lastIndexOf(process.env.S3_BUCKET);
+      const n = version.url.lastIndexOf(process.env.S3_BUCKET!);
       const path = version.url.substring(
-        n + process.env.S3_BUCKET.length,
-        version.url.length
+        n + process.env.S3_BUCKET!.length,
+        version.url.length,
       );
       let newUrl;
 
@@ -218,16 +224,18 @@ module.exports = (sequelize, DataTypes) => {
 
   const getBelongsToManyAssociations = () => {
     return Object.entries(Image.associations || {}).filter(
-      ([, association]) => association.associationType === "BelongsToMany"
+      ([, association]) => association.associationType === "BelongsToMany",
     );
   };
 
-  const hasRemainingCollectionAssociations = async (imageId) => {
-    const includes = getBelongsToManyAssociations().map(([associationName]) => ({
-      association: associationName,
-      required: false,
-      through: { attributes: [] },
-    }));
+  const hasRemainingCollectionAssociations = async (imageId: number) => {
+    const includes = getBelongsToManyAssociations().map(
+      ([associationName]) => ({
+        association: associationName,
+        required: false,
+        through: { attributes: [] },
+      }),
+    );
 
     if (!includes.length) {
       return false;
@@ -242,7 +250,7 @@ module.exports = (sequelize, DataTypes) => {
     }
 
     return includes.some(({ association }) => {
-      const associatedRecords = imageWithAssociations[association];
+      const associatedRecords = Reflect.get(imageWithAssociations, association);
       return Array.isArray(associatedRecords) && associatedRecords.length > 0;
     });
   };
@@ -289,9 +297,8 @@ module.exports = (sequelize, DataTypes) => {
           }
         }
       } else if (communityId) {
-        const community = await sequelize.models.Community.findByPk(
-          communityId
-        );
+        const community =
+          await sequelize.models.Community.findByPk(communityId);
         if (community) {
           const isImageInCommunity = await sequelize.models.Community.findOne({
             where: { id: communityId },
@@ -381,21 +388,21 @@ module.exports = (sequelize, DataTypes) => {
       }
 
       if (!removed && removeByUserIdOnly && isOwnedByRequestUser) {
-        remainingCollectionAssociations = await hasRemainingCollectionAssociations(
-          image.id
-        );
+        remainingCollectionAssociations =
+          await hasRemainingCollectionAssociations(image.id);
         removed = !remainingCollectionAssociations;
       }
 
       if (removed) {
         if (remainingCollectionAssociations === undefined) {
-          remainingCollectionAssociations = await hasRemainingCollectionAssociations(
-            image.id
-          );
+          remainingCollectionAssociations =
+            await hasRemainingCollectionAssociations(image.id);
         }
 
         if (remainingCollectionAssociations) {
-          log.info("Detached shared image from collection", { imageId: image.id });
+          log.info("Detached shared image from collection", {
+            imageId: image.id,
+          });
           return res
             .status(200)
             .json({ message: "Image removed from collection" });
@@ -405,15 +412,14 @@ module.exports = (sequelize, DataTypes) => {
         await image.save();
 
         try {
-          const { S3Service } = await import(
-            "../services/llms/imageGeneration/s3Service.js"
-          );
+          const { S3Service } =
+            await import("../services/llms/imageGeneration/s3Service.js");
           const mediaManager = new S3Service(
             process.env.CLOUDFLARE_API_KEY,
-            process.env.CLOUDFLARE_ZONE_ID
+            process.env.CLOUDFLARE_ZONE_ID,
           );
           await mediaManager.deleteMediaFormatsUrls(
-            image.formats ? JSON.parse(image.formats) : []
+            image.formats ? JSON.parse(image.formats) : [],
           );
         } catch (error) {
           log.warn("Best-effort image cleanup failed", {
@@ -423,7 +429,9 @@ module.exports = (sequelize, DataTypes) => {
         }
 
         log.info("Deleted image", { imageId: image.id });
-        return res.status(200).json({ message: "Image removed from collection" });
+        return res
+          .status(200)
+          .json({ message: "Image removed from collection" });
       } else {
         log.error("Could not remove image from collection");
         res.status(404).json({ message: "Image not found" });
@@ -629,7 +637,10 @@ module.exports = (sequelize, DataTypes) => {
           directory: "ci",
         },
       ];
-    } else if (itemType && itemType.indexOf("-header") > -1) {
+    } else if (
+      typeof itemType === "string" &&
+      itemType.indexOf("-header") > -1
+    ) {
       versions = [
         {
           height: 300,
@@ -637,7 +648,10 @@ module.exports = (sequelize, DataTypes) => {
           directory: "he",
         },
       ];
-    } else if (itemType && itemType.indexOf("post-user-image") > -1) {
+    } else if (
+      typeof itemType === "string" &&
+      itemType.indexOf("post-user-image") > -1
+    ) {
       versions = [
         {
           height: 2048,
@@ -686,4 +700,4 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   return Image;
-};
+}

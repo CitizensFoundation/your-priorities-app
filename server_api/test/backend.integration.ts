@@ -1,3 +1,4 @@
+import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -49,7 +50,7 @@ test(
   },
 );
 
-test("PostgreSQL sync, joins, category images, background jobs and transaction cleanup", async () => {
+test("PostgreSQL sync, joins, category images, background jobs and transaction cleanup", async (ctx) => {
   const database = process.env.YP_TEST_DATABASE_NAME;
   assert.ok(
     database?.endsWith("_test"),
@@ -135,6 +136,87 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       (await category.getCategoryHeaderImages()).map((record) => record.id),
       [image.id],
     );
+
+    const organization = await models.Organization.create({
+      ...client,
+      name: "Test",
+      access: 1,
+      user_id: user.id,
+      community_id: community.id,
+    });
+    await new Promise<void>((resolve, reject) =>
+      organization.setupImages({ uploadedLogoImageId: image.id }, (error) =>
+        error ? reject(error) : resolve(),
+      ),
+    );
+    assert.deepEqual(
+      (await organization.getOrgLogoImgs()).map((record) => record.id),
+      [image.id],
+    );
+
+    const { default: applicationQueue } =
+      await import("../src/services/workers/queue.cjs");
+    const deliveries: string[] = [];
+    ctx.mock.method(applicationQueue, "add", (name: string) =>
+      deliveries.push(name),
+    );
+    await user.addOrganizationUser(organization);
+    await community.addCommunityAdmin(user);
+    const activity = await models.AcActivity.create({
+      user_id: user.id,
+      community_id: community.id,
+      group_id: group.id,
+      domain_id: domain.id,
+      access: models.AcActivity.ACCESS_GROUP,
+      status: "active",
+      type: "activity.report.content",
+    });
+    activity.User = user;
+    await new Promise<void>((resolve, reject) =>
+      models.AcActivity.setOrganizationUsersForActivities(
+        [activity],
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    assert.equal(
+      activity.User.OrganizationUsers?.[0]?.OrgLogoImgs?.[0]?.id,
+      image.id,
+    );
+    await new Promise<void>((resolve, reject) =>
+      models.AcNotification.createReportNotifications(
+        user,
+        activity,
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    assert.deepEqual(deliveries, ["process-notification-delivery"]);
+    const [notification] = await models.AcNotification.findAll();
+    assert.equal(notification.user_id, user.id);
+    assert.ok(await notification.hasAcActivity(activity.id));
+
+    const page = { published: true, content: { en: "text" } };
+    await models.Page.bulkCreate([
+      { ...page, title: { en: "D" }, domain_id: domain.id },
+      { ...page, title: { en: "G2" }, group_id: group.id, weight: 2 },
+      { ...page, title: { en: "C" }, community_id: community.id },
+      { ...page, title: { en: "G1" }, group_id: group.id, weight: 1 },
+      { ...page, title: { en: "draft" }, group_id: group.id, published: false },
+    ]);
+    const pages = await new Promise<string[]>((resolve, reject) =>
+      models.Page.getPages(
+        {} as YpRequest,
+        {
+          group_id: group.id,
+          community_id: community.id,
+          domain_id: domain.id,
+        },
+        (error, records) =>
+          error
+            ? reject(error)
+            : resolve((records ?? []).map((p) => p.title.en)),
+      ),
+    );
+    assert.deepEqual(pages, ["G1", "G2", "C", "D"]);
 
     const job = await models.AcBackgroundJob.createJobAsync(
       { started: true },

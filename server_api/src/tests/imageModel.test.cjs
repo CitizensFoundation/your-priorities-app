@@ -2,47 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
-
-const imageModelPath = require.resolve("../models/image.cjs");
-const loggerPath = require.resolve("../utils/logger.cjs");
-
-const injectMockModule = (modulePath, moduleExports) => {
-  const mockModule = new Module(modulePath);
-  mockModule.filename = modulePath;
-  mockModule.loaded = true;
-  mockModule.exports = moduleExports;
-  require.cache[modulePath] = mockModule;
-};
-
-const loadImageModelFactory = () => {
-  const originalLoggerModule = require.cache[loggerPath];
-  const originalImageModelModule = require.cache[imageModelPath];
-
-  injectMockModule(loggerPath, {
-    error() {},
-    info() {},
-    warn() {},
-  });
-  delete require.cache[imageModelPath];
-
-  return {
-    createImageModel: require(imageModelPath),
-    restore() {
-      delete require.cache[imageModelPath];
-
-      if (originalLoggerModule) {
-        require.cache[loggerPath] = originalLoggerModule;
-      } else {
-        delete require.cache[loggerPath];
-      }
-
-      if (originalImageModelModule) {
-        require.cache[imageModelPath] = originalImageModelModule;
-      }
-    },
-  };
-};
+const { default: createImageModel } = require("../models/image.js");
 
 const createDataTypesStub = () =>
   new Proxy(
@@ -154,8 +114,6 @@ const setupImageModel = ({
 };
 
 test("removeImageFromCollection detaches shared post header images without deleting the image", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
   const imageRecord = {
     id: 42,
     deleted: false,
@@ -201,8 +159,6 @@ test("removeImageFromCollection detaches shared post header images without delet
 });
 
 test("removeImageFromCollection still deletes unshared post images", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
   const imageRecord = {
     id: 99,
     deleted: false,
@@ -248,8 +204,6 @@ test("removeImageFromCollection still deletes unshared post images", async (t) =
 });
 
 test("removeByUserIdOnly detaches the current collection before preserving shared images", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
 
   const imageRecord = {
     id: 77,
@@ -303,8 +257,6 @@ test("removeByUserIdOnly detaches the current collection before preserving share
 });
 
 test("removeByUserIdOnly directly deletes unattached uploads owned by the current user", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
 
   const imageRecord = {
     id: 88,
@@ -354,8 +306,6 @@ test("removeByUserIdOnly directly deletes unattached uploads owned by the curren
 });
 
 test("removing the only post header image resets cover_media_type", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
 
   const imageRecord = {
     id: 123,
@@ -404,8 +354,6 @@ test("removing the only post header image resets cover_media_type", async (t) =>
 });
 
 test("removing one post header image keeps cover_media_type when others remain", async (t) => {
-  const { createImageModel, restore } = loadImageModelFactory();
-  t.after(restore);
 
   const imageRecord = {
     id: 124,

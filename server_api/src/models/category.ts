@@ -1,3 +1,4 @@
+import { attachImage } from "./imageAssociations.js";
 import async from "async";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 
@@ -65,32 +66,22 @@ export default function defineCategory(
     });
   };
 
-  Category.prototype.setupIconImage = async function (body, done) {
-    try {
-      if (body.uploadedIconImageId) {
-        const image = await sequelize.models.Image.findByPk(
-          body.uploadedIconImageId,
-        );
-        if (image) await this.addCategoryIconImage(image);
-      }
-    } catch (error) {
-      return done(error);
-    }
-    done();
+  Category.prototype.setupIconImage = function (body, done) {
+    attachImage(
+      sequelize.models.Image,
+      body.uploadedIconImageId,
+      (image) => this.addCategoryIconImage(image),
+      done,
+    );
   };
 
-  Category.prototype.setupHeaderImage = async function (body, done) {
-    try {
-      if (body.uploadedHeaderImageId) {
-        const image = await sequelize.models.Image.findByPk(
-          body.uploadedHeaderImageId,
-        );
-        if (image) await this.addCategoryHeaderImage(image);
-      }
-    } catch (error) {
-      return done(error);
-    }
-    done();
+  Category.prototype.setupHeaderImage = function (body, done) {
+    attachImage(
+      sequelize.models.Image,
+      body.uploadedHeaderImageId,
+      (image) => this.addCategoryHeaderImage(image),
+      done,
+    );
   };
 
   Category.prototype.setupImages = function (body, done) {

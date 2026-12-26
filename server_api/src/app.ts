@@ -928,7 +928,7 @@ export class YourPrioritiesApi {
               if (error === "customError") {
                 res.render("samlCustomError", {
                   customErrorHTML:
-                    req.ypDomain.configuration.customSAMLErrorHTML,
+                    req.ypDomain.configuration?.customSAMLErrorHTML,
                   closeWindowText: "Close window",
                 });
               } else {

@@ -1,16 +1,78 @@
+import type {
+  ActivityMethods,
+  NotificationMethods,
+} from "../services/models/activityTypes.js";
+import type { LoginProvider } from "../httpTypes.js";
+import type { Domain } from "./instances.js";
+import type { Response, NextFunction } from "express";
+import type { YpRequest } from "../httpTypes.js";
+import type { ImageVariant } from "../utils/multerSharpS3Compat.js";
+import type { Attributes } from "./attributes.js";
+import type { Page } from "./instances.js";
 import type { BulkConfig } from "./documents.js";
 import type { User, Community, AcList, AcBackgroundJob } from "./instances.js";
 export type Done<T = void> = (error?: unknown, result?: T) => void;
 export type DbId = string | number;
 
 export interface ImageSelection {
+  deleteHeaderImage?: string;
   uploadedIconImageId?: DbId;
   uploadedLogoImageId?: DbId;
   uploadedHeaderImageId?: DbId;
   uploadedProfileImageId?: DbId;
 }
 
+export interface AccessForm {
+  public?: unknown;
+  secret?: unknown;
+  closed?: unknown;
+  openToCommunity?: unknown;
+}
+export interface CollectionAccess {
+  ACCESS_PUBLIC: number;
+  ACCESS_CLOSED: number;
+  ACCESS_SECRET: number;
+  convertAccessFromRadioButtons(body: AccessForm): number;
+}
+type CollectionImages = {
+  setupHeaderImage(body: ImageSelection, done: Done): void;
+  setupLogoImage(body: ImageSelection, done: Done): void;
+  setupImages(body: ImageSelection, done: Done): void;
+};
+export type Counter = Extract<keyof Attributes["Domain"], `counter_${string}`>;
+type CollectionCounters = {
+  updateAllExternalCounters(
+    req: YpRequest,
+    direction: "up" | "down",
+    column: Counter,
+    done: Done,
+  ): void;
+};
+type PageFilter = Partial<Attributes["Page"]>;
+type PageWrite = (req: YpRequest, options: PageFilter, done: Done) => void;
+type PageRead = (
+  req: YpRequest,
+  options: PageFilter,
+  done: Done<Page[]>,
+) => void;
+
 export interface InstanceMethods {
+  Domain: CollectionImages & {
+    simple(): { id: number; name: string; domain_name: string };
+    ensureApiKeySetup(): void;
+    getImageFormatUrl(formatId: number): string | undefined;
+  };
+  Community: CollectionImages &
+    CollectionCounters & {
+      simple(): { id: number; name: string; hostname: string };
+      getImageFormatUrl(formatId: number): string | undefined;
+      setupModerationData(): void;
+      report(req: YpRequest | null, source: string, done: Done): void;
+    };
+  Organization: CollectionImages &
+    CollectionCounters & {
+      simple(): { id: number; name: string; hostname?: string };
+    };
   Category: {
     setupIconImage(body: ImageSelection, done: Done): void;
     setupHeaderImage(body: ImageSelection, done: Done): void;
@@ -26,6 +88,28 @@ export interface InstanceMethods {
 }
 
 export interface StaticMethods {
+  Image: {
+    defaultAttributesPublic: string[];
+    createFormatsFromSharpFile(file: Express.Multer.File): string[];
+    createFormatsFromVersions(versions: { url: string }[]): string[];
+    removeImageFromCollection(
+      req: YpRequest,
+      res: Response,
+    ): Promise<Response | undefined>;
+    getSharpGalleryVersions(itemType?: unknown): ImageVariant[];
+    getSharpVersions(itemType?: unknown): ImageVariant[];
+  };
+  Organization: CollectionAccess;
+  Page: {
+    getPagesForAdmin: PageRead;
+    getPages: PageRead;
+    newPage: PageWrite;
+    updatePageWeight: PageWrite;
+    updatePageLocale: PageWrite;
+    publishPage: PageWrite;
+    unPublishPage: PageWrite;
+    deletePage: PageWrite;
+  };
   AcList: {
     getList(groupId: DbId, done: Done<[AcList, boolean]>): void;
     addListUsers(
@@ -60,14 +144,25 @@ export interface StaticMethods {
     getSearchVector(): string;
   };
   Domain: {
+    defaultAttributesPublic: string[];
+    getLoginProviders(
+      req: YpRequest,
+      domain: Domain,
+      done: Done<LoginProvider[]>,
+    ): void;
+    getLoginHosts(domain: Domain, done: Done<string[]>): void;
+    setYpDomain(req: YpRequest, res: Response, next: NextFunction): void;
+    extractDomain(url: string): string;
+    extractHost(url: string): string | null;
+    isIpAddress(domain: string): boolean;
     ACCESS_PUBLIC: number;
     ACCESS_CLOSED: number;
     ACCESS_SECRET: number;
   };
-  Community: {
-    ACCESS_PUBLIC: number;
-    ACCESS_CLOSED: number;
-    ACCESS_SECRET: number;
+  Community: CollectionAccess & {
+    defaultAttributesPublic: string[];
+    setYpCommunity(req: YpRequest, res: Response, next: NextFunction): void;
+    addVideosToCommunity(community: Community, done: Done): void;
   };
   Group: {
     ACCESS_PUBLIC: number;
@@ -75,7 +170,13 @@ export interface StaticMethods {
     ACCESS_SECRET: number;
     ACCESS_OPEN_TO_COMMUNITY: number;
   };
-  AcNotification: {
+  User: {
+    defaultAttributesWithSocialMedia: string[];
+    defaultAttributesWithSocialMediaPublic: string[];
+    defaultAttributesWithSocialMediaPublicAndEmail: string[];
+  };
+  AcActivity: ActivityMethods;
+  AcNotification: NotificationMethods & {
     defaultNotificationSettings: import("./documents.js").NotificationSettings;
     anonymousNotificationSettings: import("./documents.js").NotificationSettings;
   };

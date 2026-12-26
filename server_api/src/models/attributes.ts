@@ -1,3 +1,4 @@
+import type { ModeratedData } from "./documents.js";
 import type {
   DomainConfiguration,
   SecretKeys,
@@ -95,7 +96,7 @@ export interface Attributes {
     other_social_media_info: Record<string, unknown> | null;
     configuration: CommunityConfiguration | null;
     language: string | null;
-    data: Record<string, unknown> | null;
+    data: ModeratedData | null;
     domain_id: number | null;
     user_id: number | null;
   };
@@ -165,7 +166,7 @@ export interface Attributes {
       | (Partial<YpGroupPrivateAccessConfiguration> & { agentId?: number })[]
       | null;
     language: string | null;
-    data: Record<string, unknown> | null;
+    data: ModeratedData | null;
     community_id: number | null;
     iso_country_id: number | null;
     user_id: number | null;
@@ -250,7 +251,7 @@ export interface Attributes {
     counter_quality_down: number | null;
     counter_flags: number | null;
     embed_data: Record<string, unknown> | null;
-    data: Record<string, unknown> | null;
+    data: ModeratedData | null;
     public_data: PublicPointData | null;
     language: string | null;
     group_id: number | null;
