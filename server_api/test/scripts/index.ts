@@ -1,3 +1,4 @@
+import { checkAlthingiCommands } from "./althingi.js";
 import { checkToolsCommands } from "./tools.js";
 import { checkVotingCommands } from "./voting.js";
 import { checkContentCommands } from "./content.js";
@@ -35,4 +36,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkContentCommands(fixture);
   await checkVotingCommands(fixture);
   await checkToolsCommands(fixture);
+  await checkAlthingiCommands(fixture);
 }
