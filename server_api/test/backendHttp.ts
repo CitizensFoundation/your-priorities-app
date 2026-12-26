@@ -15,6 +15,7 @@ import type {
 import { checkMedia } from "./http/media.js";
 import { checkUsers } from "./http/users.js";
 import { checkManagement } from "./http/management.js";
+import { mountPages, checkPages } from "./http/pages.js";
 import { checkImages } from "./http/images.js";
 import { checkFeeds } from "./http/feeds.js";
 import { checkGroups } from "./http/groups.js";
@@ -147,6 +148,7 @@ export async function checkHttp(
     "/recommendations",
     (await import("../src/services/controllers/recommendations.js")).default,
   );
+  await mountPages(ctx, app);
   const auth = (await import("../src/authorization.cjs")).default;
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (error instanceof auth.UnauthorizedError) return res.sendStatus(401);
@@ -197,6 +199,7 @@ export async function checkHttp(
     await checkManagement(fixture);
     await checkImages(fixture);
     await checkFeeds(fixture);
+    await checkPages(fixture);
   } finally {
     server.close();
     await once(server, "close");

@@ -1,6 +1,10 @@
 // JSONB documents are extensible across deployments. Give frequently used
 // fields their shared client types while retaining server-only properties.
 export type DomainConfiguration = Partial<YpDomainConfiguration> & {
+  ziggeoApplicationToken?: string;
+  preloadCssUrl?: string;
+  plausibleDataDomains?: string;
+  ga4Tag?: string;
   forceSecureSamlEmployeeLogin?: boolean;
   customSAMLErrorHTML?: string;
   useNewVersion?: boolean;

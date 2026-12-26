@@ -24,7 +24,7 @@ if (process.env.NEW_RELIC_APP_NAME) {
 }
 
 import auth from "./authorization.cjs";
-import index from "./controllers/index.cjs";
+import index from "./controllers/index.js";
 import news_feeds from "./services/controllers/news_feeds.js";
 import activities from "./services/controllers/activities.js";
 import notifications from "./services/controllers/notifications.js";
@@ -46,7 +46,7 @@ import audios from "./controllers/audios.js";
 import legacyPosts from "./controllers/legacyPosts.js";
 import legacyUsers from "./controllers/legacyUsers.js";
 import legacyPages from "./controllers/legacyPages.js";
-import nonSPArouter from "./controllers/nonSpa.cjs";
+import nonSPArouter from "./controllers/nonSpa.js";
 import generateSitemap from "./utils/sitemap_generator.cjs";
 import generateManifest from "./utils/manifest_generator.cjs";
 import toJson from "./utils/to_json.js";
