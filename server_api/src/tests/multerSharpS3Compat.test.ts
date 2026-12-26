@@ -1,64 +1,102 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PassThrough } from "node:stream";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { PassThrough } = require("node:stream");
+import createStorage from "../utils/multerSharpS3Compat.js";
 
-const { default: createStorage } = require("../utils/multerSharpS3Compat.js");
+import type { Request } from "express";
+import type {
+  DeleteObjectCommand,
+  DeleteObjectCommandInput,
+  S3Client,
+} from "@aws-sdk/client-s3";
 
-const loadMulterSharpS3Compat = ({ mockSharp, mockMimeTypes }) => {
-  return (options) => createStorage(options, {
+type Params = {
+  Bucket: string;
+  Key: string;
+  ContentType: string;
+  Body: PassThrough;
+};
+type Client = ReturnType<typeof createMockS3>["s3"];
+type Options = Omit<Parameters<typeof createStorage>[0], "s3"> & { s3: Client };
+type MockDependencies = {
+  mockSharp: ReturnType<typeof createMockSharp>;
+  mockMimeTypes: { contentType: (format: string) => string };
+};
+
+const loadMulterSharpS3Compat = ({
+  mockSharp,
+  mockMimeTypes,
+}: MockDependencies) => {
+  const dependencies = {
     sharp: mockSharp,
     mime: mockMimeTypes,
     Upload: class MockUpload {
-      constructor({ client, params }) {
-        this.client = client;
-        this.params = params;
-      }
-
+      constructor(readonly options: { client: Client; params: Params }) {}
       done() {
-        return this.client.upload(this.params);
+        return this.options.client.upload(this.options.params);
       }
-
       abort() {}
     },
-  });
+  };
+  return (options: Options) =>
+    createStorage(
+      { ...options, s3: options.s3 as unknown as S3Client },
+      dependencies as unknown as Parameters<typeof createStorage>[1],
+    );
 };
 
-const createMockSharp = (requestedFormats) => {
-  return () => {
-    let selectedFormat = null;
-    const stream = new PassThrough();
-
-    stream.resize = () => stream;
-    stream.toFormat = (format) => {
+const createMockSharp = (requestedFormats: string[]) => () => {
+  let selectedFormat: string | undefined;
+  const stream = Object.assign(new PassThrough(), {
+    resize() {
+      return this;
+    },
+    toFormat(format: string) {
       selectedFormat = format;
       requestedFormats.push(format);
-      return stream;
-    };
-
-    process.nextTick(() => {
-      stream.end(Buffer.from(`formatted:${selectedFormat || "original"}`));
-    });
-
-    return stream;
-  };
+      return this;
+    },
+  });
+  process.nextTick(() =>
+    stream.end(Buffer.from("formatted:" + (selectedFormat || "original"))),
+  );
+  return stream;
 };
 
-const createMockS3 = ({ failKeys = [] } = {}) => {
-  const uploads = [];
-  const deletedObjects = [];
+function gifUpload(): Express.Multer.File & { outputFormat: "gif" } {
+  const buffer = Buffer.from("source");
+  const stream = new PassThrough();
+  stream.end(buffer);
+  return {
+    mimetype: "image/gif",
+    originalname: "animated.gif",
+    outputFormat: "gif",
+    stream,
+    buffer,
+    size: buffer.length,
+    fieldname: "image",
+    encoding: "binary",
+    destination: "",
+    filename: "",
+    path: "",
+  };
+}
+
+const createMockS3 = ({ failKeys = [] }: { failKeys?: string[] } = {}) => {
+  const uploads: Params[] = [];
+  const deletedObjects: DeleteObjectCommandInput[] = [];
 
   return {
     uploads,
     deletedObjects,
     s3: {
-      upload(params) {
+      upload(params: Params) {
         uploads.push(params);
         return new Promise((resolve, reject) => {
-          const chunks = [];
+          const chunks: Buffer[] = [];
 
-          params.Body.on("data", (chunk) => {
+          params.Body.on("data", (chunk: Buffer) => {
             chunks.push(chunk);
           });
           params.Body.on("error", reject);
@@ -76,7 +114,7 @@ const createMockS3 = ({ failKeys = [] } = {}) => {
           });
         });
       },
-      send(command) {
+      send(command: DeleteObjectCommand) {
         deletedObjects.push(command.input);
         return Promise.resolve();
       },
@@ -85,7 +123,7 @@ const createMockS3 = ({ failKeys = [] } = {}) => {
 };
 
 test("multerSharpS3Compat honors file.outputFormat over the default format", async () => {
-  const requestedFormats = [];
+  const requestedFormats: string[] = [];
   const { s3, uploads } = createMockS3();
 
   const multerSharpS3Compat = loadMulterSharpS3Compat({
@@ -104,18 +142,9 @@ test("multerSharpS3Compat honors file.outputFormat over the default format", asy
     Key: "animated.gif",
   });
 
-  const fileStream = new PassThrough();
-  fileStream.end(Buffer.from("source"));
-
-  const file = {
-    mimetype: "image/gif",
-    originalname: "animated.gif",
-    outputFormat: "gif",
-    stream: fileStream,
-  };
-
+  const file = gifUpload();
   const result = await new Promise((resolve, reject) => {
-    storage._handleFile({}, file, (error, value) => {
+    storage._handleFile({} as Request, file, (error, value) => {
       if (error) {
         reject(error);
       } else {
@@ -127,12 +156,14 @@ test("multerSharpS3Compat honors file.outputFormat over the default format", asy
   assert.deepEqual(requestedFormats, ["gif"]);
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].ContentType, "image/gif");
-  assert.equal(result.default.ContentType, "image/gif");
-  assert.equal(result.mimetype, "image/gif");
+  assert.partialDeepStrictEqual(result, {
+    default: { ContentType: "image/gif" },
+    mimetype: "image/gif",
+  });
 });
 
 test("multerSharpS3Compat rolls back earlier variants when a later upload fails", async () => {
-  const requestedFormats = [];
+  const requestedFormats: string[] = [];
   const failingKey = "up/animated-large-2.gif";
   const { s3, deletedObjects } = createMockS3({ failKeys: [failingKey] });
 
@@ -157,22 +188,14 @@ test("multerSharpS3Compat rolls back earlier variants when a later upload fails"
     ],
   });
 
-  const fileStream = new PassThrough();
-  fileStream.end(Buffer.from("source"));
-
-  const file = {
-    mimetype: "image/gif",
-    originalname: "animated.gif",
-    outputFormat: "gif",
-    stream: fileStream,
-  };
-
+  const file = gifUpload();
   const error = await new Promise((resolve) => {
-    storage._handleFile({}, file, (uploadError) => {
+    storage._handleFile({} as Request, file, (uploadError) => {
       resolve(uploadError);
     });
   });
 
+  assert.ok(error instanceof Error);
   assert.match(error.message, /upload failed/);
   assert.deepEqual(requestedFormats, ["gif", "gif"]);
   assert.deepEqual(deletedObjects, [
@@ -201,14 +224,14 @@ test("_removeFile deletes every uploaded variant in a multi-variant upload", asy
     Key: "animated.gif",
   });
 
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     storage._removeFile(
-      {},
+      {} as Request,
       {
         default: { Bucket: "images", Key: "up/a.gif" },
         "-small-1": { Bucket: "images", Key: "up/a-small.gif" },
         mimetype: "image/gif",
-      },
+      } as unknown as Express.Multer.File,
       (error) => {
         if (error) {
           reject(error);

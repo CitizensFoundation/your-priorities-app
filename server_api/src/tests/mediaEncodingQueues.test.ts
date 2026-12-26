@@ -1,33 +1,36 @@
-"use strict";
-
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const createDataTypesStub = () =>
-  new Proxy(
-    {},
-    {
-      get() {
-        return {};
-      },
-    },
-  );
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DataTypes } from "sequelize";
+import type {
+  Audio as AudioRecord,
+  Video as VideoRecord,
+} from "../models/instances.js";
+import type { BackendSequelize, ColumnTypes } from "../models/types.js";
+import type { CreateEncoderQueue } from "../models/media/encoding.js";
+import type { Done } from "../models/methods.js";
+type Payload = Parameters<ReturnType<CreateEncoderQueue>["add"]>[1];
 
 test("media encoding queues are created lazily and reused", async () => {
-  const createdQueueNames = [];
-  const addedJobs = [];
+  const createdQueueNames: string[] = [];
+  const addedJobs: { queue: string; name: string; data: Payload }[] = [];
 
   class FakeQueue {
-    constructor(name) {
-      this.name = name;
+    constructor(readonly name: string) {
       createdQueueNames.push(name);
     }
 
-    async add(name, data) {
+    async add(name: string, data: Payload) {
       addedJobs.push({ queue: this.name, name, data });
     }
   }
 
-  const createMediaModel = (define) => {
+  const createMediaModel = <T>(
+    define: (
+      sequelize: BackendSequelize,
+      types: ColumnTypes,
+      factory: CreateEncoderQueue,
+    ) => T,
+  ) => {
     function MediaModel() {}
 
     const sequelize = {
@@ -36,7 +39,7 @@ test("media encoding queues are created lazily and reused", async () => {
       },
       models: {
         AcBackgroundJob: {
-          createJob(_data, _options, callback) {
+          createJob(_data: unknown, _options: unknown, callback: Done<number>) {
             callback(null, 42);
           },
         },
@@ -44,8 +47,8 @@ test("media encoding queues are created lazily and reused", async () => {
     };
 
     return define(
-      sequelize,
-      createDataTypesStub(),
+      sequelize as unknown as BackendSequelize,
+      DataTypes,
       (name) => new FakeQueue(name),
     );
   };
@@ -58,7 +61,7 @@ test("media encoding queues are created lazily and reused", async () => {
   const startAudioJob = () =>
     new Promise((resolve, reject) => {
       Audio.startYrpriEncoderTranscodingJob(
-        { meta: { fileKey: "audio.mp4", maxDuration: 10 } },
+        { meta: { fileKey: "audio.mp4", maxDuration: 10 } } as AudioRecord,
         (error, result) => (error ? reject(error) : resolve(result)),
       );
     });
@@ -72,7 +75,7 @@ test("media encoding queues are created lazily and reused", async () => {
       {
         id: 7,
         meta: { aspect: "landscape", fileKey: "video.mp4", maxDuration: 20 },
-      },
+      } as VideoRecord,
       (error, result) => (error ? reject(error) : resolve(result)),
     );
   });

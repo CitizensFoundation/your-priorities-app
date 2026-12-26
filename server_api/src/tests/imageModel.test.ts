@@ -1,28 +1,37 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
+import createImageModel from "../models/image.js";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const { default: createImageModel } = require("../models/image.js");
+import { DataTypes } from "sequelize";
+import type { BackendSequelize } from "../models/types.js";
+import type { YpRequest } from "../httpTypes.js";
+import type { Response } from "express";
 
-const createDataTypesStub = () =>
-  new Proxy(
-    {},
-    {
-      get() {
-        return {};
-      },
-    }
-  );
+type Reference = { id: number };
+type Links = Record<string, Reference[]>;
+interface Fixture {
+  imageRecord: Reference & {
+    user_id?: number;
+    deleted: boolean;
+    saveCallCount: number;
+    save(): Promise<void>;
+  };
+  postWithImage?: Links;
+  groupWithImage?: Links | null;
+  remainingAssociations: Links;
+  remainingPostHeaderImageCount?: number;
+  associations?: Record<string, { associationType: "BelongsToMany" }>;
+}
 
 const createResponse = () => {
   return {
-    body: null,
-    statusCode: null,
-    status(code) {
+    body: null as unknown,
+    statusCode: null as number | null,
+    status(code: number) {
       this.statusCode = code;
       return this;
     },
-    json(body) {
+    json(body: unknown) {
       this.body = body;
       return this;
     },
@@ -35,35 +44,34 @@ const setupImageModel = ({
   groupWithImage,
   remainingAssociations,
   remainingPostHeaderImageCount = 0,
-  createImageModel,
   associations,
-}) => {
+}: Fixture) => {
   const post = {
-    cover_media_type: undefined,
+    cover_media_type: undefined as string | undefined,
     saveCallCount: 0,
-    removedHeaderImages: [],
-    removedPostImages: [],
-    removedUserImages: [],
+    removedHeaderImages: [] as number[],
+    removedPostImages: [] as number[],
+    removedUserImages: [] as number[],
     async save() {
       this.saveCallCount += 1;
     },
-    async removePostHeaderImage(image) {
+    async removePostHeaderImage(image: Reference) {
       this.removedHeaderImages.push(image.id);
     },
     async countPostHeaderImages() {
       return remainingPostHeaderImageCount;
     },
-    async removePostImage(image) {
+    async removePostImage(image: Reference) {
       this.removedPostImages.push(image.id);
     },
-    async removePostUserImage(image) {
+    async removePostUserImage(image: Reference) {
       this.removedUserImages.push(image.id);
     },
   };
 
   const group = {
-    removedLogoImages: [],
-    async removeGroupLogoImage(image) {
+    removedLogoImages: [] as number[],
+    async removeGroupLogoImage(image: Reference) {
       this.removedLogoImages.push(image.id);
     },
   };
@@ -92,24 +100,32 @@ const setupImageModel = ({
     },
   };
 
-  const Image = createImageModel(sequelize, createDataTypesStub());
-  sequelize.models.Image = Image;
-
-  Image.associations =
-    associations || {
+  const model = createImageModel(
+    sequelize as unknown as BackendSequelize,
+    DataTypes,
+  );
+  Object.assign(sequelize.models, { Image: model });
+  Object.assign(model, {
+    associations: associations ?? {
       PostImages: { associationType: "BelongsToMany" },
       PostHeaderImages: { associationType: "BelongsToMany" },
       PostUserImages: { associationType: "BelongsToMany" },
-    };
-
-  Image.findByPk = async (_imageId, options) => {
-    if (options?.include) {
-      return remainingAssociations;
-    }
-
-    return imageRecord;
+    },
+    async findByPk(_id: unknown, options?: { include?: unknown }) {
+      return options?.include ? remainingAssociations : imageRecord;
+    },
+  });
+  const Image = {
+    removeImageFromCollection(
+      req: Pick<YpRequest, "params" | "query" | "user">,
+      res: ReturnType<typeof createResponse>,
+    ) {
+      return model.removeImageFromCollection(
+        req as YpRequest,
+        res as unknown as Response,
+      );
+    },
   };
-
   return { Image, post, group };
 };
 
@@ -124,7 +140,6 @@ test("removeImageFromCollection detaches shared post header images without delet
   };
 
   const { Image, post } = setupImageModel({
-    createImageModel,
     imageRecord,
     postWithImage: {
       PostHeaderImages: [{ id: 42 }],
@@ -148,7 +163,7 @@ test("removeImageFromCollection detaches shared post header images without delet
       },
       query: {},
     },
-    res
+    res,
   );
 
   assert.deepEqual(post.removedHeaderImages, [42]);
@@ -169,7 +184,6 @@ test("removeImageFromCollection still deletes unshared post images", async (t) =
   };
 
   const { Image, post } = setupImageModel({
-    createImageModel,
     imageRecord,
     postWithImage: {
       PostHeaderImages: [],
@@ -193,7 +207,7 @@ test("removeImageFromCollection still deletes unshared post images", async (t) =
       },
       query: {},
     },
-    res
+    res,
   );
 
   assert.deepEqual(post.removedPostImages, [99]);
@@ -204,7 +218,6 @@ test("removeImageFromCollection still deletes unshared post images", async (t) =
 });
 
 test("removeByUserIdOnly detaches the current collection before preserving shared images", async (t) => {
-
   const imageRecord = {
     id: 77,
     user_id: 850,
@@ -216,7 +229,6 @@ test("removeByUserIdOnly detaches the current collection before preserving share
   };
 
   const { Image, group } = setupImageModel({
-    createImageModel,
     imageRecord,
     groupWithImage: {
       GroupLogoImages: [{ id: 77 }],
@@ -246,7 +258,7 @@ test("removeByUserIdOnly detaches the current collection before preserving share
         id: 850,
       },
     },
-    res
+    res,
   );
 
   assert.deepEqual(group.removedLogoImages, [77]);
@@ -257,7 +269,6 @@ test("removeByUserIdOnly detaches the current collection before preserving share
 });
 
 test("removeByUserIdOnly directly deletes unattached uploads owned by the current user", async (t) => {
-
   const imageRecord = {
     id: 88,
     user_id: 850,
@@ -269,7 +280,6 @@ test("removeByUserIdOnly directly deletes unattached uploads owned by the curren
   };
 
   const { Image, group } = setupImageModel({
-    createImageModel,
     imageRecord,
     groupWithImage: null,
     remainingAssociations: {
@@ -295,7 +305,7 @@ test("removeByUserIdOnly directly deletes unattached uploads owned by the curren
         id: 850,
       },
     },
-    res
+    res,
   );
 
   assert.deepEqual(group.removedLogoImages, []);
@@ -306,7 +316,6 @@ test("removeByUserIdOnly directly deletes unattached uploads owned by the curren
 });
 
 test("removing the only post header image resets cover_media_type", async (t) => {
-
   const imageRecord = {
     id: 123,
     deleted: false,
@@ -317,7 +326,6 @@ test("removing the only post header image resets cover_media_type", async (t) =>
   };
 
   const { Image, post } = setupImageModel({
-    createImageModel,
     imageRecord,
     postWithImage: {
       PostHeaderImages: [{ id: 123 }],
@@ -343,7 +351,7 @@ test("removing the only post header image resets cover_media_type", async (t) =>
       },
       query: {},
     },
-    res
+    res,
   );
 
   assert.deepEqual(post.removedHeaderImages, [123]);
@@ -354,7 +362,6 @@ test("removing the only post header image resets cover_media_type", async (t) =>
 });
 
 test("removing one post header image keeps cover_media_type when others remain", async (t) => {
-
   const imageRecord = {
     id: 124,
     deleted: false,
@@ -365,7 +372,6 @@ test("removing one post header image keeps cover_media_type when others remain",
   };
 
   const { Image, post } = setupImageModel({
-    createImageModel,
     imageRecord,
     postWithImage: {
       PostHeaderImages: [{ id: 124 }],
@@ -391,7 +397,7 @@ test("removing one post header image keeps cover_media_type when others remain",
       },
       query: {},
     },
-    res
+    res,
   );
 
   assert.deepEqual(post.removedHeaderImages, [124]);
