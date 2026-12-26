@@ -1,8 +1,13 @@
-import { runLocalMigrations } from './migration.js';
-import { YourPrioritiesApi } from './app.js';
+import { runLocalMigrations } from "./migration.js";
+import { YourPrioritiesApi } from "./app.js";
+import { installProcessHandlers } from "./application/errors.js";
+import log from "./utils/loggerTs.js";
 
-await runLocalMigrations();
-
-const app = new YourPrioritiesApi(8000);
-
-app.listen();
+installProcessHandlers();
+try {
+  await runLocalMigrations();
+  await new YourPrioritiesApi().listen();
+} catch (error) {
+  log.error("Server failed to start", { error });
+  process.exit(1);
+}

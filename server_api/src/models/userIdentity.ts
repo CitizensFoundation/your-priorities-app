@@ -4,7 +4,7 @@ import type { Domain, User } from "./instances.js";
 import type { Done } from "./methods.js";
 import type { BackendSequelize, Table } from "./types.js";
 
-interface SamlProfile {
+export interface SamlProfile {
   UserSSN?: string;
   Name?: string;
   FirstName?: string;
@@ -15,12 +15,12 @@ interface SamlProfile {
   "urn:mynj:pubEmpEmail"?: string;
 }
 
-interface OidcProfile {
+export interface OidcProfile {
   nationalRegisterId: string;
   name: string;
 }
 
-interface FacebookProfile {
+export interface FacebookProfile {
   identifier: string | number;
   email?: string;
   nameDisplay: string;
@@ -31,7 +31,12 @@ export type PasswordCallback = (
   user?: User | false,
   info?: { message: string },
 ) => void;
-type Serialize<P> = (profile: P, req: YpRequest, done: Done<User>) => void;
+type IdentityRequest = Pick<YpRequest, "ypDomain">;
+type Serialize<P> = (
+  profile: P,
+  req: IdentityRequest,
+  done: Done<User>,
+) => void;
 
 export interface IdentityMethods {
   serializeSamlUser: Serialize<SamlProfile>;
@@ -73,7 +78,7 @@ export function attachIdentityMethods(
 
   async function electronicId(
     ssn: string | undefined,
-    req: YpRequest,
+    req: IdentityRequest,
     fields: () => Promise<Partial<Attributes["User"]>>,
     done: Done<User>,
   ) {

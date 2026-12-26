@@ -1,3 +1,4 @@
+import { checkStartup } from "./http/startup.js";
 import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -670,6 +671,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       /sms/,
     );
     assert.equal(await models.AcListUser.count(), 0);
+    await checkStartup(ctx);
     await checkHttp(ctx, models, user, domain, community, group, jobs);
     await checkWorkers({
       ctx,

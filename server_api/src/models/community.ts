@@ -225,20 +225,22 @@ export default function defineCommunity(
       hostname !== "app"
     ) {
       sequelize.models.Community.findOne({
-        where: { hostname: hostname },
-      }).then((community) => {
-        if (community) {
-          req.ypCommunity = community;
-          next();
-        } else {
-          //log.warn('Cant find community', { user: toJson(req.user), context: 'setYpCommunity', err: 'Community not found', errorStatus: 404 });
-          req.ypCommunity = {
-            id: null,
-            hostname: "not_found",
-          };
-          next();
-        }
-      });
+        where: { hostname, domain_id: req.ypDomain.id },
+      })
+        .then((community) => {
+          if (community) {
+            req.ypCommunity = community;
+            next();
+          } else {
+            //log.warn('Cant find community', { user: toJson(req.user), context: 'setYpCommunity', err: 'Community not found', errorStatus: 404 });
+            req.ypCommunity = {
+              id: null,
+              hostname: "not_found",
+            };
+            next();
+          }
+        })
+        .catch(next);
     } else {
       req.ypCommunity = {
         id: null,
@@ -311,7 +313,10 @@ export default function defineCommunity(
     done,
   ) {
     const method = direction === "up" ? "increment" : "decrement";
-    req.ypDomain[method](column).then(() => done(), (error) => done(error));
+    req.ypDomain[method](column).then(
+      () => done(),
+      (error) => done(error),
+    );
   };
 
   Community.prototype.setupLogoImage = function (body, done) {

@@ -10,6 +10,7 @@
     "test/aoi-analysis.test.ts",
     "test/backendAgents.test.ts",
     "test/backendMail.test.ts",
-    "test/backendTemplates.test.ts"
+    "test/backendTemplates.test.ts",
+    "test/http/startupProcess.ts"
   ]
 }

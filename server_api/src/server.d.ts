@@ -35,7 +35,7 @@ declare module "passport-sso" {
     options: Record<string, unknown>,
     request: Request,
     response: Response,
-    callback: (error: (Error & { url?: string }) | null, user?: Express.User) => void,
+    callback: (error: (Error & { url?: string }) | "customError" | null, user?: Express.User) => void,
   ) => void;
   const sso: {
     init(
