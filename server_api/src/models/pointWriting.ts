@@ -1,3 +1,4 @@
+import type { Transaction } from "sequelize";
 import { getFingerprintDataFromBody } from "../utils/fingerprint_data.js";
 import type { ModelRegistry } from "./types.js";
 import type { Attributes } from "./attributes.js";
@@ -131,6 +132,30 @@ async function commentFields(models: ModelRegistry, input: CommentInput) {
   return fields;
 }
 
+export async function insertPoint(
+  models: ModelRegistry,
+  values: Partial<Attributes["Point"]>,
+  transaction?: Transaction,
+) {
+  const point = await models.Point.create(values, { transaction });
+  await models.PointRevision.create(
+    {
+      point_id: point.id,
+      name: point.name,
+      content: point.content,
+      website: point.website,
+      embed_data: point.embed_data,
+      user_id: point.user_id,
+      status: point.status,
+      value: point.value,
+      ip_address: point.ip_address,
+      user_agent: point.user_agent,
+    },
+    { transaction },
+  );
+  return point;
+}
+
 export async function savePoint(
   models: ModelRegistry,
   req: YpRequest,
@@ -152,7 +177,7 @@ export async function savePoint(
       };
     }
     await resolveGrouping(models, fields);
-    point = await models.Point.create({
+    point = await insertPoint(models, {
       ...fields,
       user_id: req.user.id,
       content_type: comment
@@ -163,18 +188,6 @@ export async function savePoint(
       user_agent: req.useragent?.source,
       ip_address: req.clientIp,
       data: pointMetadata(req.body, comment ? undefined : (fields.data ?? {})),
-    });
-    await models.PointRevision.create({
-      point_id: point.id,
-      name: point.name,
-      content: point.content,
-      website: point.website,
-      embed_data: point.embed_data,
-      user_id: point.user_id,
-      status: point.status,
-      value: point.value,
-      ip_address: point.ip_address,
-      user_agent: point.user_agent,
     });
     if (comment || fields.subType !== "bulkOperation") {
       queue.add(

@@ -1,5 +1,19 @@
 import type { BackendSequelize, ColumnTypes } from "./types.js";
-import type { BulkConfig } from "./documents.js";
+import type { Post } from "./instances.js";
+import type { BulkConfig, BulkPost } from "./documents.js";
+
+export function statusEntry(post: Post): BulkPost {
+  return {
+    id: post.id,
+    name: post.name,
+    location: post.location,
+    currentOfficialStatus: post.official_status,
+    newOfficialStatus: null,
+    selectedTemplateTitle: null,
+    uniqueStatusMessage: null,
+    moveToGroupId: null,
+  };
+}
 
 export default function defineBulkStatusUpdate(
   sequelize: BackendSequelize,
@@ -60,16 +74,7 @@ export default function defineBulkStatusUpdate(
         config.groups.push({
           id: group.id,
           name: group.name,
-          posts: posts.map((post) => ({
-            id: post.id,
-            name: post.name,
-            location: post.location,
-            currentOfficialStatus: post.official_status,
-            newOfficialStatus: null,
-            selectedTemplateTitle: null,
-            uniqueStatusMessage: null,
-            moveToGroupId: null,
-          })),
+          posts: posts.map(statusEntry),
         });
       }
     } catch (error) {

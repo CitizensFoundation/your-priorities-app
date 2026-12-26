@@ -1,3 +1,4 @@
+import { checkBulkCommands } from "./bulk.js";
 import { checkCleanupCommands } from "./cleanup.js";
 import type { WorkerFixture } from "../workers/index.js";
 import { checkAccessCommands } from "./access.js";
@@ -5,4 +6,5 @@ import { checkAccessCommands } from "./access.js";
 export async function checkCommands(fixture: WorkerFixture) {
   await checkAccessCommands(fixture);
   await checkCleanupCommands(fixture);
+  await checkBulkCommands(fixture);
 }

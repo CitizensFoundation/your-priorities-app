@@ -19,6 +19,31 @@ function numeric(value: unknown, field: string) {
   return Number(value);
 }
 
+export function statusTemplate(
+  post: BulkPost,
+  templates: BulkStatusUpdate["templates"],
+) {
+  const title =
+    post.selectedTemplateTitle ||
+    post.selectedTemplateName ||
+    post.templateName;
+  if (!title || !templates) return;
+  const entry = Array.isArray(templates)
+    ? templates.find((item) => item.title === title)
+    : templates[title];
+  if (
+    entry &&
+    typeof entry === "object" &&
+    "content" in entry &&
+    typeof entry.content === "string"
+  ) {
+    return {
+      content: entry.content,
+      silentMode: "silentMode" in entry && entry.silentMode === true,
+    };
+  }
+}
+
 function message(post: BulkPost, templates: BulkStatusUpdate["templates"]) {
   // Older saved configs use templateName/customMessage, newer clients use the title.
   const name =
@@ -26,16 +51,8 @@ function message(post: BulkPost, templates: BulkStatusUpdate["templates"]) {
     post.selectedTemplateName ||
     post.templateName;
   if (!name) return post.uniqueStatusMessage || post.customMessage || "";
-  const selected = Array.isArray(templates)
-    ? templates.find((item) => item.title === name)
-    : templates?.[name];
-  if (
-    !selected ||
-    typeof selected !== "object" ||
-    !("content" in selected) ||
-    typeof selected.content !== "string"
-  )
-    throw new Error("Unknown bulk status template");
+  const selected = statusTemplate(post, templates);
+  if (!selected) throw new Error("Unknown bulk status template");
   return selected.content;
 }
 
