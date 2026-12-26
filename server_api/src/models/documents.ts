@@ -16,6 +16,7 @@ export type DomainConfiguration = HomeScreen &
   };
 export type CommunityConfiguration = HomeScreen &
   Omit<Partial<YpCommunityConfiguration>, "ssnLoginListDataId"> & {
+    muteNotificationsForEndorsements?: boolean;
     ssnLoginListDataId?: number | null;
     externalId?: string;
     projectId?: string | number;
