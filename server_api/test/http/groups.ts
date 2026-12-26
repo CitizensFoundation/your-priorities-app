@@ -246,4 +246,51 @@ export async function checkGroups({
       assert.equal((await request(path)).status, 404);
     },
   );
+
+  await ctx.test(
+    "group campaign lists and tracking use the same campaign and recipient",
+    async () => {
+      const base = `/groups/${group.id}`;
+      const response = await request(base + "/getList");
+      assert.equal(response.status, 200);
+      const [list, created] = (await response.json()) as [
+        { id: number },
+        boolean,
+      ];
+      assert.equal(created, false);
+      const recipient = await db.AcListUser.create({
+        ac_list_id: list.id,
+        user_id: user.id,
+      });
+      const campaign = await db.AcCampaign.create({
+        ac_list_id: list.id,
+        user_id: user.id,
+      });
+      const campaigns = await request(base + "/getCampaigns");
+      assert.partialDeepStrictEqual(await campaigns.json(), [
+        { id: campaign.id },
+      ]);
+      const recipients = await request(base + `/${list.id}/getListUsers`);
+      assert.partialDeepStrictEqual(await recipients.json(), [
+        { id: recipient.id },
+      ]);
+      for (const name of ["marketingTrackingOpen", "triggerTrackingGoal"]) {
+        assert.equal(
+          (
+            await request(base + "/" + name, "POST", {
+              originalQueryParameters: { yc: campaign.id, yu: recipient.id },
+            })
+          ).status,
+          200,
+        );
+      }
+      for (const item of [campaign, recipient]) {
+        await item.reload();
+        assert.partialDeepStrictEqual(item.data, {
+          openCount: 1,
+          completeCount: 1,
+        });
+      }
+    },
+  );
 }
