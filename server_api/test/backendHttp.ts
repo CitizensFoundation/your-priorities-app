@@ -1,3 +1,4 @@
+import { checkAnalytics } from "./http/analytics.js";
 import { checkMetadata, mountMetadata } from "./http/metadata.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
@@ -220,6 +221,7 @@ export async function checkHttp(
     await checkPairwise(fixture);
     await checkMemory(fixture);
     await checkMetadata(fixture);
+    await checkAnalytics(fixture);
   } finally {
     server.close();
     await once(server, "close");

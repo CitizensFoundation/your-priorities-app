@@ -4,7 +4,7 @@ import type {
   ActivityOptions,
   ClientActivityData,
 } from "../models/activityTypes.js";
-import plausible from "../engine/analytics/plausible/manager.cjs";
+import { addPlausibleEvent } from "../engine/analytics/plausible/events.js";
 import { worker, unknownJob } from "./handler.js";
 import queue from "./queue.cjs";
 import { recountGroupFolder } from "./recount.js";
@@ -111,7 +111,7 @@ async function clientActivity(data: ClientActivityData) {
     post_id: data.postId ? parseInt(String(data.postId)) : null,
   });
   if (process.env.PLAUSIBLE_API_KEY)
-    await plausible.addPlausibleEvent(eventName(data), data);
+    await addPlausibleEvent(eventName(data), data);
 }
 
 export default worker<"delayed-job">(async (job) => {

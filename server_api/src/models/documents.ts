@@ -18,6 +18,7 @@ export type CommunityConfiguration = HomeScreen &
   Omit<Partial<YpCommunityConfiguration>, "ssnLoginListDataId"> & {
     ssnLoginListDataId?: number | null;
     externalId?: string;
+    projectId?: string | number;
     registrationQuestionsJson?: YpStructuredQuestionData[] | null;
   };
 export type GroupConfiguration = Partial<YpGroupConfiguration>;

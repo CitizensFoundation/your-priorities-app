@@ -1,8 +1,7 @@
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import { type ApiHandler } from "../../httpTypes.js";
-import plausiblemanagerModule from "../../services/engine/analytics/plausible/manager.cjs";
-const { sendPlausibleFavicon } = plausiblemanagerModule;
+import { sendPlausibleFavicon } from "../../services/engine/analytics/plausible/manager.js";
 
 export class UserFeaturesController {
   static readonly availableGroups: ApiHandler = function (req, res) {

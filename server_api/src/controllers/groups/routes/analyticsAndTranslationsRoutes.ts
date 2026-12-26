@@ -1,40 +1,25 @@
+import { CollectionAnalytics } from "../../shared/CollectionAnalytics.js";
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { upload, uploadDox } from "../uploads.js";
 import { GroupAttachmentsController } from "../GroupAttachmentsController.js";
 import { GroupTranslationController } from "../GroupTranslationController.js";
-import { GroupAnalyticsController } from "../GroupAnalyticsController.js";
 import { GroupTemplatesController } from "../GroupTemplatesController.js";
 
 export function registerAnalyticsAndTranslationsRoutes(router: Router) {
+  const analytics = new CollectionAnalytics("group");
   // WORD CLOUD
-  router.get(
-    "/:id/wordcloud",
-    auth.can("edit group"),
-    GroupAnalyticsController.wordCloud,
-  );
+  router.get("/:id/wordcloud", auth.can("edit group"), analytics.wordCloud);
   // SIMILARITIES
   router.get(
     "/:id/similarities_weights",
     auth.can("edit group"),
-    GroupAnalyticsController.similarityWeights,
+    analytics.similarityWeights,
   );
   // STATS
-  router.get(
-    "/:id/stats_posts",
-    auth.can("edit group"),
-    GroupAnalyticsController.postStats,
-  );
-  router.get(
-    "/:id/stats_points",
-    auth.can("edit group"),
-    GroupAnalyticsController.pointStats,
-  );
-  router.get(
-    "/:id/stats_votes",
-    auth.can("edit group"),
-    GroupAnalyticsController.voteStats,
-  );
+  router.get("/:id/stats_posts", auth.can("edit group"), analytics.postStats);
+  router.get("/:id/stats_points", auth.can("edit group"), analytics.pointStats);
+  router.get("/:id/stats_votes", auth.can("edit group"), analytics.voteStats);
   router.get(
     "/:id/get_translation_texts",
     auth.can("edit group"),
@@ -65,7 +50,7 @@ export function registerAnalyticsAndTranslationsRoutes(router: Router) {
   router.put(
     "/:groupId/plausibleStatsProxy",
     auth.can("edit group marketing"),
-    GroupAnalyticsController.proxyStats,
+    analytics.proxyStats,
   );
   router.get(
     "/:domainId/getTemplates",
@@ -75,6 +60,6 @@ export function registerAnalyticsAndTranslationsRoutes(router: Router) {
   router.get(
     "/:groupId/:type/getPlausibleSeries",
     auth.can("edit group marketing"),
-    GroupAnalyticsController.series,
+    analytics.series,
   );
 }

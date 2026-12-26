@@ -1,8 +1,7 @@
 import log from "../../utils/loggerTs.js";
 import { type ApiHandler } from "../../httpTypes.js";
 import { getPresignedPutObjectUrlForBucket } from "../../utils/awsS3Client.js";
-import managerModule from "../../services/engine/analytics/manager.cjs";
-const { convertDocxSurveyToJson } = managerModule;
+import { convertDocxSurveyToJson } from "../../services/engine/analytics/client.js";
 
 export class GroupAttachmentsController {
   static readonly signAttachment: ApiHandler = function (req, res) {
@@ -54,7 +53,7 @@ export class GroupAttachmentsController {
     res.send({ filename: req.file.originalname, url: req.file.location });
   };
 
-  static readonly convertSurvey: ApiHandler = function (req, res) {
+  static readonly convertSurvey: ApiHandler = async function (req, res) {
     if (!req.file) return res.sendStatus(400);
     const formData = {
       file: {
@@ -64,20 +63,13 @@ export class GroupAttachmentsController {
         },
       },
     };
-    convertDocxSurveyToJson(
-      formData,
-      (error: unknown, results?: { body?: string }) => {
-        if (error) {
-          log.error("Error in converting DOCX to JSON", { error });
-          res.sendStatus(500);
-        } else {
-          if (results?.body) {
-            res.send({ jsonContent: JSON.parse(results.body) });
-          } else {
-            res.sendStatus(500);
-          }
-        }
-      },
-    );
+
+    try {
+      const jsonContent = await convertDocxSurveyToJson(formData);
+      res.send({ jsonContent });
+    } catch (error) {
+      log.error("Error in converting DOCX to JSON", { error });
+      res.sendStatus(500);
+    }
   };
 }

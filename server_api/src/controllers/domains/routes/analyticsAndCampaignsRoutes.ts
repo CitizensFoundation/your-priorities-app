@@ -1,43 +1,32 @@
+import { CollectionAnalytics } from "../../shared/CollectionAnalytics.js";
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
-import { DomainAnalyticsController } from "../DomainAnalyticsController.js";
 import { CollectionCampaigns } from "../../shared/CollectionCampaigns.js";
 import { CollectionImages } from "../../shared/CollectionImages.js";
 
 export function registerAnalyticsAndCampaignsRoutes(router: Router) {
+  const analytics = new CollectionAnalytics("domain");
   const campaigns = new CollectionCampaigns("domain");
   // WORD CLOUD
-  router.get(
-    "/:id/wordcloud",
-    auth.can("edit domain"),
-    DomainAnalyticsController.wordCloud,
-  );
+  router.get("/:id/wordcloud", auth.can("edit domain"), analytics.wordCloud);
   // SIMILARITIES
   router.get(
     "/:id/similarities_weights",
     auth.can("edit domain"),
-    DomainAnalyticsController.similarityWeights,
+    analytics.similarityWeights,
   );
   // STATS
-  router.get(
-    "/:id/stats_posts",
-    auth.can("edit domain"),
-    DomainAnalyticsController.postStats,
-  );
+  router.get("/:id/stats_posts", auth.can("edit domain"), analytics.postStats);
   router.get(
     "/:id/stats_points",
     auth.can("edit domain"),
-    DomainAnalyticsController.pointStats,
+    analytics.pointStats,
   );
-  router.get(
-    "/:id/stats_votes",
-    auth.can("edit domain"),
-    DomainAnalyticsController.voteStats,
-  );
+  router.get("/:id/stats_votes", auth.can("edit domain"), analytics.voteStats);
   router.put(
     "/:domainId/plausibleStatsProxy",
     auth.can("edit domain"),
-    DomainAnalyticsController.proxyStats,
+    analytics.proxyStats,
   );
   router.get(
     "/:domainId/get_campaigns",

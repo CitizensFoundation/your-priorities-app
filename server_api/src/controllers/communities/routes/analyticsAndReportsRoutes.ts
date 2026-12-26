@@ -1,3 +1,4 @@
+import { CollectionAnalytics } from "../../shared/CollectionAnalytics.js";
 import type { Router } from "express";
 import auth from "../../../authorization.cjs";
 import { CommunityTranslationController } from "../CommunityTranslationController.js";
@@ -7,33 +8,30 @@ import { CommunityReportsController } from "../CommunityReportsController.js";
 import { CommunityFraudController } from "../CommunityFraudController.js";
 
 export function registerAnalyticsAndReportsRoutes(router: Router) {
+  const analytics = new CollectionAnalytics("community");
   // WORD CLOUD
-  router.get(
-    "/:id/wordcloud",
-    auth.can("edit community"),
-    CommunityAnalyticsController.wordCloud,
-  );
+  router.get("/:id/wordcloud", auth.can("edit community"), analytics.wordCloud);
   // SIMILARITIES
   router.get(
     "/:id/similarities_weights",
     auth.can("edit community"),
-    CommunityAnalyticsController.similarityWeights,
+    analytics.similarityWeights,
   );
   // STATS
   router.get(
     "/:id/stats_posts",
     auth.can("edit community"),
-    CommunityAnalyticsController.postStats,
+    analytics.postStats,
   );
   router.get(
     "/:id/stats_points",
     auth.can("edit community"),
-    CommunityAnalyticsController.pointStats,
+    analytics.pointStats,
   );
   router.get(
     "/:id/stats_votes",
     auth.can("edit community"),
-    CommunityAnalyticsController.voteStats,
+    analytics.voteStats,
   );
   router.get(
     "/:id/get_translation_texts",
@@ -83,11 +81,11 @@ export function registerAnalyticsAndReportsRoutes(router: Router) {
   router.get(
     "/:communityId/:type/getPlausibleSeries",
     auth.can("edit community marketing"),
-    CommunityAnalyticsController.series,
+    analytics.series,
   );
   router.put(
     "/:communityId/plausibleStatsProxy",
     auth.can("edit community marketing"),
-    CommunityAnalyticsController.proxyStats,
+    analytics.proxyStats,
   );
 }

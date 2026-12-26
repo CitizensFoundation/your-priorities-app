@@ -113,7 +113,7 @@ export interface ClientActivityData {
     sessionId?: string;
     user_agent?: string;
     userLocale?: string;
-    userAutoTranslate?: boolean;
+    userAutoTranslate?: boolean | string;
     server_timestamp?: number;
     url?: string;
     screen_width?: string | number;
