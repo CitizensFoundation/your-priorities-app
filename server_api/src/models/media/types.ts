@@ -4,6 +4,7 @@ import type { DbId, Done } from "../methods.js";
 import type { Video } from "../instances.js";
 
 export interface MediaTranscript {
+  googleSpeechResponse?: object;
   inProgress?: boolean;
   inProgressDate?: string | Date;
   text?: string;

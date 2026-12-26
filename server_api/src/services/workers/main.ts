@@ -12,7 +12,7 @@ import anonymizations from "./anonymizations.cjs";
 import moderation from "./moderation.cjs";
 import email from "./email.js";
 import queue from "./queue.cjs";
-import speechToText from "./speech_to_text.cjs";
+import speechToText from "./speech_to_text.js";
 import similarities from "./similarities.js";
 import reports from "./reports.cjs";
 import marketing from "./marketing.js";

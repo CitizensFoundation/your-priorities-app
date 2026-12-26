@@ -1,3 +1,4 @@
+import { checkSpeech } from "./speech.js";
 import { checkBulkStatus } from "./bulkStatus.js";
 import { checkActivity } from "./activity.js";
 import type { HttpFixture } from "../backendHttp.js";
@@ -12,4 +13,5 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkDelayed(fixture);
   await checkActivity(fixture);
   await checkBulkStatus(fixture);
+  await checkSpeech(fixture);
 }
