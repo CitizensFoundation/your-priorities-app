@@ -6,7 +6,7 @@ import { YpAgentProduct } from "../models/agentProduct.js";
 import { YpAgentProductRun } from "../models/agentProductRun.js";
 import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
 
-import { copyCommunity, copyGroup } from "../../utils/copy_utils.cjs";
+import { copyCommunityOnlyGroups } from "../../utils/copy_utils.js";
 
 import Stripe from "stripe";
 import { YpAgentProductBundle } from "../models/agentProductBundle.js";
@@ -17,9 +17,6 @@ import { NotificationAgentQueueManager } from "./notificationAgentQueueManager.j
 import WebSocket from "ws";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-
-const dbModels: Models = models;
-const YpGroup = dbModels.Group as GroupClass;
 
 export class SubscriptionManager {
   constructor() {
@@ -61,32 +58,8 @@ export class SubscriptionManager {
   async cloneCommunityTemplate(
     communityTemplateId: number,
     toDomainId: number
-  ): Promise<any> {
-    log.info("cloneCommunityTemplate", communityTemplateId, toDomainId);
-    return new Promise((resolve, reject) => {
-      copyCommunity(
-        communityTemplateId,
-        toDomainId,
-        {
-          copyGroups: true,
-          copyPosts: false,
-          copyPoints: false,
-          skipUsers: true,
-          recountGroupPosts: true,
-          skipEndorsementQualitiesAndRatings: true,
-          resetEndorsementCounters: true,
-          skipActivities: true,
-        },
-        null,
-        (error: any, newCommunity: any) => {
-          if (error) {
-            reject(error);
-          } else {
-            resolve(newCommunity);
-          }
-        }
-      );
-    });
+  ) {
+    return copyCommunityOnlyGroups(communityTemplateId, toDomainId);
   }
 
   async cloneCommunityWorkflowTemplate(
@@ -95,66 +68,59 @@ export class SubscriptionManager {
     currentUser: Pick<YpUserData, "id">
   ): Promise<{ workflow: YpAgentRunWorkflowConfiguration; requiredQuestions?: any[] }> {
     log.info("cloneCommunityWorkflowTemplate", agentProduct, domainId);
-    let newCommunity = await this.cloneCommunityTemplate(
+    const newCommunity = await this.cloneCommunityTemplate(
       agentProduct.configuration.templateWorkflowCommunityId,
       domainId
     );
 
-    log.info("newCommunity", newCommunity);
-
-    const groups = await YpGroup.findAll({
+    const groups = await models.Group.findAll({
       where: {
         community_id: newCommunity.id
       }
-    }) as GroupClass[];
-
-    log.info("groups", groups);
+    });
 
     // Find the workflow group
     const workflowGroup = groups.find(
-      (group: any) => group.configuration.groupType == 3
+      (group) => group.configuration?.groupType == 3
     );
 
-    if (!workflowGroup) {
+    if (!workflowGroup?.configuration?.agents) {
       throw new Error("Workflow group not found");
     }
 
     // Get the top level agent ID from the workflow group configuration
-    const topLevelAgentId = workflowGroup.configuration.agents?.topLevelAgentId;
+    const topLevelAgentId = workflowGroup.configuration?.agents?.topLevelAgentId;
     if (!topLevelAgentId) {
       throw new Error(
         "Top level agent ID not found in workflow group configuration"
       );
     }
 
-    const dbModels: Models = models;
-    const UserModel = dbModels.User; // Ensure you're using the same User model from dbModels
-
-    const userInstance = await UserModel.findByPk(currentUser.id);
+    const userInstance = await models.User.findByPk(currentUser.id);
     if (!userInstance) {
       throw new Error("User not found");
     }
 
-    const hasCommunityUser = await newCommunity.hasCommunityUsers(userInstance);
+    const hasCommunityUser = await newCommunity.hasCommunityUser(userInstance);
     if (!hasCommunityUser) {
-      await newCommunity.addCommunityUsers(userInstance);
+      await newCommunity.addCommunityUser(userInstance);
       log.info("Added current user as community user", userInstance.id);
     } else {
       log.info("Community already has the user as user", userInstance.id);
     }
 
     for (const group of groups) {
-      const hasGroupAdmin = await group.hasGroupAdmins(userInstance);
+      const hasGroupAdmin = await group.hasGroupAdmin(userInstance);
       if (!hasGroupAdmin) {
-        await group.addGroupAdmins(userInstance);
+        await group.addGroupAdmin(userInstance);
         log.info("Added current user as group admin", userInstance.id);
       } else {
         log.info("Group already has the user as admin", userInstance.id);
       }
 
-      const hasGroupUser = await group.hasGroupUsers(userInstance);
+      const hasGroupUser = await group.hasGroupUser(userInstance);
       if (!hasGroupUser) {
-        await group.addGroupUsers(userInstance);
+        await group.addGroupUser(userInstance);
         log.info("Added current user as group user", userInstance.id);
       } else {
         log.info("Group already has the user as user", userInstance.id);
@@ -163,8 +129,6 @@ export class SubscriptionManager {
 
     // Create a map of old group IDs to new group IDs
     const groupIdMap = newCommunity.groupMapping;
-
-    log.info("groupIdMap", groupIdMap);
 
     // Get the original top level agent and all its sub-agents
     const originalTopLevelAgent = await PsAgent.findByPk(topLevelAgentId, {
@@ -322,11 +286,11 @@ export class SubscriptionManager {
     }
 
     // Update the workflow group configuration
-    workflowGroup.configuration.agents!.topLevelAgentId = clonedTopLevelAgent.id;
+    workflowGroup.configuration.agents.topLevelAgentId = clonedTopLevelAgent.id;
     log.info(`Set top level agent id to ${clonedTopLevelAgent.id} for workflow group ${workflowGroup.id}`);
 
-    (workflowGroup as GroupClass).changed('configuration', true);
-    await (workflowGroup as GroupClass).save();
+    workflowGroup.changed('configuration', true);
+    await workflowGroup.save();
 
     if (agentProduct.configuration.structuredAnswersOverride) {
       for (const override of agentProduct.configuration
@@ -390,7 +354,6 @@ export class SubscriptionManager {
     paymentMethodId: string | null
   ): Promise<{ clientSecret?: string; subscriptionId?: string; freeSubscription?: boolean }> {
     try {
-
 
       let totalAmount = 0;
       const currency = "usd";

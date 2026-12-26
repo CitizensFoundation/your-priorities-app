@@ -1,10 +1,8 @@
 import models from "../../models/index.cjs";
-import type { Community } from "../../models/instances.js";
 import queue from "../../services/workers/queue.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
-import copyUtils from "../../utils/copy_utils.cjs";
-import {refreshCommunity} from "../../utils/contentCounters.js";
-import { completed, resultOf } from "../../utils/callback.js";
+import { copyCommunityOnlyGroups } from "../../utils/copy_utils.js";
+import { completed } from "../../utils/callback.js";
 import { sendCommunityOrError } from "./responses.js";
 import { saveCommunity, updateIndex } from "./creation.js";
 
@@ -88,18 +86,10 @@ export class CommunityEditingController {
         attributes: ["id", "domain_id"],
       });
       if (!community?.domain_id) return res.sendStatus(404);
-      const domainId = community.domain_id;
-      const copy = await resultOf<Community>((done) =>
-        copyUtils.copyCommunity(
-          community.id,
-          domainId,
-          { skipUser: true, skipActivities: true, copyGroups: true },
-          null,
-          done,
-        ),
+      const copy = await copyCommunityOnlyGroups(
+        community.id,
+        community.domain_id,
       );
-      if (!copy) return res.sendStatus(500);
-      await refreshCommunity(copy.id);
       res.send({ id: copy.id });
     } catch (error) {
       sendCommunityOrError(res, null, "clone", req.user, error);

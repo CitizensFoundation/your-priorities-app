@@ -38,10 +38,10 @@ const communityFields = ["id", "name", "description"];
 const groupFields = ["id", "name", "objectives", "configuration"];
 const postFields = ["id", "name", "description", "public_data"];
 
-function communityTexts(row: Community) {
+export function communityTexts(row: Community) {
   return { communityName: row.name, communityContent: row.description };
 }
-function groupTexts(row: Group) {
+export function groupTexts(row: Group) {
   const conf = row.configuration;
   const aoi = conf?.allOurIdeas?.earl?.configuration;
   const result: Record<string, unknown> = {
@@ -57,7 +57,7 @@ function groupTexts(row: Group) {
   }
   return result;
 }
-function postTexts(row: Post) {
+export function postTexts(row: Post) {
   return {
     postName: row.name,
     postContent: row.description,

@@ -1,8 +1,7 @@
 import models from "../../models/index.cjs";
 import { groupAdminForCreate } from "../../authorization/access.js";
 import type { ApiHandler } from "../../httpTypes.js";
-import type { Group } from "../../models/instances.js";
-import copyUtils from "../../utils/copy_utils.cjs";
+import { copyGroup } from "../../utils/copy_utils.js";
 import { sendGroupOrError } from "./responses.js";
 
 export class GroupCopyController {
@@ -29,19 +28,9 @@ export class GroupCopyController {
           (!req.user || !(await community.hasCommunityAdmin(req.user.id)))
         )
           return res.sendStatus(401);
-        const domainId = community.domain_id;
-        const copy = await new Promise<Group>((resolve, reject) => {
-          copyUtils.copyGroup(
-            group.id,
-            community,
-            domainId,
-            { skipUsers: true, skipActivities: true },
-            (error: unknown, result?: Group | null) => {
-              if (error || !result)
-                reject(error ?? new Error("Missing group copy"));
-              else resolve(result);
-            },
-          );
+        const copy = await copyGroup(group.id, community, community.domain_id, {
+          skipUsers: true,
+          skipActivities: true,
         });
         res.send({ id: copy.id });
       } catch (error) {
