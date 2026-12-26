@@ -1,3 +1,4 @@
+import { checkToxicity } from "./toxicity.js";
 import { checkDeletion } from "./deletion.js";
 import { checkRemoval } from "./removal.js";
 import { checkAnonymization } from "./anonymization.js";
@@ -22,4 +23,5 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkAnonymization(fixture);
   await checkDeletion(fixture);
   await checkRemoval(fixture);
+  await checkToxicity(fixture);
 }

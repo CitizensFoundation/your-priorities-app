@@ -26,6 +26,7 @@ import type { BulkConfig } from "./documents.js";
 import type { User, Community, AcList, AcBackgroundJob } from "./instances.js";
 export type Done<T = void> = (error?: unknown, result?: T) => void;
 export type DbId = string | number;
+export type ReportContext = Pick<YpRequest, "user" | "disableNotification">;
 
 export interface ImageSelection {
   deleteHeaderImage?: string;
@@ -79,7 +80,7 @@ export interface InstanceMethods {
   Post: CollectionCounters<PostCounter> & {
     simple(): Pick<Post, "id" | "name">;
     setupModerationData(): void;
-    report(req: YpRequest | null, source: string, done: Done): void;
+    report(req: ReportContext | null, source: string, done: Done): void;
     updateAllExternalCountersBy(
       req: YpRequest,
       direction: "up" | "down",
@@ -95,7 +96,7 @@ export interface InstanceMethods {
   Point: {
     setupModerationData(): void;
     report(
-      req: YpRequest | null,
+      req: ReportContext | null,
       source: string,
       post: Post | null | undefined,
       done: Done,
@@ -124,7 +125,7 @@ export interface InstanceMethods {
     setupHtmlMedia(req: YpRequest, groupId: DbId, done: Done): Promise<void>;
     setupImages(req: YpRequest, groupId: DbId, done: Done): void;
     setupModerationData(): void;
-    report(req: YpRequest | null, source: string, done: Done): void;
+    report(req: ReportContext | null, source: string, done: Done): void;
   };
   Domain: CollectionImages & {
     simple(): { id: number; name: string; domain_name: string };
@@ -136,7 +137,7 @@ export interface InstanceMethods {
       simple(): { id: number; name: string; hostname: string };
       getImageFormatUrl(formatId: number): string | undefined;
       setupModerationData(): void;
-      report(req: YpRequest | null, source: string, done: Done): void;
+      report(req: ReportContext | null, source: string, done: Done): void;
     };
   Organization: CollectionImages &
     CollectionCounters & {

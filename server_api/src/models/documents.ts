@@ -133,6 +133,14 @@ export interface ModerationReport {
 export interface Moderation extends YpToxicityScore {
   lastReportedBy?: ModerationReport[];
   textUsedForScore?: string;
+  rawToxicityResults?: object;
+  affinityScore?: number;
+  compassionScore?: number;
+  curiosityScore?: number;
+  nuanceScore?: number;
+  personalStoryScore?: number;
+  reasoningScore?: number;
+  respectScore?: number;
 }
 export interface ModeratedData {
   moderation?: Moderation;

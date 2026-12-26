@@ -10,9 +10,7 @@ const PostLabeling = require("../engine/moderation/image_labeling/PostLabeling.c
 const PointLabeling = require("../engine/moderation/image_labeling/PointLabeling.cjs");
 const GroupLabeling = require("../engine/moderation/image_labeling/GroupLabeling.cjs");
 const CommunityLabeling = require("../engine/moderation/image_labeling/CommunityLabeling.cjs");
-const estimateToxicityScoreForPost = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForPost;
-const estimateToxicityScoreForPoint = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForPoint;
-const estimateToxicityScoreForCollection = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForCollection;
+const { estimateToxicity } = require("../engine/moderation/toxicity_analysis.js");
 const performManyModerationActions = require("../engine/moderation/process_moderation_items.js").performManyModerationActions;
 
 let airbrake = null;
@@ -35,13 +33,13 @@ function ModerationWorker() {}
 ModerationWorker.prototype.process = async function(workPackage, callback) {
   switch (workPackage.type) {
     case 'estimate-post-toxicity':
-      estimateToxicityScoreForPost(workPackage, callback);
+      estimateToxicity(workPackage).then(() => callback(), callback);
       break;
     case 'estimate-point-toxicity':
-      estimateToxicityScoreForPoint(workPackage, callback);
+      estimateToxicity(workPackage).then(() => callback(), callback);
       break;
     case 'estimate-collection-toxicity':
-      estimateToxicityScoreForCollection(workPackage, callback);
+      estimateToxicity(workPackage).then(() => callback(), callback);
       break;
     case 'post-review-and-annotate-images':
       try {
