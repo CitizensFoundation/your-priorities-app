@@ -1,3 +1,4 @@
+import { checkVision } from "./vision.js";
 import { checkToxicity } from "./toxicity.js";
 import { checkDeletion } from "./deletion.js";
 import { checkRemoval } from "./removal.js";
@@ -24,4 +25,5 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkDeletion(fixture);
   await checkRemoval(fixture);
   await checkToxicity(fixture);
+  await checkVision(fixture);
 }

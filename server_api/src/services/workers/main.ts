@@ -9,7 +9,7 @@ import bulk_status_update from "./bulk_status_update.js";
 import deletions from "./deletions.js";
 import delayedJobs from "./delayed_jobs.js";
 import anonymizations from "./anonymizations.js";
-import moderation from "./moderation.cjs";
+import moderation from "./moderation.js";
 import email from "./email.js";
 import queue from "./queue.cjs";
 import speechToText from "./speech_to_text.js";

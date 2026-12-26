@@ -130,7 +130,18 @@ export interface ModerationReport {
   userId: number | null;
   userEmail?: string | null;
 }
+type Likelihood = string | number | null;
+export interface MediaReview {
+  mediaId: number;
+  mediaType: "Image" | "Video";
+  adult?: Likelihood;
+  violence?: Likelihood;
+  racy?: Likelihood;
+  medical?: Likelihood;
+  spoof?: Likelihood;
+}
 export interface Moderation extends YpToxicityScore {
+  imageReviews?: MediaReview[];
   lastReportedBy?: ModerationReport[];
   textUsedForScore?: string;
   rawToxicityResults?: object;
@@ -143,6 +154,7 @@ export interface Moderation extends YpToxicityScore {
   respectScore?: number;
 }
 export interface ModeratedData {
+  labels?: { images?: object[] };
   moderation?: Moderation;
   [field: string]: unknown;
 }

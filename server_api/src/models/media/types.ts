@@ -1,3 +1,4 @@
+import type { MediaReview } from "../documents.js";
 import type { Response } from "express";
 import type { YpRequest } from "../../httpTypes.js";
 import type { DbId, Done } from "../methods.js";
@@ -13,6 +14,8 @@ export interface MediaTranscript {
 }
 export interface MediaMeta extends Record<string, unknown> {
   transcript?: MediaTranscript;
+  moderation?: { imageReviews?: MediaReview };
+  imageLabels?: object;
   fileKey: string;
   publicBucket?: string;
   bucketName?: string;
