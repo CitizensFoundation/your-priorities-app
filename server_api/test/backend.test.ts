@@ -129,10 +129,12 @@ test("Express routes retain their order, permissions and middleware count", asyn
     cwd: src,
   });
   for (const file of files.sort()) {
-    if (file.endsWith(".d.ts") || basename(file) === "allOurIdeas.ts") continue;
-    const { default: router } = await import(
-      pathToFileURL(resolve(src, file)).href
-    );
+    if (file.endsWith(".d.ts")) continue;
+    const module = await import(pathToFileURL(resolve(src, file)).href);
+    const router =
+      basename(file) === "allOurIdeas.ts"
+        ? new module.AllOurIdeasController(new Map()).router
+        : module.default;
     lines.push(file.replace(/\.\w+$/, ""));
     for (const { route } of router.stack as RouteLayer[]) {
       const handlers = route.stack.map(

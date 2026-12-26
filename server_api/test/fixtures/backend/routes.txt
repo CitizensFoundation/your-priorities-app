@@ -1,3 +1,29 @@
+controllers/allOurIdeas
+  GET /:groupId view group -
+  PUT /:groupId/:type/start_report_creation edit group -
+  GET /:groupId/:jobId/report_creation_progress edit group -
+  GET /:domainId/getAoiSiteStats view domain -
+  POST /:domainId/questions/throughDomain create community -
+  POST /:communityId/questions create group -
+  PUT /:domainId/generateIdeas/throughDomain create community -
+  PUT /:communityId/generateIdeas create group -
+  PUT /:groupId/llmAnswerExplain view group -
+  GET /:domainId/choices/:questionId/throughDomain create community -
+  GET /:groupId/choices/:questionId/throughGroup view group -
+  GET /:communityId/choices/:questionId create group -
+  POST /:groupId/questions/:questionId/prompts/:promptId/votes view group -
+  POST /:groupId/questions/:questionId/prompts/:promptId/skips view group -
+  POST /:groupId/questions/:questionId/addIdea view group -
+  GET /:groupId/questions/:wsClientSocketId/:analysisIndex/:analysisTypeIndex/analysis view group -
+  PUT /:communityId/questions/:questionId/choices/:choiceId create group -
+  PUT /:domainId/questions/:questionId/choices/:choiceId/throughDomain create community -
+  PUT /:groupId/questions/:questionId/choices/:choiceId/throughGroup view group -
+  PUT /:communityId/questions/:questionId/choices/:choiceId/active create group -
+  PUT /:domainId/questions/:questionId/choices/:choiceId/active/throughDomain create community -
+  PUT /:communityId/questions/:questionId/name create group -
+  PUT /:domainId/questions/:questionId/name/throughDomain create community -
+  GET /:groupId/content/:extraId/:questionId/translatedText view group -
+  GET /:groupId/content/:extraId/translatedText view group -
 controllers/audios
   GET /hasAudioUploadSupport -
   PUT /audioListen -

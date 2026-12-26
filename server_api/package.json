@@ -212,7 +212,7 @@
     "test:backend": "node --import tsx --test ./src/tests/*.test.cjs ./test/backend*.test.ts",
     "test:backend:integration": "node --import tsx --test ./test/backend.integration.ts",
     "typecheck:backend": "tsc -p tsconfig.test.json",
-    "test:aoi": "node --experimental-strip-types --test --test-isolation=none test/aoi-analysis.test.ts",
+    "test:aoi": "node --import tsx --test --test-isolation=none test/aoi-analysis.test.ts",
     "start": "nodemon -e ts ts-out/server.js",
     "watch-start": "DEBUG=router:* tsc --outDir ./ts-out -w & nodemon -q ./ts-out/server.js",
     "dev": "nodemon --config nodemon.json ./ts-out/server.js",

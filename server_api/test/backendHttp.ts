@@ -12,6 +12,7 @@ import type {
   Group,
 } from "../src/models/instances.js";
 
+import { checkPairwise } from "./http/pairwise.js";
 import { checkMedia } from "./http/media.js";
 import { checkUsers } from "./http/users.js";
 import { checkManagement } from "./http/management.js";
@@ -35,7 +36,11 @@ export interface HttpFixture {
     session?: boolean,
   ) => Promise<Response>;
   jobs: QueuedJob[];
-  redisClient: { get: (key: string) => Promise<string | null> };
+  redisClient: {
+    get: (key: string) => Promise<string | null>;
+    setEx: (key: string, seconds: number, value: string) => Promise<unknown>;
+    ttl: (key: string) => Promise<number>;
+  };
   origin: string;
 }
 export interface QueuedJob {
@@ -63,6 +68,7 @@ export async function checkHttp(
   const prefix = randomUUID() + ":";
   const redisClient = {
     get: (key: string) => redis.get(prefix + key),
+    ttl: (key: string) => redis.ttl(prefix + key),
     setEx: (key: string, seconds: number, value: string) =>
       redis.setEx(prefix + key, seconds, value),
     eval: (script: string, opts: { keys: string[]; arguments: string[] }) =>
@@ -80,7 +86,10 @@ export async function checkHttp(
       user: signedIn ? user : undefined,
       isAuthenticated: () => signedIn,
       sessionID: "test-participant",
-      session: { destroy: (done: () => void) => done() },
+      session: {
+        id: "test-participant",
+        destroy: (done: () => void) => done(),
+      },
       logIn(record: User, done: () => void) {
         Object.assign(req, { user: record });
         done();
@@ -149,6 +158,9 @@ export async function checkHttp(
     (await import("../src/services/controllers/recommendations.js")).default,
   );
   await mountPages(ctx, app);
+  const { AllOurIdeasController } =
+    await import("../src/controllers/allOurIdeas.js");
+  app.use("/allOurIdeas", new AllOurIdeasController(new Map()).router);
   const auth = (await import("../src/authorization.cjs")).default;
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (error instanceof auth.UnauthorizedError) return res.sendStatus(401);
@@ -200,6 +212,7 @@ export async function checkHttp(
     await checkImages(fixture);
     await checkFeeds(fixture);
     await checkPages(fixture);
+    await checkPairwise(fixture);
   } finally {
     server.close();
     await once(server, "close");

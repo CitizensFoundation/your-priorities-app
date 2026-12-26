@@ -2,6 +2,11 @@ import { OpenAI } from "openai";
 import { WebSocket } from "ws";
 import log from "../../../utils/loggerTs.js";
 
+export interface AnalysisCache {
+  get(key: string): Promise<string | null>;
+  setEx(key: string, seconds: number, value: string): Promise<unknown>;
+}
+
 export class AiHelper {
   openaiClient: OpenAI;
   wsClientSocket: WebSocket | undefined;
@@ -18,7 +23,7 @@ export class AiHelper {
   temperature = 0.7;
   cacheExpireTime = 60 * 60;
 
-  redisClient?: any;
+  redisClient?: AnalysisCache;
   cacheKeyForFullResponse?: string;
 
   usesMaxCompletionTokens(modelName: string) {
@@ -37,7 +42,7 @@ export class AiHelper {
   }
 
   moderationSystemPrompt = (
-    instructions: string
+    instructions: string,
   ) => `The user will provide you with a question and an answer.
 Your job is to moderate the answer if it passes automated moderation or not.
 Moderation instructions:
@@ -53,9 +58,9 @@ Only output: PASSES or FAILS`;
   getModerationResponse = async (
     instructions: string,
     question: string,
-    answerToModerate: string
+    answerToModerate: string,
   ) => {
-    const messages = [
+    const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
       {
         role: "system",
         content: this.moderationSystemPrompt(instructions),
@@ -64,9 +69,7 @@ Only output: PASSES or FAILS`;
         role: "user",
         content: this.moderationUserPrompt(question, answerToModerate),
       },
-    ] as OpenAI.Chat.Completions.ChatCompletionMessageParam[];
-
-    log.info(JSON.stringify(messages, null, 2));
+    ];
 
     const response = await this.openaiClient.chat.completions.create({
       model: this.modelName,
@@ -84,7 +87,7 @@ Only output: PASSES or FAILS`;
     ) {
       log.info("Moderation response:", response.choices[0].message.content);
       return ["PASSES", "PASS"].includes(
-        response.choices[0].message.content.toUpperCase()
+        response.choices[0].message.content.toUpperCase(),
       )
         ? true
         : false;
@@ -94,15 +97,16 @@ Only output: PASSES or FAILS`;
   };
 
   async streamChatCompletions(
-    messages: any[],
+    messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
     modelName = this.modelName,
-    uniqueToken?: string
+    uniqueToken?: string,
   ): Promise<void> {
-    const requestParams: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming = {
-      model: modelName,
-      messages,
-      stream: true,
-    };
+    const requestParams: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming =
+      {
+        model: modelName,
+        messages,
+        stream: true,
+      };
 
     if (this.usesMaxCompletionTokens(modelName)) {
       requestParams.max_completion_tokens = this.maxTokens;
@@ -111,9 +115,8 @@ Only output: PASSES or FAILS`;
       requestParams.temperature = this.temperature;
     }
 
-    const stream = await this.openaiClient.chat.completions.create(
-      requestParams
-    );
+    const stream =
+      await this.openaiClient.chat.completions.create(requestParams);
 
     await this.streamWebSocketResponses(stream, uniqueToken);
   }
@@ -122,7 +125,7 @@ Only output: PASSES or FAILS`;
     sender: string,
     message: string,
     type = "stream",
-    uniqueToken?: string
+    uniqueToken?: string,
   ) {
     this.wsClientSocket?.send(
       JSON.stringify({
@@ -130,54 +133,50 @@ Only output: PASSES or FAILS`;
         type: type,
         message,
         uniqueToken,
-      })
+      }),
     );
   }
 
   async streamWebSocketResponses(
     stream: AsyncIterable<OpenAI.Chat.Completions.ChatCompletionChunk>,
-    uniqueToken?: string
+    uniqueToken?: string,
   ) {
-    return new Promise<void>(async (resolve, reject) => {
-      this.sendToClient("assistant", "", "start", uniqueToken);
-      try {
-        let botMessage = "";
-        for await (const part of stream) {
-          const content = part.choices[0].delta.content;
-          if (content) {
-            this.sendToClient("assistant", content, "stream", uniqueToken);
-            botMessage += content;
-          }
+    this.sendToClient("assistant", "", "start", uniqueToken);
+    try {
+      let botMessage = "";
+      for await (const part of stream) {
+        const content = part.choices[0]?.delta.content;
+        if (content) {
+          this.sendToClient("assistant", content, "stream", uniqueToken);
+          botMessage += content;
         }
-
-        if (this.redisClient && this.cacheKeyForFullResponse) {
-          this.redisClient.set(
-            this.cacheKeyForFullResponse,
-            botMessage,
-            "EX",
-            this.cacheExpireTime
-          );
-        }
-      } catch (error) {
-        log.error(error);
-        this.sendToClient(
-          "assistant",
-          "There has been an error, please retry",
-          "error",
-          uniqueToken
-        );
-        reject();
-      } finally {
-        this.sendToClient("assistant", "", "end", uniqueToken);
       }
-      resolve();
-    });
+
+      if (this.redisClient && this.cacheKeyForFullResponse) {
+        await this.redisClient.setEx(
+          this.cacheKeyForFullResponse,
+          this.cacheExpireTime,
+          botMessage,
+        );
+      }
+    } catch (error) {
+      log.error(error);
+      this.sendToClient(
+        "assistant",
+        "There has been an error, please retry",
+        "error",
+        uniqueToken,
+      );
+      throw error;
+    } finally {
+      this.sendToClient("assistant", "", "end", uniqueToken);
+    }
   }
 
   async getAnswerIdeas(
     question: string,
     previousIdeas: string[] | null,
-    firstMessage: string | null
+    firstMessage: string | null,
   ): Promise<string | null | undefined> {
     try {
       const moderationResponse = await this.openaiClient.moderations.create({
@@ -199,7 +198,7 @@ Only output: PASSES or FAILS`;
           previewIdeasText = `Previous answer ideas:\n${JSON.stringify(
             previousIdeas,
             null,
-            2
+            2,
           )}\n\n`;
 
           if (firstMessage) {
@@ -208,7 +207,7 @@ Only output: PASSES or FAILS`;
           }
         }
 
-        const messages = [
+        const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           {
             role: "system",
             content: `You are a highly competent AI that is able to generate clear answer ideas for questions.
@@ -232,7 +231,7 @@ Only output: PASSES or FAILS`;
       this.sendToClient(
         "assistant",
         "There has been an error, please retry",
-        "error"
+        "error",
       );
       return null;
     }
@@ -243,11 +242,11 @@ Only output: PASSES or FAILS`;
     contextPrompt: string,
     answers: AoiChoiceData[],
     cacheKeyForFullResponse: string,
-    redisClient: any,
+    redisClient: AnalysisCache,
     locale: string,
     topOrBottomIdeasText: string,
     typeOfAnalysisText: string,
-    uniqueToken?: string
+    uniqueToken?: string,
   ): Promise<string | null | undefined> {
     this.redisClient = redisClient;
     this.cacheKeyForFullResponse = cacheKeyForFullResponse;
@@ -279,7 +278,7 @@ Only output: PASSES or FAILS`;
     const answersText = answers
       .map(
         (answer) =>
-          `${answer.data.content} (Won: ${answer.wins}, Lost: ${answer.losses})`
+          `${answer.data.content} (Won: ${answer.wins}, Lost: ${answer.losses})`,
       )
       .join("\n");
 
@@ -294,7 +293,7 @@ Only output: PASSES or FAILS`;
         log.error("Flagged:", answersText);
         return;
       } else {
-        const messages = [
+        const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
           {
             role: "system",
             content: `${basePrePrompt}\n${contextPrompt}`,
@@ -307,9 +306,13 @@ Only output: PASSES or FAILS`;
               Language to output: ${locale}
               Answers to analyse:\n${answersText}`,
           },
-        ] as any;
+        ];
 
-        this.streamChatCompletions(messages, this.analysisModelName, uniqueToken);
+        void this.streamChatCompletions(
+          messages,
+          this.analysisModelName,
+          uniqueToken,
+        ).catch((error) => log.error("Could not stream analysis", { error }));
       }
     } catch (error) {
       log.error("Error in getAiAnalysis:", error);
@@ -317,7 +320,7 @@ Only output: PASSES or FAILS`;
         "assistant",
         "There has been an error, please retry",
         "error",
-        uniqueToken
+        uniqueToken,
       );
     }
   }

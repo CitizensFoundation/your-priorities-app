@@ -1,69 +1,75 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import crypto from "node:crypto";
 import { test } from "node:test";
-import vm from "node:vm";
-import { transformSync } from "esbuild";
+import { analyze } from "../src/controllers/allOurIdeas/analysis.js";
+import { Pairwise } from "../src/controllers/allOurIdeas/pairwise.js";
 
-const source = readFileSync(new URL("../src/controllers/allOurIdeas.ts", import.meta.url), "utf8");
-const { code: output } = transformSync(source, { loader: "ts", format: "cjs" });
-
-async function requestAnalysis({ range = 3, questionStatus = 200, choicesStatus = 200,
-  activeChoices = 9, cached = true, requestId = undefined as unknown } = {}) {
+async function requestAnalysis({
+  range = 3,
+  questionStatus = 200,
+  choicesStatus = 200,
+  activeChoices = 9,
+  cached = true,
+  requestId = undefined as unknown,
+} = {}) {
   const requests: string[] = [];
   const errors: string[] = [];
   const aiCalls: unknown[][] = [];
-  const group = { configuration: { allOurIdeas: { earl: {
-    question_id: 52,
-    configuration: { analysis_config: { analyses: [{ ideasIdsRange: range,
-      analysisTypes: [{ contextPrompt: "Summarize", label: "Main points" }],
-    }] } },
-  } } } };
-  const imports: Record<string, unknown> = {
-    "../models/index.cjs": { Group: { findOne: async () => group } },
-    "../utils/loggerTs.js": { info() {}, warn() {}, error(error: Error) { errors.push(error.message); } },
-    "../services/engine/allOurIdeas/aiHelper.js": { AiHelper: class {
-      async getAiAnalysis(...args: unknown[]) { aiCalls.push(args); }
-    } },
-    crypto,
-  };
-  const mockedRequire = (name: string) => {
-    if (name in imports) return imports[name];
-    if (["redis", "ws", "uuid", "express", "openai", "../authorization.cjs",
-      "../services/engine/allOurIdeas/explainAnswersAssistant.js",
-      "../services/workers/queue.cjs"].includes(name)) return {};
-    throw new Error(`Unexpected controller import: ${name}`);
-  };
   const fetch = async (url: string) => {
     requests.push(url);
     const choices = url.includes("/choices.json");
     const status = choices ? choicesStatus : questionStatus;
-    return { status, ok: status === 200, statusText: status === 200 ? "OK" : "Upstream failure",
+    return {
+      status,
+      ok: status === 200,
+      statusText: status === 200 ? "OK" : "Upstream failure",
       async json() {
-        assert.equal(status, 200, "Failed responses must be checked before JSON parsing");
+        assert.equal(
+          status,
+          200,
+          "Failed responses must be checked before JSON parsing",
+        );
         return choices
-          ? [{ id: 7, data: JSON.stringify({ content: "One answer", choiceId: 7 }) }]
+          ? [
+              {
+                id: 7,
+                data: JSON.stringify({ content: "One answer", choiceId: 7 }),
+              },
+            ]
           : { choices_count: activeChoices + 1, inactive_choices_count: 1 };
       },
     };
   };
-  const module = { exports: {} as any };
-  vm.runInNewContext(`(function(require, module, exports) { ${output}\n })`, {
-    fetch, Buffer, URLSearchParams,
-    process: { env: { PAIRWISE_API_HOST: "http://pairwise.test" } },
-  })(mockedRequire, module, module.exports);
-  const controller = Object.create(module.exports.AllOurIdeasController.prototype);
-  controller.wsClients = new Map();
-  const response = { code: 200, body: undefined as any,
-    status(code: number) { this.code = code; return this; },
-    send(body: unknown) { this.body = body; },
-    json(body: unknown) { this.body = body; },
-  };
-  // Analysis must not need a voting session or create a visitor appearance.
-  await controller.analysis({
-    params: { groupId: "1", analysisIndex: "0", analysisTypeIndex: "0", wsClientSocketId: "test" },
-    query: requestId === undefined ? {} : { requestId }, redisClient: { get: async () => cached ? "Cached analysis" : null },
-  }, response);
+  const response = await analyze(
+    {
+      groupId: "1",
+      analysisIndex: "0",
+      analysisTypeIndex: "0",
+      requestId,
+      redis: {
+        get: async () => (cached ? "Cached analysis" : null),
+        setEx: async () => {},
+      },
+    },
+    {
+      client: new Pairwise(fetch, "http://pairwise.test"),
+      load: async () => ({
+        questionId: 52,
+        analyses: [
+          {
+            ideasIdsRange: range,
+            analysisTypes: [
+              { contextPrompt: "Summarize", label: "Main points" },
+            ],
+          },
+        ],
+      }),
+      generate: async (...args) => {
+        aiCalls.push(args);
+      },
+      report: (error) =>
+        errors.push(error instanceof Error ? error.message : String(error)),
+    },
+  );
   return { requests, errors, aiCalls, response };
 }
 
@@ -71,9 +77,15 @@ test("top-answer analysis succeeds without requesting question metadata", async 
   const result = await requestAnalysis({ questionStatus: 503 });
   assert.equal(result.response.code, 200);
   assert.equal(result.response.body.cachedAnalysis, "Cached analysis");
-  assert.equal(result.response.body.selectedChoices[0].data.content, "One answer");
+  assert.equal(
+    result.response.body.selectedChoices[0].data.content,
+    "One answer",
+  );
   assert.equal(result.requests.length, 1);
-  assert.match(result.requests[0], /choices\.json\?all=1&show_all=true&limit=3&offset=0$/);
+  assert.match(
+    result.requests[0],
+    /choices\.json\?all=1&show_all=true&limit=3&offset=0$/,
+  );
   assert.equal(result.aiCalls.length, 0);
 });
 
@@ -114,7 +126,6 @@ test("uncached top-answer analysis starts generation without a question request"
   assert.equal(result.aiCalls[0][8], "aoi-analysis-0-0");
 });
 
-
 test("generation uses an attempt-specific stream token when a request ID is supplied", async () => {
   const firstId = "315d6ec2-b366-4b13-8e1a-c8309f529400";
   const secondId = "315d6ec2-b366-4b13-8e1a-c8309f529401";
@@ -126,7 +137,12 @@ test("generation uses an attempt-specific stream token when a request ID is supp
   assert.equal(second.aiCalls[0][8], `aoi-analysis-0-0-${secondId}`);
 });
 
-for (const requestId of ["", "bad/token", "x".repeat(65), ["multiple", "values"]]) {
+for (const requestId of [
+  "",
+  "bad/token",
+  "x".repeat(65),
+  ["multiple", "values"],
+]) {
   test(`invalid request IDs are rejected before fetching or generating: ${JSON.stringify(requestId)}`, async () => {
     const result = await requestAnalysis({ cached: false, requestId });
     assert.equal(result.response.code, 400);
@@ -134,7 +150,6 @@ for (const requestId of ["", "bad/token", "x".repeat(65), ["multiple", "values"]
     assert.equal(result.aiCalls.length, 0);
   });
 }
-
 
 test("opaque hexadecimal fallback IDs are accepted for HTTP-origin browsers", async () => {
   const requestId = "fd91d0b431fb1f6d91ee34797c2b0118";
