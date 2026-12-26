@@ -210,6 +210,7 @@
     "publish_local": "npm run build;npm pack && node repack && node publish.js http://localhost:4873",
     "test": "npm run test:backend && npm run test:aoi && npm run test:live-workflows",
     "test:backend": "node --import tsx --test ./src/tests/*.test.cjs ./test/backend*.test.ts",
+    "test:backend:integration": "node --import tsx --test ./test/backend.integration.ts",
     "typecheck:backend": "tsc -p tsconfig.test.json",
     "test:aoi": "node --experimental-strip-types --test --test-isolation=none test/aoi-analysis.test.ts",
     "start": "nodemon -e ts ts-out/server.js",

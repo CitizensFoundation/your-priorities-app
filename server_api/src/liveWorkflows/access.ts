@@ -15,7 +15,7 @@ export async function groupAccess(groupId: number, userId: number) {
   const group = await models.Group.findByPk(groupId);
   if (!group || group.get("deleted")) throw new NotFoundError("Group", groupId);
   const membership = group as unknown as GroupMembership;
-  const community = await models.Community.findByPk(group.get("community_id"));
+  const community = await models.Community.findByPk(group.get("community_id") ?? undefined);
   const admin =
     group.get("user_id") === userId ||
     (await membership.hasGroupAdmin(userId)) ||

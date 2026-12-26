@@ -95,7 +95,7 @@ import log from "../../utils/loggerTs.js";
 
     await NewAiModelSetup.setupApiKeysForGroup(group);
 
-    const privateConfig = (group.private_access_configuration ?? []) as any[];
+    const privateConfig = group.private_access_configuration ?? [];
 
     for (const agent of subAgents) {
       log.info(`Updating agent ${agent.id} to use model ${newModel.name}`);
@@ -108,7 +108,7 @@ import log from "../../utils/loggerTs.js";
           const entry = privateConfig.find((p) => p.aiModelId === current.id);
           if (entry) {
             log.info(
-              `Updating entry ${entry.id} to use model ${newModel.name}`
+              `Updating entry ${entry.aiModelId} to use model ${newModel.name}`
             );
             entry.aiModelId = newModel.id;
           } else {

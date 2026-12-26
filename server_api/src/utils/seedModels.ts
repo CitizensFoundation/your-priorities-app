@@ -299,13 +299,9 @@ async function seedAllModels() {
       email: userEmail,
       name: userName, // Or a dedicated name argument if preferred
       status: "active",
-      // Attempt to set default notifications, fallback if AcNotification not on mainDb
-      notifications_settings: mainDb.AcNotification
-        ? mainDb.AcNotification.defaultNotificationSettings
-        : { email: true },
+      notifications_settings: mainDb.AcNotification.defaultNotificationSettings,
     });
 
-    // createPasswordHash is an instance method on User model from user.cjs
     const salt = bcrypt.genSaltSync(10);
     newUser.encrypted_password = bcrypt.hashSync(userPassword, salt);
 
@@ -328,15 +324,12 @@ async function seedAllModels() {
       default_locale: "en",
       ip_address: "::1", // Using localhost IP
       user_agent: "seedModelsScript/1.0",
-      user_id: newUser.id, // Associate domain with the new user
       configuration: {},
       secret_api_keys: {},
       data: {},
       other_social_media_info: {},
       public_api_keys: {},
       info_texts: {},
-      // Fill other required non-nullable fields based on domain.cjs definition if any
-      // deleted: false, (already defaults to false)
     });
 
     await newDomain.save();
@@ -344,28 +337,10 @@ async function seedAllModels() {
       `Domain ${newDomain.name} created with ID: ${newDomain.id} and domain_name: ${newDomain.domain_name}`
     );
 
-    // Associate User with Domain
-    if (typeof newDomain.addDomainUsers === "function") {
-      await newDomain.addDomainUsers(newUser);
-      log.info(
-        `User ${newUser.email} added to domain ${newDomain.domain_name} as a user.`
-      );
-    } else {
-      log.warn(
-        `newDomain.addDomainUsers is not a function. Skipping adding user to domain users.`
-      );
-    }
-
-    if (typeof newDomain.addDomainAdmins === "function") {
-      await newDomain.addDomainAdmins(newUser);
-      log.info(
-        `User ${newUser.email} added to domain ${newDomain.domain_name} as an admin.`
-      );
-    } else {
-      log.warn(
-        `newDomain.addDomainAdmins is not a function. Skipping adding user to domain admins.`
-      );
-    }
+    // Membership lives in the join tables, not a user_id column on Domain.
+    await newDomain.addDomainUser(newUser);
+    await newDomain.addDomainAdmin(newUser);
+    log.info('Added the seed user to the domain as a member and administrator.');
 
     log.info("--- User and Domain Creation Complete ---");
 

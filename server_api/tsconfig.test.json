@@ -4,5 +4,5 @@
     "rootDir": ".",
     "noEmit": true
   },
-  "files": ["test/backend.test.ts"]
+  "files": ["test/backend.test.ts", "test/backend.integration.ts"]
 }

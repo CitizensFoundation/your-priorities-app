@@ -1,8 +1,10 @@
-"use strict";
+import type { BackendSequelize, ColumnTypes } from "./types.js";
+import queue from "../services/workers/queue.cjs";
 
-const queue = require("../services/workers/queue.cjs");
-
-module.exports = (sequelize, DataTypes) => {
+export default function defineCampaign(
+  sequelize: BackendSequelize,
+  DataTypes: ColumnTypes,
+) {
   const Campaign = sequelize.define(
     "Campaign",
     {
@@ -73,7 +75,7 @@ module.exports = (sequelize, DataTypes) => {
           fields: ["id", "user_id", "deleted", "active"],
         },
       ],
-    }
+    },
   );
 
   Campaign.associate = (models) => {
@@ -85,4 +87,4 @@ module.exports = (sequelize, DataTypes) => {
   };
 
   return Campaign;
-};
+}

@@ -19,7 +19,7 @@ import log from "../../utils/loggerTs.js";
       log.error(`User ${email} not found`);
       process.exit(1);
     }
-    await domain.removeDomainUsers!(user);
+    await domain.removeDomainUser(user);
     log.info(`Removed ${email} from domain ${domain.name}`);
     process.exit(0);
   } catch (err) {

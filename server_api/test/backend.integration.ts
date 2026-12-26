@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import { Sequelize } from "sequelize";
+
+for (const key of [
+  "FORCE_DB_SYNC",
+  "FORCE_DB_INDEX_SYNC",
+  "AIRBRAKE_PROJECT_ID",
+  "REDIS_URL",
+  "REDIS_WORKER_URL",
+]) {
+  delete process.env[key];
+}
+process.env.NODE_ENV = "test";
+process.env.WINSTON_LOG_LEVEL = "none";
+process.env.AWS_EC2_METADATA_DISABLED = "true";
+
+test(
+  "BullMQ delivers one job and ignores duplicate worker registration",
+  { timeout: 15000 },
+  async () => {
+    const url = process.env.YP_TEST_REDIS_URL;
+    assert.ok(url, "Set YP_TEST_REDIS_URL to a disposable Redis server");
+    const { YpQueue, queueOptions } =
+      await import("../src/services/workers/queue.js");
+    const queue = new YpQueue(
+      queueOptions({ REDIS_URL: url, MAIN_QUEUE_NAME: "test-" + randomUUID() }),
+    );
+    try {
+      const delivered = Promise.withResolvers<number>();
+      queue.process("process-activity", 1, (job, done) => {
+        delivered.resolve(Number(job.data.id));
+        done();
+      });
+      queue.process("process-activity", 2, (_job, done) => {
+        delivered.reject(new Error("duplicate worker"));
+        done();
+      });
+      queue.add("process-activity", { id: 317 }, "critical");
+      assert.equal(await delivered.promise, 317);
+      assert.equal(
+        await queue.getQueue("process-activity").getWorkersCount(),
+        1,
+      );
+    } finally {
+      await queue.close();
+    }
+  },
+);
+
+test("PostgreSQL sync, joins, category images, background jobs and transaction cleanup", async () => {
+  const database = process.env.YP_TEST_DATABASE_NAME;
+  assert.ok(
+    database?.endsWith("_test"),
+    "Use a new, empty YP_TEST_DATABASE_NAME ending in _test",
+  );
+  const sequelize = new Sequelize({
+    dialect: "postgres",
+    host: process.env.YP_TEST_DATABASE_HOST ?? "127.0.0.1",
+    port: Number(process.env.YP_TEST_DATABASE_PORT ?? 5432),
+    username: process.env.YP_TEST_DATABASE_USERNAME,
+    password: process.env.YP_TEST_DATABASE_PASSWORD,
+    database,
+    logging: false,
+  });
+  try {
+    const { registerModels } = await import("../src/models/registry.js");
+    const models = registerModels(sequelize);
+    const query = sequelize.getQueryInterface();
+    assert.deepEqual(
+      await query.showAllTables(),
+      [],
+      "Integration database must be empty",
+    );
+    await sequelize.sync();
+    const tables = await query.showAllTables();
+    assert.equal(tables.length, 81);
+    for (const model of Object.values(models))
+      assert.ok(tables.includes(model.tableName), model.tableName);
+
+    const client = { ip_address: "127.0.0.1", user_agent: "port test" };
+    const user = await models.User.create({
+      name: "Tester",
+      email: "test@example.invalid",
+      status: "active",
+    });
+    const domain = await models.Domain.create({
+      ...client,
+      name: "Test",
+      domain_name: "example.invalid",
+      access: 1,
+      default_locale: "en",
+    });
+    await domain.addDomainUser(user);
+    assert.ok(await domain.hasDomainUser(user.id));
+    const community = await models.Community.create({
+      ...client,
+      name: "Test",
+      hostname: "test",
+      domain_id: domain.id,
+      access: 1,
+      user_id: user.id,
+    });
+    const group = await models.Group.create({
+      community_id: community.id,
+      user_id: user.id,
+      name: "Test",
+      access: 1,
+    });
+    await group.addGroupAdmin(user);
+    assert.ok(await group.hasGroupAdmin(user.id));
+
+    const category = await models.Category.create({
+      name: "Test",
+      description: "Test",
+      group_id: group.id,
+    });
+    const image = await models.Image.create({
+      ...client,
+      name: "Icon",
+      user_id: user.id,
+    });
+    await new Promise<void>((resolve, reject) =>
+      category.setupImages(
+        { uploadedIconImageId: image.id, uploadedHeaderImageId: image.id },
+        (error) => (error ? reject(error) : resolve()),
+      ),
+    );
+    assert.deepEqual(
+      (await category.getCategoryIconImages()).map((record) => record.id),
+      [image.id],
+    );
+    assert.deepEqual(
+      (await category.getCategoryHeaderImages()).map((record) => record.id),
+      [image.id],
+    );
+
+    const job = await models.AcBackgroundJob.createJobAsync(
+      { started: true },
+      {},
+    );
+    assert.equal(job.progress, 5);
+    await models.AcBackgroundJob.updateProgressAsync(job.id, 99);
+    await models.AcBackgroundJob.updateDataAsync(job.id, { completed: true });
+    await job.reload();
+    assert.equal(job.progress, 99);
+    assert.deepEqual(job.data, { completed: true });
+    assert.equal(await models.AcBackgroundJob.destroyJobAsync(job.id), 1);
+
+    const list = await models.AcList.create({
+      group_id: group.id,
+      user_id: user.id,
+    });
+    await new Promise<void>((resolve, reject) => {
+      models.AcList.getList(group.id, (error, result) => {
+        if (error) return reject(error);
+        if (result?.[0].id !== list.id || result[1])
+          return reject(new Error("Unexpected list"));
+        resolve();
+      });
+    });
+    await assert.rejects(
+      new Promise<void>((resolve, reject) => {
+        void models.AcList.addListUsers(
+          list.id,
+          { listUsersEntries: [{ sms: "test" }] },
+          (error) => (error ? reject(error) : resolve()),
+        );
+      }),
+      /sms/,
+    );
+    assert.equal(await models.AcListUser.count(), 0);
+  } finally {
+    await sequelize.close();
+  }
+});
