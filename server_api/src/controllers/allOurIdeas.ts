@@ -377,11 +377,10 @@ export class AllOurIdeasController {
 
   public async getTranslatedText(req: Request, res: Response): Promise<void> {
     try {
-      //@ts-ignore
       models.AcTranslationCache.getTranslation(
         req,
         {},
-        function (error: string, translation: string) {
+        function (error, translation) {
           if (error) {
             log.error(error);
             res.status(500).send("A getTranslatedText error occurred");

@@ -494,6 +494,89 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       },
     );
 
+    await ctx.test(
+      "translation lookups hit legacy cache keys and keep the order of survey options",
+      async (t) => {
+        const cache = models.AcTranslationCache;
+        const post = await models.Post.create({
+          ...client,
+          group_id: group.id,
+          user_id: user.id,
+          content_type: 0,
+          name: "Hello world",
+          description: "Test",
+          status: "published",
+          public_data: {
+            structuredAnswersJson: [
+              { uniqueId: "a", value: 0 },
+              { uniqueId: "b", value: false },
+              { uniqueId: "c", value: "yes" },
+            ],
+          },
+        });
+        await group.update({
+          configuration: {
+            structuredQuestionsJson: [
+              {
+                text: "Options",
+                type: "radios",
+                radioButtons: [{ text: "Yes" }, { text: "No" }],
+              },
+            ],
+          },
+        });
+        await cache.bulkCreate([
+          {
+            index_key: "postName-" + post.id + "-is-1202130084",
+            content: "Halló",
+          },
+          {
+            index_key: "PostAnswer-" + post.id + "-is-621457157",
+            content: JSON.stringify(["0", "false", "já"]),
+          },
+          {
+            index_key: "GroupQuestions-" + group.id + "-is-2308477695",
+            content: JSON.stringify(["Valkostir", "Já", "Nei"]),
+          },
+        ]);
+        const google = t.mock.method(cache, "getTranslationFromGoogle", () =>
+          assert.fail("unexpected translation"),
+        );
+        const surveys = t.mock.method(
+          cache,
+          "getSurveyTranslationsFromGoogle",
+          () => assert.fail("unexpected translation"),
+        );
+        const title = await new Promise((resolve, reject) =>
+          cache.getTranslation(
+            { query: { textType: "postName", targetLanguage: "is_IS" } },
+            post,
+            (err, result) => (err ? reject(err) : resolve(result)),
+          ),
+        );
+        assert.deepEqual(title, { content: "Halló" });
+        const translated = async (
+          lookup: typeof cache.getSurveyAnswerTranslations,
+          id: number,
+        ) =>
+          new Promise((resolve, reject) =>
+            lookup(id, "is_IS", (err, result) =>
+              err ? reject(err) : resolve(result),
+            ),
+          );
+        assert.deepEqual(
+          await translated(cache.getSurveyAnswerTranslations, post.id),
+          ["0", "false", "já"],
+        );
+        assert.deepEqual(
+          await translated(cache.getSurveyQuestionTranslations, group.id),
+          ["Valkostir", "Já", "Nei"],
+        );
+        assert.equal(google.mock.callCount(), 0);
+        assert.equal(surveys.mock.callCount(), 0);
+      },
+    );
+
     const page = { published: true, content: { en: "text" } };
     await models.Page.bulkCreate([
       { ...page, title: { en: "D" }, domain_id: domain.id },

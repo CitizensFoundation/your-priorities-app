@@ -39,7 +39,7 @@ import defineAcMute from "../services/models/ac_mute.js";
 import defineAcNewsFeedItem from "../services/models/ac_news_feed_item.js";
 import defineAcNewsFeedProcessedRange from "../services/models/ac_news_feed_processed_range.js";
 import defineAcNotification from "../services/models/ac_notification.js";
-import defineAcTranslationCache from "../services/models/ac_translation_cache.cjs";
+import defineAcTranslationCache from "../services/models/ac_translation_cache.js";
 import defineAcWatching from "../services/models/ac_watching.js";
 
 /**

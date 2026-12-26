@@ -236,7 +236,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 103, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 102, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -422,3 +422,57 @@ test("link parsing, notification truncation and fingerprint fallbacks stay compa
     "redis://alice:pass@localhost",
   );
 });
+
+test(
+  "translation locale aliases and unsupported language fallback settle without a network call",
+  { timeout: 3000 },
+  async (ctx) => {
+    const cache = models.AcTranslationCache;
+    assert.deepEqual(
+      ["zh_CN", "zh-TW", "sr-latin", "es_ES", "en-GB"].map(cache.fixUpLanguage),
+      ["zh-CN", "zh-TW", "sr-Latn", "es", "en"],
+    );
+    const oldKey = process.env.OPENAI_API_KEY;
+    const previousLanguages = cache.ypLanguages;
+    const { YpLanguages } = await import("../src/utils/ypLanguages.js");
+    cache.ypLanguages = class extends YpLanguages {
+      static override get isoCodesNotInGoogleTranslate() {
+        return ["test"];
+      }
+    };
+    process.env.OPENAI_API_KEY = "offline";
+    ctx.after(() => {
+      cache.ypLanguages = previousLanguages;
+      if (oldKey === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = oldKey;
+    });
+    const fallback = ctx.mock.method(
+      cache,
+      "getSurveyTranslationsFromLlmFallback",
+      async () => [["translated"], {}],
+    );
+    assert.deepEqual(
+      await cache.getSurveyTranslationsFromGoogle(["original"], "test"),
+      [["translated"], {}],
+    );
+    assert.deepEqual(fallback.mock.calls[0].arguments, [["original"], "test"]);
+    assert.equal(
+      await cache.getContentToTranslate(
+        { query: { textType: "pointContent" } },
+        { PointRevisions: [{ content: "old" }, { content: "new" }] },
+      ),
+      "new",
+    );
+    assert.equal(
+      await cache.getContentToTranslate(
+        { query: { textType: "domainWelcomeHtml" } },
+        {
+          configuration: {
+            welcomeHtmlInsteadOfCommunitiesList: "x<AOI_SITE_STATS>y",
+          },
+        },
+      ),
+      "xy",
+    );
+  },
+);

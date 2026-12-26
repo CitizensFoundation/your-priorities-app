@@ -1,3 +1,4 @@
+import type { TranslationMethods } from "../services/models/translation/types.js";
 import type { Audio } from "./instances.js";
 import type {
   MediaInstance,
@@ -156,6 +157,7 @@ export interface InstanceMethods {
 }
 
 export interface StaticMethods {
+  AcTranslationCache: TranslationMethods;
   Audio: MediaMethods<Audio>;
   Video: VideoMethods;
   Image: {
