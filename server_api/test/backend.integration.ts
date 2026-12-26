@@ -104,7 +104,33 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       [],
       "Integration database must be empty",
     );
-    await sequelize.sync();
+    await ctx.test(
+      "first startup waits for sync and a restart keeps one private access index",
+      async () => {
+        const { runLocalMigrations } = await import("../src/migration.js");
+        const startup = {
+          sequelize,
+          initialization: sequelize.sync().then(() => {}),
+        };
+        await runLocalMigrations(startup);
+        await runLocalMigrations(startup);
+        const columns = await query.describeTable("domains");
+        assert.ok(columns.user_id);
+        assert.ok(columns.only_admins_can_create_communities);
+        assert.ok(
+          (await query.describeTable("groups")).private_access_configuration,
+        );
+        const indexes = await query.showIndex("groups");
+        assert.ok(Array.isArray(indexes));
+        assert.equal(
+          indexes.filter(
+            (index: { name: string }) =>
+              index.name === "groups_private_access_configuration_idx",
+          ).length,
+          1,
+        );
+      },
+    );
     const tables = await query.showAllTables();
     assert.equal(tables.length, 81);
     for (const model of Object.values(sequelize.models))
