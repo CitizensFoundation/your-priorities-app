@@ -69,17 +69,47 @@ export interface AnonymizationJob extends ContentOperation {
 
 export interface EmailJob {
   template: string;
-  subject: string;
-  user: { id: number | null; email?: string; name?: string };
+  subject: string | { translateToken: string; contentName?: string };
+  renderedHtml?: string;
+  renderedText?: string;
+  user: {
+    id: number | null;
+    email?: string | null;
+    name?: string | null;
+    default_locale?: string | null;
+  };
   sender_name?: string;
   invite_link?: string;
   token?: string;
-  domain?: object;
-  community?: object;
-  group?: object;
-  post?: object;
-  point?: object;
-  activity?: object;
+  domain?: {
+    id?: number;
+    name?: string;
+    domain_name?: string;
+    default_locale?: string | null;
+  } | null;
+  community?: {
+    id?: number;
+    name?: string;
+    hostname?: string;
+    default_locale?: string | null;
+  } | null;
+  group?: { id?: number; name?: string } | null;
+  post?: {
+    id: number;
+    user_id?: number | null;
+    name: string;
+    description?: string;
+  } | null;
+  point?: {
+    id: number;
+    content: string;
+    Post?: EmailJob["post"];
+    Group?: EmailJob["group"];
+    Community?: EmailJob["community"];
+    Domain?: EmailJob["domain"];
+    User?: { name?: string | null } | null;
+  } | null;
+  activity?: { id: number; type: string };
   object?: object;
   moderation?: object;
   source?: string;
@@ -87,7 +117,7 @@ export interface EmailJob {
   isAutomatedVision?: boolean;
   isReportingContent?: boolean;
   bulkStatusUpdateId?: Id;
-  status_changed_to?: string;
+  status_changed_to?: string | null;
   emailHeader?: string;
   emailFooter?: string;
   header?: string;

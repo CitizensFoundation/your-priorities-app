@@ -1,3 +1,4 @@
+import { checkDelivery } from "./delivery.js";
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "./index.js";
 import { completed } from "../../src/utils/callback.js";
@@ -181,4 +182,14 @@ export async function checkActivity({
       );
     },
   );
+  await checkDelivery({
+    ctx,
+    db,
+    domain,
+    community,
+    group,
+    user: owner,
+    post,
+    jobs,
+  });
 }

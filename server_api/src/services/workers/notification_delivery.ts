@@ -1,0 +1,162 @@
+import models from "../../models/index.cjs";
+import {
+  loadDelivery,
+  address,
+  content,
+  text,
+  type Delivery,
+} from "../engine/notifications/delivery.js";
+import { deliverPointNotification } from "../engine/notifications/point_delivery.js";
+import { deliverPostNotification } from "../engine/notifications/post_delivery.js";
+import { processGeneralNotification } from "../engine/notifications/process_general_notifications.js";
+import queue from "./queue.cjs";
+import { worker } from "./handler.js";
+
+function report(delivery: Delivery) {
+  const { Point, Post } = delivery.activity;
+  const info = Point ? Point.data?.moderation : Post?.data?.moderation;
+  const score = info?.toxicityScore;
+  const moderation = info
+    ? {
+        textUsedForScore: info.textUsedForScore,
+        toxicityScorePercent:
+          score != null ? Math.round(score * 100) + "%" : undefined,
+      }
+    : undefined;
+  const source = info?.lastReportedBy?.at(-1)?.source;
+  queue.add(
+    "send-one-email",
+    {
+      ...address(delivery),
+      ...content(delivery),
+      source,
+      moderation,
+      subject: {
+        translateToken: Point
+          ? "notification.email.pointReport"
+          : "notification.email.postReport",
+      },
+      template: Point ? "point_activity" : "post_activity",
+      isReportingContent: true,
+      isAutomated: !!source && source !== "user" && source !== "fromUser",
+      isAutomatedVision: source === "visionAPI",
+    },
+    "critical",
+  );
+}
+
+export default worker<"process-notification-delivery">(async (job) => {
+  if (!("id" in job))
+    throw new Error("Notification delivery requires a notification id");
+  const delivery = await loadDelivery(job.id);
+  const { notification, activity, group, community } = delivery;
+  const target = address(delivery);
+  const object = activity.object;
+  const token = text(object?.token);
+  switch (notification.type) {
+    case "notification.user.invite": {
+      if (target.community && process.env.DEFAULT_HOSTNAME)
+        target.community.hostname = process.env.DEFAULT_HOSTNAME;
+      queue.add(
+        "send-one-email",
+        {
+          ...target,
+          template: "user_invite",
+          subject: {
+            translateToken: "notification.email.user_invite",
+            contentName: group?.name ?? community?.name,
+          },
+          sender_name: text(object?.sender_name),
+          invite_link: text(object?.invite_link),
+          token,
+          group: group ? { id: group.id, name: group.name } : null,
+        },
+        "critical",
+      );
+      break;
+    }
+    case "notification.password.recovery":
+      queue.add(
+        "send-one-email",
+        {
+          ...target,
+          subject: { translateToken: "notification.email.password_recovery" },
+          template: "password_recovery",
+          token,
+        },
+        "now",
+      );
+      break;
+    case "notification.password.changed":
+      if (token)
+        queue.add(
+          "send-one-email",
+          {
+            ...target,
+            subject: { translateToken: "email.password_changed" },
+            template: "password_changed",
+            token,
+          },
+          "critical",
+        );
+      break;
+    case "notification.report.content":
+      return report(delivery);
+    case "notification.post.status.change": {
+      if (object?.bulkStatusUpdate) return;
+      const change = activity.PostStatusChange;
+      if (!activity.Post || !change)
+        throw new Error("Missing post status change");
+      queue.add(
+        "send-one-email",
+        {
+          ...target,
+          subject: {
+            translateToken: "notification.post.statusChangeSubject",
+            contentName: activity.Post.name,
+          },
+          template: "post_status_change",
+          post: content(delivery).post,
+          content: change.content || "",
+          status_changed_to: change.status_changed_to,
+        },
+        "high",
+      );
+      break;
+    }
+    case "notification.bulk.status.update": {
+      const id = object?.bulkStatusUpdateId;
+      if (typeof id !== "number" && typeof id !== "string")
+        throw new Error("Missing bulk status id");
+      const update = await models.BulkStatusUpdate.findByPk(id, {
+        rejectOnEmpty: true,
+      });
+      queue.add(
+        "send-one-email",
+        {
+          ...target,
+          template: "bulk_status_update",
+          subject: {
+            translateToken: "notification.bulkStatusUpdate",
+            contentName: object?.groupUpdate ? group?.name : community?.name,
+          },
+          bulkStatusUpdateId: id,
+          emailHeader: update.config?.emailHeader,
+          emailFooter: update.config?.emailFooter,
+        },
+        "high",
+      );
+      break;
+    }
+    case "notification.post.new":
+    case "notification.post.endorsement":
+      return deliverPostNotification(delivery);
+    case "notification.point.new":
+    case "notification.point.quality":
+    case "notification.point.newsStory":
+    case "notification.point.comment":
+      return deliverPointNotification(delivery);
+    case "notification.generalUserNotification":
+      return processGeneralNotification(delivery);
+  }
+});

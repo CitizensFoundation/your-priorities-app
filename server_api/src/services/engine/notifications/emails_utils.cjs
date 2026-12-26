@@ -8,7 +8,6 @@ var ejs = require("ejs");
 var i18n = require("../../utils/i18n.js").default;
 var airbrake = null;
 
-const redisConnection = require("../../utils/redisConnection.js").default;
 
 if (process.env.AIRBRAKE_PROJECT_ID) {
   airbrake = require("../../utils/airbrake.js").default;
@@ -24,8 +23,6 @@ var templatesDir = path.resolve(
   "notifications"
 );
 
-var queue = require("../../workers/queue.cjs");
-var models = require("../../../models/index.cjs");
 
 var i18nFilter = function (text) {
   return i18n.t(text);
@@ -164,188 +161,6 @@ const translateSubject = function (subjectHash) {
 
 var linkTo = function (url) {
   return '<a href="' + url + '">' + url + "</a>";
-};
-
-const LIMIT_EMAILS_FOR_SECONDS = 60 * 60;
-const SUPPRESSION_KEYBASE = "uelim_V1_";
-
-const processNotification = (
-  notification,
-  user,
-  template,
-  subject,
-  callback
-) => {
-  var method =
-    user.notifications_settings[notification.from_notification_setting].method;
-  var frequency =
-    user.notifications_settings[notification.from_notification_setting]
-      .frequency;
-
-  if (user.email) {
-    if (method !== models.AcNotification.METHOD_MUTED) {
-      if (frequency === models.AcNotification.FREQUENCY_AS_IT_HAPPENS) {
-        if (
-          (user.email && user.email.indexOf("_anonymous@citizens.is") > -1) ||
-          !(user.email.indexOf("@") > -1)
-        ) {
-          log.info("Email for anonymous or invalid not queued", {
-            email: user.email,
-          });
-          callback();
-        } else if (
-          notification.AcActivities[0].Point &&
-          notification.AcActivities[0].Point.Group &&
-          notification.AcActivities[0].Point.Group.name ===
-            "hidden_public_group_for_domain_level_points"
-        ) {
-          log.info(
-            "Email for hidden_public_group_for_domain_level_points not queued",
-            { email: user.email }
-          );
-          callback();
-        } else {
-          log.info("Email queued", {
-            email: user.email,
-            method: method,
-            frequency: frequency,
-          });
-          queue.add(
-            "send-one-email",
-            {
-              subject: subject,
-              template: template,
-              user: user,
-              domain: notification.AcActivities[0].Domain,
-              group:
-                notification.AcActivities[0].Point &&
-                notification.AcActivities[0].Point.Group
-                  ? notification.AcActivities[0].Point.Group
-                  : notification.AcActivities[0].Group,
-              community: notification.AcActivities[0].Community,
-              activity: notification.AcActivities[0],
-              post: notification.AcActivities[0].Post,
-              point: notification.AcActivities[0].Point,
-            },
-            "medium"
-          );
-          const redisKey = `${SUPPRESSION_KEYBASE}${user.id}`;
-          redisConnection.setEx(
-            redisKey,
-            LIMIT_EMAILS_FOR_SECONDS,
-            JSON.stringify({})
-          );
-          callback();
-        }
-      } else if (method !== models.AcNotification.METHOD_MUTED) {
-        callback();
-        // Disabled for now
-        /*models.AcDelayedNotification.findOrCreate({
-          where: {
-            user_id: user.id,
-            method: method,
-            frequency: frequency
-          },
-          defaults: {
-            user_id: user.id,
-            method: method,
-            frequency: frequency,
-            type: notification.from_notification_setting
-          }
-        }).then( results => {
-          const [ delayedNotification, created ] = results;
-          if (created) {
-            log.info('AcDelayedNotification', { delayedNotificationId: delayedNotification ? delayedNotification.id : -1, context: 'create' });
-          } else {
-            log.info('AcDelayedNotification', { delayedNotificationId: delayedNotification ? delayedNotification.id : -1, context: 'loaded' });
-          }
-          delayedNotification.addAcNotifications(notification).then(function (results) {
-            if (delayedNotification.delivered) {
-              log.info('Notification Email Processing AcDelayedNotification already delivered resetting');
-              delayedNotification.delivered = false;
-              delayedNotification.save().then(function (results) {
-                callback();
-              });
-            } else {
-              callback();
-            }
-          });
-        }).catch(function (error) {
-          callback(error);
-        });*/
-      }
-    } else {
-      callback();
-    }
-  } else {
-    log.warn("Can't find email for user");
-    callback();
-  }
-};
-
-const filterNotificationForDelivery = function (
-  notification,
-  user,
-  template,
-  subject,
-  callback
-) {
-  //log.info("Notification Email Processing", {email: user.email, notification_settings_type: notification.notification_setting_type,
-  //                                              method: method, frequency: frequency});
-
-  if (template === "point_activity") {
-    const group =
-      notification.AcActivities[0].Point &&
-      notification.AcActivities[0].Point.Group
-        ? notification.AcActivities[0].Point.Group
-        : notification.AcActivities[0].Group;
-
-    if (group) {
-      group.hasGroupAdmins(user).then((result) => {
-        if (result) {
-          processNotification(notification, user, template, subject, callback);
-        } else {
-          const redisKey = `${SUPPRESSION_KEYBASE}${user.id}`;
-          redisConnection
-            .get(redisKey)
-            .then((found) => {
-              if (found) {
-                log.info(
-                  `Suppressing emails for user ${user.email} settings ${LIMIT_EMAILS_FOR_SECONDS}`
-                );
-                callback();
-              } else {
-                processNotification(
-                  notification,
-                  user,
-                  template,
-                  subject,
-                  callback
-                );
-              }
-            })
-            .catch((error) => {
-              log.warn("Redis suppression lookup failed, continuing delivery", {
-                err: error,
-                userId: user.id,
-              });
-              processNotification(
-                notification,
-                user,
-                template,
-                subject,
-                callback
-              );
-            });
-        }
-      });
-    } else {
-      log.error("Can't find group for filterNotificationForDelivery");
-      callback();
-    }
-  } else {
-    processNotification(notification, user, template, subject, callback);
-  }
 };
 
 var sendOneEmail = function (emailLocals, callback) {
@@ -771,6 +586,5 @@ var sendOneEmail = function (emailLocals, callback) {
 };
 
 module.exports = {
-  filterNotificationForDelivery: filterNotificationForDelivery,
   sendOneEmail: sendOneEmail,
 };

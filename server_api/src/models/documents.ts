@@ -128,6 +128,7 @@ export interface ModerationReport {
 export interface Moderation {
   lastReportedBy?: ModerationReport[];
   toxicityScore?: number;
+  textUsedForScore?: string;
 }
 export interface ModeratedData {
   moderation?: Moderation;
