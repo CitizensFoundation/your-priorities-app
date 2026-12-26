@@ -5,7 +5,6 @@ const _ = require('lodash');
 const fs = require('fs');
 const request = require("../../utils/requestCompat.js").default;
 const farmhash = require('farmhash');
-const fixTargetLocale = require('./translation_helpers.cjs').fixTargetLocale;
 
 // For post get translations in all locales (that exists)
 // select * from translation_cache where index_key LIKE 'communityContent-728-%-3536451109';

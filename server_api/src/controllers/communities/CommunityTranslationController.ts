@@ -1,11 +1,10 @@
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import { type ApiHandler } from "../../httpTypes.js";
-import translation_helpersModule from "../../services/utils/translation_helpers.cjs";
-const { getTranslatedTextsForCommunity, updateTranslationForCommunity } =
-  translation_helpersModule;
+import { TranslationEditor } from "../shared/TranslationEditor.js";
 import { sendCommunityOrError } from "./responses.js";
 
+const editor = new TranslationEditor("community");
 export class CommunityTranslationController {
   static readonly text: ApiHandler = function (req, res) {
     if (
@@ -65,33 +64,6 @@ export class CommunityTranslationController {
     }
   };
 
-  static readonly allTexts: ApiHandler = function (req, res) {
-    getTranslatedTextsForCommunity(
-      req.query.targetLocale,
-      req.params.id,
-      (results: unknown, error: unknown) => {
-        if (error) {
-          log.error("Error in getting translated texts", { error });
-          res.sendStatus(500);
-        } else {
-          res.send(results);
-        }
-      },
-    );
-  };
-
-  static readonly update: ApiHandler = function (req, res) {
-    updateTranslationForCommunity(
-      req.params.id,
-      req.body,
-      (results: unknown, error: unknown) => {
-        if (error) {
-          log.error("Error in updating translation", { error });
-          res.sendStatus(500);
-        } else {
-          res.send(results);
-        }
-      },
-    );
-  };
+  static readonly allTexts = editor.allTexts;
+  static readonly update = editor.update;
 }

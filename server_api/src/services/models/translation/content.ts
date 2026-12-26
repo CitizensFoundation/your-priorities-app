@@ -1,7 +1,7 @@
 import log from "../../../utils/loggerTs.js";
 import type { TranslationRequest, TranslationSource } from "./types.js";
 
-const groupTextFields = new Set([
+export const groupTextFields = new Set([
   "alternativeTextForNewIdeaButton",
   "alternativeTextForNewIdeaButtonClosed",
   "alternativeTextForNewIdeaButtonHeader",
@@ -137,9 +137,4 @@ export async function getContentToTranslate(
   }
 }
 
-export function fixUpLanguage(language: string) {
-  const locale = language.replace("_", "-");
-  if (locale === "sr-latin") return "sr-Latn";
-  if (locale === "zh-CN" || locale === "zh-TW") return locale;
-  return locale.split("-")[0];
-}
+export { fixUpLanguage } from "./keys.js";

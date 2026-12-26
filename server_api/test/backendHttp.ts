@@ -1,3 +1,4 @@
+import {checkTranslations} from "./http/translations.js";
 import { checkExports } from "./http/exports.js";
 import { checkModeration } from "./http/moderation.js";
 import { checkAnalytics } from "./http/analytics.js";
@@ -222,6 +223,7 @@ export async function checkHttp(
     await checkFeeds(fixture);
     await checkPages(fixture);
     await checkPairwise(fixture);
+    await checkTranslations(fixture);
     await checkMemory(fixture);
     await checkMetadata(fixture);
     await checkAnalytics(fixture);

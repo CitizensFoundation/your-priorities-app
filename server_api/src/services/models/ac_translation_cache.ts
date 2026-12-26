@@ -1,4 +1,4 @@
-import farmhash from "farmhash";
+import { translationKey } from "./translation/keys.js";
 import { Model } from "sequelize";
 import type { BackendSequelize, ColumnTypes } from "../../models/types.js";
 import {
@@ -79,7 +79,7 @@ export default function defineAcTranslationCache(
       return done(null, { content: text });
     }
     const language = fixUpLanguage(locale);
-    const key = `${type}-${source.id}-${language}-${farmhash.hash32(text)}`;
+    const key = translationKey(type, String(source.id), locale, text);
     let stored;
     try {
       stored = await AcTranslationCache.findOne({ where: { index_key: key } });

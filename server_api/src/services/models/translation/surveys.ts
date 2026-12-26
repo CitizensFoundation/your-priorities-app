@@ -1,4 +1,4 @@
-import farmhash from "farmhash";
+import { answerTexts, questionTexts, translationKey } from "./keys.js";
 import type { ModelRegistry, Table } from "../../../models/types.js";
 import type { DbId } from "../../../models/methods.js";
 import type { SurveyDone } from "./types.js";
@@ -41,25 +41,13 @@ export function installSurveyMethods(
         ? group.configuration?.registrationQuestionsJson
         : group.configuration?.structuredQuestionsJson;
       if (!items?.length) return done(null, []);
-      const texts: string[] = [];
-      let combined = "";
-      for (const question of items) {
-        const text = question.text || "";
-        texts.push(text);
-        combined += text;
-        if (["radios", "checkboxes", "dropdown"].includes(question.type))
-          combined = cache.addSubOptionsToTranslationStrings(
-            texts,
-            combined,
-            question,
-          );
-      }
-      const key = [
+      const texts = questionTexts(items);
+      const key = translationKey(
         registration ? "GroupRegQuestions" : "GroupQuestions",
         group.id,
-        language,
-        farmhash.hash32(combined),
-      ].join("-");
+        locale,
+        texts.join(""),
+      );
       cache.getSurveyTranslations(key, texts, language, null, done);
     } catch (error) {
       done(error);
@@ -78,13 +66,8 @@ export function installSurveyMethods(
       });
       const answers = post.public_data?.structuredAnswersJson;
       if (!answers?.length) return done(null, []);
-      const texts = answers.map((answer) => String(answer.value ?? ""));
-      const key = [
-        "PostAnswer",
-        post.id,
-        language,
-        farmhash.hash32(texts.join("")),
-      ].join("-");
+      const texts = answerTexts(answers);
+      const key = translationKey("PostAnswer", post.id, locale, texts.join(""));
       cache.getSurveyTranslations(key, texts, language, post, done);
     } catch (error) {
       done(error);
