@@ -6,6 +6,8 @@
   },
   "exclude": ["webAppsDist", "ts-out", "dist", "src/**/old/**"],
   "files": [
+    "scripts/copyDeclarations.ts",
+    "test/backendBuild.test.ts",
     "test/backend.test.ts",
     "test/backend.integration.ts",
     "test/aoi-analysis.test.ts",

@@ -26,9 +26,18 @@ interface PsChatBotMemoryData extends PsBaseMemoryData {
 }
 
 
+// This file is also loaded by the standalone workflow compiler. Keep it
+// independent from the API request types and their database imports.
+interface YpLoginProvider {
+  name: string;
+  provider: string;
+  protocol: string;
+  endSessionURL?: string;
+  [option: string]: unknown;
+}
+
 declare module "passport-sso" {
   import type { Request, Response } from "express";
-  type LoginProvider = import("./httpTypes.js").LoginProvider;
 
   type SsoAction = (
     strategy: string,
@@ -40,7 +49,7 @@ declare module "passport-sso" {
   const sso: {
     init(
       hosts: string[] | undefined,
-      providers: LoginProvider[] | undefined,
+      providers: YpLoginProvider[] | undefined,
       callbacks: {
         authorize: (...args: never[]) => unknown;
         login: (...args: never[]) => unknown;

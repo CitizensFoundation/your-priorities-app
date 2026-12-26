@@ -3,13 +3,7 @@ import type { RedisClientType } from "@redis/client";
 import type { Request, Response, RequestHandler } from "express";
 import type sso from "passport-sso";
 
-export interface LoginProvider {
-  name: string;
-  provider: string;
-  protocol: string;
-  endSessionURL?: string;
-  [option: string]: unknown;
-}
+export type LoginProvider = YpLoginProvider;
 
 export type RequestDomain = Domain & {
   loginHosts?: string[];
