@@ -1,3 +1,4 @@
+import { checkGroupReports } from "./groupReports.js";
 import { deletionFixture } from "./deletion.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -220,6 +221,7 @@ export async function checkReports(
         assert.ok(all.name.length <= 31);
       },
     );
+    await checkGroupReports(fixture, { makeJob, generate, spreadsheet });
     const pairwise = () =>
       makeJob({
         type: "start-aoi-xls-report-generation",

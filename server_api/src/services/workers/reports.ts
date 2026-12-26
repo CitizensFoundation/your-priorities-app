@@ -5,7 +5,7 @@ import { exportChoiceVotes } from "../engine/reports/xlsAllOurIdeasExport.js";
 import { createFraudAuditReport } from "../engine/moderation/fraud/CreateFraudAuditReport.js";
 import { createXlsCommunityUsersReport } from "../engine/reports/xls_community_users_report.js";
 import docx from "../engine/reports/docx_group_report.cjs";
-import xls from "../engine/reports/xls_group_report.cjs";
+import { createXlsReport } from "../engine/reports/xls_group_report.js";
 
 export default worker<"process-reports">(async (job) => {
   switch (job.type) {
@@ -18,7 +18,7 @@ export default worker<"process-reports">(async (job) => {
     case "start-docx-report-generation":
       return completed((done) => docx.createDocxReport(job, done));
     case "start-xls-report-generation":
-      return completed((done) => xls.createXlsReport(job, done));
+      return createReport(job, createXlsReport);
     default:
       return unknownJob(job);
   }
