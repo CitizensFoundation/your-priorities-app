@@ -29,6 +29,7 @@ export async function completionNotice(
       type: action + scope + "Content" + (failed ? "Error" : "Done"),
       name,
       forwardToUser: true,
+      ...(action === "delete" ? { offerReload: true } : {}),
     },
   });
 }

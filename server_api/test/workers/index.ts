@@ -1,3 +1,5 @@
+import { checkDeletion } from "./deletion.js";
+import { checkRemoval } from "./removal.js";
 import { checkAnonymization } from "./anonymization.js";
 import { checkCounts } from "./counts.js";
 import { checkSpeech } from "./speech.js";
@@ -18,4 +20,6 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkSpeech(fixture);
   await checkCounts(fixture);
   await checkAnonymization(fixture);
+  await checkDeletion(fixture);
+  await checkRemoval(fixture);
 }

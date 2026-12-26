@@ -6,7 +6,7 @@ import activity from "./activity.js";
 import notification_delivery from "./notification_delivery.js";
 import notification_news_feed from "./notification_news_feed.js";
 import bulk_status_update from "./bulk_status_update.js";
-import deletions from "./deletions.cjs";
+import deletions from "./deletions.js";
 import delayedJobs from "./delayed_jobs.js";
 import anonymizations from "./anonymizations.js";
 import moderation from "./moderation.cjs";
