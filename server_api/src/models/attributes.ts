@@ -42,7 +42,7 @@ export interface Attributes {
   };
   BulkStatusUpdate: Timestamps & {
     config: BulkConfig | null;
-    templates: Record<string, unknown> | null;
+    templates: Record<string, unknown> | Record<string, unknown>[] | null;
     name: string;
     sent_at: Date | null;
     deleted: boolean;

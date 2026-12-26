@@ -403,30 +403,24 @@ export default function defineGroup(
       )
         return done();
 
-      await Promise.all([
-        group
-          .addGroupUser(userId, { transaction })
-          .then(() => group.increment("counter_users", { transaction })),
-        (async () => {
-          const community = await sequelize.models.Community.findByPk(
-            group.community_id ?? undefined,
-            { transaction, attributes: ["id"] },
-          );
-          if (
-            community &&
-            !(await community.hasCommunityUser(userId, { transaction }))
-          ) {
-            await community.addCommunityUser(userId, { transaction });
-            await community.increment("counter_users", { transaction });
-          }
-        })(),
-        (async () => {
-          if (!(await req.ypDomain.hasDomainUser(userId, { transaction }))) {
-            await req.ypDomain.addDomainUser(userId, { transaction });
-            await req.ypDomain.increment("counter_users", { transaction });
-          }
-        })(),
-      ]);
+      // A transaction owns one database connection. Issue its queries in order.
+      await group.addGroupUser(userId, { transaction });
+      await group.increment("counter_users", { transaction });
+      const community = await sequelize.models.Community.findByPk(
+        group.community_id ?? undefined,
+        { transaction, attributes: ["id"] },
+      );
+      if (
+        community &&
+        !(await community.hasCommunityUser(userId, { transaction }))
+      ) {
+        await community.addCommunityUser(userId, { transaction });
+        await community.increment("counter_users", { transaction });
+      }
+      if (!(await req.ypDomain.hasDomainUser(userId, { transaction }))) {
+        await req.ypDomain.addDomainUser(userId, { transaction });
+        await req.ypDomain.increment("counter_users", { transaction });
+      }
       if (group.in_group_folder_id) {
         const recount = () => {
           queue.add(

@@ -14,6 +14,7 @@ import type {
 
 import { checkMedia } from "./http/media.js";
 import { checkUsers } from "./http/users.js";
+import { checkManagement } from "./http/management.js";
 import { checkGroups } from "./http/groups.js";
 import { checkContributions } from "./http/contributions.js";
 import { checkCollections } from "./http/collections.js";
@@ -110,6 +111,29 @@ export async function checkHttp(
   app.use("/domains", (await import("../src/controllers/domains.js")).default);
   app.use("/posts", (await import("../src/controllers/posts.js")).default);
   app.use("/points", (await import("../src/controllers/points.js")).default);
+  app.use(
+    "/categories",
+    (await import("../src/controllers/categories.js")).default,
+  );
+  app.use(
+    "/organizations",
+    (await import("../src/controllers/organizations.js")).default,
+  );
+  app.use("/ratings", (await import("../src/controllers/ratings.js")).default);
+  app.use(
+    "/externalIds",
+    (await import("../src/controllers/externalIds.js")).default,
+  );
+  app.use(
+    "/bulk_status_updates",
+    (await import("../src/controllers/bulkStatusUpdates.js")).default,
+  );
+  const auth = (await import("../src/authorization.cjs")).default;
+  const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
+    if (error instanceof auth.UnauthorizedError) return res.sendStatus(401);
+    next(error);
+  };
+  app.use(errors);
   const server = app.listen(0, "127.0.0.1");
   try {
     await once(server, "listening");
@@ -151,6 +175,7 @@ export async function checkHttp(
     await checkCollections(fixture);
     await checkContributions(fixture);
     await checkUsers(fixture);
+    await checkManagement(fixture);
   } finally {
     server.close();
     await once(server, "close");

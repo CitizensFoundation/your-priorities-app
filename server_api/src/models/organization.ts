@@ -101,14 +101,18 @@ export default function defineOrganization(
     return { id: this.id, name: this.name };
   };
 
-  Organization.prototype.updateAllExternalCounters = function (
+  Organization.prototype.updateAllExternalCounters = async function (
     req,
     direction,
     column,
     done,
   ) {
-    if (direction === "up") req.ypDomain.increment(column);
-    else if (direction === "down") req.ypDomain.decrement(column);
+    try {
+      if (direction === "up") await req.ypDomain.increment(column);
+      else await req.ypDomain.decrement(column);
+    } catch (error) {
+      return done(error);
+    }
     done();
   };
 

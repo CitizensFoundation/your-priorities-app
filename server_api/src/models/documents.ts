@@ -10,6 +10,7 @@ export type CommunityConfiguration = Omit<
   "ssnLoginListDataId"
 > & {
   ssnLoginListDataId?: number | null;
+  externalId?: string;
   registrationQuestionsJson?: YpStructuredQuestionData[] | null;
 };
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
@@ -25,7 +26,16 @@ export type PostData = Omit<NonNullable<YpPostData["data"]>, "attachment"> &
     publicPrivateData?: unknown;
   };
 type PostPublicFields = NonNullable<YpPostData["public_data"]>;
-export type PublicPostData = Omit<Partial<PostPublicFields>, "transcript"> & {
+interface RatingTotals {
+  count: number;
+  sum: number;
+  averageRating: number | null;
+}
+export type PublicPostData = Omit<
+  Partial<PostPublicFields>,
+  "transcript" | "ratings"
+> & {
+  ratings?: Record<number, RatingTotals>;
   displayUserNameWithIdea?: boolean;
   transcript?: Partial<PostPublicFields["transcript"]> & {
     audioId?: number;

@@ -135,7 +135,18 @@ export const collectionRules = defineRules({
       !!(await record.hasUser(req.user))
     );
   },
-  "bulkStatusUpdates.admin": communityAdmin,
+  "bulkStatusUpdates.admin": async (entity, req) => {
+    // Rename and sendTest use only the update ID. Resolve its community before
+    // authorizing so an unrelated community with the same number cannot grant access.
+    if (req.params?.id && !req.params.communityId) {
+      const update = await models.BulkStatusUpdate.findByPk(entity.id, {
+        attributes: ["community_id"],
+      });
+      if (!update?.community_id) return false;
+      return communityAdmin({ id: update.community_id }, req);
+    }
+    return communityAdmin(entity, req);
+  },
   "community.marketing": async ({ id }, req) => {
     if (!isAuthenticated(req) || !req.user) return false;
     const community = await models.Community.findOne({
