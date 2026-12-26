@@ -66,7 +66,11 @@ export function postTexts(row: Post) {
   };
 }
 
-export async function listSources(scope: Scope, targetLocale: string) {
+export async function sourceTexts(
+  scope: Scope,
+  targetLocale: string,
+  transaction?: Transaction,
+) {
   const items: Pick<
     YpTranslationTextData,
     "contentId" | "textType" | "originalText" | "indexKey"
@@ -85,12 +89,16 @@ export async function listSources(scope: Scope, targetLocale: string) {
   if (scope.kind === "community") {
     const community = await models.Community.findByPk(scope.id, {
       attributes: communityFields,
+      transaction,
+      lock: transaction?.LOCK.SHARE,
     });
     if (!community) throw new TranslationError(404, "Community not found");
     add(scope.id, communityTexts(community));
   }
   const groups = await models.Group.findAll({
     attributes: groupFields,
+    transaction,
+    lock: transaction?.LOCK.SHARE,
     where:
       scope.kind === "community"
         ? { community_id: scope.id }
@@ -102,10 +110,17 @@ export async function listSources(scope: Scope, targetLocale: string) {
   for (const group of groups) add(group.id, groupTexts(group));
   const posts = await models.Post.findAll({
     attributes: postFields,
+    transaction,
+    lock: transaction?.LOCK.SHARE,
     where: { group_id: groups.map((g) => g.id) },
     order: [["id", "asc"]],
   });
   for (const post of posts) add(post.id, postTexts(post));
+  return { items, groups };
+}
+
+export async function listSources(scope: Scope, targetLocale: string) {
+  const { items, groups } = await sourceTexts(scope, targetLocale);
   const translated = new Map<string, string>();
   for (let i = 0; i < items.length; i += 500) {
     const keys = items.slice(i, i + 500).map((item) => item.indexKey!);

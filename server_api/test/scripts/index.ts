@@ -1,3 +1,4 @@
+import { checkTranslationCommands } from "./translation.js";
 import { checkMoveCommands } from "./move.js";
 import { checkBatchCommands } from "./batch.js";
 import { checkReportsCommands } from "./reports.js";
@@ -19,4 +20,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkReportsCommands(fixture);
   await checkBatchCommands(fixture);
   await checkMoveCommands(fixture);
+  await checkTranslationCommands(fixture);
 }
