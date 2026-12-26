@@ -137,6 +137,109 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       [image.id],
     );
 
+    await ctx.test(
+      "memberships are idempotent and media is scoped to the owner",
+      async () => {
+        const request = {
+          user: { id: user.id },
+          ypDomain: domain,
+          body: {},
+        } as YpRequest;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          await new Promise<void>((resolve, reject) =>
+            models.Group.addUserToGroupIfNeeded(group.id, request, (err) =>
+              err ? reject(err) : resolve(),
+            ),
+          );
+        }
+        assert.ok(await group.hasGroupUser(user.id));
+        assert.ok(await community.hasCommunityUser(user.id));
+        await group.reload();
+        await community.reload();
+        assert.equal(group.counter_users, 1);
+        assert.equal(community.counter_users, 1);
+        const other = await models.User.create({
+          name: "Other",
+          status: "active",
+        });
+        const otherImage = await models.Image.create({
+          ...client,
+          name: "Other image",
+          user_id: other.id,
+        });
+        request.body.staticHtml = JSON.stringify({
+          media: [
+            { id: image.id, type: "image" },
+            { id: otherImage.id, type: "image" },
+          ],
+        });
+        await new Promise<void>((resolve, reject) =>
+          group.setupImages(request, group.id, (err) =>
+            err ? reject(err) : resolve(),
+          ),
+        );
+        assert.ok(await group.hasGroupHtmlImage(image));
+        assert.equal(await group.hasGroupHtmlImage(otherImage), false);
+      },
+    );
+
+    await ctx.test(
+      "sign-in and per-domain electronic identity registration",
+      async () => {
+        const request = { ypDomain: domain } as YpRequest;
+        user.createPasswordHash("test-only-phrase");
+        await user.save();
+        const signedIn = await new Promise<number | undefined>(
+          (resolve, reject) =>
+            models.User.localCallback(
+              request,
+              user.email!,
+              "test-only-phrase",
+              (error, account) => {
+                if (error) reject(error);
+                else resolve(account ? account.id : undefined);
+              },
+            ),
+        );
+        assert.equal(signedIn, user.id);
+
+        const profile = { UserSSN: "synthetic-identity", Name: "Sample" };
+        const register = () =>
+          new Promise<number | undefined>((resolve, reject) =>
+            models.User.serializeSamlUser(
+              profile,
+              request,
+              (error, account) => {
+                if (error) reject(error);
+                else resolve(account?.id);
+              },
+            ),
+          );
+        domain.configuration = {
+          doNotCreateElectronicIdUsersAutomatically: true,
+        };
+        await assert.rejects(register(), (err) => err === "customError");
+        domain.configuration = {};
+        const registered = await register();
+        assert.ok(registered);
+        domain.configuration = {
+          doNotCreateElectronicIdUsersAutomatically: true,
+        };
+        assert.equal(await register(), registered);
+        domain.configuration = { forceSecureSamlEmployeeLogin: true };
+        await assert.rejects(
+          new Promise<void>((resolve, reject) => {
+            models.User.serializeSamlUser(
+              { "urn:mynj:userCode": "sample" },
+              request,
+              (error) => (error ? reject(error) : resolve()),
+            );
+          }),
+          (err) => err === "customError",
+        );
+      },
+    );
+
     const organization = await models.Organization.create({
       ...client,
       name: "Test",

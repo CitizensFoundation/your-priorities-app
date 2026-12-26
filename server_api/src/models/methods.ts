@@ -1,3 +1,7 @@
+import type { IdentityMethods, PasswordCallback } from "./userIdentity.js";
+import type { ModelRegistry } from "./types.js";
+import type { Group } from "./instances.js";
+import type { IncludeOptions } from "sequelize";
 import type {
   ActivityMethods,
   NotificationMethods,
@@ -26,7 +30,7 @@ export interface AccessForm {
   public?: unknown;
   secret?: unknown;
   closed?: unknown;
-  openToCommunity?: unknown;
+  open_to_community?: unknown;
 }
 export interface CollectionAccess {
   ACCESS_PUBLIC: number;
@@ -40,11 +44,11 @@ type CollectionImages = {
   setupImages(body: ImageSelection, done: Done): void;
 };
 export type Counter = Extract<keyof Attributes["Domain"], `counter_${string}`>;
-type CollectionCounters = {
+type CollectionCounters<Column extends Counter = Counter> = {
   updateAllExternalCounters(
     req: YpRequest,
     direction: "up" | "down",
-    column: Counter,
+    column: Column,
     done: Done,
   ): void;
 };
@@ -57,6 +61,31 @@ type PageRead = (
 ) => void;
 
 export interface InstanceMethods {
+  User: {
+    simple(): Pick<User, "id" | "name" | "email">;
+    setLocale(
+      i18n: import("i18next").i18n,
+      domain: Pick<Domain, "default_locale">,
+      community: Pick<Community, "default_locale"> | null | undefined,
+      done: Done,
+    ): void;
+    setupProfileImage(body: ImageSelection, done: Done): void;
+    setupHeaderImage(body: ImageSelection, done: Done): void;
+    setupImages(body: ImageSelection, done: Done): void;
+    createPasswordHash(password: string): void;
+    validatePassword(password: string, done: PasswordCallback): void;
+  };
+  Group: CollectionCounters<Extract<Counter, keyof Attributes["Community"]>> & {
+    CommunityLink?: Community;
+    simple(): { id: number; name: string };
+    getImageFormatUrl(formatId: number): string | undefined;
+    setupLogoImage(req: YpRequest, done: Done): void;
+    setupHeaderImage(req: YpRequest, done: Done): void;
+    setupHtmlMedia(req: YpRequest, groupId: DbId, done: Done): Promise<void>;
+    setupImages(req: YpRequest, groupId: DbId, done: Done): void;
+    setupModerationData(): void;
+    report(req: YpRequest | null, source: string, done: Done): void;
+  };
   Domain: CollectionImages & {
     simple(): { id: number; name: string; domain_name: string };
     ensureApiKeySetup(): void;
@@ -164,13 +193,18 @@ export interface StaticMethods {
     setYpCommunity(req: YpRequest, res: Response, next: NextFunction): void;
     addVideosToCommunity(community: Community, done: Done): void;
   };
-  Group: {
+  Group: CollectionAccess & {
+    masterGroupIncludes(models: ModelRegistry): IncludeOptions[];
+    addVideosAndCommunityLinksToGroups(groups: Group[], done: Done): void;
+    addUserToGroupIfNeeded(groupId: DbId, req: YpRequest, done: Done): void;
+    defaultAttributesPublic: string[];
     ACCESS_PUBLIC: number;
     ACCESS_CLOSED: number;
     ACCESS_SECRET: number;
     ACCESS_OPEN_TO_COMMUNITY: number;
   };
-  User: {
+  User: IdentityMethods & {
+    getUserWithAll(userId: DbId, done: Done<User | null>): void;
     defaultAttributesWithSocialMedia: string[];
     defaultAttributesWithSocialMediaPublic: string[];
     defaultAttributesWithSocialMediaPublicAndEmail: string[];

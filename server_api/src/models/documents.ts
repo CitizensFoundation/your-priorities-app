@@ -1,6 +1,7 @@
 // JSONB documents are extensible across deployments. Give frequently used
 // fields their shared client types while retaining server-only properties.
 export type DomainConfiguration = Partial<YpDomainConfiguration> & {
+  forceSecureSamlEmployeeLogin?: boolean;
   customSAMLErrorHTML?: string;
   useNewVersion?: boolean;
 };
@@ -40,6 +41,7 @@ export interface SecretKeys {
 }
 export type PublicKeys = NonNullable<YpDomainData["public_api_keys"]>;
 export interface PrivateProfile {
+  oidc_provider?: string;
   saml_provider?: string;
   saml_agency?: string;
 }

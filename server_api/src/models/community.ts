@@ -1,10 +1,10 @@
+import { recordReport, setupModerationData } from "./reports.js";
 import { attachImage, lastImageUrl } from "./imageAssociations.js";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 import async from "async";
 import log from "../utils/loggerTs.js";
 import toJson from "../utils/to_json.js";
 import parseDomain from "../utils/parse_domain.js";
-import queue from "../services/workers/queue.cjs";
 import _ from "lodash";
 
 export default function defineCommunity(
@@ -351,39 +351,13 @@ export default function defineCommunity(
     );
   };
 
-  Community.prototype.setupModerationData = function () {
-    this.data ??= {};
-    this.data.moderation ??= {};
-  };
-
+  Community.prototype.setupModerationData = setupModerationData;
   Community.prototype.report = async function (req, source, done) {
-    this.setupModerationData();
-    const moderation = this.data!.moderation!;
-    if (
-      !moderation.lastReportedBy &&
-      (source === "user" || source === "fromUser") &&
-      !moderation.toxicityScore
-    ) {
-      queue.add(
-        "process-moderation",
-        {
-          type: "estimate-collection-toxicity",
-          collectionId: this.id,
-          collectionType: "community",
-        },
-        "high",
-      );
-    }
-    moderation.lastReportedBy = [
-      {
-        date: new Date(),
-        source,
-        userId: req?.user?.id ?? null,
-        userEmail: req?.user ? req.user.email : "anonymous",
-      },
-      ...(moderation.lastReportedBy ?? []),
-    ];
-    this.changed("data", true);
+    recordReport(this, req, source, {
+      type: "estimate-collection-toxicity",
+      collectionId: this.id,
+      collectionType: "community",
+    });
     try {
       await this.save();
       await this.increment("counter_flags");
