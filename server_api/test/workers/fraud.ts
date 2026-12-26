@@ -1,3 +1,4 @@
+import { checkReports } from "./reports.js";
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "./index.js";
 import { deletionFixture } from "./deletion.js";
@@ -247,4 +248,5 @@ export async function checkFraud(fixture: WorkerFixture) {
       );
     },
   );
+  await checkReports(fixture, community);
 }

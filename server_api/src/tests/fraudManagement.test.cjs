@@ -19,7 +19,7 @@ const fraudScannerNotifierPath =
 const validationPath =
   require.resolve("../services/engine/moderation/fraud/FraudRequestValidation.js");
 const fraudAuditReportPath =
-  require.resolve("../services/engine/moderation/fraud/CreateFraudAuditReport.cjs");
+  require.resolve("../services/engine/moderation/fraud/CreateFraudAuditReport.js");
 const queuePath = require.resolve("../services/workers/queue.cjs");
 
 const injectMockModule = (modulePath, moduleExports) => {
@@ -83,9 +83,9 @@ const loadFraudModules = (fakeModels = {}, fakeRecountUtils) => {
   return {
     FraudDelete: require(fraudDeletePath).FraudDelete,
     FraudScannerNotifier: scannerModule.FraudScannerNotifier,
-    FraudAuditReport: require(fraudAuditReportPath).FraudAuditReport,
+
     runFraudScannerNotifier: scannerModule.runFraudScannerNotifier,
-    sanitizeWorksheetName: require(fraudAuditReportPath).sanitizeWorksheetName,
+
     restore() {
       Module._resolveFilename = originalResolveFilename;
       for (const [modulePath, originalModule] of originals) {
@@ -521,48 +521,28 @@ test("fraud action request validation rejects unsafe and invalid inputs", () => 
 });
 
 test("fraud audit report validates community ownership and xlsx metadata", (t) => {
-  const { FraudAuditReport, sanitizeWorksheetName, restore } =
-    loadFraudModules();
-  t.after(restore);
-
-  const report = new FraudAuditReport({
-    communityId: 10,
-    community: {
-      id: 10,
-      name: "Community / With * Invalid : Characters",
-    },
-    userName: "Admin [With] A Very Very Very Long Name",
-    auditReportData: {
-      workPackage: {
-        collectionType: "posts",
-      },
-    },
-  });
+  const { validateAuditReportCommunity } = require(fraudAuditReportPath);
+  const {
+    sanitizeWorksheetName,
+    reportName,
+  } = require("../services/engine/reports/workbook.js");
 
   assert.doesNotThrow(() =>
-    report.validateAuditReportCommunity({
-      data: {
-        workPackage: {
-          communityId: "10",
-        },
-      },
-    }),
+    validateAuditReportCommunity({ workPackage: { communityId: "10" } }, 10),
   );
   assert.throws(
     () =>
-      report.validateAuditReportCommunity({
-        data: {
-          workPackage: {
-            communityId: 11,
-          },
-        },
-      }),
+      validateAuditReportCommunity({ workPackage: { communityId: 11 } }, 10),
     /does not belong/,
   );
-
-  report.setupFilename();
-  assert.ok(report.workPackage.filename.endsWith(".xlsx"));
-  assert.equal(report.workPackage.fileEnding, "xlsx");
+  const filename = reportName(
+    "Community_Users_Export_10",
+    "Community / With * Invalid : Characters",
+    1,
+    "xlsx",
+  );
+  assert.ok(filename.endsWith(".xlsx"));
+  assert.ok(!filename.includes("/"));
 
   const worksheetName = sanitizeWorksheetName(
     "Community Users 10 Admin [With] / Invalid * Long Long Long Long",

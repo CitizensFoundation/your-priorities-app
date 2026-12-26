@@ -14,7 +14,7 @@ import email from "./email.js";
 import queue from "./queue.cjs";
 import speechToText from "./speech_to_text.js";
 import similarities from "./similarities.js";
-import reports from "./reports.cjs";
+import reports from "./reports.js";
 import marketing from "./marketing.js";
 import fraudManagement from "./fraud_management.js";
 import { registerWorkers } from "./registry.js";

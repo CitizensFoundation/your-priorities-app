@@ -2,17 +2,21 @@ import type { Transaction } from "sequelize";
 import models from "../../../../models/index.cjs";
 import type { Collection, FraudItem } from "./types.js";
 
-type LockedSelection = { ids: number[]; transaction: Transaction };
+type Selection =
+  { ids: number[]; transaction: Transaction } | { ids: number[]; audit: true };
 
 // A community predicate on an optional include only filters the nested object.
 // Require each ancestor so a row outside this community never reaches the scan.
 export async function fraudRows(
   collection: Collection,
   communityId: number,
-  selection?: LockedSelection,
+  selection?: Selection,
 ) {
+  const audit = selection && "audit" in selection;
+  const locked =
+    selection && "transaction" in selection ? selection : undefined;
   const group = {
-    model: models.Group,
+    model: audit ? models.Group.unscoped() : models.Group,
     attributes: ["id"],
     required: true,
     where: { community_id: communityId },
@@ -26,13 +30,13 @@ export async function fraudRows(
     ],
   };
   const post = {
-    model: models.Post,
+    model: audit ? models.Post.unscoped() : models.Post,
     attributes: ["id", "name"],
     required: true,
     include: [group],
   };
   const point = {
-    model: models.Point,
+    model: audit ? models.Point.unscoped() : models.Point,
     attributes: ["id"],
     required: true,
     include: [post],
@@ -45,7 +49,7 @@ export async function fraudRows(
         : post;
   // PostgreSQL cannot lock the nullable side of an outer join. Fetch the optional
   // users separately on deletes and lock every ownership link until commit.
-  const include = selection
+  const include = locked
     ? [parent]
     : [
         { model: models.User, attributes: ["id", "email"], required: false },
@@ -61,9 +65,9 @@ export async function fraudRows(
   ];
   const options = {
     include,
-    ...(selection && {
-      where: { id: selection.ids },
-      transaction: selection.transaction,
+    ...(selection && { where: { id: selection.ids } }),
+    ...(locked && {
+      transaction: locked.transaction,
       lock: true,
       order: [["id", "asc"]] as [string, "asc"][],
     }),
@@ -71,27 +75,31 @@ export async function fraudRows(
   const find = async () => {
     switch (collection) {
       case "posts":
-        return models.Post.findAll({
+        return (audit ? models.Post.unscoped() : models.Post).findAll({
           ...options,
           attributes: [...fields, "group_id", "name"],
         });
       case "points":
-        return models.Point.findAll({
+        return (audit ? models.Point.unscoped() : models.Point).findAll({
           ...options,
           attributes: [...fields, "post_id"],
         });
       case "pointQualities":
-        return models.PointQuality.findAll({
+        return (
+          audit ? models.PointQuality.unscoped() : models.PointQuality
+        ).findAll({
           ...options,
           attributes: [...fields, "point_id", "value"],
         });
       case "endorsements":
-        return models.Endorsement.findAll({
+        return (
+          audit ? models.Endorsement.unscoped() : models.Endorsement
+        ).findAll({
           ...options,
           attributes: [...fields, "post_id", "value"],
         });
       case "ratings":
-        return models.Rating.findAll({
+        return (audit ? models.Rating.unscoped() : models.Rating).findAll({
           ...options,
           attributes: [...fields, "post_id", "value", "type_index"],
         });
@@ -100,8 +108,8 @@ export async function fraudRows(
   const rows: FraudItem[] = (await find()).map((row) =>
     row.get({ plain: true }),
   );
-  if (selection) {
-    if (rows.length !== selection.ids.length)
+  if (locked) {
+    if (rows.length !== locked.ids.length)
       throw new Error(
         "Fraud selection does not belong to this community or has changed",
       );
@@ -110,7 +118,7 @@ export async function fraudRows(
         id: rows.flatMap((row) => (row.user_id == null ? [] : [row.user_id])),
       },
       attributes: ["id", "email"],
-      transaction: selection.transaction,
+      transaction: locked.transaction,
     });
     const byId = new Map(users.map((user) => [user.id, user]));
     for (const row of rows)
