@@ -10,7 +10,7 @@ import type { NewsInput, CommentInput } from "./pointWriting.js";
 import type { IdentityMethods, PasswordCallback } from "./userIdentity.js";
 import type { ModelRegistry } from "./types.js";
 import type { Group } from "./instances.js";
-import type { IncludeOptions } from "sequelize";
+import type { IncludeOptions, Transaction } from "sequelize";
 import type {
   ActivityMethods,
   NotificationMethods,
@@ -276,7 +276,12 @@ export interface StaticMethods {
   Group: CollectionAccess & {
     masterGroupIncludes(models: ModelRegistry): IncludeOptions[];
     addVideosAndCommunityLinksToGroups(groups: Group[], done: Done): void;
-    addUserToGroupIfNeeded(groupId: DbId, req: YpRequest, done: Done): void;
+    addUserToGroupIfNeeded(
+      groupId: DbId,
+      req: YpRequest,
+      done: Done,
+      transaction?: Transaction,
+    ): void;
     defaultAttributesPublic: string[];
     ACCESS_PUBLIC: number;
     ACCESS_CLOSED: number;

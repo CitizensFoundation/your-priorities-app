@@ -258,7 +258,12 @@ export interface User
     BelongsToMany<"OrganizationAdmins", "OrganizationAdmin", Organization>,
     BelongsToMany<"OrganizationUsers", "OrganizationUser", Organization>,
     BelongsToMany<"UserProfileVideos", "UserProfileVideo", Video>,
-    HasMany<"Campaigns", "Campaign", Campaign> {}
+    HasMany<"Campaigns", "Campaign", Campaign> {
+  loginProvider?: string;
+  provider?: string;
+  UserSSN?: string | null;
+  isSamlEmployee?: boolean;
+}
 
 export interface UserLegacyPassword
   extends Row<"UserLegacyPassword">, BelongsTo<"User", User> {}

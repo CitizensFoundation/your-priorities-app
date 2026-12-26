@@ -37,6 +37,7 @@ export type PublicPostData = Omit<Partial<PostPublicFields>, "transcript"> & {
 export type PublicPointData = YpPointPublicData;
 export type UserProfile = Partial<YpUserProfileData> & {
   isAnonymousUser?: boolean;
+  trackingParameters?: unknown;
 };
 export type NotificationSettings = Partial<AcNotificationSettingsData>;
 
@@ -66,6 +67,8 @@ export interface SecretKeys {
 }
 export type PublicKeys = NonNullable<YpDomainData["public_api_keys"]>;
 export interface PrivateProfile {
+  apiKey?: string;
+  registration_answers?: unknown;
   oidc_provider?: string;
   saml_provider?: string;
   saml_agency?: string;

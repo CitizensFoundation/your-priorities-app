@@ -382,11 +382,12 @@ export default function defineGroup(
     done();
   };
 
-  Group.addUserToGroupIfNeeded = async (groupId, req, done) => {
+  Group.addUserToGroupIfNeeded = async (groupId, req, done, transaction) => {
     const userId = req.user?.id;
     if (!userId) return done(new Error("Missing user"));
     try {
       const group = await Group.findByPk(groupId, {
+        transaction,
         attributes: [
           "id",
           "community_id",
@@ -398,35 +399,45 @@ export default function defineGroup(
       if (
         !group ||
         group.name === "hidden_public_group_for_domain_level_points" ||
-        (await group.hasGroupUser(userId))
+        (await group.hasGroupUser(userId, { transaction }))
       )
         return done();
 
       await Promise.all([
-        group.addGroupUser(userId).then(() => group.increment("counter_users")),
+        group
+          .addGroupUser(userId, { transaction })
+          .then(() => group.increment("counter_users", { transaction })),
         (async () => {
           const community = await sequelize.models.Community.findByPk(
             group.community_id ?? undefined,
-            { attributes: ["id"] },
+            { transaction, attributes: ["id"] },
           );
-          if (community && !(await community.hasCommunityUser(userId))) {
-            await community.addCommunityUser(userId);
-            await community.increment("counter_users");
+          if (
+            community &&
+            !(await community.hasCommunityUser(userId, { transaction }))
+          ) {
+            await community.addCommunityUser(userId, { transaction });
+            await community.increment("counter_users", { transaction });
           }
         })(),
         (async () => {
-          if (!(await req.ypDomain.hasDomainUser(userId))) {
-            await req.ypDomain.addDomainUser(userId);
-            await req.ypDomain.increment("counter_users");
+          if (!(await req.ypDomain.hasDomainUser(userId, { transaction }))) {
+            await req.ypDomain.addDomainUser(userId, { transaction });
+            await req.ypDomain.increment("counter_users", { transaction });
           }
         })(),
       ]);
-      if (group.in_group_folder_id)
-        queue.add(
-          "delayed-job",
-          { type: "recount-group-folder", groupId },
-          "low",
-        );
+      if (group.in_group_folder_id) {
+        const recount = () => {
+          queue.add(
+            "delayed-job",
+            { type: "recount-group-folder", groupId },
+            "low",
+          );
+        };
+        if (transaction) transaction.afterCommit(recount);
+        else recount();
+      }
     } catch (error) {
       return done(error);
     }

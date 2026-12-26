@@ -30,6 +30,11 @@ declare global {
         import("./models/documents.js").PrivateProfile | null;
     }
     interface Request {
+      // The application passes the persisted Sequelize instance to Passport.
+      logIn(
+        user: import("./models/instances.js").User,
+        done: (error?: unknown) => void,
+      ): void;
       // Populated in the app middleware before mounting the API routers.
       ypDomain: RequestDomain;
       ypCommunity?: RequestCommunity;

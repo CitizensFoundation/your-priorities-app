@@ -13,6 +13,7 @@ import type {
 } from "../src/models/instances.js";
 
 import { checkMedia } from "./http/media.js";
+import { checkUsers } from "./http/users.js";
 import { checkGroups } from "./http/groups.js";
 import { checkContributions } from "./http/contributions.js";
 import { checkCollections } from "./http/collections.js";
@@ -74,9 +75,27 @@ export async function checkHttp(
       useragent: { source: "HTTP port test" },
       user: signedIn ? user : undefined,
       isAuthenticated: () => signedIn,
+      sessionID: "test-participant",
+      session: { destroy: (done: () => void) => done() },
+      logIn(record: User, done: () => void) {
+        Object.assign(req, { user: record });
+        done();
+      },
+      sso: {
+        authenticate(
+          _strategy: string,
+          _options: object,
+          _req: unknown,
+          _res: unknown,
+          done: () => void,
+        ) {
+          done();
+        },
+      },
     });
     next();
   });
+  app.use("/users", (await import("../src/controllers/users.js")).default);
   app.use("/videos", (await import("../src/controllers/videos.js")).default);
   app.use("/audios", (await import("../src/controllers/audios.js")).default);
   app.use(
@@ -131,6 +150,7 @@ export async function checkHttp(
     await checkGroups(fixture);
     await checkCollections(fixture);
     await checkContributions(fixture);
+    await checkUsers(fixture);
   } finally {
     server.close();
     await once(server, "close");

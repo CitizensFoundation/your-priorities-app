@@ -35,7 +35,7 @@ import communities from "./controllers/communities.js";
 import domains from "./controllers/domains.js";
 import organizations from "./controllers/organizations.cjs";
 import points from "./controllers/points.js";
-import users from "./controllers/users.cjs";
+import users from "./controllers/users.js";
 import categories from "./controllers/categories.cjs";
 import images from "./controllers/images.cjs";
 import externalIds from "./controllers/externalIds.cjs";
