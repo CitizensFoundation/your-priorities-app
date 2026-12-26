@@ -5,13 +5,7 @@ import { AgentProductManager } from '../managers/agentProductManager.js';
 import auth from '../../authorization.cjs';
 import log from "../../utils/loggerTs.js";
 
-interface YpRequest extends express.Request<Record<string, string>> {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-}
+import { requireUser, type YpRequest } from "../../httpTypes.js";
 
 
 export class AgentProductController {
@@ -90,6 +84,7 @@ export class AgentProductController {
   };
 
   createAgentProduct = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const data = req.body;
       data.user_id = req.user.id; // Assuming the agent product belongs to the user

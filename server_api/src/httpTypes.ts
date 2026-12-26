@@ -1,0 +1,53 @@
+import type { RedisClientType } from "@redis/client";
+import type { Request, Response } from "express";
+import type sso from "passport-sso";
+
+export interface LoginProvider {
+  name: string;
+  provider: string;
+  protocol: string;
+  endSessionURL?: string;
+  [option: string]: unknown;
+}
+
+export interface RequestDomain extends YpDomainData {
+  configuration: YpDomainConfiguration & {
+    useNewVersion?: boolean;
+    customSAMLErrorHTML?: string;
+  };
+  loginHosts?: string[];
+  loginProviders?: LoginProvider[];
+}
+
+declare global {
+  namespace Express {
+    interface Request {
+      // Populated in the app middleware before mounting the API routers.
+      ypDomain: RequestDomain;
+      ypCommunity?: YpCommunityData;
+      redisClient: RedisClientType;
+      sso: typeof sso;
+      clientAppPath?: string;
+      adminAppPath?: string;
+      dirName?: string;
+      useNewVersion?: boolean;
+      disableNotification?: boolean;
+    }
+  }
+}
+
+declare module "express-session" {
+  interface SessionData {
+    useNewVersion?: boolean;
+  }
+}
+
+// Named API parameters have one value. Express also supports wildcard arrays.
+export type YpRequest = Request<Record<string, string>>;
+
+/** Narrow the session before using its id in controllers that permit guests elsewhere. */
+export function requireUser(req: Request, res: Response): req is Request & { user: Express.User } {
+  if (req.user) return true;
+  res.sendStatus(401);
+  return false;
+}

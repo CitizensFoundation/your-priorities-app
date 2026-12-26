@@ -4,10 +4,7 @@ import auth from "../../authorization.cjs";
 import { TaskManager } from "../tasks/taskManager.js";
 import log from "../../utils/loggerTs.js";
 
-interface YpRequest extends express.Request<Record<string, string>> {
-  redisClient?: any;
-  user?: any;
-}
+import { requireUser, type YpRequest } from "../../httpTypes.js";
 
 export class AgentTaskController {
   public path = "/api/agentTasks";
@@ -43,6 +40,7 @@ export class AgentTaskController {
   }
 
   private startTask = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const { communityIdToClone } = req.body;
       const domainId = parseInt(req.params.domainId);

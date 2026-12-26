@@ -92,7 +92,7 @@ export class SubscriptionManager {
   async cloneCommunityWorkflowTemplate(
     agentProduct: YpAgentProduct,
     domainId: number,
-    currentUser: UserClass
+    currentUser: Pick<YpUserData, "id">
   ): Promise<{ workflow: YpAgentRunWorkflowConfiguration; requiredQuestions?: any[] }> {
     log.info("cloneCommunityWorkflowTemplate", agentProduct, domainId);
     let newCommunity = await this.cloneCommunityTemplate(
@@ -498,7 +498,7 @@ export class SubscriptionManager {
     subscriptionId: number,
     wsClients: Map<string, WebSocket>,
     wsClientId: string,
-    currentUser: UserClass
+    currentUser: Pick<YpUserData, "id">
   ): Promise<{ agentRun: YpAgentProductRun, subscription: YpSubscription }> {
     try {
       // Check if the subscription is active

@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { globSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { after, test } from "node:test";
+import { requireUser } from "../src/httpTypes.js";
 import { pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
 import {
@@ -144,7 +145,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 162, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 161, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -270,4 +271,12 @@ test("unknown image profiles do not inherit object properties", () => {
     "logo",
   );
   assert.match(result.error ?? "", /Unsupported image generation profile/);
+});
+
+test("handlers that require a user reject a missing session before using its id", () => {
+  const statuses: number[] = [];
+  const res = { sendStatus(code: number) { statuses.push(code); } } as Response;
+  assert.equal(requireUser({} as Request, res), false);
+  assert.equal(requireUser({ user: { id: 1 } } as Request, res), true);
+  assert.deepEqual(statuses, [401]);
 });

@@ -1,7 +1,7 @@
 import { WebSocket } from "ws";
 import { YpBaseAssistant } from "./baseAssistant.js";
 import { YpBaseChatBotWithVoice } from "./voiceAssistant.js";
-import ioredis from "ioredis";
+import type { ChatMemoryStore } from "../../services/llms/baseChatBot.js";
 
 import log from "../../utils/loggerTs.js";
 
@@ -22,7 +22,7 @@ export abstract class YpBaseAssistantWithVoice extends YpBaseAssistant {
   constructor(
     wsClientId: string,
     wsClients: Map<string, WebSocket>,
-    redis: ioredis.Redis,
+    redis: ChatMemoryStore,
     voiceEnabled: boolean,
     redisKey: string,
     domainId: number

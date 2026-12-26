@@ -1,18 +1,13 @@
 import { OpenAI } from "openai";
 import WebSocket from "ws";
 import { v4 as uuidv4 } from "uuid";
-import ioredis from "ioredis";
 import log from "../../utils/loggerTs.js";
 
-const DEBUG = false;
-const url =
-process.env.REDIS_MEMORY_URL ||
-process.env.REDIS_URL ||
-"redis://localhost:6379";
-
-const tlsOptions = url.startsWith("rediss://")
-? { rejectUnauthorized: false }
-: undefined;
+// Both node-redis and ioredis can persist assistant memory.
+export interface ChatMemoryStore {
+  get(key: string): Promise<string | null>;
+  set(key: string, value: string): Promise<unknown>;
+}
 
 export class YpBaseChatBot {
   wsClientId: string;
@@ -54,12 +49,12 @@ export class YpBaseChatBot {
     });
   }
 
-  redis: ioredis.default;
+  redis: ChatMemoryStore;
 
   constructor(
     wsClientId: string,
     wsClients: Map<string, WebSocket>,
-    redisConnection: ioredis.default,
+    redisConnection: ChatMemoryStore,
     redisKey: string
   ) {
     this.redis = redisConnection;

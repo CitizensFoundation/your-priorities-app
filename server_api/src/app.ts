@@ -51,7 +51,6 @@ import generateSitemap from "./utils/sitemap_generator.cjs";
 import generateManifest from "./utils/manifest_generator.cjs";
 import toJson from "./utils/to_json.cjs";
 import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.js";
-//@ts-ignore
 import sso from "passport-sso";
 import cors from "cors";
 import log from "./utils/loggerTs.js";
@@ -135,17 +134,7 @@ import { Op } from "sequelize";
 import { WebSocketsManager } from "./webSockets.js";
 import type { LiveWorkflowsController } from "./liveWorkflows/controller.js";
 
-interface YpRequest extends express.Request {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-  clientAppPath?: string;
-  adminAppPath?: string;
-  dirName?: string;
-  useNewVersion?: boolean;
-}
+type YpRequest = express.Request;
 
 export class YourPrioritiesApi {
   public app: express.Application;
@@ -238,7 +227,7 @@ export class YourPrioritiesApi {
       (req: YpRequest, res: express.Response, next: NextFunction) => {
         req.useNewVersion = this.determineVersion(req);
         if (req.session) {
-          (req.session as any).useNewVersion = req.useNewVersion;
+          req.session.useNewVersion = req.useNewVersion;
         } else {
           log.error("Session not found in request");
         }
@@ -432,8 +421,8 @@ export class YourPrioritiesApi {
     if (req.query.useNewVersion === "false") return false;
 
     // Then check session
-    if ((req.session as any).useNewVersion === true) return true;
-    if ((req.session as any).useNewVersion === false) return false;
+    if (req.session.useNewVersion === true) return true;
+    if (req.session.useNewVersion === false) return false;
 
     // Finally, check domain configuration
     if (req.ypDomain?.configuration?.useNewVersion === true) return true;
@@ -658,7 +647,7 @@ export class YourPrioritiesApi {
       throw new Error("SESSION_SECRET is not set");
     }
 
-    let cookieValues: any = {
+    const cookieValues: session.CookieOptions & { autoSubDomain: boolean } = {
       autoSubDomain: true,
     };
 
@@ -678,10 +667,8 @@ export class YourPrioritiesApi {
 
     if (this.app.get("env") === "production") {
       this.app.set("trust proxy", 3); // Trust three proxies
-      //@ts-ignore
       sessionConfig.cookie.secure = true; // serve secure cookies
     }
-    //@ts-ignore
     this.app.use(session(sessionConfig));
   }
 
@@ -907,7 +894,7 @@ export class YourPrioritiesApi {
               error.url = req.url;
               res.sendStatus(401);
             } else {
-              if (req.user.DestinationSSN === "6012101260") {
+              if (req.user?.DestinationSSN === "6012101260") {
                 log.info("SAML SAML 3", { domainId: req.ypDomain.id });
                 res.render("samlLoginComplete", {});
               } else {

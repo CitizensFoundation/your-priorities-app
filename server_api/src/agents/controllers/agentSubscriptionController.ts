@@ -11,13 +11,7 @@ import log from "../../utils/loggerTs.js";
 import { NotificationAgentQueueManager } from "../managers/notificationAgentQueueManager.js";
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
 
-interface YpRequest extends express.Request<Record<string, string>> {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-}
+import { requireUser, type YpRequest } from "../../httpTypes.js";
 
 export class AgentSubscriptionController {
   public path = "/api/subscriptions";
@@ -167,6 +161,7 @@ export class AgentSubscriptionController {
   };
 
   updateAgentConfiguration = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const subscriptionId = parseInt(req.params.subscriptionId);
       const requiredQuestionsAnswered = req.body.requiredQuestionsAnswered;
@@ -209,6 +204,7 @@ export class AgentSubscriptionController {
   };
 
   createSubscriptions = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const { planIds, isFreeTrialRequest } = req.body;
       const userId = req.user.id;
@@ -245,6 +241,7 @@ export class AgentSubscriptionController {
   };
 
   startAgentRun = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const agentProductId = parseInt(req.body.agentProductId);
       const subscriptionId = parseInt(req.params.subscriptionId);
@@ -278,6 +275,7 @@ export class AgentSubscriptionController {
   // Additional methods
 
   getSubscriptions = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const userId = req.user.id;
       const subscriptions = await YpSubscription.findAll({
@@ -291,6 +289,7 @@ export class AgentSubscriptionController {
   };
 
   cancelSubscription = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const subscriptionId = parseInt(req.params.subscriptionId);
       const userId = req.user.id;
@@ -314,6 +313,7 @@ export class AgentSubscriptionController {
   };
 
   updateSubscription = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const subscriptionId = parseInt(req.params.subscriptionId);
       const userId = req.user.id;
@@ -339,6 +339,7 @@ export class AgentSubscriptionController {
   };
 
   createPaymentIntent = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const userId = req.user.id;
       const { planIds, paymentMethodId } = req.body;

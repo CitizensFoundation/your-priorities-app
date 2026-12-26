@@ -2,6 +2,7 @@ declare namespace Express {
   // Workflow sessions may carry only an id. Passport can hydrate the full user.
   interface User extends Partial<YpUserData> {
     id: number;
+    DestinationSSN?: string;
   }
 }
 
@@ -108,4 +109,31 @@ interface PsChatBotMemoryData extends PsBaseMemoryData {
   customInstructions?: object,
   subProblems?: IEngineSubProblem[],
   currentStageData?: undefined;
+}
+
+
+declare module "passport-sso" {
+  import type { Request, Response } from "express";
+  type LoginProvider = import("./httpTypes.js").LoginProvider;
+
+  type SsoAction = (
+    strategy: string,
+    options: Record<string, unknown>,
+    request: Request,
+    response: Response,
+    callback: (error: (Error & { url?: string }) | null, user?: Express.User) => void,
+  ) => void;
+  const sso: {
+    init(
+      hosts: string[] | undefined,
+      providers: LoginProvider[] | undefined,
+      callbacks: {
+        authorize: (...args: never[]) => unknown;
+        login: (...args: never[]) => unknown;
+      },
+    ): void;
+    authenticate: SsoAction;
+    logout: SsoAction;
+  };
+  export = sso;
 }

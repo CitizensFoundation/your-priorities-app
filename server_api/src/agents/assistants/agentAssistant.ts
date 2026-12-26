@@ -4,7 +4,7 @@ import { YpBaseAssistantWithVoice } from "./baseAssistantWithVoice.js";
 import { AgentSelectionMode } from "./modes/agentSelectionMode.js";
 import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
 import WebSocket from "ws";
-import ioredis from "ioredis";
+import type { ChatMemoryStore } from "../../services/llms/baseChatBot.js";
 import { DirectConversationMode } from "./modes/agentDirectConnection.js";
 import { SubscriptionManager } from "../managers/subscriptionManager.js";
 import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
@@ -26,7 +26,7 @@ export class YpAgentAssistant extends YpBaseAssistantWithVoice {
   constructor(
     wsClientId: string,
     wsClients: Map<string, WebSocket>,
-    redis: ioredis.Redis,
+    redis: ChatMemoryStore,
     voiceEnabled: boolean,
     redisKey: string,
     domainId: number

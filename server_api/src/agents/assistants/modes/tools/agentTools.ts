@@ -184,14 +184,17 @@ export class AgentTools extends BaseAssistantTools {
       };
     }
 
+    if (!this.assistant.memory.currentUser) {
+      return { success: false, error: "Please sign in to start an agent run" };
+    }
+
     try {
       const { agentRun, subscription } =
         await this.assistant.subscriptionManager.startAgentRun(
           this.assistant.memory.currentAgentStatus.subscriptionId,
           this.assistant.wsClients,
           this.assistant.wsClientId,
-          //TODO: Fix this type casting
-          this.assistant.memory.currentUser as unknown as UserClass
+          this.assistant.memory.currentUser
         );
 
       await this.updateAgentProductRun(agentRun);

@@ -26,13 +26,7 @@ import { PsAgentClassCategories } from "@policysynth/agents/agentCategories.js";
 import { NewAiModelSetup } from "../managers/newAiModelSetup.js";
 import { domainIncludes } from "../../services/engine/moderation/get_moderation_items.cjs";
 
-interface YpRequest extends express.Request<Record<string, string>> {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-}
+import { requireUser, type YpRequest } from "../../httpTypes.js";
 
 export class PolicySynthAgentsController {
   public path = "/api/agents";
@@ -424,6 +418,7 @@ export class PolicySynthAgentsController {
         );
     }
 
+    if (!requireUser(req, res)) return;
     try {
       const createdConnector = await this.agentConnectorManager.createConnector(
         parseInt(agentId),
@@ -453,6 +448,7 @@ export class PolicySynthAgentsController {
   };
 
   getActiveAgentClasses = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const activeAgentClasses =
         await this.agentRegistryManager.getActiveAgentClasses(req.user.id);
@@ -468,6 +464,7 @@ export class PolicySynthAgentsController {
   };
 
   getActiveConnectorClasses = async (req: YpRequest, res: express.Response) => {
+    if (!requireUser(req, res)) return;
     try {
       const activeConnectorClasses =
         await this.agentRegistryManager.getActiveConnectorClasses(req.user.id);
@@ -481,6 +478,7 @@ export class PolicySynthAgentsController {
   createAgent = async (req: YpRequest, res: express.Response) => {
     const { name, agentClassId, aiModels, parentAgentId } = req.body;
 
+    if (!requireUser(req, res)) return;
     try {
       const createdAgent = await this.agentManager.createAgent(
         name,

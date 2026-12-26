@@ -7,7 +7,6 @@ import {
   PsAgent,
   PsAgentConnector,
   PsAiModel,
-  User as UserClass,
 } from "@policysynth/agents/dbModels/index.js";
 
 export class TaskManager {
@@ -98,7 +97,7 @@ export class TaskManager {
   async startTask(
     communityIdToCloneFrom: number,
     domainId: number,
-    currentUser: UserClass
+    currentUser: Pick<YpUserData, "id">
   ): Promise<number> {
     const newCommunity = await this.cloneCommunityTemplate(
       communityIdToCloneFrom,

@@ -22,17 +22,7 @@ import {
   parsePositiveInteger,
 } from "../services/assistantAccessService.js";
 
-interface YpRequest extends express.Request<Record<string, string>> {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-  clientAppPath?: string;
-  adminAppPath?: string;
-  dirName?: string;
-  useNewVersion?: boolean;
-}
+import { requireUser, type YpRequest } from "../../httpTypes.js";
 
 const models: Models = {
   YpAgentProduct,
@@ -185,6 +175,7 @@ export class AssistantController {
     req: YpRequest,
     res: express.Response
   ): Promise<void> => {
+    if (!requireUser(req, res)) return;
     try {
       const domainId = parsePositiveInteger(req.params.domainId);
       const agentId = parsePositiveInteger(req.params.agentId);
@@ -275,6 +266,7 @@ export class AssistantController {
       return;
     }
 
+    if (!requireUser(req, res)) return;
     try {
       const result = await this.assistantAccessService.transitionOwnedRun({
         userId: req.user.id,
@@ -403,6 +395,7 @@ export class AssistantController {
       return;
     }
 
+    if (!requireUser(req, res)) return;
     try {
       const subscription =
         await this.assistantAccessService.getOwnedSubscription(
@@ -444,7 +437,7 @@ export class AssistantController {
       if (!memory) return; // already 401/403 if not allowed
 
       // Now memory is either newly created or already owned by this user (or still guest if you didn't upgrade)
-      memory!.currentUser = req.user;
+      memory.currentUser = req.user as YpUserData;
       await req.redisClient.set(memory!.redisKey, JSON.stringify(memory));
 
       res.sendStatus(200);

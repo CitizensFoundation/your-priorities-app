@@ -2,7 +2,7 @@ import express from "express";
 import { OpenAI } from "openai";
 import WebSocket from "ws";
 import { v4 as uuidv4 } from "uuid";
-import ioredis from "ioredis";
+import type { ChatMemoryStore } from "../../services/llms/baseChatBot.js";
 import { EventEmitter } from "events";
 import {
   type ChatCompletionMessageParam,
@@ -43,14 +43,14 @@ export abstract class YpBaseAssistant extends YpBaseChatBot {
 
   private clientSystemMessageListener: (data: Buffer) => void;
 
-  redis: ioredis.Redis;
+  redis: ChatMemoryStore;
 
   modelName = process.env.OPENAI_STREAMING_MODEL_NAME || "gpt-4o-2024-11-20";
 
   constructor(
     wsClientId: string,
     wsClients: Map<string, WebSocket>,
-    redis: ioredis.Redis,
+    redis: ChatMemoryStore,
     redisKey: string,
     domainId: number
   ) {

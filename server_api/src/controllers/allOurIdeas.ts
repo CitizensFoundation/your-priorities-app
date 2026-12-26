@@ -31,13 +31,7 @@ const defaultHeader = {
 };
 
 //TODO: Do not duplicate from app.ts
-interface YpRequest extends express.Request<Record<string, string>> {
-  ypDomain?: any;
-  ypCommunity?: any;
-  sso?: any;
-  redisClient?: any;
-  user?: any;
-}
+import type { YpRequest } from "../httpTypes.js";
 
 //import auth from "../authorization.js";
 import { AiHelper } from "../services/engine/allOurIdeas/aiHelper.js";
