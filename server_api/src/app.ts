@@ -25,10 +25,10 @@ if (process.env.NEW_RELIC_APP_NAME) {
 
 import auth from "./authorization.cjs";
 import index from "./controllers/index.cjs";
-import news_feeds from "./services/controllers/news_feeds.cjs";
-import activities from "./services/controllers/activities.cjs";
-import notifications from "./services/controllers/notifications.cjs";
-import recommendations from "./services/controllers/recommendations.cjs";
+import news_feeds from "./services/controllers/news_feeds.js";
+import activities from "./services/controllers/activities.js";
+import notifications from "./services/controllers/notifications.js";
+import recommendations from "./services/controllers/recommendations.js";
 import posts from "./controllers/posts.js";
 import groups from "./controllers/groups.js";
 import communities from "./controllers/communities.js";

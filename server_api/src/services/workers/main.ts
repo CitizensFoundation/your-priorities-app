@@ -4,7 +4,7 @@ import log from "../../utils/loggerTs.js";
 import path from "node:path";
 import activity from "./activity.cjs";
 import notification_delivery from "./notification_delivery.cjs";
-import notification_news_feed from "./notification_news_feed.cjs";
+import notification_news_feed from "./notification_news_feed.js";
 import bulk_status_update from "./bulk_status_update.cjs";
 import deletions from "./deletions.cjs";
 import delayedJobs from "./delayed_jobs.cjs";

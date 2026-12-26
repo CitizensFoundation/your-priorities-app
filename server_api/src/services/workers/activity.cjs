@@ -13,7 +13,7 @@ if(process.env.AIRBRAKE_PROJECT_ID) {
 
 const generatePostNotification = require('../engine/notifications/generate_post_notifications.cjs');
 const generatePointNotification = require('../engine/notifications/generate_point_notifications.cjs');
-const generateRecommendationEvent = require('../engine/recommendations/events_manager.cjs').generateRecommendationEvent;
+const generateRecommendationEvent = require('../engine/recommendations/events_manager.js').generateRecommendationEvent;
 const generatePostStatusChangeNotification = require('../engine/notifications/generate_post_status_change_notifications.cjs');
 
 /**

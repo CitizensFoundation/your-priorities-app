@@ -16,6 +16,13 @@ for (const key of [
 process.env.NODE_ENV = "test";
 process.env.WINSTON_LOG_LEVEL = "none";
 process.env.AWS_EC2_METADATA_DISABLED = "true";
+for (const key of [
+  "AC_ANALYTICS_BASE_URL",
+  "AC_ANALYTICS_POST_ACTIONS_ENABLED",
+  "AC_ANALYTICS_KEY",
+  "AC_ANALYTICS_CLUSTER_ID",
+])
+  delete process.env[key];
 
 test(
   "BullMQ delivers one job and ignores duplicate worker registration",

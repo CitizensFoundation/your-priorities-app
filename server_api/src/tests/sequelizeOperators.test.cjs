@@ -4,8 +4,6 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const Module = require("node:module");
-const vm = require("node:vm");
 const { Op } = require("sequelize");
 
 const sourceRoot = path.resolve(__dirname, "..");
@@ -33,27 +31,6 @@ const collectSourceFiles = (directory) =>
     return [entryPath];
   });
 
-const loadCommonJsModule = (modulePath, mocks) => {
-  const source = fs.readFileSync(modulePath, "utf8");
-  const loadedModule = { exports: {} };
-  const baseRequire = Module.createRequire(modulePath);
-  const mockedRequire = (request) =>
-    Object.hasOwn(mocks, request) ? mocks[request] : baseRequire(request);
-  const compiled = vm.runInThisContext(Module.wrap(source), {
-    filename: modulePath,
-  });
-
-  compiled(
-    loadedModule.exports,
-    mockedRequire,
-    loadedModule,
-    modulePath,
-    path.dirname(modulePath)
-  );
-
-  return loadedModule.exports;
-};
-
 test("source uses symbol-based Sequelize operators", () => {
   const violations = [];
 
@@ -75,13 +52,9 @@ test("source uses symbol-based Sequelize operators", () => {
 });
 
 test("news-feed query composition preserves Sequelize symbols", () => {
-  const newsFeedsUtilsPath = path.resolve(
-    __dirname,
-    "../services/engine/news_feeds/news_feeds_utils.cjs"
-  );
-  const { getCommonWhereOptions } = loadCommonJsModule(newsFeedsUtilsPath, {
-    "../../../models/index.cjs": {},
-  });
+  const {
+    getCommonWhereOptions,
+  } = require("../services/engine/news_feeds/news_feeds_utils.js");
   const beforeDate = new Date("2025-01-01T00:00:00.000Z");
   const beforeFilter = new Date("2024-01-01T00:00:00.000Z");
   const where = getCommonWhereOptions({
@@ -97,19 +70,11 @@ test("news-feed query composition preserves Sequelize symbols", () => {
 });
 
 test("notification pagination preserves date operator symbols", async () => {
-  const notificationsControllerPath = path.resolve(
-    __dirname,
-    "../services/controllers/notifications.cjs"
-  );
-  const routes = new Map();
+  const {
+    notificationPage,
+  } = require("../services/controllers/notifications/page.js");
   const firstQueryWhere = [];
   let findAllCallCount = 0;
-  const router = {
-    get(route, ...handlers) {
-      routes.set(`GET ${route}`, handlers.at(-1));
-    },
-    put() {},
-  };
   const models = {
     AcNotification: {
       findAll(options) {
@@ -139,35 +104,7 @@ test("notification pagination preserves date operator symbols", async () => {
     Group: {},
     Point: {},
   };
-  const getCommonWhereDateOptions = (options) => ({
-    [options.dateColumn]: options.beforeDate
-      ? { [Op.lt]: options.beforeDate }
-      : { [Op.gt]: options.afterDate },
-  });
-
-  loadCommonJsModule(notificationsControllerPath, {
-    express: { Router: () => router },
-    "../../models/index.cjs": models,
-    "../../authorization.cjs": { isLoggedInNoAnonymousCheck() {} },
-    "../../utils/logger.cjs": { error() {} },
-    "../engine/news_feeds/news_feeds_utils.cjs": {
-      getCommonWhereDateOptions,
-    },
-  });
-
-  const getNotifications = routes.get("GET /");
-  const runRequest = (query) =>
-    new Promise((resolve, reject) => {
-      getNotifications(
-        { query, user: { id: 42 } },
-        {
-          send: resolve,
-          sendStatus(status) {
-            reject(new Error(`Unexpected response status ${status}`));
-          },
-        }
-      );
-    });
+  const runRequest = (query) => notificationPage(models, 42, query);
 
   await runRequest({ beforeDate: "2025-01-01T00:00:00.000Z" });
   await runRequest({ afterDate: "2024-01-01T00:00:00.000Z" });
@@ -175,10 +112,10 @@ test("notification pagination preserves date operator symbols", async () => {
   assert.equal(firstQueryWhere[0].user_id, 42);
   assert.equal(
     firstQueryWhere[0].updated_at[Op.lt].toISOString(),
-    "2025-01-01T00:00:00.000Z"
+    "2025-01-01T00:00:00.000Z",
   );
   assert.equal(
     firstQueryWhere[1].updated_at[Op.gt].toISOString(),
-    "2024-01-01T00:00:00.000Z"
+    "2024-01-01T00:00:00.000Z",
   );
 });
