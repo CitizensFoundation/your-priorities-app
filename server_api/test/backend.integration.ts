@@ -361,6 +361,62 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     assert.ok(await notification.hasAcActivity(activity.id));
 
     await ctx.test(
+      "a failed first revision leaves no comment, news story or queued work",
+      async () => {
+        const { completed } = await import("../src/utils/callback.js");
+        const request = {
+          user: { id: user.id, email: user.email },
+          ypDomain: domain,
+          clientIp: client.ip_address,
+          useragent: { source: client.user_agent },
+          body: {},
+        } as YpRequest;
+        const parent = await models.Point.create({
+          ...client,
+          user_id: user.id,
+          group_id: group.id,
+          content: "Parent point",
+          value: 1,
+          status: "published",
+        });
+        const points = await models.Point.unscoped().count();
+        const revisions = await models.PointRevision.unscoped().count();
+        const pending = jobs.length;
+        models.PointRevision.addHook("afterCreate", "failRevision", () => {
+          throw new Error("Cannot persist revision");
+        });
+        try {
+          await assert.rejects(
+            completed((done) =>
+              models.Point.createComment(
+                request,
+                { parent_point_id: parent.id, comment: { content: "Reply" } },
+                done,
+              ),
+            ),
+            /Cannot persist revision/,
+          );
+          await assert.rejects(
+            completed((done) =>
+              models.Point.createNewsStory(
+                request,
+                { group_id: group.id, point: { content: "Update" } },
+                (error) => done(error),
+              ),
+            ),
+            /Cannot persist revision/,
+          );
+        } finally {
+          models.PointRevision.removeHook("afterCreate", "failRevision");
+        }
+        assert.equal(jobs.length, pending);
+        assert.equal(await models.Point.unscoped().count(), points);
+        assert.equal(await models.PointRevision.unscoped().count(), revisions);
+        await parent.destroy();
+      },
+    );
+
+    await ctx.test(
       "post creation links both revisions and search, comments, reports and attachments round-trip",
       async () => {
         const waitFor = (start: (done: (error?: unknown) => void) => void) =>

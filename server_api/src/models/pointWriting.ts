@@ -1,6 +1,6 @@
 import type { Transaction } from "sequelize";
 import { getFingerprintDataFromBody } from "../utils/fingerprint_data.js";
-import type { ModelRegistry } from "./types.js";
+import type { BackendSequelize, ModelRegistry } from "./types.js";
 import type { Attributes } from "./attributes.js";
 import type { DbId, Done } from "./methods.js";
 import type { Point } from "./instances.js";
@@ -54,9 +54,14 @@ export function pointMetadata(
   return data;
 }
 
-async function resolveGrouping(models: ModelRegistry, fields: PointInput) {
+async function resolveGrouping(
+  models: ModelRegistry,
+  fields: PointInput,
+  transaction: Transaction,
+) {
   if (fields.post_id) {
     const post = await models.Post.findByPk(fields.post_id, {
+      transaction,
       attributes: ["group_id"],
       include: [{ model: models.Group, attributes: ["id"], required: true }],
     });
@@ -65,6 +70,7 @@ async function resolveGrouping(models: ModelRegistry, fields: PointInput) {
   }
   if (fields.group_id) {
     const group = await models.Group.findByPk(fields.group_id, {
+      transaction,
       attributes: ["community_id"],
     });
     if (group?.community_id) fields.community_id = group.community_id;
@@ -72,6 +78,7 @@ async function resolveGrouping(models: ModelRegistry, fields: PointInput) {
   }
   if (fields.community_id) {
     const community = await models.Community.findByPk(fields.community_id, {
+      transaction,
       attributes: ["access"],
       include: [{ model: models.Domain, attributes: ["id"], required: true }],
     });
@@ -87,6 +94,7 @@ async function resolveGrouping(models: ModelRegistry, fields: PointInput) {
         fields.communityAccess === models.Community.ACCESS_PUBLIC))
   ) {
     const [group] = await models.Group.findOrCreate({
+      transaction,
       where: { name: "hidden_public_group_for_domain_level_points" },
       defaults: { access: models.Group.ACCESS_PUBLIC },
     });
@@ -94,7 +102,11 @@ async function resolveGrouping(models: ModelRegistry, fields: PointInput) {
   }
 }
 
-async function commentFields(models: ModelRegistry, input: CommentInput) {
+async function commentFields(
+  models: ModelRegistry,
+  input: CommentInput,
+  transaction: Transaction,
+) {
   const fields: PointInput = {
     content: input.comment.content,
     post_id: input.post_id,
@@ -102,6 +114,7 @@ async function commentFields(models: ModelRegistry, input: CommentInput) {
   if (input.parent_point_id) {
     fields.parent_point_id = Number(input.parent_point_id);
     const parent = await models.Point.findByPk(input.parent_point_id, {
+      transaction,
       attributes: ["id", "group_id", "post_id", "community_id", "domain_id"],
     });
     if (parent) {
@@ -114,6 +127,7 @@ async function commentFields(models: ModelRegistry, input: CommentInput) {
   if (input.image_id) {
     fields.image_id = Number(input.image_id);
     const image = await models.Image.findByPk(input.image_id, {
+      transaction,
       attributes: ["id", "user_id"],
       include: [
         {
@@ -135,7 +149,7 @@ async function commentFields(models: ModelRegistry, input: CommentInput) {
 export async function insertPoint(
   models: ModelRegistry,
   values: Partial<Attributes["Point"]>,
-  transaction?: Transaction,
+  transaction: Transaction,
 ) {
   const point = await models.Point.create(values, { transaction });
   await models.PointRevision.create(
@@ -157,38 +171,51 @@ export async function insertPoint(
 }
 
 export async function savePoint(
-  models: ModelRegistry,
+  sequelize: BackendSequelize,
   req: YpRequest,
   input: CommentInput | NewsInput,
   done: Done<Point>,
 ) {
+  const { models } = sequelize;
   let point: Point;
   let fields: PointInput;
   const comment = "comment" in input;
   try {
     if (!req.user) throw new Error("Point requires an author");
-    if (comment) fields = await commentFields(models, input);
-    else {
-      const { point: story, ...options } = input;
-      fields = {
-        ...options,
-        content: story.content,
-        embed_data: story.embed_data,
-      };
-    }
-    await resolveGrouping(models, fields);
-    point = await insertPoint(models, {
-      ...fields,
-      user_id: req.user.id,
-      content_type: comment
-        ? models.Point.CONTENT_COMMENT
-        : models.Point.CONTENT_NEWS_STORY,
-      value: 0,
-      status: "published",
-      user_agent: req.useragent?.source,
-      ip_address: req.clientIp,
-      data: pointMetadata(req.body, comment ? undefined : (fields.data ?? {})),
-    });
+    const userId = req.user.id;
+    ({ point, fields } = await sequelize.transaction(async (transaction) => {
+      let fields: PointInput;
+      if (comment) fields = await commentFields(models, input, transaction);
+      else {
+        const { point: story, ...options } = input;
+        fields = {
+          ...options,
+          content: story.content,
+          embed_data: story.embed_data,
+        };
+      }
+      await resolveGrouping(models, fields, transaction);
+      const point = await insertPoint(
+        models,
+        {
+          ...fields,
+          user_id: userId,
+          content_type: comment
+            ? models.Point.CONTENT_COMMENT
+            : models.Point.CONTENT_NEWS_STORY,
+          value: 0,
+          status: "published",
+          user_agent: req.useragent?.source,
+          ip_address: req.clientIp,
+          data: pointMetadata(
+            req.body,
+            comment ? undefined : (fields.data ?? {}),
+          ),
+        },
+        transaction,
+      );
+      return { point, fields };
+    }));
     if (comment || fields.subType !== "bulkOperation") {
       queue.add(
         "process-moderation",

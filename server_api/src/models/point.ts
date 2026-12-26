@@ -164,9 +164,9 @@ export default function definePoint(
   Point.CONTENT_COMMENT = 2;
 
   Point.createComment = (req, input, done) =>
-    savePoint(sequelize.models, req, input, (error) => done(error));
+    savePoint(sequelize, req, input, (error) => done(error));
   Point.createNewsStory = (req, input, done) =>
-    savePoint(sequelize.models, req, input, done);
+    savePoint(sequelize, req, input, done);
 
   Point.setOrganizationUsersForPoints = (records, done) =>
     loadAuthorOrganizations(sequelize.models, records, done);
