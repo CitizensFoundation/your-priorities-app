@@ -32,33 +32,39 @@ export function positiveInt(value: string | undefined, name: string) {
   return n;
 }
 
-// Importing a command must not start work. Only its entry point owns the pool.
-export async function runCommand(
-  command: (db: Database, args: Args) => Promise<unknown>,
-  beforeConnect?: () => Promise<void>,
-) {
-  let db: Database | undefined;
+// Local filesystem and queue tools must not initialize Sequelize.
+export async function runLocal(command: (args: Args) => Promise<unknown>) {
   try {
-    await beforeConnect?.();
-    db = (await import("../models/index.cjs")).default;
-    await db.initialization;
-    const result = await command(db, process.argv.slice(2));
-    log.info("Command completed", { result });
+    const result = await command(process.argv.slice(2));
+    if (result !== undefined) log.info("Command completed", { result });
   } catch (error) {
-    // Sequelize exceptions can contain the complete statement and its values.
+    // A driver error can contain a query, credentials or the input document.
     log.error(
-      error instanceof CommandError ? error.message : "Database command failed",
+      error instanceof CommandError ? error.message : "Command failed",
       {
         errorType: error instanceof Error ? error.name : "Unknown",
       },
     );
     process.exitCode = 1;
-  } finally {
-    if (db) {
+  }
+}
+
+// Importing a command must not start work. Only its entry point owns the pool.
+export async function runCommand(
+  command: (db: Database, args: Args) => Promise<unknown>,
+  beforeConnect?: () => Promise<void>,
+) {
+  await runLocal(async (args) => {
+    await beforeConnect?.();
+    const { default: db } = await import("../models/index.cjs");
+    try {
+      await db.initialization;
+      return await command(db, args);
+    } finally {
       const { default: queue } = await import("../services/workers/queue.cjs");
       await Promise.all([queue.close(), db.sequelize.close()]);
     }
-  }
+  });
 }
 
 // Data intended for the operator goes to stdout, never through error reporting.

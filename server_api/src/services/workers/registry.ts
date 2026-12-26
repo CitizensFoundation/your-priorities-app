@@ -25,6 +25,12 @@ const concurrency = {
   "process-marketing": 20,
 } satisfies Record<InitialJob, number>;
 
+const initialNames = Object.keys(concurrency) as InitialJob[];
+export const jobNames: readonly JobName[] = [
+  ...initialNames,
+  "process-generative-ai",
+];
+
 // Keep the normal queues available while the optional image stack loads.
 export async function registerWorkers(
   queue: Pick<YpQueue, "process">,
@@ -36,7 +42,7 @@ export async function registerWorkers(
       handlers[name](job.data, done),
     );
   };
-  for (const name of Object.keys(concurrency) as InitialJob[]) register(name);
+  for (const name of initialNames) register(name);
 
   const generate = await loadGenerativeAi();
   queue.process("process-generative-ai", 1, (job, done) =>
