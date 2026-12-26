@@ -35,25 +35,26 @@ const sendRateLimitResponse = (_req: Request, res: Response) => {
 const createUrlPreviewRateLimitOptions = (
   redisClient: Pick<RedisClientType, "sendCommand">,
   environment = process.env,
-): Partial<Options> => ({
-  windowMs: positiveIntegerOrDefault(
-    environment.URL_PREVIEW_RATE_LIMIT_WINDOW_MS,
-    DEFAULT_WINDOW_MS,
-  ),
-  max: positiveIntegerOrDefault(
-    environment.URL_PREVIEW_RATE_LIMIT_MAX,
-    DEFAULT_MAX_REQUESTS,
-  ),
-  standardHeaders: true,
-  legacyHeaders: false,
-  passOnStoreError: true,
-  keyGenerator: urlPreviewRateLimitKey,
-  store: new RedisStore({
-    prefix: "rate-limit:url-preview:",
-    sendCommand: (...args) => redisClient.sendCommand<RedisReply>(args),
-  }),
-  handler: sendRateLimitResponse,
-});
+) =>
+  ({
+    windowMs: positiveIntegerOrDefault(
+      environment.URL_PREVIEW_RATE_LIMIT_WINDOW_MS,
+      DEFAULT_WINDOW_MS,
+    ),
+    max: positiveIntegerOrDefault(
+      environment.URL_PREVIEW_RATE_LIMIT_MAX,
+      DEFAULT_MAX_REQUESTS,
+    ),
+    standardHeaders: true,
+    legacyHeaders: false,
+    passOnStoreError: true,
+    keyGenerator: urlPreviewRateLimitKey,
+    store: new RedisStore({
+      prefix: "rate-limit:url-preview:",
+      sendCommand: (...args) => redisClient.sendCommand<RedisReply>(args),
+    }),
+    handler: sendRateLimitResponse,
+  }) satisfies Partial<Options>;
 
 export {
   DEFAULT_MAX_REQUESTS,

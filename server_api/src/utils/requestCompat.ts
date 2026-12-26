@@ -17,7 +17,7 @@ export interface RequestOptions {
 
 type Input = string | RequestOptions;
 type Transport = typeof axios;
-interface RequestResponse<T> {
+export interface RequestResponse<T> {
   statusCode: number;
   statusMessage: string;
   headers: AxiosResponse["headers"];
@@ -30,7 +30,7 @@ type Callback<T> = (
   body?: T,
 ) => void;
 
-interface RequestMethod<Body> {
+export interface RequestMethod<Body> {
   (input: Input): PassThrough;
   <T = Body>(input: Input, callback: Callback<T>): null;
 }
