@@ -22,7 +22,7 @@ import { AssistantMemoryController } from "./assistants/AssistantMemoryControlle
 import { AssistantSessionController } from "./assistants/AssistantSessionController.js";
 import { registerAssistantRoutes } from "./assistants/routes.js";
 
-const models: Models = {
+const models = [
   YpAgentProduct,
   YpAgentProductBundle,
   YpAgentProductBoosterPurchase,
@@ -31,7 +31,7 @@ const models: Models = {
   YpSubscriptionPlan,
   YpSubscriptionUser,
   YpDiscount,
-};
+];
 
 export class AssistantController {
   readonly path = "/api/assistants";
@@ -60,9 +60,9 @@ export class AssistantController {
       log.info(`All Models Loaded Init`);
 
       // Call associate method to set up associations
-      for (const modelName of Object.keys(models)) {
-        if (models[modelName].associate) {
-          await models[modelName].associate(sequelize.models);
+      for (const model of models) {
+        if ("associate" in model && typeof model.associate === "function") {
+          await model.associate(sequelize.models);
         }
       }
 

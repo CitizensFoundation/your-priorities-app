@@ -13,11 +13,7 @@ import { YpAgentProductBundle } from "../models/agentProductBundle.js";
 import queue from "../../services/workers/queue.cjs";
 import { EmailTemplateRenderer } from "./emailTemplateRenderer.js";
 import log from "../../utils/loggerTs.js";
-const dbModels: Models = models;
-const Group = dbModels.Group as GroupClass;
-const User = dbModels.User as UserClass;
-const Community = dbModels.Community as CommunityClass;
-const Domain = dbModels.Domain as DomainClass;
+const { Group, Community, Domain, User } = models;
 
 export class NotificationAgentQueueManager extends AgentQueueManager {
   queues: Map<string, Queue>;
@@ -95,10 +91,10 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
 
     const userId = agentRun.Subscription?.user_id;
 
-    const group = (await Group.findOne({
+    const group = await Group.findOne({
       where: { id: agent.group_id },
       include: [
-        { model: User, as: "GroupAdmins" },
+        { model: User, as: "GroupAdmins", attributes: ["id", "email", "name"], through: { attributes: [] } },
         {
           model: Community,
           attributes: ["id", "name"],
@@ -107,7 +103,8 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
           ],
         },
       ],
-    })) as YpGroupData;
+    });
+    if (!group?.Community?.Domain) throw new Error("Missing notification group or domain");
 
     const link = `https://app.${group.Community?.Domain?.domain_name}/agent_bundle/${bundleId}?needsLogin=true`;
 

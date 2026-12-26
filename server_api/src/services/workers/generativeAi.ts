@@ -4,61 +4,42 @@ import models from "../../models/index.cjs";
 import { CollectionImageGenerator } from "../llms/imageGeneration/collectionImageGenerator.js";
 import log from "../../utils/loggerTs.js";
 
-const dbModels: Models = models;
-const Image = dbModels.Image as ImageClass;
-const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
-
 export class GenerativeAiWorker {
-  async process(workPackage: YpGenerativeAiWorkPackageData, callback: JobDone) {
-    log.info(`Processing workPackage: ${JSON.stringify(workPackage)}`);
-    switch (workPackage.type) {
-      case "collection-image":
-        try {
-          let generator;
-          if (workPackage.imageType=="icon") {
-            generator = new AoiIconGenerator();
-          }  else {
-            generator = new CollectionImageGenerator();
-          }
-
-          const { imageId, imageUrl } = await generator.createCollectionImage(
-            workPackage
-          );
-          log.info(`Created imageId: ${imageId} imageUrl: ${imageUrl}`);
-          if (imageId) {
-            await AcBackgroundJob.updateDataAsync(workPackage.jobId, {
-              imageId,
-              imageUrl,
-            });
-            log.debug(
-              `Updated job ${workPackage.jobId} with imageId: ${imageId} imageUrl: ${imageUrl}`
-            );
-          } else {
-            await AcBackgroundJob.update(
-              {
-                error: "Can't generate image try again later",
-              },
-              {
-                where: { id: workPackage.jobId },
-              }
-            );
-          }
-          callback();
-        } catch (error: any) {
-          log.error(error);
-          if (typeof error !== "string") {
-            error = JSON.stringify(error);
-          }
-          try {
-            await AcBackgroundJob.updateErrorAsync(workPackage.jobId, error);
-          } catch (error: any) {
-            log.error(error);
-          }
-          callback(error);
-        }
-        break;
-      default:
-        callback("Unknown type for workPackage: " + workPackage.type);
+  async process(workPackage: YpGenerativeAiWorkPackageData, done: JobDone) {
+    const { type, jobId, imageType } = workPackage;
+    if (type !== "collection-image") {
+      done("Unknown type for workPackage: " + type);
+      return;
     }
+    try {
+      const generator =
+        imageType === "icon"
+          ? new AoiIconGenerator()
+          : new CollectionImageGenerator();
+      const { imageId, imageUrl } =
+        await generator.createCollectionImage(workPackage);
+      if (!imageId) throw new Error("Missing generated image");
+      await models.AcBackgroundJob.update(
+        { data: { imageId, imageUrl }, progress: 100, error: null },
+        { where: { id: jobId } },
+      );
+    } catch (error) {
+      // Provider responses can include the prompt or a signed URL. The job
+      // error is returned to the browser, so store only a public message.
+      try {
+        await models.AcBackgroundJob.updateErrorAsync(
+          jobId,
+          "Can't generate image try again later",
+        );
+      } catch (writeError) {
+        log.error("Could not record image generation failure", {
+          jobId,
+          writeError,
+        });
+      }
+      done(error);
+      return;
+    }
+    done();
   }
 }

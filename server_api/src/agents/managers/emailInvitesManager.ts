@@ -1,15 +1,10 @@
 // AgentNotificationEmailService.ts
 
-import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
 import models from "../../models/index.cjs";
 import { EmailTemplateRenderer } from "./emailTemplateRenderer.js";
 import queue from "../../services/workers/queue.cjs";
 import { NotificationAgentQueueManager } from "./notificationAgentQueueManager.js";
-const dbModels: Models = models;
-const Group = dbModels.Group as GroupClass;
-const Community = dbModels.Community as CommunityClass;
-const Domain = dbModels.Domain as DomainClass;
+const { Group, Community, Domain } = models;
 
 import log from "../../utils/loggerTs.js";
 
@@ -36,12 +31,7 @@ export class AgentInviteManager {
         agentRun?.workflow?.steps[agentRun?.workflow?.currentStepIndex]?.shortName
       } invite`;
 
-      // 2. Extract bundleId and userId if needed
-      const bundleId =
-        agentRun?.Subscription?.Plan?.AgentProduct?.AgentBundles?.[0]?.id || 1;
-
-
-      const group = (await Group.findOne({
+      const group = await Group.findOne({
         where: { id: groupId },
         include: [
           {
@@ -50,7 +40,8 @@ export class AgentInviteManager {
             include: [{ model: Domain, attributes: ["id", "name", "domain_name"] }],
           },
         ],
-      })) as YpGroupData;
+      });
+      if (!group?.Community?.Domain) throw new Error("Missing notification group or domain");
 
       const emailContent = EmailTemplateRenderer.renderEmail(
         "",

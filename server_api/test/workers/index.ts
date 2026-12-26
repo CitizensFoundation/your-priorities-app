@@ -1,3 +1,4 @@
+import { checkImageGeneration } from "./imageGeneration.js";
 import { checkFraud } from "./fraud.js";
 import { checkVision } from "./vision.js";
 import { checkToxicity } from "./toxicity.js";
@@ -27,5 +28,6 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkRemoval(fixture);
   await checkToxicity(fixture);
   await checkVision(fixture);
+  await checkImageGeneration(fixture);
   await checkFraud(fixture);
 }

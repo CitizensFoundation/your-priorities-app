@@ -12,7 +12,6 @@ import { ImageProcessorService } from "./imageProcessorService.js";
 import { S3Service } from "./s3Service.js";
 import log from "../../../utils/loggerTs.js";
 
-// Suppose these come from your codebase
 import models from "../../../models/index.cjs";
 import { ImagenImageGenerator } from "./imagenImageGenerator.js";
 import { ChatGptImageGenerator } from "./chatGptImageGenerator.js";
@@ -21,10 +20,6 @@ import {
   isOpenAiGptImageModel,
   normalizeImageGenerationOptions,
 } from "./imageModelConfig.js";
-// For reference, in your code:
-const dbModels: any = models;
-const Image = dbModels.Image as ImageClass;
-const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
 
 const disableFlux = false;
 
@@ -185,7 +180,7 @@ export class CollectionImageGenerator {
 
         // 5) Save record in DB
         const formats = JSON.stringify([newImageUrl]);
-        const imageRecord = await Image.build({
+        const imageRecord = models.Image.build({
           user_id: workPackage.userId,
           s3_bucket_name: process.env.S3_BUCKET,
           original_filename: "n/a",

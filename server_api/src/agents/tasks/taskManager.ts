@@ -1,3 +1,5 @@
+import { AgentOutputConnectors } from "@policysynth/agents/dbModels/agentOutputConnector.js";
+import { AgentInputConnectors } from "@policysynth/agents/dbModels/agentInputConnector.js";
 import { NotificationAgentQueueManager } from "../managers/notificationAgentQueueManager.js";
 import { AgentManager } from "@policysynth/agents/operations/agentManager.js";
 import WebSocket from "ws";
@@ -46,7 +48,7 @@ export class TaskManager {
           class_id: connector.class_id,
           configuration: connectorConfig,
         });
-        await (models as any).AgentInputConnectors.create({
+        await AgentInputConnectors.create({
           agent_id: clonedAgent.id,
           connector_id: clonedConnector.id,
         });
@@ -63,7 +65,7 @@ export class TaskManager {
           class_id: connector.class_id,
           configuration: connectorConfig,
         });
-        await (models as any).AgentOutputConnectors.create({
+        await AgentOutputConnectors.create({
           agent_id: clonedAgent.id,
           connector_id: clonedConnector.id,
         });
