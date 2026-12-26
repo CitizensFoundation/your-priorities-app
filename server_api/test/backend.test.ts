@@ -1,3 +1,4 @@
+import "../src/tests/offline.js";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { globSync, readFileSync } from "node:fs";
@@ -21,25 +22,6 @@ import {
 import { normalizeImageGenerationProfileOptions } from "../src/services/llms/imageGeneration/imageModelConfig.js";
 import type { Request, RequestHandler, Response } from "express";
 import { Sequelize, type Model, type ModelStatic } from "sequelize";
-
-// This file runs in its own test process. Never sync a developer database, send
-// errors to Airbrake, or initialize the web app's HTML cache while loading routers.
-for (const name of [
-  "FORCE_DB_SYNC",
-  "FORCE_DB_INDEX_SYNC",
-  "AIRBRAKE_PROJECT_ID",
-  "PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY",
-  "REDIS_WORKER_URL",
-  "REDIS_URL",
-])
-  delete process.env[name];
-Object.assign(process.env, {
-  NODE_ENV: "test",
-  SKIP_INDEX_HTML_CACHE: "1",
-  WINSTON_LOG_LEVEL: "none",
-  S3_BUCKET: "offline-tests",
-  AWS_EC2_METADATA_DISABLED: "true",
-});
 
 const src = resolve(import.meta.dirname, "../src");
 const { default: models } = await import("../src/models/index.cjs");

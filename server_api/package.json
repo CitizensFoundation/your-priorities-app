@@ -211,7 +211,7 @@
     "publish_live": "npm run build:dev && npm run test:aoi && npm pack && node repack && node publish.js https://registry.npmjs.org/",
     "publish_local": "npm run build;npm pack && node repack && node publish.js http://localhost:4873",
     "test": "npm run test:backend && npm run test:aoi && npm run test:live-workflows",
-    "test:backend": "node --import tsx --test ./src/tests/*.test.cjs ./src/tests/*.test.ts ./test/backend*.test.ts",
+    "test:backend": "node --import tsx --test ./src/tests/*.test.ts ./test/backend*.test.ts",
     "test:backend:integration": "node --import tsx --test ./test/backend.integration.ts",
     "typecheck:backend": "tsc -p tsconfig.test.json",
     "test:aoi": "node --import tsx --test --test-isolation=none test/aoi-analysis.test.ts",
