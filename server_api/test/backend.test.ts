@@ -271,17 +271,13 @@ test("queues preserve Redis selection, priority and callback behavior", async ()
   );
 });
 
-test("the runtime JavaScript inventory cannot grow during the port", () => {
-  const legacy = globSync("**/*.{js,cjs}", {
-    cwd: src,
-    exclude: [
-      "**/old/**",
-      "**/scripts/**",
-      "tests/**",
-      "deleteUnwantedDeclerations.cjs",
-    ],
-  });
-  assert.ok(legacy.length <= 0, "Runtime JavaScript files: " + legacy.length);
+test("only the listed historical maintenance scripts may use JavaScript", () => {
+  checkFixture(
+    "historical-scripts",
+    globSync("**/*.{js,cjs,mjs}", { cwd: src })
+      .map((file) => file.replaceAll("\\", "/"))
+      .sort(),
+  );
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
