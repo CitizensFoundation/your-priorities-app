@@ -54,3 +54,13 @@ export async function runCommand(
     await Promise.all([queue.close(), db.sequelize.close()]);
   }
 }
+
+// Data intended for the operator goes to stdout, never through error reporting.
+export async function runReport(
+  report: (db: Database, args: Args) => Promise<unknown>,
+) {
+  await runCommand(async (db, args) => {
+    const rows = await report(db, args);
+    console.log(JSON.stringify(rows, null, 2));
+  });
+}
