@@ -253,7 +253,7 @@ export function applyThemeWithContrast(
   theme: {[name: string]: string},
   ssName = 'material-theme'
 ) {
-  let styleString = ':root{';
+  let styleString = doc instanceof ShadowRoot ? ":host{" : ":root{";
   for (const [key, value] of Object.entries(theme)) {
     styleString += `--md-sys-color-${key}:${value};`;
   }
@@ -262,39 +262,37 @@ export function applyThemeWithContrast(
   applyThemeString(doc, styleString, ssName);
 }
 
+// Each root owns its styles. A second asynchronous replace can be rejected
+// while the first one is in progress, dropping a rapid theme change in Firefox.
+const sheets = new WeakMap<DocumentOrShadowRoot, Map<string, CSSStyleSheet | HTMLStyleElement>>();
+
 export function applyThemeString(doc: DocumentOrShadowRoot, themeString: string, ssName: string) {
-  try {
-    // The replace method is part of CSSStyleSheet, so if it's callable, CSSStyleSheet should be constructible.
-    const isCSSSheetConstructible = new CSSStyleSheet().replace instanceof Function;
-
-    if (isCSSSheetConstructible) {
-      // Cast window to any to bypass TypeScript's strict typing
-      let ss = (window as any)[ssName] as CSSStyleSheet | undefined;
-
-      if (!ss) {
-        ss = new CSSStyleSheet();
-        // Again, cast to bypass TypeScript's strict typing
-        (doc as Document).adoptedStyleSheets = [...(doc as Document).adoptedStyleSheets, ss];
-        (window as any)[ssName] = ss;
-      }
-
-      ss.replace(themeString).catch(console.error);
-    }
-  } catch (error) {
-    // Fallback to using a style element
-    if (doc instanceof Document && doc.head) {
-      let style = doc.createElement('style');
-      style.setAttribute('id', ssName);
-      style.textContent = themeString;
-      doc.head.appendChild(style);
-    } else {
-      console.error('The provided document does not have a head element.', error);
-    }
-  } finally {
-    const event = new CustomEvent("yp-theme-applied", {
-      bubbles: true,
-      composed: true,
-    });
-    document.dispatchEvent(event);
+  let rootSheets = sheets.get(doc);
+  if (!rootSheets) {
+    rootSheets = new Map();
+    sheets.set(doc, rootSheets);
   }
+  let sheet = rootSheets.get(ssName);
+  if (!sheet) {
+    try {
+      const next = new CSSStyleSheet();
+      next.replaceSync(themeString);
+      doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, next];
+      sheet = next;
+    } catch {
+      const root = doc instanceof ShadowRoot ? doc : (doc as Document).head;
+      const style = root.ownerDocument.createElement("style");
+      style.id = ssName;
+      style.textContent = themeString;
+      root.append(style);
+      sheet = style;
+    }
+    rootSheets.set(ssName, sheet);
+  } else if (sheet instanceof HTMLStyleElement) {
+    sheet.textContent = themeString;
+  } else {
+    sheet.replaceSync(themeString);
+  }
+  // Observers can now read the new colors synchronously.
+  document.dispatchEvent(new CustomEvent("yp-theme-applied", { bubbles: true, composed: true }));
 }

@@ -54,7 +54,7 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
   collectionType: string;
 
   @property({ type: Number })
-  collectionId: number | string;
+  collectionId: number;
 
   @property({ type: String })
   collectionAction: string = "config";
@@ -86,8 +86,8 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
   @property({ type: String })
   lastSnackbarText: string | undefined;
 
-  @property({ type: String })
-  useCommunityId: string | number | undefined;
+  @property({ type: Number })
+  useCommunityId?: number;
 
   originalCollectionType: string | undefined;
 
@@ -211,7 +211,7 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
 
     this.originalCollectionType = this.collectionType;
 
-    this.collectionId = split[split.length - 1];
+    this.collectionId = Number(split[split.length - 1]);
   }
 
   override connectedCallback() {
@@ -226,10 +226,12 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
   }
 
   async _getCollection() {
+    if (!Number.isSafeInteger(this.collectionId) || this.collectionId < 1) return;
     const collection = (await window.serverApi.getCollection(
       this.collectionType,
-      this.collectionId as number
-    )) as YpCollectionData | YpGroupResults;
+      this.collectionId
+    )) as YpCollectionData | YpGroupResults | null;
+    if (!collection) return;
     if (this.collectionType == "group") {
       this.collection = (collection as YpGroupResults).group;
     } else if (this.collectionType == "community") {
@@ -237,9 +239,7 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
         (collection as YpCommunityData).configuration.useCommunityIdForAnalytics &&
         (collection as YpCommunityData).configuration.communityId
       ) {
-        this.useCommunityId = (
-          collection as YpCommunityData
-        ).configuration.communityId;
+        this.useCommunityId = Number((collection as YpCommunityData).configuration.communityId);
       } else {
         this.useCommunityId = undefined;
       }
@@ -285,7 +285,7 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
   override render() {
     return html`
       <md-dialog id="errorDialog">
-        <div slot="heading">${this.t("error")}</div>
+        <div slot="headline">${this.t("error")}</div>
         <div>${this.currentError}</div>
         <md-text-button dialogAction="cancel" slot="secondaryAction">
           ${this.t("ok")}
@@ -373,7 +373,7 @@ export class YpPromotionApp extends YpBaseElementWithLogin {
             <md-list-item
               class="${this.pageIndex == 3 && "selectedContainer"}"
               @click="${() => (this.pageIndex = 3)}"
-              ?hidden="${true || this.collectionType == "post"}"
+              hidden
               type="button"
             >
               <div slot="headline">${this.t("Email Lists")}</div>

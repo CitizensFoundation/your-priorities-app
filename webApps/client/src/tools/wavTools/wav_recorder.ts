@@ -27,10 +27,12 @@ export class WavRecorder {
   private stream: MediaStream | null;
   private processor: AudioWorkletNode | null;
   private source: MediaStreamAudioSourceNode | null;
-  private node: AudioNode | null;
+  private context: AudioContext | null = null;
+  private session?: AbortController;
+  private readonly retainAudio: boolean;
   private recording: boolean;
   private _lastEventId: number;
-  private eventReceipts: { [key: number]: any };
+  private readonly eventReceipts = new Map<number, (payload: Record<string, any>) => void>();
   private eventTimeout: number;
   private _chunkProcessor: (data: { mono: Int16Array; raw: Int16Array }) => any;
   private _chunkProcessorSize: number | undefined;
@@ -46,10 +48,13 @@ export class WavRecorder {
   constructor({
     sampleRate = 44100,
     outputToSpeakers = false,
+    retainAudio = true,
     debug = false,
   }: {
     sampleRate?: number;
     outputToSpeakers?: boolean;
+    /** Set to false for live voice sessions that never export a recording. */
+    retainAudio?: boolean;
     debug?: boolean;
   } = {}) {
     // Script source
@@ -64,11 +69,10 @@ export class WavRecorder {
     this.stream = null;
     this.processor = null;
     this.source = null;
-    this.node = null;
+    this.retainAudio = retainAudio;
     this.recording = false;
     // Event handling with AudioWorklet
     this._lastEventId = 0;
-    this.eventReceipts = {};
     this.eventTimeout = 5000;
     // Process chunks of audio
     this._chunkProcessor = () => {};
@@ -88,7 +92,6 @@ export class WavRecorder {
     sampleRate = 44100,
     fromSampleRate = -1,
   ): Promise<DecodedAudioType> {
-    const context = new AudioContext({ sampleRate });
     let arrayBuffer: ArrayBuffer;
     let blob: Blob;
     if (audioData instanceof Blob) {
@@ -105,11 +108,12 @@ export class WavRecorder {
           `Can not specify "fromSampleRate" when reading from ArrayBuffer`,
         );
       }
-      arrayBuffer = audioData;
+      // decodeAudioData detaches its input. Preserve the caller’s buffer.
+      arrayBuffer = audioData.slice(0);
       blob = new Blob([arrayBuffer], { type: 'audio/wav' });
     } else {
       let float32Array: Float32Array;
-      let data: Int16Array | undefined;
+      let data: Int16Array | ArrayBuffer | undefined;
       if (audioData instanceof Int16Array) {
         data = audioData;
         float32Array = new Float32Array(audioData.length);
@@ -133,7 +137,7 @@ export class WavRecorder {
         throw new Error(`Minimum "fromSampleRate" is 3000 (3kHz)`);
       }
       if (!data) {
-        data = WavPacker.floatTo16BitPCM(float32Array) as Int16Array;
+        data = WavPacker.floatTo16BitPCM(float32Array);
       }
       const audio = {
         bitsPerSample: 16,
@@ -143,8 +147,10 @@ export class WavRecorder {
       const packer = new WavPacker();
       const result = packer.pack(fromSampleRate, audio);
       blob = result.blob;
+      URL.revokeObjectURL(result.url);
       arrayBuffer = await blob.arrayBuffer();
     }
+    const context = new OfflineAudioContext(1, 1, sampleRate);
     const audioBuffer = await context.decodeAudioData(arrayBuffer);
     const values = audioBuffer.getChannelData(0);
     const url = URL.createObjectURL(blob);
@@ -189,31 +195,37 @@ export class WavRecorder {
   /**
    * Sends an event to the AudioWorklet
    */
-  private async _event(
-    name: string,
-    data: { [key: string]: any } = {},
-    _processor: AudioWorkletNode | null = null,
-  ): Promise<{ [key: string]: any }> {
-    _processor = _processor || this.processor;
-    if (!_processor) {
-      throw new Error('Can not send events without recording first');
-    }
-    const message = {
-      event: name,
-      id: this._lastEventId++,
-      data,
-    };
-    _processor.port.postMessage(message);
-    const t0 = new Date().valueOf();
-    while (!this.eventReceipts[message.id]) {
-      if (new Date().valueOf() - t0 > this.eventTimeout) {
-        throw new Error(`Timeout waiting for "${name}" event`);
+  private async _event(name: string, data: Record<string, unknown> = {}): Promise<Record<string, any>> {
+    const processor = this.processor;
+    const signal = this.session?.signal;
+    if (!processor || !signal) throw new Error('Session ended: please call .begin() first');
+    const id = this._lastEventId++;
+    return new Promise((resolve, reject) => {
+      const clear = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', abort);
+        this.eventReceipts.delete(id);
+      };
+      const abort = () => {
+        clear();
+        reject(signal.reason);
+      };
+      const timeout = setTimeout(() => {
+        clear();
+        reject(new Error(`Timeout waiting for "${name}" event`));
+      }, this.eventTimeout);
+      signal.addEventListener('abort', abort, { once: true });
+      this.eventReceipts.set(id, payload => {
+        clear();
+        resolve(payload);
+      });
+      try {
+        processor.port.postMessage({ event: name, id, data });
+      } catch (error) {
+        clear();
+        reject(error);
       }
-      await new Promise((res) => setTimeout(() => res(true), 1));
-    }
-    const payload = this.eventReceipts[message.id];
-    delete this.eventReceipts[message.id];
-    return payload;
+    });
   }
 
   /**
@@ -314,87 +326,81 @@ export class WavRecorder {
    * Microphone recording indicator will appear on browser tab but status will be "paused"
    */
   async begin(deviceId?: string): Promise<true> {
-    if (this.processor) {
-      throw new Error(
-        `Already connected: please call .end() to start a new session`,
-      );
-    }
+    if (this.session) throw new Error('Already connected: please call .end() to start a new session');
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Could not request user media');
 
-    if (
-      !navigator.mediaDevices ||
-      !('getUserMedia' in navigator.mediaDevices)
-    ) {
-      throw new Error('Could not request user media');
-    }
+    const session = this.session = new AbortController();
     try {
-      const config: MediaStreamConstraints = { audio: true };
-      if (deviceId) {
-        config.audio = { deviceId: { exact: deviceId } };
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: deviceId ? { deviceId: { exact: deviceId } } : true,
+      });
+      // A browser permission dialog may resolve after the user leaves voice mode.
+      if (session.signal.aborted) {
+        stream.getTracks().forEach(track => track.stop());
+        session.signal.throwIfAborted();
       }
-      this.stream = await navigator.mediaDevices.getUserMedia(config);
-    } catch (err) {
-      console.error('Could not start media stream');
-      document.dispatchEvent(new CustomEvent("yp-error", { detail: "Can't find microphone" }) );
-      throw new Error('Could not start media stream');
-    }
-
-    const context = new AudioContext({ sampleRate: this.sampleRate });
-    const source = context.createMediaStreamSource(this.stream);
-    // Load and execute the module script.
-    try {
+      this.stream = stream;
+      const context = this.context = new AudioContext({ sampleRate: this.sampleRate });
+      const source = this.source = context.createMediaStreamSource(stream);
       await context.audioWorklet.addModule(this.scriptSrc);
-    } catch (e) {
-      console.error(e);
-      throw new Error(`Could not add audioWorklet module: ${this.scriptSrc}`);
-    }
-    const processor = new AudioWorkletNode(context, 'audio_processor');
-    processor.port.onmessage = (e: MessageEvent) => {
-      const { event, id, data } = e.data;
-      if (event === 'receipt') {
-        this.eventReceipts[id] = data;
-      } else if (event === 'chunk') {
-        if (this._chunkProcessorSize) {
+      session.signal.throwIfAborted();
+
+      const processor = this.processor = new AudioWorkletNode(context, 'audio_processor');
+      processor.port.onmessage = ({ data: { event, id, data } }) => {
+        if (event === 'receipt') {
+          this.eventReceipts.get(id)?.(data);
+        } else if (event === 'chunk') {
           const buffer = this._chunkProcessorBuffer;
-          this._chunkProcessorBuffer = {
+          this._chunkProcessorBuffer = this._chunkProcessorSize ? {
             raw: WavPacker.mergeBuffers(buffer.raw, data.raw),
             mono: WavPacker.mergeBuffers(buffer.mono, data.mono),
-          };
-          if (
-            this._chunkProcessorBuffer.mono.byteLength >=
-            this._chunkProcessorSize
-          ) {
-            this._chunkProcessor(this._chunkProcessorBuffer as any);
-            this._chunkProcessorBuffer = {
-              raw: new ArrayBuffer(0),
-              mono: new ArrayBuffer(0),
-            };
+          } : data;
+          if (!this._chunkProcessorSize || this._chunkProcessorBuffer.mono.byteLength >= this._chunkProcessorSize) {
+            this.flushChunk();
           }
-        } else {
-          this._chunkProcessor(data);
         }
-      }
-    };
-
-    const node = source.connect(processor);
-    const analyser = context.createAnalyser();
-    analyser.fftSize = 8192;
-    analyser.smoothingTimeConstant = 0.1;
-    node.connect(analyser);
-    if (this.outputToSpeakers) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        'Warning: Output to speakers may affect sound quality,\n' +
-          'especially due to system audio feedback preventative measures.\n' +
-          'use only for debugging',
-      );
-      analyser.connect(context.destination);
+      };
+      processor.onprocessorerror = () => { void this.release(); };
+      const analyser = this.analyser = context.createAnalyser();
+      analyser.fftSize = 8192;
+      analyser.smoothingTimeConstant = 0.1;
+      source.connect(processor);
+      processor.connect(analyser);
+      if (this.outputToSpeakers) analyser.connect(context.destination);
+      return true;
+    } catch (error) {
+      if (this.session === session) await this.release();
+      throw error;
     }
+  }
 
-    this.source = source;
-    this.node = node;
-    this.analyser = analyser;
-    this.processor = processor;
-    return true;
+  private flushChunk() {
+    const { mono, raw } = this._chunkProcessorBuffer;
+    if (!raw.byteLength) return;
+    this._chunkProcessorBuffer = { raw: new ArrayBuffer(0), mono: new ArrayBuffer(0) };
+    this._chunkProcessor({ raw: new Int16Array(raw), mono: new Int16Array(mono) });
+  }
+
+  private async release() {
+    this.session?.abort();
+    this.session = undefined;
+    this.recording = false;
+    this.stream?.getTracks().forEach(track => track.stop());
+    this.stream = null;
+    if (this.processor) {
+      this.processor.onprocessorerror = null;
+      this.processor.port.onmessage = null;
+      this.processor.port.close();
+      this.processor.disconnect();
+    }
+    this.source?.disconnect();
+    this.analyser?.disconnect();
+    this.source = this.analyser = this.processor = null;
+    this._chunkProcessor = () => {};
+    this._chunkProcessorBuffer = { raw: new ArrayBuffer(0), mono: new ArrayBuffer(0) };
+    const context = this.context;
+    this.context = null;
+    if (context && context.state !== 'closed') await context.close().catch(() => {});
   }
 
   /**
@@ -428,12 +434,10 @@ export class WavRecorder {
     } else if (!this.recording) {
       throw new Error('Already paused: please call .record() first');
     }
-    if (this._chunkProcessorBuffer.raw.byteLength) {
-      this._chunkProcessor(this._chunkProcessorBuffer as any);
-    }
     this.log('Pausing ...');
     await this._event('stop');
     this.recording = false;
+    this.flushChunk();
     return true;
   }
 
@@ -458,7 +462,7 @@ export class WavRecorder {
       mono: new ArrayBuffer(0),
     };
     this.log('Recording ...');
-    await this._event('start');
+    await this._event('start', { retainAudio: this.retainAudio });
     this.recording = true;
     return true;
   }
@@ -516,29 +520,16 @@ export class WavRecorder {
       throw new Error('Session ended: please call .begin() first');
     }
 
-    const _processor = this.processor;
-
-    this.log('Stopping ...');
-    await this._event('stop');
-    this.recording = false;
-    const tracks = this.stream!.getTracks();
-    tracks.forEach((track) => track.stop());
-
-    this.log('Exporting ...');
-    const exportData = await this._event('export', {}, _processor);
-
-    this.processor.disconnect();
-    this.source!.disconnect();
-    this.node!.disconnect();
-    this.analyser!.disconnect();
-    this.stream = null;
-    this.processor = null;
-    this.source = null;
-    this.node = null;
-
-    const packer = new WavPacker();
-    const result = packer.pack(this.sampleRate, exportData.audio);
-    return result;
+    const session = this.session;
+    try {
+      await this._event('stop');
+      this.recording = false;
+      this.flushChunk();
+      const data = await this._event('export');
+      return new WavPacker().pack(this.sampleRate, data.audio);
+    } finally {
+      if (session === this.session) await this.release();
+    }
   }
 
   /**
@@ -547,9 +538,9 @@ export class WavRecorder {
    */
   async quit(): Promise<true> {
     this.listenForDeviceChange(null);
-    if (this.processor) {
-      await this.end();
-    }
+    // Stop immediately, including pending permission or worklet requests.
+    // A discarded recording needs no export or object URL.
+    await this.release();
     return true;
   }
 }

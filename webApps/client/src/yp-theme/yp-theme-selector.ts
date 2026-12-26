@@ -677,7 +677,7 @@ export class YpThemeSelector extends YpBaseElement {
       {
         text: "Inverse Primary",
         color: "--md-sys-color-inverse-primary",
-        contrast: "--md-sys-color-inverse-on-primary",
+        contrast: "--md-sys-color-inverse-surface",
       },
       {
         text: "Inverse Surface",

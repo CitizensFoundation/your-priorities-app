@@ -178,7 +178,6 @@ export class AcActivityRecommendedPosts extends YpBaseElement {
                     href="${this.postUrl(post)}"
                     @click="${(event: Event) =>
                       this._goToRecommendedPost(event, post)}"
-                    aria-label="${post.name}"
                   >
                     <div class="layout horizontal">
                       <yp-post-cover-media

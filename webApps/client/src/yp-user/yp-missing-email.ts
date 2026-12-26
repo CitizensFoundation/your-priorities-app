@@ -1,5 +1,5 @@
 import { html, css, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
+import { customElement, property, state } from 'lit/decorators.js';
 
 import '@material/web/button/text-button.js';
 import '@material/web/textfield/outlined-text-field.js';
@@ -42,6 +42,9 @@ export class YpMissingEmail extends YpBaseElement {
   @property({ type: Object })
   target: HTMLElement | undefined;
 
+  @state() private saving = false;
+  private generation = 0;
+
   static override get styles() {
     return [
       super.styles,
@@ -83,8 +86,8 @@ export class YpMissingEmail extends YpBaseElement {
   override render() {
     return html`
       <div id="outer">
-        <md-dialog id="dialog">
-          <h2 slot="heading">${this.heading}</h2>
+        <md-dialog id="dialog" @close=${this.resetLink}>
+          <h2 slot="headline">${this.heading}</h2>
           <div slot="content">
           <div class="setEmailInfo">
             <span ?hidden="${!this.onlyConfirmingEmail}"
@@ -97,10 +100,12 @@ export class YpMissingEmail extends YpBaseElement {
           <md-outlined-text-field
             id="email"
             @keydown="${this._onEnter}"
-            type="email"
+            type="email" required autocomplete="email" ?disabled=${this.saving}
+            @input=${this.resetLink}
+            ?error=${!!this.emailErrorMessage}
             .label="${this.t('user.email')}"
             .value="${this.email || ''}"
-            .validationMessage="${this.emailErrorMessage || ''}">
+            .errorText="${this.emailErrorMessage || ''}">
           </md-outlined-text-field>
 
           ${this.needPassword
@@ -108,38 +113,30 @@ export class YpMissingEmail extends YpBaseElement {
                 <div class="linkAccounts">
                   ${this.t('user.existsLinkAccountInfo')}
                 </div>
-                <mmd-outlined-text-field
+                <md-outlined-text-field
                   id="password"
                   type="password"
                   .label="${this.t('user.password')}"
                   .value="${this.password || ''}"
-                  autocomplete="off"
-                  .validationMessage="${this.passwordErrorMessage || ''}">
+                  required autocomplete="current-password"
+                  @keydown=${this._onEnter}
+                  @input=${() => { this.passwordErrorMessage = undefined; }}
+                  ?disabled=${this.saving}
+                  ?error=${!!this.passwordErrorMessage}
+                  .errorText="${this.passwordErrorMessage || ''}">
                 </md-outlined-text-field>
               `
             : nothing}
           </div>
           <div class="buttons" slot="actions">
-            <md-text-button
-              @click="${this._logout}"
-              .label="${this.t('user.logout')}"
-              ?hidden="${this.onlyConfirmingEmail}"></md-text-button>
-            <md-text-button
-              @click="${this._forgotPassword}"
-              ?hidden="${!this.needPassword}"
-              .label="${this.t('user.newPassword')}"></md-text-button>
-            <md-text-button
-              raised
-              @click="${this._notNow}"
-              .label="${this.t('later')}"
-              ?hidden="${this.onlyConfirmingEmail}"></md-text-button>
-            <md-text-button
-              raised
-              id="sendButton"
-              autofocus
-              .label="${this.submitButtonLabel}"
-              @click="${this._validateAndSend}">
-            </md-text-button>
+            <md-text-button @click=${this._logout} ?hidden=${this.onlyConfirmingEmail}
+              ?disabled=${this.saving}>${this.t('user.logout')}</md-text-button>
+            <md-text-button @click=${this._forgotPassword} ?hidden=${!this.needPassword}
+              ?disabled=${this.saving}>${this.t('user.newPassword')}</md-text-button>
+            <md-text-button @click=${this._notNow} ?hidden=${this.onlyConfirmingEmail}
+              ?disabled=${this.saving}>${this.t('later')}</md-text-button>
+            <md-text-button id="sendButton" ?disabled=${this.saving}
+              @click=${this._validateAndSend}>${this.submitButtonLabel}</md-text-button>
           </div>
         </md-dialog>
       </div>
@@ -159,7 +156,8 @@ export class YpMissingEmail extends YpBaseElement {
   }
 
   _onEnter(event: KeyboardEvent) {
-    if (event.keyCode == 13) {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
       this._validateAndSend();
     }
   }
@@ -176,7 +174,7 @@ export class YpMissingEmail extends YpBaseElement {
 
   _forgotPassword() {
     window.appGlobals.activity('open', 'forgotPasswordFromSetEmail');
-    this.fireGlobal('yp-forgot-password', { email: this.email });
+    this.fireGlobal('yp-forgot-password', { email: this.credentials.email });
   }
 
   override connectedCallback() {
@@ -194,80 +192,73 @@ export class YpMissingEmail extends YpBaseElement {
     };
   }
 
+  private resetLink() {
+    this.generation++;
+    this.saving = false;
+    this.needPassword = false;
+    this.linkAccountText = false;
+    this.heading = this.t('user.setEmail');
+    this.password = undefined;
+    this.emailErrorMessage = undefined;
+    this.passwordErrorMessage = undefined;
+  }
+
   async _validateAndSend() {
+    if (this.saving) return false;
     const email = this.$$('#email') as TextField;
-    const password = this.$$('#password') as TextField;
-
-    if (email && email.checkValidity()) {
-      if (
-        this.needPassword &&
-        password &&
-        password.checkValidity() &&
-        password.value
-      ) {
+    const password = this.$$('#password') as TextField | null;
+    if (!email.reportValidity() || (this.needPassword && !password?.reportValidity())) return false;
+    const generation = this.generation;
+    const credentials = this.credentials;
+    this.saving = true;
+    this.emailErrorMessage = this.passwordErrorMessage = undefined;
+    try {
+      if (this.needPassword) {
         window.appGlobals.activity('confirm', 'linkAccountsAjax');
-
-        const response = (await window.serverApi.linkAccounts(
-          this.credentials
-        )) as YpLinkAccountResponse;
-
-        if (response.accountLinked) {
-          window.appGlobals.notifyUserViaToast(
-            this.t('userHaveLinkedAccounts') + ' ' + response.email
-          );
-          window.appUser.checkLogin();
-          this.close();
-        } else {
-          this.fire('yp-error', this.t('user.loginNotAuthorized'));
+        const response = await window.serverApi.linkAccounts(credentials) as YpLinkAccountResponse | null;
+        if (generation !== this.generation) return false;
+        if (!response?.accountLinked) {
+          this.passwordErrorMessage = this.t(response ? 'user.loginNotAuthorized' : 'submissionFailed');
+          return false;
         }
-
-        //TODO: Do we need this?
-        //this.$$('#dialog').fire('iron-resize');
+        window.appGlobals.notifyUserViaToast(this.t('userHaveLinkedAccounts') + ' ' + response.email);
+        window.appUser.checkLogin();
       } else {
         window.appGlobals.activity('confirm', 'setEmail');
-        if (
-          !this.originalConfirmationEmail ||
-          this.originalConfirmationEmail != email.value
-        ) {
-          const response = (await window.serverApi.setEmail({
-            email: email.value,
-          })) as YpSetEmailResponse;
-          if (response && response.alreadyRegistered) {
-            this.needPassword = true;
+        if (this.originalConfirmationEmail !== credentials.email) {
+          const response = await window.serverApi.setEmail({ email: credentials.email }) as YpSetEmailResponse | null;
+          if (generation !== this.generation) return false;
+          if (response?.alreadyRegistered) {
+            this.needPassword = this.linkAccountText = true;
             this.heading = this.t('user.linkAccount');
-            this.linkAccountText = true;
-            return true;
-          } else {
-            window.appGlobals.notifyUserViaToast(
-              this.t('userHaveSetEmail') + ' ' + response.email
-            );
-            this.close();
-            return true;
+            this.saving = false;
+            await this.updateComplete;
+            (this.$$('#password') as TextField | null)?.focus();
+            return false;
           }
-          return true;
-          //TODO: If we need this
-          //this.$$('#dialog').fire('iron-resize');
-        } else {
-          window.appGlobals.notifyUserViaToast(
-            this.t('userHaveSetEmail') + ' ' + email.value
-          );
-          this.close();
-          return true;
+          if (!response?.email) {
+            this.emailErrorMessage = this.t('submissionFailed');
+            return false;
+          }
         }
+        window.appGlobals.notifyUserViaToast(this.t('userHaveSetEmail') + ' ' + credentials.email);
       }
-    } else {
-      this.fire('yp-error', this.t('user.completeForm'));
+      this.close();
+      return true;
+    } catch {
+      if (generation === this.generation) this.emailErrorMessage = this.t('submissionFailed');
       return false;
+    } finally {
+      if (generation === this.generation) this.saving = false;
     }
-    return false;
   }
 
   open(onlyConfirming: boolean, email: string) {
+    this.resetLink();
     this.onlyConfirmingEmail = onlyConfirming;
-    if (email) {
-      this.email = email;
-      this.originalConfirmationEmail = email;
-    }
+    this.originalConfirmationEmail = this.email = email || '';
+    // The user may have edited the field directly since the last opening.
+    (this.$$('#email') as TextField).value = this.email;
     (this.$$('#dialog') as Dialog).show();
     if (this.onlyConfirmingEmail) {
       window.serverApi.confirmEmailShown();

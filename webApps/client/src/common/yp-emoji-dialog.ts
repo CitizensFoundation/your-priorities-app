@@ -1,9 +1,10 @@
+import "@material/web/button/text-button.js";
 import { css, html } from "lit";
 import { property, query, customElement } from "lit/decorators.js";
 
 import { YpBaseElement } from "./yp-base-element.js";
-//import insertTextAtCursor from 'insert-text-at-cursor';
-//TODO: See if we need to load this one lader
+import { ifDefined } from "lit/directives/if-defined.js";
+declare const __EMOJI_SOURCE__: string;
 import "emoji-picker-element";
 
 import "@material/web/dialog/dialog.js";
@@ -28,8 +29,14 @@ export class YpEmojiDialog extends YpBaseElement {
     return [
       css`
         emoji-picker {
-          --background: var(--md-sys-color-lowest-surface);
-          --border-color: var(--md-sys-color-lowest-surface);
+          --background: var(--md-sys-color-surface);
+          --border-color: var(--md-sys-color-outline-variant);
+          --emoji-padding: clamp(0.125rem, 1.5vw, 0.5rem);
+          width: min(78vw, 22rem);
+          max-height: 60dvh;
+        }
+        @media (max-width: 360px) {
+          emoji-picker { --num-columns: 6; --category-emoji-size: 1rem; }
         }
       `,
     ];
@@ -54,11 +61,12 @@ export class YpEmojiDialog extends YpBaseElement {
     const emoji = e.detail.emoji;
     const emojiText = emoji.unicode;
     if (this.inputTarget) {
-      const start = this.inputTarget.selectionStart;
-      const end = this.inputTarget.selectionEnd;
+      const start = this.inputTarget.selectionStart ?? this.inputTarget.value.length;
+      const end = this.inputTarget.selectionEnd ?? start;
       const text = this.inputTarget.value;
       this.inputTarget.value =
         text.substring(0, start || 0) + emojiText + text.substring(end || 0);
+      this.inputTarget.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
       this.inputTarget.focus();
       this.inputTarget.setSelectionRange(
         start + emojiText.length,
@@ -74,6 +82,7 @@ export class YpEmojiDialog extends YpBaseElement {
         <div slot="content">
           <emoji-picker
             id="emojiPicker"
+            data-source=${ifDefined(typeof __EMOJI_SOURCE__ === "string" ? __EMOJI_SOURCE__ : undefined)}
             @emoji-click="${this.emojiClick}"
           ></emoji-picker>
         </div>

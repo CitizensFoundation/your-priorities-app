@@ -21,44 +21,41 @@ export class YpPromotionDashboard extends PlausibleDashboard {
   collectionType!: string;
 
   @property({ type: Number })
-  collectionId!: number | string;
+  collectionId!: number;
 
   @property({ type: Number })
   useCommunityId: number | undefined;
 
- override connectedCallback(): void {
+  override connectedCallback() {
+    super.connectedCallback();
+    void this.loadSite(this.connectionSignal!);
+  }
+
+  private async loadSite(signal: AbortSignal) {
     try {
-      fetch('/api/users/has/PlausibleSiteName', {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      })
-        .then(response => response.json())
-        .then(data => {
-          this.plausibleSiteName = data.plausibleSiteName;
-          this.site = {
-            domain: this.plausibleSiteName!,
-            hasGoals: true,
-            embedded: false,
-            offset: 1,
-            statsBegin: this.collection!.created_at!,
-            isDbip: false,
-            flags: {
-              custom_dimension_filter: false,
-            },
-          };
-          super.connectedCallback();
-        });
+      const response = await fetch('/api/users/has/PlausibleSiteName', { signal });
+      if (!response.ok) throw new Error("Could not load site name");
+      const { plausibleSiteName } = await response.json();
+      if (signal.aborted || !plausibleSiteName) return;
+      this.plausibleSiteName = plausibleSiteName;
+      this.site = {
+        domain: plausibleSiteName, hasGoals: true, embedded: false, offset: 1,
+        statsBegin: this.collection.created_at!, isDbip: false,
+        flags: { custom_dimension_filter: false },
+      };
     } catch (error) {
-      console.error(error);
+      if (!signal.aborted) this.dispatchEvent(new CustomEvent('yp-error', {
+        detail: this.t('featureLoadError'), bubbles: true, composed: true,
+      }));
     }
   }
 
   static override get styles() {
     return [css`
       :host {
+        display: block;
         max-width: 1280px;
-        width: 1280px;
+        width: 100%;
       }
     `];
   }

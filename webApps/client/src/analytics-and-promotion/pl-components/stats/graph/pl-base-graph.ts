@@ -99,20 +99,15 @@ export abstract class PlausibleBaseGraph extends PlausibleBaseElementWithState {
     super.connectedCallback();
     window.addEventListener('mousemove', this.repositionTooltip);
     this.fetchGraphData = this.fetchGraphData.bind(this);
+    this.timer?.onTick(this.fetchGraphData, this.connectionSignal);
   }
 
   override firstUpdated(
     _changedProperties: Map<string | number | symbol, unknown>
   ): void {
     this.fetchGraphData();
-    if (this.timer) {
-      this.timer.onTick(this.fetchGraphData);
-    }
     if (this.graphData) {
       this.chart = this.regenerateChart();
-    }
-    if (this.timer) {
-      this.timer.onTick(this.fetchGraphData);
     }
   }
 

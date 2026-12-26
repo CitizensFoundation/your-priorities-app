@@ -1,5 +1,6 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
+import { isPostsPage, mergePosts, postsPageUrl } from "./post-list-request.js";
 
 import { YpCollection } from "../yp-collection/yp-collection.js";
 import { nothing, html, TemplateResult, LitElement, css } from "lit";
@@ -11,7 +12,6 @@ import { customElement, property, state } from "lit/decorators.js";
 //import '@material/web/navigationtab/navigation-tab.js';
 //import { MdNavigationTab } from '@material/web/navigationtab/navigation-tab.js';
 
-import "lit-google-map";
 
 import "@material/web/fab/fab.js";
 
@@ -161,8 +161,9 @@ export class YpPost extends YpCollection {
       super.styles,
       css`
         .outerFrameContainer {
-          max-width: 1034px;
-          width: 1034px;
+          box-sizing: border-box;
+          max-width: 1100px;
+          width: 100%;
           background-color: var(--md-sys-color-surface);
           margin: 0 auto;
           padding: 32px;
@@ -173,11 +174,10 @@ export class YpPost extends YpCollection {
         }
 
         .frameContainer {
-          max-width: 970px;
-          width: 970px;
-          min-height: 1000px;
-          margin: 32px;
-          margin-top: 0;
+          box-sizing: border-box;
+          max-width: 1036px;
+          width: 100%;
+          margin-bottom: 32px;
           padding: 32px;
           border-radius: 4px;
           border: 1px solid var(--md-sys-color-outline);
@@ -203,47 +203,36 @@ export class YpPost extends YpCollection {
           height: 100%;
         }
 
-        .postHeader {
-          padding: 16px;
-          background-color: var(--md-sys-color-primary);
-          color: var(--md-sys-color-on-primary);
-          width: 940px;
-        }
-
-        .postStaticHeader {
-          position: fixed;
-          top: 10%;
-          z-index: 1000;
-        }
-
         .arrowNavigation {
-          --md-filled-tonal-icon-button-container-width: 64px;
-          --md-filled-tonal-icon-button-container-height: 64px;
-          --md-filled-tonal-icon-button-icon-size: 48px;
-          position: fixed;
-          top: 500px;
-          transform: translateY(-50%);
-          z-index: 20;
-          --md-filled-tonal-icon-button-disabled-container-opacity: 1.0;
-          --md-filled-tonal-icon-button-disabled-container-color: var(--md-sys-color-outline-variant);
+          --md-filled-tonal-icon-button-container-width: 44px;
+          --md-filled-tonal-icon-button-container-height: 44px;
+          --md-filled-tonal-icon-button-icon-size: 28px;
         }
 
-        .leftArrowNavigationButton {
-          left: calc(50% - (940px / 2) - 80px);
-        }
-
-        .rightArrowNavigationButton {
-          right: calc(50% - (940px / 2) - 80px);
+        /* Only float the controls when the frame has real side gutters. */
+        @media (min-width: 1216px) {
+          .arrowNavigation {
+            position: fixed;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 20;
+            --md-filled-tonal-icon-button-container-width: 64px;
+            --md-filled-tonal-icon-button-container-height: 64px;
+            --md-filled-tonal-icon-button-icon-size: 40px;
+          }
+          .leftArrowNavigationButton { inset-inline-start: calc(50% - 600px); }
+          .rightArrowNavigationButton { inset-inline-end: calc(50% - 600px); }
         }
 
         md-tabs {
-          margin-top: 64px;
-          min-width: 90%;
+          margin-top: 32px;
+          width: 100%;
+          max-width: 100%;
         }
 
         .dividerLine {
           border-top: 1px solid var(--md-sys-color-outline);
-          margin-top: 64px;
+          margin-top: 32px;
           margin-bottom: 16px;
         }
 
@@ -256,61 +245,19 @@ export class YpPost extends YpCollection {
         }
 
         @media (max-width: 960px) {
-          .postHeader {
-            width: 600px;
+          .outerFrameContainer { padding: 32px 0 0; }
+          .frameContainer { margin: 0; padding: 0; border-radius: 0; border: none; }
+          .mapContainer { height: 320px; margin-top: 24px; }
+          md-tabs { margin-top: 20px; }
+          md-tabs md-secondary-tab {
+            flex: 1 0 auto;
+            box-sizing: border-box;
+            width: auto;
+            padding-inline: clamp(6px, 2vw, 16px);
           }
         }
-
-        @media (max-width: 960px) {
-          .postHeader {
-            width: 400px;
-          }
-
-          .outerFrameContainer {
-            max-width: 100%;
-            width: 100%;
-            padding: 0;
-            padding-top: 32px;
-          }
-
-          .frameContainer {
-            max-width: 100%;
-            width: 100%;
-            margin: 0;
-            padding: 0;
-            border-radius: 0;
-            border: none;
-          }
-
-          .mapContainer {
-            height: 320px;
-            margin-top: 24px;
-          }
-
-          .arrowNavigation {
-            --md-filled-tonal-icon-button-container-width: 34px;
-            --md-filled-tonal-icon-button-container-height: 34px;
-            --md-filled-tonal-icon-button-icon-size: 28px;
-            top: auto; /* Reset top positioning */
-            bottom: 12px; /* Position 8px from the bottom */
-            transform: none; /* Reset any inherited transforms */
-          }
-
-          .leftArrowNavigationButton {
-            left: 12px; /* Position at left edge */
-          }
-
-          .rightArrowNavigationButton {
-            right: 12px; /* Position at right edge */
-          }
-        }
-
-        @media (max-width: 360px) {
-          .postHeader {
-            height: 100%;
-            width: 360px;
-            padding: 0;
-          }
+        @media (max-width: 480px) {
+          md-tabs md-icon { display: none; }
         }
 
         [hidden] {
@@ -407,7 +354,7 @@ export class YpPost extends YpCollection {
       !!posts &&
       !!cache.getCurrentPostListRequestForGroup(groupId) &&
       totalPostsCount !== undefined &&
-      posts.length < totalPostsCount &&
+      (cache.getCurrentPostListRequestForGroup(groupId)?.nextOffset ?? posts.length) < totalPostsCount &&
       currentPostIndex === posts.length - 1
     );
   }
@@ -421,7 +368,8 @@ export class YpPost extends YpCollection {
   }
 
   handleKeydown(event: KeyboardEvent) {
-    if (!this.post || this.isEditingPost || event.defaultPrevented) {
+    if (!this.post || this.isEditingPost || event.defaultPrevented || event.isComposing ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
 
@@ -435,10 +383,15 @@ export class YpPost extends YpCollection {
       return;
     }
 
-    if (event.key === "ArrowLeft" && !this.leftArrowDisabled) {
-      this.goToPreviousPost();
-    } else if (event.key === "ArrowRight" && !this.rightArrowDisabled) {
-      this.goToNextPost();
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      if (eventPath.some(node => node instanceof HTMLElement && node.matches(
+        "md-tabs, [role=tablist], [role=slider], md-menu, md-outlined-select, md-filled-select, audio, video"
+      ))) return;
+      const previous = (event.key === "ArrowLeft") !== this.rtl;
+      if (previous ? this.leftArrowDisabled : this.rightArrowDisabled) return;
+      event.preventDefault();
+      if (previous) this.goToPreviousPost();
+      else this.goToNextPost();
     } else if (event.key === "Escape") {
       if (window.location.pathname.indexOf("/edit") === -1) {
         event.preventDefault();
@@ -460,6 +413,9 @@ export class YpPost extends YpCollection {
       "MD-SELECT",
       "MD-COMBOBOX",
       "MD-AUTOCOMPLETE",
+      "MD-DIALOG",
+      "DIALOG",
+      "YP-SHARE-MENU",
     ]);
 
     return path.some((node) => {
@@ -487,7 +443,7 @@ export class YpPost extends YpCollection {
         onlyRenderTopActionBar
         .postPositionCounter="${this.postPositionCounter}"
         .post="${this.post!}"
-      ></yp-post-header>
+      >${this.renderNavigationButtons()}</yp-post-header>
     `;
   }
 
@@ -563,8 +519,11 @@ export class YpPost extends YpCollection {
           ></ac-activities>`;
           break;
         case PostTabTypes.Location:
-          page = this.post.location
-            ? html`<div
+          page = !this.post.location
+            ? html`<p role="status">${this.t("post.noLocation")}</p>`
+            : !window.appGlobals.googleMapsApiKey
+            ? html`<p><bdi>${this.post.location.latitude}, ${this.post.location.longitude}</bdi></p>`
+            : this.views.render("lit-google-map", () => import("lit-google-map"), html`<div
                 class="mapContainer shadow-elevation-4dp shadow-transition"
               >
                 <lit-google-map
@@ -585,10 +544,7 @@ export class YpPost extends YpCollection {
                     id="marker"
                   ></lit-google-map-marker>
                 </lit-google-map>
-              </div>`
-            : html` <h1 style="padding-top: 16px">
-                ${this.t("post.noLocation")}
-              </h1>`;
+              </div>`);
           break;
         case PostTabTypes.Photos:
           page = html` <div class="layout horizontal center-center">
@@ -717,28 +673,19 @@ export class YpPost extends YpCollection {
     this.loadingMoreGroupPosts = true;
 
     try {
-      let url = `${request.urlWithoutOffset}?offset=${posts.length}`;
-
-      if (request.randomSeed !== undefined) {
-        url += `&randomSeed=${request.randomSeed}`;
-      }
-
-      const postsInfo = (await window.serverApi.getGroupPosts(
-        url
-      )) as YpPostsInfoInterface | void;
-
-      if (postsInfo) {
-        cache.setPostCountsForGroup(groupId, postsInfo.totalPostsCount);
-
-        const mergedPosts = [...posts];
-        for (const newPost of postsInfo.posts) {
-          if (!mergedPosts.some((post) => post.id === newPost.id)) {
-            mergedPosts.push(newPost);
-          }
-        }
-
-        cache.setCurrentPostListForGroup(groupId, mergedPosts, request);
-        cache.addPostsToCacheLater(postsInfo.posts);
+      const offset = request.nextOffset ?? posts.length;
+      const postId = this.post.id;
+      const page = await window.serverApi.getGroupPosts(postsPageUrl(request, offset));
+      if (isPostsPage(page) && this.post?.id === postId && this.post.group_id === groupId &&
+          cache.getCurrentPostListRequestForGroup(groupId) === request &&
+          cache.currentPostListForGroup[groupId] === posts) {
+        cache.setPostCountsForGroup(groupId, page.totalPostsCount);
+        const mergedPosts = mergePosts(posts, page.posts);
+        cache.setCurrentPostListForGroup(groupId, mergedPosts, {
+          ...request,
+          nextOffset: page.posts.length ? offset + page.posts.length : page.totalPostsCount,
+        });
+        cache.addPostsToCache(page.posts);
 
         this.updatePostPosition(mergedPosts);
         this.setPostPositionCounter();
@@ -755,27 +702,24 @@ export class YpPost extends YpCollection {
   }
 
   renderNavigationButtons() {
+    if (this.bothArrowsDisabled) return nothing;
     return html`
-      <div style="position: relative;" ?hidden="${this.bothArrowsDisabled}">
-        <md-filled-tonal-icon-button
-          ?disabled="${this.leftArrowDisabled}"
-          @click="${this.goToPreviousPost}"
-          class="arrowNavigation leftArrowNavigationButton"
-          title="${this.t("previousPost")}"
-          aria-label="${this.t("previousPost")}"
-        >
-          <md-icon>keyboard_arrow_left</md-icon>
-        </md-filled-tonal-icon-button>
-        <md-filled-tonal-icon-button
-          ?disabled="${this.rightArrowDisabled}"
-          @click="${this.goToNextPost}"
-          class="arrowNavigation rightArrowNavigationButton"
-          title="${this.t("nextPost")}"
-          aria-label="${this.t("nextPost")}"
-        >
-          <md-icon>keyboard_arrow_right</md-icon>
-        </md-filled-tonal-icon-button>
-      </div>
+      <md-filled-tonal-icon-button slot="previous"
+        .disabled=${this.leftArrowDisabled}
+        @click=${this.goToPreviousPost}
+        class="arrowNavigation leftArrowNavigationButton"
+        title=${this.t("previousPost")} aria-label=${this.t("previousPost")}
+      >
+        <md-icon>${this.rtl ? "keyboard_arrow_right" : "keyboard_arrow_left"}</md-icon>
+      </md-filled-tonal-icon-button>
+      <md-filled-tonal-icon-button slot="next"
+        .disabled=${this.rightArrowDisabled}
+        @click=${this.goToNextPost}
+        class="arrowNavigation rightArrowNavigationButton"
+        title=${this.t("nextPost")} aria-label=${this.t("nextPost")}
+      >
+        <md-icon>${this.rtl ? "keyboard_arrow_left" : "keyboard_arrow_right"}</md-icon>
+      </md-filled-tonal-icon-button>
     `;
   }
 
@@ -803,7 +747,6 @@ export class YpPost extends YpCollection {
                 ? this.renderGalleryHeader()
                 : this.renderPostHeader()}
             </div>
-            ${this.renderNavigationButtons()}
             <div class="layout vertical center-center">
               ${this.renderPostTabs()}
             </div>
@@ -818,14 +761,14 @@ export class YpPost extends YpCollection {
         </div>
       `;
     } else if (this.post) {
-      return html`
+      return this.views.render("yp-post-edit", () => import("./yp-post-edit.js"), html`
         <yp-post-edit
           disableDialog
           .new="${false}"
           .post="${this.post}"
           .group="${this.post.Group}"
         ></yp-post-edit>
-      `;
+      `);
     } else {
       return html``;
     }

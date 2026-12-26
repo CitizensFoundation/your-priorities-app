@@ -1,30 +1,37 @@
-import { html, css, LitElement, nothing, TemplateResult } from 'lit';
-import { property, customElement } from 'lit/decorators.js';
-
+import "@material/web/button/text-button.js";
+import { html, css, type LitElement, nothing, type TemplateResult } from 'lit';
+import { property, customElement, state } from 'lit/decorators.js';
+import type { Dialog } from "@material/web/dialog/internal/dialog.js";
+import "@material/web/dialog/dialog.js";
 import { YpBaseElement } from '../common/yp-base-element.js';
-
-import '@material/web/dialog/dialog.js';
+import { loadElement, type LoadModule } from '../common/LazyViews.js';
 import '../yp-app/yp-snackbar.js';
-
-import '../yp-magic-text/yp-magic-text-dialog.js';
-import '../yp-user/yp-login.js';
-import '../yp-user/yp-user-edit.js';
-
-import './yp-confirmation-dialog.js'
+import type { YpSnackbar } from '../yp-app/yp-snackbar.js';
+import './yp-confirmation-dialog.js';
 import '../yp-api-action-dialog/yp-api-action-dialog.js';
 
-import "../yp-user/yp-missing-email.js";
-import "../yp-user/yp-registration-questions-dialog.js";
-import "../yp-user/yp-forgot-password.js";
-import "../yp-user/yp-reset-password.js";
-//import '../yp-user/yp-accept-invite.js';
-//import './yp-autotranslate-dialog.js';
-import "../yp-post/yp-post-edit.js";
-import "../yp-page/yp-page-dialog.js";
-import "../yp-category/yp-category-edit.js";
-import "../admin/yp-group-clone-dialog.js";
-import { Dialog } from "@material/web/dialog/internal/dialog.js";
-import { YpSnackbar } from '../yp-app/yp-snackbar.js';
+const dialogs: Record<string, [string, LoadModule]> = {
+  userLogin: ["yp-login", () => import("../yp-user/yp-login.js")],
+  userEdit: ["yp-user-edit", () => import("../yp-user/yp-user-edit.js")],
+  userImageEdit: ["yp-post-user-image-edit", () => import("../yp-post/yp-post-user-image-edit.js")],
+  postEdit: ["yp-post-edit", () => import("../yp-post/yp-post-edit.js")],
+  shareDialog: ["yp-share-dialog", () => import("../common/yp-share-dialog.js")],
+  emojiDialog: ["yp-emoji-dialog", () => import("../common/yp-emoji-dialog.js")],
+  forgotPassword: ["yp-forgot-password", () => import("../yp-user/yp-forgot-password.js")],
+  resetPassword: ["yp-reset-password", () => import("../yp-user/yp-reset-password.js")],
+  missingEmail: ["yp-missing-email", () => import("../yp-user/yp-missing-email.js")],
+  registrationQuestions: ["yp-registration-questions-dialog", () => import("../yp-user/yp-registration-questions-dialog.js")],
+  acceptInvite: ["yp-accept-invite", () => import("../yp-user/yp-accept-invite.js")],
+  userDeleteOrAnonymize: ["yp-user-delete-or-anonymize", () => import("../yp-user/yp-user-delete-or-anonymize.js")],
+  categoryEdit: ["yp-category-edit", () => import("../yp-category/yp-category-edit.js")],
+  groupCloneDialog: ["yp-group-clone-dialog", () => import("../admin/yp-group-clone-dialog.js")],
+  autoTranslateDialog: ["yp-autotranslate-dialog", () => import("./yp-autotranslate-dialog.js")],
+  pageDialog: ["yp-page-dialog", () => import("../yp-page/yp-page-dialog.js")],
+  magicTextDialog: ["yp-magic-text-dialog", () => import("../yp-magic-text/yp-magic-text-dialog.js")],
+  mediaRecorder: ["yp-media-recorder", () => import("../yp-media-recorder/yp-media-recorder.js")],
+  ratings: ["yp-dialog-ratings", () => import("../yp-rating/yp-dialog-ratings.js")],
+  notificationToast: ["ac-notification-toast", () => import("../ac-notifications/ac-notification-toast.js")],
+};
 
 @customElement('yp-app-dialogs')
 export class YpAppDialogs extends YpBaseElement {
@@ -61,13 +68,8 @@ export class YpAppDialogs extends YpBaseElement {
   @property({ type: Boolean })
   hasLoggedInUser = false;
 
-  haveLoadedDelayed = false;
-  gotRatingsDialog = false;
-  gotMediaRecorder = false;
-  loadingStartedLoggedIn = false;
-  haveLoadedDataViz = false;
-
-  waitForUpgradeCounter = 0;
+  private dialogRequest = 0;
+  @state() private retryLoad?: () => void;
 
   facebookPixelTrackingId: string | undefined;
 
@@ -75,8 +77,31 @@ export class YpAppDialogs extends YpBaseElement {
     return [
       super.styles,
       css`
-        #dialogs[hide] {
-          display: none;
+        /* Material renders its scrim outside the native modal top layer.
+           Keep it above the fixed app bar, including while it animates. */
+        :host {
+          position: relative;
+          z-index: 1000;
+        }
+
+        .loadStatus {
+          position: fixed;
+          z-index: 1000;
+          inset: auto 1rem 1rem;
+          margin-inline: auto;
+          max-width: 32rem;
+          padding: 1rem;
+          border-radius: 1rem;
+          color: var(--md-sys-color-on-surface);
+          background: var(--md-sys-color-surface-container-high);
+          box-shadow: 0 2px 10px rgb(0 0 0 / 15%);
+        }
+
+        .loadStatus .loadActions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 0.5rem;
+          margin-block-start: 0.5rem;
         }
 
         .trackingInfo,
@@ -194,15 +219,11 @@ export class YpAppDialogs extends YpBaseElement {
               .labelText="${this.t('facebookTrackingToastInfo')}"
               timeoutMs="-1">
               <md-text-button
-                raised
                 slot="dismiss"
-                @click="${this._disableFaceookPixelTracking}"
-                .label="${this.t('disableFacebookTracking')}"></md-text-button>
+                @click="${this._disableFaceookPixelTracking}">${this.t('disableFacebookTracking')}</md-text-button>
               <md-text-button
-                raised
                 slot="action"
-                @click="${this._agreeToFacebookPixelTracking}"
-                .label="${this.t('iAgree')}"></md-text-button>
+                @click="${this._agreeToFacebookPixelTracking}">${this.t('iAgree')}</md-text-button>
             </yp-snackbar>
           `
         : nothing}
@@ -254,40 +275,45 @@ export class YpAppDialogs extends YpBaseElement {
         ? html` <yp-media-recorder id="mediaRecorder"></yp-media-recorder> `
         : nothing}
 
-      ${this.loadingDialogOpen
-        ? html`
-            <md-dialog id="loadingDialog">
-              <md-linear-progress indeterminate slot="content"></md-linear-progress>
-            </md-dialog>
-          `
-        : nothing}
+      ${this.loadingDialogOpen ? html`
+        <div class="loadStatus" role="status" id="loadingDialog">
+          <md-linear-progress indeterminate aria-label=${this.t("Loading")}></md-linear-progress>
+        </div>` : nothing}
+      ${this.retryLoad ? html`
+        <div class="loadStatus" role="alert">
+          ${this.t("featureLoadError")}
+          <div class="loadActions">
+            <md-text-button class="retryFeature" @click=${this.retryLoad}>${this.t("retryAction")}</md-text-button>
+            <md-text-button @click=${() => this.retryLoad = undefined}>${this.t("close")}</md-text-button>
+          </div>
+        </div>` : nothing}
     `;
-  }
-
-  constructor() {
-    super();
-    this.addGlobalListener('yp-logged-in-user', this._loggedInUser.bind(this));
   }
 
   override connectedCallback() {
     super.connectedCallback();
+    this.addGlobalListener("yp-logged-in", (event: CustomEvent) => {
+      if (!event.detail) {
+        this.hasLoggedInUser = false;
+        this.retryLoad = undefined;
+        this.loadingDialogOpen = false;
+        this.dialogRequest++;
+      }
+    });
     this.fireGlobal('yp-app-dialogs-ready', this);
-    setTimeout(() => {
-      import('./yp-dialog-container-delayed.js').then(() => {
-        this.haveLoadedDelayed = true;
-      });
-    }, 3000);
-    setTimeout(() => {
-      import('./yp-dialog-container-short-delay.js').then(() => {
-        this.haveLoadedDelayed = true;
-      });
-    }, 1000);
+  }
+
+  override disconnectedCallback() {
+    this.dialogRequest++;
+    this.loadingDialogOpen = false;
+    this.retryLoad = undefined;
+    super.disconnectedCallback();
   }
 
   async openPixelCookieConfirm(facebookPixelTrackingId: string) {
     this.facebookPixelTrackingId = facebookPixelTrackingId;
     this.needsPixelCookieConfirm = true;
-    await this.requestUpdate();
+    await this.updateComplete;
     (this.$$('#pixelTrackingCookieConfirm') as YpSnackbar).open = true;
   }
 
@@ -303,23 +329,6 @@ export class YpAppDialogs extends YpBaseElement {
         this.facebookPixelTrackingId
       );
     (this.$$('#pixelTrackingCookieConfirm') as YpSnackbar).open = false;
-  }
-
-  _loggedInUser(event: CustomEvent) {
-    const user = event.detail;
-    if (user) {
-      this.hasLoggedInUser = true;
-      if (!this.loadingStartedLoggedIn) {
-        this.loadingStartedLoggedIn = true;
-        import('./yp-dialog-container-logged-in.js').then(() => {
-          console.info('Have loaded logged-in container');
-        });
-      } else {
-        console.warn(
-          'Trying to load logged in twice, see appUser potentially removing that second event'
-        );
-      }
-    }
   }
 
   closeDialog(idName: string) {
@@ -352,96 +361,76 @@ export class YpAppDialogs extends YpBaseElement {
     this.registrationQuestionsOpen = false;
   }
 
-  loadDataViz() {
-    if (!this.haveLoadedDataViz) {
-      this.haveLoadedDataViz = true;
-      import('./yp-dialog-container-data-viz.js').then(async () => {});
+  async loadDataViz() {
+    this.retryLoad = undefined;
+    try {
+      await loadElement("yp-group-data-viz", () => import("./yp-dialog-container-data-viz.js"));
+    } catch {
+      this.retryLoad = () => this.loadDataViz();
     }
   }
 
-  async openLoadingDialog() {
-    this.loadingDialogOpen = true;
-    await this.requestUpdate();
-    (this.$$("#loadingDialog") as Dialog).show();
+  getRatingsDialogAsync<T>(callback: (dialog: T) => unknown) {
+    return this.getDialogAsync('ratings', callback);
   }
 
-  async closeLoadingDialog() {
-    (this.$$("#loadingDialog") as Dialog).close();
-    this.loadingDialogOpen = true;
+  getMediaRecorderAsync<T>(callback: (dialog: T) => unknown) {
+    return this.getDialogAsync('mediaRecorder', callback);
   }
 
-  async getRatingsDialogAsync(callback: Function) {
-    if (this.gotRatingsDialog) {
-      this.getDialogAsync('ratings', callback);
-    } else {
-      this.openLoadingDialog();
-      /* TODO: Implement
-      import('../yp-rating/yp-dialog-ratings.html').then(async () => {
-        this.closeLoadingDialog();
-        console.info('Have loaded ratings dialog');
-        this.gotRatingsDialog = true;
-        await this.requestUpdate();
-        this.getDialogAsync('ratings', callback);
-      });
-      */
+  private renderDialog(idName: string) {
+    switch (idName) {
+      case 'pageDialog': this.pageDialogOpen = true; break;
+      case 'confirmationDialog': this.confirmationDialogOpen = true; break;
+      case 'autoTranslateDialog': this.autoTranslateDialogOpen = true; break;
+      case 'apiActionDialog': this.apiActionDialogOpen = true; break;
+      case 'registrationQuestions': this.registrationQuestionsOpen = true; break;
+      case 'magicTextDialog': this.magicTextDialogOpen = true; break;
+      case 'mediaRecorder': this.mediaRecorderOpen = true; break;
+      case 'notificationToast': this.hasLoggedInUser = true; break;
+      case 'masterToast': break;
+      default:
+        this.pageDialogOpen = false;
+        this.confirmationDialogOpen = false;
+        this.autoTranslateDialogOpen = false;
+        this.selectedDialog = idName;
     }
   }
 
-  getMediaRecorderAsync(callback: Function) {
-    if (this.gotMediaRecorder) {
-      this.getDialogAsync('mediaRecorder', callback);
-    } else {
-      this.openLoadingDialog();
-      import('../yp-media-recorder/yp-media-recorder.js').then(async () => {
-        this.closeLoadingDialog();
-        console.info('Have loaded media recorder container');
-        this.gotMediaRecorder = true;
-        this.mediaRecorderOpen = true;
-        await this.requestUpdate();
-        this.getDialogAsync('mediaRecorder', callback);
-      });
+  async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown) {
+    const toast = idName === 'notificationToast' || idName === 'masterToast';
+    const request = toast ? undefined : ++this.dialogRequest;
+    const active = () => this.isConnected && (toast || request === this.dialogRequest);
+    if (!toast) {
+      this.retryLoad = undefined;
+      this.loadingDialogOpen = false;
     }
-  }
-
-  //TODO: Figure out how to bind to close of dialogs to remove from DOM when not open
-  async getDialogAsync(idName: string, callback: Function) {
-    if (idName === 'pageDialog') {
-      this.pageDialogOpen = true;
-    } else if (idName === 'confirmationDialog') {
-      this.confirmationDialogOpen = true;
-    } else if (idName === 'autoTranslateDialog') {
-      this.autoTranslateDialogOpen = true;
-    } else if (idName==="apiActionDialog") {
-      this.apiActionDialogOpen = true;
-    } else if (idName==="registrationQuestions") {
-      this.registrationQuestionsOpen = true;
-    } else if (idName === 'magicTextDialog') {
-      this.magicTextDialogOpen = true;
-    } else if (idName !== 'notificationToast' && idName !== 'masterToast' && idName !== 'mediaRecorder') {
-      this.pageDialogOpen = false;
-      this.confirmationDialogOpen = false;
-      this.autoTranslateDialogOpen = false;
-      this.selectedDialog = idName;
-    }
-
-    await this.requestUpdate();
-
-    const element = this.$$('#' + idName) as LitElement;
-    if (element && typeof element.connectedCallback === 'function') {
-      this.waitForUpgradeCounter = 0;
-      callback(element);
-    } else {
-      this.waitForUpgradeCounter += 1;
-      if (this.waitForUpgradeCounter > 100) {
-        console.error('Element not upgraded after wait: ' + idName);
+    const entry = Object.prototype.hasOwnProperty.call(dialogs, idName) && dialogs[idName];
+    if (entry && !customElements.get(entry[0])) {
+      const timer = setTimeout(() => {
+        if (!toast && active()) this.loadingDialogOpen = true;
+      }, 200);
+      try {
+        await loadElement(...entry);
+      } catch (error) {
+        console.warn("Failed to load dialog " + idName, error);
+        if (!toast && active()) this.retryLoad = () => this.getDialogAsync(idName, callback);
+        return;
+      } finally {
+        clearTimeout(timer);
+        if (request === this.dialogRequest) this.loadingDialogOpen = false;
       }
-      setTimeout(
-        () => {
-          this.getDialogAsync(idName, callback);
-        },
-        this.waitForUpgradeCounter > 100 ? 1000 : 250
-      );
     }
+    if (!active()) return;
+    this.renderDialog(idName);
+    await this.updateComplete;
+    const element = this.shadowRoot?.getElementById(idName) as LitElement | null;
+    if (!element || !customElements.get(element.localName)) {
+      if (active()) console.warn("Unknown client dialog", idName);
+      return;
+    }
+    await element.updateComplete;
+    if (active() && element.isConnected) await callback(element as T);
   }
 
   _forgotPassword() {

@@ -1,41 +1,46 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { css, html } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
-import { PlausibleStyles } from './plausibleStyles';
-import { PlausibleBaseElement } from './pl-base-element';
+import { ifDefined } from 'lit/directives/if-defined.js';
+import { PlausibleBaseElement } from './pl-base-element.js';
+
+type AnalyticsTarget = string | { pathname?: string; search?: string };
+
+export function analyticsHref(target?: AnalyticsTarget) {
+  if (!target) return undefined;
+  try {
+    const address = typeof target === 'string' ? target : (target.pathname || location.pathname);
+    const url = new URL(address, location.href);
+    if (url.origin !== location.origin || !['http:', 'https:'].includes(url.protocol)) return undefined;
+    if (typeof target !== 'string') url.search = target.search ?? '';
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
 
 @customElement('pl-link')
 export class PlausibleLink extends PlausibleBaseElement {
-  @property({ type: String })
-  to: string | undefined = undefined;
+  @property({ attribute: false })
+  to?: AnalyticsTarget;
 
   static override get styles() {
-    return [
-      ...super.styles,
-      css`
-        :host {
-          padding-top: 0.4rem;
-          padding-bottom: 0.4rem;
-        }
-      `,
-    ];
+    return [...super.styles, css`:host { padding-block: 0.4rem; }`];
   }
 
   get currentUri() {
-    return `${location.pathname}?${this.to!.search}`;
+    return analyticsHref(this.to);
   }
 
-  onClick(e: Event) {
+  onClick(e: MouseEvent) {
+    const target = this.currentUri;
+    if (!target || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    window.history.pushState({}, '', this.currentUri);
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('popstate'));
-    });
-    //window.history.forward();
+    if (target === location.href) return;
+    window.history.pushState({}, '', target);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
   }
 
   override render() {
-    return html`<a href="${this.currentUri}" @click="${this.onClick}"
-      ><slot></slot
-    ></a> `;
+    return html`<a href=${ifDefined(this.currentUri)} @click=${this.onClick}><slot></slot></a>`;
   }
 }

@@ -42,33 +42,25 @@ export class YpServerApiBase extends YpCodeBase {
         "Content-Type": "application/json",
       };
     }
-    if (
-      !navigator.onLine &&
-      options.method === "POST" &&
-      window.fetch !== undefined
-    ) {
-      window.appGlobals.offline.sendWhenOnlineNext({
-        body: options.body,
-        method: options.method,
-        params: {},
-        url: url,
-      });
-      throw new Error("offlineSendLater");
-    } else if (
-      !navigator.onLine &&
-      ["POST", "PUT", "DELETE"].indexOf(options.method!) > -1
-    ) {
-      this.showToast(this.t("youAreOfflineCantSend"));
-      throw new Error("offlineSendLater");
-    } else {
-      const response = await fetch(url, options);
-      return await this.handleResponse(
-        response,
-        showUserError,
-        errorId,
-        throwError
-      );
+    // A generic write could contain credentials or have non-repeatable effects.
+    // Only the originating editor knows if a draft can be offered for review.
+    if (!navigator.onLine && ["POST", "PATCH", "PUT", "DELETE"].includes(
+      options.method?.toUpperCase() ?? ""
+    )) {
+      if (showUserError) this.showToast(this.t("youAreOfflineCantSend"));
+      if (throwError) throw new Error("offline");
+      return null;
     }
+    let response: Response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      if (options.signal?.aborted || throwError) throw error;
+      this.fireGlobal("yp-network-error", { showUserError, errorId });
+      return null;
+    }
+    options.signal?.throwIfAborted();
+    return this.handleResponse(response, showUserError, errorId, throwError);
   }
 
   accessError() {
@@ -118,7 +110,7 @@ export class YpServerApiBase extends YpCodeBase {
     } else {
       if (response.status == 401) {
         this.accessError();
-      } else if (response.status == 429) {
+      } else if (response.status == 429 && errorId !== "formError") {
         let responseJson = null;
         try {
           responseJson = await response.json();

@@ -1,0 +1,167 @@
+import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import { YpTestHelpers } from "../../src/common/test/setup-app.js";
+import type { YpStructuredQuestionEdit } from "../../src/yp-survey/yp-structured-question-edit.js";
+import type { YpSurveyGroup } from "../../src/yp-survey/yp-survey-group.js";
+import "../../src/yp-survey/yp-survey-group.js";
+
+function surveyGroup(id: number) {
+  const group = YpTestHelpers.getGroup();
+  group.id = id;
+  group.configuration.structuredQuestionsJson = [
+    { type: "radios", text: "Details?", uniqueId: "route", required: true,
+      radioButtons: [{ text: "No", skipTo: "count]" }, { text: "Yes" }] },
+    { type: "textField", text: "Where?", uniqueId: "location", required: true },
+    { type: "numberField", text: "How many?", uniqueId: "count", required: true },
+    { type: "checkbox", text: "More information", uniqueId: "more" },
+  ];
+  group.configuration.customThankYouTextNewPosts = "Thanks for responding!";
+  return group;
+}
+
+const key = "yp-survey-v2-anonymous-721";
+const saved = [
+  { uniqueId: "route", value: "No" },
+  { uniqueId: "count", value: 0 },
+  { uniqueId: "more", value: false },
+];
+
+async function loadSurvey() {
+  const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${721}></yp-survey-group>`);
+  await waitUntil(() => !!form.$$("#submitButton"));
+  return form;
+}
+
+function field(form: YpSurveyGroup, index: number) {
+  return form.$$("#structuredQuestionContainer_" + index) as YpStructuredQuestionEdit;
+}
+
+describe("Standalone surveys", () => {
+  let original: typeof fetch;
+  before(async () => {
+    YpTestHelpers.getFetchMock().get("/api/groups/721/survey", { surveyGroup: surveyGroup(721) });
+    await YpTestHelpers.setupApp();
+    original = window.fetch;
+  });
+
+  afterEach(() => {
+    window.fetch = original;
+    sessionStorage.removeItem(key);
+    localStorage.removeItem("yp-survey-v2-42-721");
+  });
+
+  it("requires visible fields, blocks repeated sends and clears only after an explicit acknowledgement", async () => {
+    sessionStorage.setItem(key, "{bad JSON");
+    const form = await loadSurvey();
+    const requests: { finish: (response: Response) => void; init: RequestInit }[] = [];
+    window.fetch = (url, init) => {
+      if (url !== "/api/groups/721/survey" || init?.method !== "POST") return original(url, init);
+      return new Promise(finish => requests.push({ finish, init }));
+    };
+    await form._submit();
+    expect(form.surveySubmitError).to.equal("form.invalid");
+    expect(requests).to.have.length(0);
+    const radio = field(form, 0).$$("#structuredQuestionRadioGroup_0_0") as HTMLInputElement;
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change"));
+    expect(field(form, 1).hidden).to.equal(true);
+    field(form, 1).setAnswer("Do not submit this branch");
+    field(form, 2).setAnswer(0);
+
+    const first = form._submit();
+    await form._submit();
+    expect(requests).to.have.length(1);
+    expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(true);
+    expect(requests[0].init.redirect).to.equal("error");
+    expect(JSON.parse(String(requests[0].init.body))).to.deep.equal({ structuredAnswers: saved });
+    requests[0].finish(new Response("<html>sign in</html>"));
+    await first;
+    await form.updateComplete;
+    expect(form.surveyCompleted).to.equal(false);
+    expect(form.$$('p[role="alert"]')?.textContent).to.equal(form.t("submissionFailed"));
+    expect(JSON.parse(sessionStorage.getItem(key)!)).to.deep.equal(saved);
+    expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+
+    const retry = form._submit();
+    requests[1].finish(new Response("OK", { status: 503 }));
+    await retry;
+    expect(form.surveyCompleted).to.equal(false);
+    expect(field(form, 2).getAnswer()?.value).to.equal(0);
+    const confirmed = form._submit();
+    requests[2].finish(new Response("OK"));
+    await confirmed;
+    await form.updateComplete;
+    expect(form.surveyCompleted).to.equal(true);
+    expect(form.$$("#customThankYouTextNewPostsId")?.hidden).to.equal(false);
+    expect(sessionStorage.getItem(key)).to.equal(null);
+    await form._submit();
+    expect(requests).to.have.length(3);
+  });
+
+  it("restores branching from a draft, reopens it and isolates the account on login", async () => {
+    sessionStorage.setItem(key, JSON.stringify([...saved, null, { uniqueId: "obsolete", value: "old" }]));
+    const form = await loadSurvey();
+    expect(form.structuredAnswers).to.deep.equal(saved);
+    expect(field(form, 1).hidden).to.equal(true);
+    const radio = field(form, 0).$$("#structuredQuestionRadioGroup_0_1") as HTMLInputElement;
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change"));
+    expect(field(form, 1).hidden).to.equal(false);
+    await form._submit();
+    expect(form.surveySubmitError).to.equal("form.invalid");
+    const previous = window.appUser.user;
+    const oldField = field(form, 0);
+    try {
+      window.appUser.user = { id: 42 } as YpUserData;
+      form.fireGlobal("yp-logged-in", window.appUser.user);
+      await waitUntil(() => !!field(form, 0) && field(form, 0) !== oldField);
+      expect(field(form, 0).getAnswer()).to.equal(undefined);
+      expect(field(form, 2).getAnswer()?.value).to.equal("");
+      expect(form.surveySubmitError).to.equal(undefined);
+      expect(form.surveyCompleted).to.equal(false);
+    } finally {
+      window.appUser.user = previous;
+    }
+  });
+
+  it("ignores superseded requests and offers a retry when a group is missing", async () => {
+    const originalGet = window.serverApi.getSurveyGroup;
+    const gets: { resolve: (result: unknown) => void; signal?: AbortSignal }[] = [];
+    window.serverApi.getSurveyGroup = (_id, signal) =>
+      new Promise(resolve => gets.push({ resolve, signal }));
+    try {
+      const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${720}></yp-survey-group>`);
+      form.surveyGroupId = 721;
+      await form.updateComplete;
+      expect(gets[0].signal?.aborted).to.equal(true);
+      gets[1].resolve({ error: "notFound" });
+      await waitUntil(() => !!form.$$("md-text-button"));
+      form.$$("md-text-button")!.click();
+      gets[2].resolve({ surveyGroup: surveyGroup(721) });
+      await waitUntil(() => !!form.$$("#submitButton"));
+      gets[0].resolve({ surveyGroup: surveyGroup(720) });
+      await Promise.resolve();
+      expect(form.surveyGroup?.id).to.equal(721);
+      form.remove();
+      expect(gets[2].signal?.aborted).to.equal(true);
+    } finally {
+      window.serverApi.getSurveyGroup = originalGet;
+    }
+  });
+
+  it("retains a newer draft when a slow confirmation arrives for a previous survey", async () => {
+    sessionStorage.setItem(key, JSON.stringify(saved));
+    const form = await loadSurvey();
+    let finish!: (response: Response) => void;
+    window.fetch = (url, init) => init?.method === "POST" && url === "/api/groups/721/survey"
+      ? new Promise(resolve => { finish = resolve; })
+      : original(url, init);
+    const submitting = form._submit();
+    sessionStorage.setItem(key, "[]");
+    form.surveyGroupId = undefined;
+    await form.updateComplete;
+    finish(new Response("OK"));
+    await submitting;
+    expect(form.surveyCompleted).to.equal(false);
+    expect(sessionStorage.getItem(key)).to.equal("[]");
+  });
+});

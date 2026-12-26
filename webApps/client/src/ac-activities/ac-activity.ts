@@ -129,7 +129,8 @@ export class AcActivity extends YpBaseElementWithLogin {
   }
 
   renderActivity() {
-    switch (this.activity!.type) {
+    if (!this.activity) return nothing;
+    switch (this.activity.type) {
       case 'activity.post.new':
         return html`
           <ac-activity-post

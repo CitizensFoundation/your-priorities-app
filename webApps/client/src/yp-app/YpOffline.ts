@@ -1,95 +1,221 @@
-import { YpCodeBase } from '../common/YpCodeBaseclass.js'
+import { YpCodeBase } from "../common/YpCodeBaseclass.js";
+import { claimVote, confirmVote, countPositiveVotes, isConfirmedVote } from "../yp-post/endorsement.js";
+
+type SendResult = "sent" | "account" | "failed" | "changed" | "limit" | "closed" | "recorded";
+
+const prefix = "yp-pending-v2-";
+
+function revision() {
+  return crypto.getRandomValues(new Uint32Array(3)).join("-");
+}
+
+function validId(id: unknown): id is number {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+}
+
+// Never recover an arbitrary URL, HTTP method or set of headers from storage.
+// Older yp-send-later records have no owner and must never be replayed.
+function requestFor(item: YpPendingSubmission) {
+  const { kind, targetId, method, body } = item;
+  if (!validId(targetId) || typeof body !== "string" || !body ||
+      (item.groupId !== undefined && !validId(item.groupId)) ||
+      (item.groupVoteLimit !== undefined && !validId(item.groupVoteLimit)) ||
+      !["pending", "unconfirmed"].includes(item.status)) return;
+  if (kind === "post" && method === "POST") {
+    return { path: `/api/posts/${targetId}`, type: "application/x-www-form-urlencoded" };
+  }
+  const payload = JSON.parse(body);
+  if (kind === "point" && method === "POST" && validId(payload.postId)) {
+    return { path: `/api/points/${targetId}`, type: "application/json" };
+  }
+  if (kind === "vote" && (method === "POST" || method === "DELETE") &&
+      payload.post_id === targetId && (payload.value === 1 || payload.value === -1)) {
+    return { path: `/api/posts/${targetId}/endorse`, type: "application/json" };
+  }
+  return undefined;
+}
+
+function owner() {
+  return window.appUser?.loggedIn() ? window.appUser.user?.id : undefined;
+}
+
+function voteSettings(item: YpPendingSubmission) {
+  const id = item.groupId;
+  if (!id) return;
+  return (window.appGlobals.currentGroup?.id === id
+    ? window.appGlobals.currentGroup : window.appGlobals.cache?.groupItemsCache?.[id])?.configuration;
+}
+
+function checkVote(item: YpPendingSubmission, user: YpUserData): SendResult | undefined {
+  const settings = voteSettings(item);
+  if (settings?.canVote === false) return "closed";
+  const value = JSON.parse(item.body).value;
+  const existing = user.Endorsements?.find(vote => Number(vote.post_id) === item.targetId);
+  if (item.method === "DELETE") {
+    if (user.Endorsements && !existing?.value) return "recorded";
+    if (existing && existing.value !== value) return "changed";
+    return;
+  }
+  if (existing?.value === value) return "recorded";
+  const limit = settings?.maxNumberOfGroupVotes ?? item.groupVoteLimit;
+  if (value > 0 && limit && item.groupId) {
+    // The session response includes votes from other tabs. Some clients only
+    // return the user ID, in which case we still know this tab's confirmed count.
+    const count = user.Endorsements
+      ? countPositiveVotes(user.Endorsements, item.groupId)
+      : window.appUser.groupCurrentVoteCountIndex[item.groupId] ?? 0;
+    if (count >= limit) return "limit";
+  }
+  return undefined;
+}
 
 export class YpOffline extends YpCodeBase {
-
-  sendLaterStoragePrefix = "yp-send-later-";
-
-  _onlineEvent() {
-    this.showToast(this.t('youAreOnline'));
-    this._checkContentToSend();
-  }
-
-  _offlineEvent() {
-    this.showToast(this.t('youAreNowOffline'));
-  }
-
-  _urlWithQuery(url: string, params: any) {
-    const query = Object.keys(params)
-      .filter(k => params[k] !== undefined && typeof params[k] !== 'object')
-      .map(k => encodeURIComponent(k) + '=' + encodeURIComponent(params[k]))
-      .join('&');
-    url += (url.indexOf('?') === -1 ? '?' : '&') + query;
-    return url;
-  }
-
-  _getItemsFromLocalStorage() {
-    const items = [] as YpLocaleStorageItemToSendLater[];
-    for (let i = 0; i < localStorage.length; i++)
-    {
-      const key = localStorage.key(i);
-      if (key && key.indexOf(this.sendLaterStoragePrefix) > -1) {
-        items.push({ key: key, content: JSON.parse(localStorage.getItem(key)!) });
-      }
-    }
-
-    return items;
-  }
-
-  _sendItems(items: YpLocaleStorageItemToSendLater[]) {
-    items.forEach((item) => {
-      const content = item.content;
-      fetch(content.url, {
-        method: content.method,
-        headers: {
-          'Accept': 'application/json',
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(content.body)
-      }).then(() => {
-        this.showToast(this.t('storedDataSent'));
-        localStorage.removeItem(item.key);
-      }).catch((error) => {
-        console.error(error);
-        this.showToast(this.t('errorSendingContentWhenOnline'));
-      })
-    })
-  }
-
-  _checkContentToSend() {
-    setTimeout( () => {
-      const items = this._getItemsFromLocalStorage();
-      if (items.length>0) {
-        if (!navigator.onLine) {
-          this.showToast(this.t('offlineContentSentWhenOnline'));
-        } else if (!window.appUser.user) {
-          this.showToast(this.t('notLoggedInContentSentWhenLoggedIn'));
-        } else {
-          this._sendItems(items);
-        }
-      } else {
-        if (!navigator.onLine) {
-          this.showToast(this.t('youAreOffline'));
-        }
-      }
-    }, 4000);
-  }
-
-  checkContentToSendForLoggedInUser() {
-    this._checkContentToSend();
-  }
-
-  sendWhenOnlineNext(contentToSendLater: YpContentToSendLater) {
-    setTimeout(() => {
-      const key = this.sendLaterStoragePrefix+new Date().getTime();
-      localStorage.setItem(key, JSON.stringify(contentToSendLater));
-      this.showToast(this.t('offlineContentSentWhenOnline'));
-    });
-  }
+  private readonly sending = new Set<string>();
 
   constructor() {
     super();
-    window.addEventListener('online',  this._onlineEvent.bind(this));
-    window.addEventListener('offline', this._offlineEvent.bind(this));
-    this._checkContentToSend();
+    window.addEventListener("online", () => {
+      this.showToast(this.t("youAreOnline"));
+      this.notify();
+    });
+    window.addEventListener("offline", () => {
+      this.showToast(this.t("youAreNowOffline"));
+      this.notify();
+    });
+    window.addEventListener("storage", ({ key }) => {
+      if (!key || key.startsWith(prefix)) this.notify();
+    });
+  }
+
+  private notify() {
+    this.fireGlobal("yp-pending-changed");
+  }
+
+  pending(): YpPendingSubmission[] {
+    const id = owner();
+    if (!validId(id)) return [];
+    const items: YpPendingSubmission[] = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key?.startsWith(`${prefix}${id}-`)) continue;
+        try {
+          const item: YpPendingSubmission = JSON.parse(localStorage.getItem(key)!);
+          if (item?.ownerId === id && item.key === key && typeof item.summary === "string" &&
+              Number.isFinite(item.createdAt) && requestFor(item)) items.push(item);
+        } catch {
+          // One corrupt record must not prevent review of the rest.
+        }
+      }
+    } catch {
+      // Storage may be unavailable in a private tab.
+    }
+    return items.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  save(action: YpPendingAction, ownerId: number) {
+    if (!validId(ownerId) || ownerId !== owner()) return false;
+    try {
+      const id = action.kind === "vote" ? action.targetId : revision();
+      const key = `${prefix}${ownerId}-${action.kind}-${id}`;
+      const item: YpPendingSubmission = {
+        ...action, ownerId, key, createdAt: Date.now(), status: "pending", revision: revision(),
+      };
+      if (!requestFor(item) || this.sending.has(key)) return false;
+      localStorage.setItem(key, JSON.stringify(item));
+    } catch {
+      return false;
+    }
+    this.notify();
+    return true;
+  }
+
+  private isCurrent(item: YpPendingSubmission) {
+    return owner() === item.ownerId &&
+      item.key.startsWith(`${prefix}${item.ownerId}-`) &&
+      localStorage.getItem(item.key) === JSON.stringify(item);
+  }
+
+  discard(item: YpPendingSubmission) {
+    try {
+      if (!this.isCurrent(item) || this.sending.has(item.key)) return false;
+      localStorage.removeItem(item.key);
+      this.notify();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async send(item: YpPendingSubmission): Promise<SendResult> {
+    if (this.sending.has(item.key)) return "changed";
+    const limited = item.kind === "vote" && (voteSettings(item)?.maxNumberOfGroupVotes ?? item.groupVoteLimit);
+    const release = item.kind === "vote"
+      ? claimVote(item.ownerId, item.targetId, limited ? item.groupId : undefined)
+      : undefined;
+    if (item.kind === "vote" && !release) return "changed";
+    this.sending.add(item.key);
+    try {
+      // Re-check the exact reviewed version after acquiring a cross-tab lock.
+      if (navigator.locks) {
+        // Two tabs can review different votes for the last place in a group.
+        const lock = item.kind === "vote" && item.groupId
+          ? `${prefix}${item.ownerId}-group-${item.groupId}` : item.key;
+        return await navigator.locks.request(lock, () => this.sendReviewed(item));
+      }
+      return await this.sendReviewed(item);
+    } catch {
+      return "failed";
+    } finally {
+      release?.();
+      this.sending.delete(item.key);
+      this.notify();
+    }
+  }
+
+  private async sendReviewed(item: YpPendingSubmission): Promise<SendResult> {
+    const request = requestFor(item);
+    if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
+    const user = await window.serverApi.isloggedin();
+    if (user?.id !== item.ownerId || owner() !== item.ownerId) return "account";
+    if (!this.isCurrent(item)) return "changed";
+    if (item.kind === "vote") {
+      const reason = checkVote(item, user);
+      if (reason) return reason;
+    }
+
+    // A lost response (or closed tab) can leave the outcome unknown. Never
+    // automatically retry a write. Persist that warning before starting it.
+    const attempt: YpPendingSubmission = { ...item, status: "unconfirmed", revision: revision() };
+    localStorage.setItem(item.key, JSON.stringify(attempt));
+    const response = await fetch(request.path, {
+      method: item.method,
+      headers: { Accept: "application/json", "Content-Type": request.type },
+      body: item.body,
+      redirect: "error",
+    });
+    if (!response.ok || response.redirected) return "failed";
+    const result = await response.json();
+    const vote = item.kind === "vote";
+    const expected = item.method === "DELETE" ? 0 : vote ? JSON.parse(item.body).value : undefined;
+    if (!result || result.isError || result.error ||
+        (result.user_id != null && Number(result.user_id) !== item.ownerId) ||
+        (vote ? !isConfirmedVote(result, item.targetId, expected, item.ownerId)
+          : !validId(result.id) || (result.group_id != null && Number(result.group_id) !== item.targetId)) ||
+        (item.kind === "point" && result.post_id != null &&
+          Number(result.post_id) !== JSON.parse(item.body).postId)) return "failed";
+
+    // Another tab may have superseded this vote while the server was working.
+    if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
+      localStorage.removeItem(item.key);
+    }
+    if (owner() === item.ownerId) {
+      if (vote) confirmVote(result, undefined, item.groupId);
+      window.appGlobals.groupNeedsRefresh = true;
+      if (!vote && window.appGlobals.currentGroup?.id === item.targetId) {
+        this.fireGlobal("yp-refresh-group");
+      }
+    }
+    return "sent";
   }
 }

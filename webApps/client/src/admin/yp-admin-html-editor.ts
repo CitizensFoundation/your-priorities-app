@@ -1,3 +1,6 @@
+import "../yp-file-upload/yp-file-upload.js";
+import "@material/web/iconbutton/filled-icon-button.js";
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
 import { LitElement, html, css, PropertyValues, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpBaseElement } from "../common/yp-base-element";
@@ -181,18 +184,19 @@ export class YpAdminHtmlEditor extends YpBaseElement {
     event.stopPropagation();
     this.requestUpdate();
     const generator = this.$$("#aiImageGenerator") as YpGenerateAiImage;
-    generator.open();
+    if (generator) generator.open();
+    else this.fire("yp-error", this.t("featureLoadError"));
   }
 
   override firstUpdated(_changedProperties: PropertyValues) {}
 
   renderAiImageGenerator() {
+    const id = this.collectionId === "new" ? this.parentCollectionId : this.group?.id;
+    if (!id) return nothing;
     return html`<yp-generate-ai-image
       id="aiImageGenerator"
       .collectionType="${this.collectionId === "new" ? "community" : "group"}"
-      .collectionId="${this.collectionId === "new"
-        ? this.parentCollectionId
-        : this.group.id}"
+      .collectionId=${id}
       generationContext="regularAiImage"
       imageGenerationProfile="regularAiImage"
       disableBackgroundGeneration
@@ -269,7 +273,6 @@ export class YpAdminHtmlEditor extends YpBaseElement {
       this.contentChanged();
     } else {
       console.error("No video url in response");
-      debugger;
     }
   }
 

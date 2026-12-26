@@ -1,3 +1,4 @@
+import { countPositiveVotes } from "../yp-post/endorsement.js";
 import { YpServerApi } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
@@ -471,6 +472,7 @@ export class YpAppUser extends YpCodeBase {
   }
 
   setLoggedInUser(user: YpUserData) {
+    this.loginCheckToken++;
     this.user = user;
     this.fireGlobal("yp-logged-in", this.user);
 
@@ -491,7 +493,6 @@ export class YpAppUser extends YpCodeBase {
       window.appGlobals.setAnonymousUser(undefined);
     }
 
-    window.appGlobals.offline.checkContentToSendForLoggedInUser();
   }
 
   removeAnonymousUser() {
@@ -677,76 +678,45 @@ export class YpAppUser extends YpCodeBase {
     newEndorsement: YpEndorsement,
     group: YpGroupData | undefined = undefined
   ) {
-    if (this.user) {
-      if (!this.user.Endorsements) {
-        this.user.Endorsements = [];
-      }
-      let hasChanged = false;
-      for (let i = 0; i < this.user.Endorsements.length; i++) {
-        if (this.user.Endorsements[i].post_id === postId) {
-          if (newEndorsement) {
-            this.user.Endorsements[i] = newEndorsement;
-          } else {
-            this.user.Endorsements.splice(i, 1);
-          }
-          hasChanged = true;
-          break;
-        }
-      }
-      if (!hasChanged && newEndorsement)
-        this.user.Endorsements.push(newEndorsement);
-      this._updateEndorsementPostsIndex(this.user);
-    } else {
-      console.error("Can't find user for updateEndorsementForPost");
-    }
-    if (
-      group &&
-      group.configuration &&
-      group.configuration.maxNumberOfGroupVotes
-    ) {
+    if (!this.user) return;
+    const votes = this.user.Endorsements ??= [];
+    const index = votes.findIndex(vote => Number(vote.post_id) === postId);
+    const previous = votes[index];
+    const groupId = newEndorsement.Post?.group_id ?? newEndorsement.group_id ??
+      group?.id ?? previous?.Post?.group_id ?? previous?.group_id;
+    if (index !== -1) votes.splice(index, 1);
+    if (newEndorsement.value) votes.push({ ...newEndorsement, group_id: groupId });
+    this._updateEndorsementPostsIndex(this.user);
+
+    if (group?.configuration?.maxNumberOfGroupVotes) {
       this.calculateVotesLeftForGroup(group);
     } else {
-      this.fireGlobal("got-endorsements-and-qualities", null);
+      if (groupId) this.groupCurrentVoteCountIndex[groupId] = this.countVotesForGroup(groupId);
+      this.fireGlobal("yp-got-endorsements-and-qualities", null);
     }
   }
 
+  private countVotesForGroup(groupId: number) {
+    return countPositiveVotes(this.user?.Endorsements, groupId);
+  }
+
   calculateVotesLeftForGroup(group: YpGroupData) {
-    setTimeout(() => {
-      if (this.user && this.user.Endorsements) {
-        const lastVoteCount = this.groupCurrentVoteCountIndex[group.id];
-        this.groupCurrentVoteCountIndex[group.id] =
-          this.user.Endorsements.filter(function (endorsement) {
-            return (
-              endorsement.Post &&
-              endorsement.Post.group_id === group.id &&
-              endorsement.value !== -1 &&
-              endorsement.value !== 0
-            );
-          }).length;
+    if (!this.user) return;
+    const lastVoteCount = this.groupCurrentVoteCountIndex[group.id] ?? 0;
+    const count = this.countVotesForGroup(group.id);
+    this.groupCurrentVoteCountIndex[group.id] = count;
 
-        if (lastVoteCount != this.groupCurrentVoteCountIndex[group.id]) {
-          const text = `${this.t("youHaveUsed")} ${
-            this.groupCurrentVoteCountIndex[group.id]
-          } ${this.t("ofNumber")} ${
-            group.configuration.maxNumberOfGroupVotes
-          } ${this.t("votesForGroup")}`;
-          window.appDialogs.getDialogAsync(
-            "masterToast",
-            (toast: YpSnackbar) => {
-              toast.labelText = text;
-              toast.open = true;
-              toast.timeoutMs = 4000;
-            }
-          );
-        }
-
-        this.fireGlobal("got-endorsements-and-qualities", {
-          maxGroupId: group.id,
-          groupCurrentVoteCount: this.groupCurrentVoteCountIndex[group.id],
-        });
-      } else {
-        console.warn("No user or endorsements for calculateVotesLeftForGroup");
-      }
+    if (lastVoteCount !== count) {
+      const text = `${this.t("youHaveUsed")} ${count} ${this.t("ofNumber")} ${group.configuration.maxNumberOfGroupVotes} ${this.t("votesForGroup")}`;
+      window.appDialogs?.getDialogAsync("masterToast", (toast: YpSnackbar) => {
+        toast.labelText = text;
+        toast.open = true;
+        toast.timeoutMs = 4000;
+      });
+    }
+    this.fireGlobal("yp-got-endorsements-and-qualities", {
+      maxGroupId: group.id,
+      groupCurrentVoteCount: count,
     });
   }
 
@@ -811,27 +781,12 @@ export class YpAppUser extends YpCodeBase {
 
   updatePointQualityForPost(pointId: number, newPointQuality: YpPointQuality) {
     if (this.user) {
-      if (this.user.PointQualities) {
-        let hasChanged = false;
-        for (let i = 0; i < this.user.PointQualities.length; i++) {
-          if (this.user.PointQualities[i].point_id === pointId) {
-            if (newPointQuality) {
-              this.user.PointQualities[i] = newPointQuality;
-            } else {
-              this.user.PointQualities.splice(i, 1);
-            }
-            hasChanged = true;
-            break;
-          }
-        }
-
-        if (!hasChanged && newPointQuality) {
-          this.user.PointQualities.push(newPointQuality);
-          hasChanged = true;
-        }
-
-        if (hasChanged) this._updatePointQualitiesIndex(this.user);
-      }
+      const qualities = this.user.PointQualities ??= [];
+      const index = qualities.findIndex(quality => quality.point_id === pointId);
+      if (index >= 0) qualities.splice(index, 1);
+      if (newPointQuality.value) qualities.push(newPointQuality);
+      this._updatePointQualitiesIndex(this.user);
+      this.fireGlobal("yp-got-endorsements-and-qualities", null);
     } else {
       console.error("Can't find user for updatePointQualityForPost");
     }
@@ -851,28 +806,44 @@ export class YpAppUser extends YpCodeBase {
 
   _onUserChanged(event: CustomEvent) {
     const user = event.detail;
+    this.groupCurrentVoteCountIndex = {};
     if (user) {
       this._updateEndorsementPostsIndex(user);
       this._updatePointQualitiesIndex(user);
       this._updateRatingPostsIndex(user);
-      this.fireGlobal("got-endorsements-and-qualities", null);
+      for (const endorsement of user.Endorsements ?? []) {
+        const groupId = endorsement.Post?.group_id ?? endorsement.group_id;
+        if (groupId && endorsement.value > 0) {
+          this.groupCurrentVoteCountIndex[groupId] =
+            (this.groupCurrentVoteCountIndex[groupId] ?? 0) + 1;
+        }
+      }
+    } else {
+      this.endorsementPostsIndex = {};
+      this.pointQualitiesIndex = {};
+      this.ratingPostsIndex = {};
     }
+    this.fireGlobal("yp-got-endorsements-and-qualities", null);
   }
 
   async logout() {
+    if (this.hasIssuedLogout) return false;
+    const ownerId = this.user?.id;
     this.hasIssuedLogout = true;
-    (await this.serverApi.logout()) as void;
-    this.removeUserSession();
-    const isInAgentBundlePage = window.location.pathname.includes("/agent-bundle/");
-    const moveUserToHomePageLocation = true;
-    if (moveUserToHomePageLocation) {
+    try {
+      const result = await this.serverApi.logout();
+      if (ownerId !== this.user?.id) return false;
+      if (result !== true) throw new Error("Sign-out not confirmed");
+      this.removeUserSession();
       window.location.reload();
-    } else {
-      this.toastLogoutTextCombined =
-        this.t("user.logoutCompleteFor") + " " + this.user?.name;
-      this.fireGlobal("yp-open-toast", { text: this.toastLogoutTextCombined });
-      this.fireGlobal("yp-close-right-drawer", true);
-      this.recheckAdminRights();
+      return true;
+    } catch {
+      if (ownerId === this.user?.id) {
+        this.fireGlobal("yp-open-toast", { text: this.t("logoutUnconfirmed") });
+      }
+      return false;
+    } finally {
+      this.hasIssuedLogout = false;
     }
   }
 
@@ -926,6 +897,7 @@ export class YpAppUser extends YpCodeBase {
       user.profile_data.isAnonymousUser
     ) {
       setTimeout(() => {
+        if (loginCheckToken !== this.loginCheckToken) return;
         if (window.appGlobals.currentAnonymousGroup) {
           this.setLoggedInUser(user);
         } else {

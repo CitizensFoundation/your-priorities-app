@@ -7,11 +7,12 @@ import "../yp-point/yp-point-news-story-edit.js";
 import "./ac-activity.js";
 import "./ac-activity-recommended-posts.js";
 
-import "@lit-labs/virtualizer";
+import { virtualList } from "../common/virtualizer.js";
+import "@material/web/button/filled-button.js";
 
 import { YpBaseElementWithLogin } from "../common/yp-base-element-with-login.js";
 import { LitVirtualizer } from "@lit-labs/virtualizer";
-import { FlowLayout } from "@lit-labs/virtualizer/layouts/flow.js";
+import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
 import { YpConfirmationDialog } from "../yp-dialog-container/yp-confirmation-dialog.js";
 
@@ -83,6 +84,10 @@ export class AcActivities extends YpBaseElementWithLogin {
   @state() closeNewsfeedSubmissions = false;
 
   _moreToLoad = false;
+  private feedGeneration = 0;
+  private latestRequest = 0;
+  private readonly feedLayout = flow();
+  @state() private loadFailed?: "older" | "newer";
 
   override updated(changedProperties: Map<string | number | symbol, unknown>) {
     super.updated(changedProperties);
@@ -270,7 +275,7 @@ export class AcActivities extends YpBaseElementWithLogin {
     return html`
       <div
         class="layout horizontal topLevelActivitiesContainer center-center"
-        wide="${this.wide}"
+        ?wide=${this.wide}
         ?rtl="${this.rtl}"
       >
         <div class="layout vertical  center-center">
@@ -312,21 +317,22 @@ export class AcActivities extends YpBaseElementWithLogin {
             ? html`
                 <lit-virtualizer
                   id="list"
-                  .items=${this.activities}
-                  .scrollTarget="${window}"
-                  .layout="${FlowLayout}"
-                  id="activitiesList"
-                  .renderItem=${this.renderItem.bind(this)}
+                  ${virtualList(this.activities, this.renderItem.bind(this))}
+                  .layout=${this.feedLayout}
                   @rangeChanged=${this.scrollEvent}
                 ></lit-virtualizer>
               `
             : nothing}
+          ${this.loadFailed ? html`<div role="alert">
+            ${this.t("loadActivitiesFailed")}
+            <md-outlined-button @click=${this.retryLoad}>${this.t("retryAction")}</md-outlined-button>
+          </div>` : nothing}
         </div>
 
         <div
           class="layout vertical self-start recommendedPosts"
           ?notActive="${this.noRecommendedPosts}"
-          small="${!this.wide}"
+          ?small=${!this.wide}
           ?hidden="${!this.recommendedPosts}"
         >
           <ac-activity-recommended-posts
@@ -349,8 +355,7 @@ export class AcActivities extends YpBaseElementWithLogin {
       event.last < this.activities.length &&
       event.last + 5 >= this.activities.length
     ) {
-      this._moreToLoad = true;
-      this._loadMoreData();
+      void this._loadMoreData();
     }
   }
 
@@ -428,7 +433,7 @@ export class AcActivities extends YpBaseElementWithLogin {
 
   //TODO: Look into if this is needed
   get ironListPaddingTop() {
-    let offset = (this.$$("#activitiesList") as HTMLElement).offsetTop;
+    let offset = (this.$$("#list") as HTMLElement | null)?.offsetTop ?? 0;
     offset -= 75;
 
     if (!this.isLoggedIn && !this.groupId) offset -= 75;
@@ -514,59 +519,54 @@ export class AcActivities extends YpBaseElementWithLogin {
   }
 
   _generateRequest(typeId: number, typeName: string) {
-    if (typeId) {
-      this.oldestProcessedActivityAt = undefined;
-      this.noRecommendedPosts = true;
-      this._moreToLoad = true;
-      //TODO: Add a minimum threshold of filtering before enabling dynamic news_feeds again
-      if (window.appUser && window.appUser.user && !this.postId) {
-        this.mode = "activities";
-        //this.mode = 'news_feeds';
-      } else {
-        this.mode = "activities";
-      }
-
-      this.url = "/api/" + this.mode + "/" + typeName + "/" + typeId;
-
-      this._loadMoreData();
-
-      if (typeName != "posts") {
-        this._getRecommendations(typeName, typeId);
-      }
-    }
+    if (!typeId) return;
+    this.feedGeneration++;
+    this.latestProcessedActivityAt = undefined;
+    this.oldestProcessedActivityAt = undefined;
+    this.gotInitialData = false;
+    this.noRecommendedPosts = true;
+    this._moreToLoad = true;
+    this.loadFailed = undefined;
+    this.mode = "activities";
+    this.url = "/api/" + this.mode + "/" + typeName + "/" + typeId;
+    void this._loadMoreData();
+    if (typeName !== "posts") void this._getRecommendations(typeName, typeId);
   }
 
   async _loadMoreData() {
-    if (this.url && this._moreToLoad) {
-      this._moreToLoad = false;
-      let url = this.url;
-      if (this.oldestProcessedActivityAt)
-        url += "?beforeDate=" + this.oldestProcessedActivityAt;
-      const response = (await window.serverApi.getAcActivities(
-        url
-      )) as AcActivitiesResponse;
-      this._processResponse(response);
-    } else {
-      console.warn("Trying to load more activities without conditions");
-    }
+    if (!this.url || !this._moreToLoad) return;
+    this._moreToLoad = false;
+    await this.fetchActivities(false);
   }
 
   async loadNewData() {
-    if (this.url && this.latestProcessedActivityAt) {
-      let url = this.url;
-      if (this.oldestProcessedActivityAt)
-        url = url + "?afterDate=" + this.latestProcessedActivityAt;
-      this._processResponse(
-        (await window.serverApi.getAcActivities(url)) as AcActivitiesResponse,
-        true
-      );
-    } else if (this.url && !this.latestProcessedActivityAt) {
-      this._processResponse(
-        (await window.serverApi.getAcActivities(
-          this.url
-        )) as AcActivitiesResponse, true
-      );
+    if (this.url) await this.fetchActivities(true);
+  }
+
+  private async fetchActivities(newData: boolean) {
+    const generation = this.feedGeneration;
+    const previous = newData ? this.latestProcessedActivityAt : this.oldestProcessedActivityAt;
+    const query = newData ? "afterDate" : "beforeDate";
+    const url = previous ? `${this.url}?${query}=${encodeURIComponent(previous)}` : this.url!;
+    const request = newData ? ++this.latestRequest : undefined;
+    const isCurrent = () => this.isConnected && generation === this.feedGeneration &&
+      (!newData || request === this.latestRequest);
+    try {
+      const result = await window.serverApi.getAcActivities(url) as AcActivitiesResponse | null;
+      if (!isCurrent()) return;
+      if (!Array.isArray(result?.activities)) throw new Error("Missing activities");
+      this._processResponse(result, newData);
+    } catch {
+      if (isCurrent()) this.loadFailed = newData ? "newer" : "older";
     }
+  }
+
+  private retryLoad() {
+    const newer = this.loadFailed === "newer";
+    this.loadFailed = undefined;
+    if (newer) return this.loadNewData();
+    this._moreToLoad = true;
+    return this._loadMoreData();
   }
 
   _domainIdChanged() {
@@ -633,103 +633,49 @@ export class AcActivities extends YpBaseElementWithLogin {
       }
     }
     if (allowRecommendations) {
-      this.recommendedPosts = await window.serverApi.getRecommendations(
-        typeName,
-        typeId
-      );
-      this.noRecommendedPosts = false;
+      const generation = this.feedGeneration;
+      const results = await window.serverApi.getRecommendations(typeName, typeId);
+      if (generation !== this.feedGeneration || !this.isConnected) return;
+      this.recommendedPosts = Array.isArray(results) ? results : [];
+      this.noRecommendedPosts = !this.recommendedPosts?.length;
     } else {
       this.noRecommendedPosts = true;
     }
   }
 
-  _preProcessActivities(activities: Array<AcActivityData>) {
-    for (let i = 0; i < activities.length; i++) {
-      if (activities[i].Point) {
-        activities[i].Point!.latestContent =
-          activities[i].Point!.PointRevisions![
-            activities[i].Point!.PointRevisions!.length - 1
-          ].content;
-      }
-    }
-    return activities;
-  }
-
-  _processResponse(
-    activitiesResponse: AcActivitiesResponse,
-    newData = false
-  ) {
-    const activities = this._preProcessActivities(
-      activitiesResponse.activities
-    );
-
-    this.gotInitialData = true;
-
-    if (activitiesResponse.oldestProcessedActivityAt) {
-      this.oldestProcessedActivityAt =
-        activitiesResponse.oldestProcessedActivityAt;
-    } else {
-      console.warn("Have not set oldestProcessedActivityAt");
-    }
-
-    if (this.activities) {
-      for (let i = 0; i < activities.length; i++) {
-        if (newData || this.url!.indexOf("afterDate") > -1) {
-          this.activities.unshift(activities[i]);
-        } else {
-          this.activities.push(activities[i]);
-        }
-      }
-    } else {
-      this.activities = activities;
-    }
-
-    if (activities && activities.length > 0) {
-      if (
-        !this.latestProcessedActivityAt ||
-        this.latestProcessedActivityAt < activities[0].created_at
-      ) {
-        this.latestProcessedActivityAt = activities[0].created_at;
-      }
-      if (!this.latestProcessedActivityAt) {
-        console.error("Have not set latest processed activity at");
-      }
-      this._moreToLoad = true;
-      if (
-        (this.activities.length < 15) ||
-        (activities.length < 3 && this.activities.length < 100)
-      ) {
-        this._loadMoreData();
-      }
-    }
-
-    this.fireGlobal("yp-refresh-activities-scroll-threshold", {});
-
-    setTimeout(() => {
-      //TODO: Check out
-      //this.$$("#activitiesList").fire('iron-resize');
+  _processResponse(activitiesResponse: AcActivitiesResponse, newData = false) {
+    const existing = this.activities ?? [];
+    const ids = new Set(existing.map(item => item.id));
+    const activities = activitiesResponse.activities.filter(item => {
+      if (item.id == null) return true;
+      if (ids.has(item.id)) return false;
+      ids.add(item.id);
+      return true;
     });
-
-    this.closeNewsfeedSubmissions = false;
-
-    if (this.activities && this.activities.length > 0) {
-      if (
-        this.activities[0].Group &&
-        this.activities[0].Group.configuration &&
-        this.activities[0].Group.configuration.closeNewsfeedSubmissions
-      ) {
-        this.closeNewsfeedSubmissions = true;
-      } else if (
-        this.activities[0].Community &&
-        this.activities[0].Community.configuration &&
-        this.activities[0].Community.configuration.closeNewsfeedSubmissions
-      ) {
-        this.closeNewsfeedSubmissions = true;
+    for (const activity of activities) {
+      const revisions = activity.Point?.PointRevisions;
+      const revision = revisions?.[revisions.length - 1];
+      if (activity.Point && revision) activity.Point.latestContent = revision.content;
+      if (!this.latestProcessedActivityAt || this.latestProcessedActivityAt < activity.created_at) {
+        this.latestProcessedActivityAt = activity.created_at;
       }
     }
-
-    console.error(`Acitivites length ${this.activities.length}`);
-    this.requestUpdate();
+    this.gotInitialData = true;
+    this.activities = newData ? [...activities.reverse(), ...existing] : [...existing, ...activities];
+    const first = this.activities[0];
+    this.closeNewsfeedSubmissions = !!(first?.Group?.configuration?.closeNewsfeedSubmissions ||
+      first?.Community?.configuration?.closeNewsfeedSubmissions);
+    if (!newData) {
+      const cursor = activitiesResponse.oldestProcessedActivityAt;
+      // A page without a new cursor must not trigger the same request again.
+      this._moreToLoad = !!cursor && cursor !== this.oldestProcessedActivityAt && activities.length > 0;
+      if (cursor) this.oldestProcessedActivityAt = cursor;
+      if (this._moreToLoad && (this.activities.length < 15 ||
+          (activities.length < 3 && this.activities.length < 100))) {
+        void this._loadMoreData();
+      }
+    }
+    this.fireGlobal("yp-refresh-activities-scroll-threshold", {});
   }
 
   scrollToItem(item: AcActivityData) {

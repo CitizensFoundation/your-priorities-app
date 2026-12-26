@@ -32,8 +32,8 @@ export class WavStreamPlayer {
   private context: AudioContext | null;
   private stream: AudioWorkletNode | null;
   private analyser: AnalyserNode | null;
-  private trackSampleOffsets: Record<string, TrackSampleOffset>;
-  private interruptedTrackIds: Record<string, boolean>;
+  private readonly pendingOffsets = new Map<string, (value: TrackSampleOffset | null) => void>();
+  private readonly interruptedTrackIds = new Set<string>();
 
   /**
    * Creates a new WavStreamPlayer instance
@@ -46,8 +46,6 @@ export class WavStreamPlayer {
     this.context = null;
     this.stream = null;
     this.analyser = null;
-    this.trackSampleOffsets = {};
-    this.interruptedTrackIds = {};
   }
 
   /**
@@ -55,21 +53,42 @@ export class WavStreamPlayer {
    * @returns Promise resolving to true when connected
    */
   async connect(): Promise<true> {
-    this.context = new AudioContext({ sampleRate: this.sampleRate });
-    if (this.context.state === 'suspended') {
-      await this.context.resume();
-    }
+    if (this.context) throw new Error('Already connected');
+    const context = this.context = new AudioContext({ sampleRate: this.sampleRate });
     try {
-      await this.context.audioWorklet.addModule(this.scriptSrc);
-    } catch (e) {
-      console.error(e);
-      throw new Error(`Could not add audioWorklet module: ${this.scriptSrc}`);
+      if (context.state === 'suspended') await context.resume();
+      if (this.context !== context) throw new DOMException('Playback stopped', 'AbortError');
+      await context.audioWorklet.addModule(this.scriptSrc);
+      if (this.context !== context) throw new DOMException('Playback stopped', 'AbortError');
+      const analyser = this.analyser = context.createAnalyser();
+      analyser.fftSize = 8192;
+      analyser.smoothingTimeConstant = 0.1;
+      return true;
+    } catch (error) {
+      if (this.context === context) await this.close();
+      throw error;
     }
-    const analyser = this.context.createAnalyser();
-    analyser.fftSize = 8192;
-    analyser.smoothingTimeConstant = 0.1;
-    this.analyser = analyser;
-    return true;
+  }
+
+  /** Drop queued audio without opening another audio context. */
+  reset() {
+    if (this.stream) {
+      this.stream.port.onmessage = null;
+      this.stream.port.close();
+      this.stream.disconnect();
+      this.stream = null;
+    }
+    for (const finish of this.pendingOffsets.values()) finish(null);
+    this.interruptedTrackIds.clear();
+  }
+
+  async close() {
+    this.reset();
+    this.analyser?.disconnect();
+    this.analyser = null;
+    const context = this.context;
+    this.context = null;
+    if (context && context.state !== 'closed') await context.close().catch(() => {});
   }
 
   /**
@@ -113,13 +132,18 @@ export class WavStreamPlayer {
     streamNode.port.onmessage = (e: MessageEvent<StreamProcessorMessage>) => {
       const { event } = e.data;
       if (event === 'stop') {
-        streamNode.disconnect();
-        this.stream = null;
+        if (this.stream === streamNode) {
+          streamNode.disconnect();
+          streamNode.port.onmessage = null;
+          streamNode.port.close();
+          this.stream = null;
+          for (const finish of this.pendingOffsets.values()) finish(null);
+        }
       } else if (event === 'offset') {
         const { requestId, trackId, offset } = e.data;
         if (requestId && typeof offset === 'number') {
           const currentTime = offset / this.sampleRate;
-          this.trackSampleOffsets[requestId] = { trackId: trackId || null, offset, currentTime };
+          this.pendingOffsets.get(requestId)?.({ trackId: trackId || null, offset, currentTime });
         }
       }
     };
@@ -143,7 +167,7 @@ export class WavStreamPlayer {
   add16BitPCM(arrayBuffer: ArrayBuffer | Int16Array, trackId = 'default'): Int16Array | void {
     if (typeof trackId !== 'string') {
       throw new Error('trackId must be a string');
-    } else if (this.interruptedTrackIds[trackId]) {
+    } else if (this.interruptedTrackIds.has(trackId)) {
       return;
     }
     if (!this.stream) {
@@ -173,24 +197,19 @@ export class WavStreamPlayer {
       return null;
     }
 
+    const stream = this.stream;
     const requestId = crypto.randomUUID();
-    this.stream.port.postMessage({
-      event: interrupt ? 'interrupt' : 'offset',
-      requestId,
+    return new Promise(resolve => {
+      const finish = (value: TrackSampleOffset | null) => {
+        clearTimeout(timeout);
+        this.pendingOffsets.delete(requestId);
+        if (interrupt && value?.trackId) this.interruptedTrackIds.add(value.trackId);
+        resolve(value);
+      };
+      const timeout = setTimeout(() => finish(null), 1000);
+      this.pendingOffsets.set(requestId, finish);
+      stream.port.postMessage({ event: interrupt ? 'interrupt' : 'offset', requestId });
     });
-
-    let trackSampleOffset: TrackSampleOffset | undefined;
-    while (!trackSampleOffset) {
-      trackSampleOffset = this.trackSampleOffsets[requestId];
-      await new Promise((r) => setTimeout(r, 1));
-    }
-
-    const { trackId } = trackSampleOffset;
-    if (interrupt && trackId) {
-      this.interruptedTrackIds[trackId] = true;
-    }
-
-    return trackSampleOffset;
   }
 
   /**

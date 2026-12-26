@@ -221,17 +221,15 @@ export class YpAdminConfigGroup extends YpAdminConfigBase {
           width: 960px;
         }
 
-        .innerTabContainer
-          > div:has(+ div aoi-earl-ideas-editor)
-          yp-structured-question-edit,
-        .htmlItem:has(aoi-earl-ideas-editor) {
+        yp-structured-question-edit[data-config-key="questionName"],
+        .htmlItem[data-config-key="earlConfig"] {
           width: 780px;
           max-width: 100%;
           margin-left: auto;
           margin-right: auto;
         }
 
-        .htmlItem:has(aoi-earl-ideas-editor) aoi-earl-ideas-editor {
+        .htmlItem[data-config-key="earlConfig"] aoi-earl-ideas-editor {
           display: block;
           width: 100%;
         }
@@ -1269,7 +1267,7 @@ export class YpAdminConfigGroup extends YpAdminConfigBase {
               .buttonText="${this.t("defaultPostImage")}"
               @success="${this._defaultPostImageUploaded}"
             >
-              <iron-icon class="icon" icon="photo-camera"></iron-icon>
+              <md-icon class="icon">photo_camera</md-icon>
             </yp-file-upload>
           `,
         },
@@ -1798,11 +1796,11 @@ export class YpAdminConfigGroup extends YpAdminConfigBase {
             <md-outlined-select
               .label="${this.t("welcomeSelectPage")}"
               @change="${this._welcomePageSelected}"
-              .value="${ifDefined(this.welcomePageId)}"
+              .value=${String(this.welcomePageId ?? "")}
             >
               ${this.translatedPages?.map(
                 (page, index) => html`
-                  <md-select-option ?selected="${this.welcomePageId == page.id}"
+                  <md-select-option value=${String(page.id ?? "")} ?selected=${this.welcomePageId == page.id}
                     >${this._getLocalizePageTitle(page)}</md-select-option
                   >
                 `
@@ -1879,7 +1877,7 @@ export class YpAdminConfigGroup extends YpAdminConfigBase {
             >
               ${this.group.Categories?.map(
                 (category) => html`
-                  <md-select-option value="${category.id}">
+                  <md-select-option value=${String(category.id)}>
                     <md-icon
                       slot="icon"
                       src="${this._categoryImageSrc(category)}"
@@ -2623,7 +2621,6 @@ export class YpAdminConfigGroup extends YpAdminConfigBase {
     const domainId = (this.parentCollection as YpCommunityData).domain_id;
     if (!domainId) {
       console.error("Domain ID not found for fetching group templates");
-      debugger;
       return;
     }
     try {

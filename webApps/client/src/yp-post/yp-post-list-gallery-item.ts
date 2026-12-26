@@ -9,7 +9,8 @@ import './yp-post-actions.js';
 import '../yp-magic-text/yp-magic-text.js';
 import '@material/web/iconbutton/icon-button.js';
 
-import { YpPostGalleryImage } from './yp-post-gallery-image.js';
+import { shareIdea } from './idea-link.js';
+import type { YpPostGalleryImage } from './yp-post-gallery-image.js';
 
 @customElement('yp-post-list-gallery-item')
 export class YpPostListGalleryItem extends YpBaseElement {
@@ -192,14 +193,10 @@ export class YpPostListGalleryItem extends YpBaseElement {
                       <a
                         href="${ifDefined(this._getPostLink(this.post))}"
                         id="mainA"
+                        aria-label="${this.t('openPostDetails')} · ${this.post.name}"
                         @click="${this.goToPostIfNotHeader}"
                       >
-                        <md-icon-button
-                          class="openCloseButton"
-                          aria-label="${this.t('openPostDetails')}"
-                          title="${this.t('openPostDetails')}"
-                          ><md-icon>keyboard_arrow_right</md-icon></md-icon-button
-                        >
+                        <md-icon class="openCloseButton" aria-hidden="true">keyboard_arrow_right</md-icon>
                       </a>
                     `
                   : nothing}
@@ -290,41 +287,8 @@ export class YpPostListGalleryItem extends YpBaseElement {
     }
   }
 
-  _sharedContent(event: CustomEvent) {
-    const shareData = event.detail;
-    window.appGlobals.activity(
-      'postShared',
-      shareData.social,
-      this.post ? this.post.id : -1
-    );
-  }
-
-  get _fullPostUrl() {
-    return encodeURIComponent(
-      'https://' + window.location.host + '/post/' + this.post.id
-    );
-  }
-
-  _shareTap(event: CustomEvent) {
-    event.preventDefault();
-    event.stopPropagation();
-
-    window.appGlobals.activity(
-      'postShareCardOpen',
-      event.detail.brand,
-      this.post ? this.post.id : -1
-    );
-
-    window.appDialogs.getDialogAsync(
-      'shareDialog',
-      (dialog: YpShareDialogData) => {
-        dialog.open(
-          this._fullPostUrl,
-          this.post.name,
-          (this.$$('yp-post-gallery-image') as YpPostGalleryImage).anyImagePath || '',
-          this._sharedContent
-        );
-      }
-    );
+  _shareTap(event: Event) {
+    const image = this.$$('yp-post-gallery-image') as YpPostGalleryImage | null;
+    shareIdea(event, this.post, image?.anyImagePath);
   }
 }

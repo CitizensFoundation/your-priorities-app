@@ -20,9 +20,9 @@ import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import "../yp-point/yp-point.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElementWithLogin } from "../common/yp-base-element-with-login.js";
-//import { RangeChangedEvent } from '@lit-labs/virtualizer/Virtualizer.js';
+import { virtualList } from "../common/virtualizer.js";
 import { LitVirtualizer } from "@lit-labs/virtualizer";
-import { FlowLayout } from "@lit-labs/virtualizer/layouts/flow.js";
+import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
 import { ifDefined } from "lit/directives/if-defined.js";
 import { MdOutlinedTextField } from "@material/web/textfield/outlined-text-field.js";
@@ -634,7 +634,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="uploadNotLoggedIn"
                 ?hidden="${this.isLoggedIn}"
                 @click="${this._openLogin}"
-                .label="${uploadAudioPointHeader}"
                 aria-label="${uploadAudioPointHeader}"
                 ><md-icon>keyboard_voice</md-icon>
               </md-icon-button>
@@ -694,7 +693,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="uploadNotLoggedIn"
                 ?hidden="${this.isLoggedIn}"
                 @click="${this._openLogin}"
-                .label="${uploadVideoHeader}"
                 aria-label="${uploadVideoHeader}"
                 ><md-icon>videocam</md-icon>
               </md-icon-button>
@@ -799,6 +797,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         `;
   }
 
+  private readonly pointLayout = flow();
+
   renderPointList(
     type: string,
     header: string,
@@ -825,12 +825,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     points: Array<YpPointData> | undefined,
     mobile = false
   ) {
-    if (false && points && points!.length == 0) {
-      return html`<div class="point">
-        ${this.renderPointHeader(header, "Engin rök til", headerTextType, 0)}
-      </div> `;
-    } else {
-      const missingMobilePointDirection =
+    const missingMobilePointDirection =
         mobile && !this.hasMobilePointDirectionSelected;
 
       return html`
@@ -865,7 +860,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 id="${type.toLowerCase()}_point"
                 @focus="${pointFocusFunction}"
                 @blur="${this.blurOutlinedTextField}"
-                .label="${label ? label : ""}"
+                .label="${label || this.t("postPoint")}"
                 charCounter
                 hasTrailingIcon
                 type="textarea"
@@ -937,17 +932,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
             ? html`
                 <lit-virtualizer
                   id="list${type}"
-                  .items=${points}
-                  .layout="${FlowLayout}"
-                  .scrollTarget="${window}"
-                  .renderItem=${this.renderPointItem.bind(this)}
+                  ${virtualList(points, this.renderPointItem.bind(this))}
+                  .layout=${this.pointLayout}
                   @rangeChanged=${this.scrollEvent}
                 ></lit-virtualizer>
               `
             : nothing}
         </div>
       `;
-    }
   }
 
   scrollEvent(event: any /*RangeChangedEvent*/) {
@@ -1267,7 +1259,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (isAndroid) {
       this.isAndroid = true;
     }
-    window.addEventListener("resize", this._processStoredPoints.bind(this));
+    window.addEventListener("resize", this._processStoredPoints.bind(this), { signal: this.connectionSignal });
     this.addListener("yp-point-deleted", this._pointDeleted);
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);
@@ -1276,7 +1268,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    window.removeEventListener("resize", this._processStoredPoints);
     this.removeListener("yp-point-deleted", this._pointDeleted);
     this.removeListener("yp-update-point-in-list", this._updatePointInLists);
     this.removeListener("yp-list-resize", this._listResize);
@@ -1793,7 +1784,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   interleaveArrays(arrayA: Array<YpPointData>, arrayB: Array<YpPointData>) {
     const arrs = [arrayA, arrayB];
-    // eslint-disable-next-line prefer-spread
     const maxLength = Math.max.apply(
       Math,
       arrs.map((arr) => {
@@ -2044,51 +2034,56 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     videoId: number | undefined,
     audioId: number | undefined
   ) {
-    if (window.appUser.loggedIn() === true) {
-      if (videoId) this.currentVideoId = videoId;
-      else if (audioId) this.currentAudioId = audioId;
-      this.addPointDisabled = true;
-      let point;
-      try {
-        const fingerprintData =
-          await window.appUser.getBrowserFingerprintData("point");
-        point = await window.serverApi.addPoint(this.post.group_id, {
-          postId: this.post.id,
-          content: content,
-          value: value,
-          ...fingerprintData,
-          videoId: this.currentVideoId,
-          audioId: this.currentAudioId,
-          appLanguage: this.language,
-        });
-        console.info("[transcript-debug] addPoint response", {
-          pointId: point?.id,
-          currentVideoId: this.currentVideoId,
-          currentAudioId: this.currentAudioId,
-          checkTranscriptFor: point?.checkTranscriptFor,
-          pointVideoIds: point?.PointVideos?.map((video: YpVideoData) => video.id),
-          pointAudioIds: point?.PointAudios?.map((audio: YpAudioData) => audio.id),
-          hasTranscriptSupport: window.appGlobals.hasTranscriptSupport,
-        });
-      } catch (error: unknown) {
-        if ((error as YpErrorData).offlineSendLater) {
-          this.addPointDisabled = false;
-          this._clearTextValueDown();
-          this._clearTextValueUp();
-          this._clearTextValueMobileUpOrDown();
-        } else {
-          console.error(error);
+    if (this.addPointDisabled) return;
+    const user = window.appUser;
+    if (!user.loggedIn() || !user.user) {
+      user.loginForNewPoint(this, { content, value });
+      return;
+    }
+    const owner = user.user.id;
+    const post = this.post;
+    const current = () => this.isConnected && post === this.post && owner === user.user?.id;
+    const error = (key: string) => this.fireGlobal("yp-open-toast", { text: this.t(key) });
+    this.addPointDisabled = true;
+    this.currentVideoId = videoId;
+    this.currentAudioId = audioId;
+    try {
+      const fingerprint = await user.getBrowserFingerprintData("point");
+      if (!current()) return;
+      const body = {
+        postId: post.id, content, value, ...fingerprint,
+        videoId, audioId, appLanguage: this.language,
+      };
+      if (!navigator.onLine) {
+        const saved = window.appGlobals.offline.save({
+          kind: "point", targetId: post.group_id, method: "POST",
+          body: JSON.stringify(body), summary: [post.name, content].filter(Boolean).join(" · "),
+        }, owner);
+        if (!saved) {
+          error("pendingSaveFailed");
+          return;
         }
+        if (value > 0 && this.textValueUp === content) this._clearTextValueUp();
+        if (value < 0 && this.textValueDown === content) this._clearTextValueDown();
+        if (this.textValueMobileUpOrDown === content) this._clearTextValueMobileUpOrDown();
+        this._clearVideo();
+        this._clearAudio();
+        this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
+        return;
       }
-      point = this._preProcessPoints([point])[0];
-      // Video/audio are attached during addPoint (backend handles completeUploadAndAddToPoint)
-      if (this.currentVideoId || this.currentAudioId) {
-        window.appGlobals.showSpeechToTextInfoIfNeeded();
+      const point = await window.serverApi.addPoint(post.group_id, body);
+      if (!current()) return;
+      if (!point?.id || point.error || point.isError) {
+        error("submissionFailed");
+        return;
       }
+      if (videoId || audioId) window.appGlobals.showSpeechToTextInfoIfNeeded();
       this._completeNewPointResponse(point);
       this.requestUpdate();
-    } else {
-      window.appUser.loginForNewPoint(this, { content: content, value: value });
+    } catch {
+      if (current()) error("submissionFailed");
+    } finally {
+      this.addPointDisabled = false;
     }
   }
 

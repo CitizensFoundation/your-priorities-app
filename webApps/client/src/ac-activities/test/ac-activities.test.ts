@@ -1,4 +1,4 @@
-import { html, fixture, expect, aTimeout, oneEvent, elementUpdated, fixtureCleanup, nextFrame } from '@open-wc/testing';
+import { html, fixture, expect, waitUntil } from '@open-wc/testing';
 
 import { AcActivities } from '../ac-activities.js';
 import '../ac-activities.js';
@@ -13,6 +13,7 @@ describe('AcActivities', () => {
     await YpTestHelpers.setupApp();
 
     const activity = {
+      id: 1,
       type: 'activity.post.new',
       created_at: new Date().toISOString(),
       domain_id: 2,
@@ -54,9 +55,6 @@ describe('AcActivities', () => {
   });
 
   beforeEach(async() => {
-    //TODO: Remove this hack when LitVirtualizer is ready
-    (window as any).ResizeObserver = undefined;
-
     element = await fixture(html`
       ${YpTestHelpers.renderCommonHeader()}
       <ac-activities
@@ -65,12 +63,42 @@ describe('AcActivities', () => {
       </ac-activities>
     `);
 
-    await aTimeout(150);
+    await waitUntil(() => element.gotInitialData, 'The activity feed did not load');
+    await element.updateComplete;
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
     await expect(element).shadowDom.to.be.accessible();
+  });
+
+  it('does not reload a page without a cursor', async () => {
+    expect(element.activities?.map(item => item.id)).to.deep.equal([1, 2, 3]);
+    expect(element._moreToLoad).to.equal(false);
+    element.scrollEvent({ last: 2 });
+    await element.updateComplete;
+    expect(element.activities).to.have.length(3);
+  });
+
+  it('ignores a late page from another collection and offers a retry after failure', async () => {
+    const original = window.serverApi.getAcActivities;
+    let resolve!: (result: unknown) => void;
+    const delayed = new Promise(done => { resolve = done; });
+    try {
+      window.serverApi.getAcActivities = async url => url.endsWith('/4') ? delayed : null;
+      element.groupId = 4;
+      await element.updateComplete;
+      element.groupId = 5;
+      await element.updateComplete;
+      await waitUntil(() => !!element.shadowRoot?.querySelector('[role=alert]'));
+      resolve({ activities: [{ id: 40 }] });
+      await delayed;
+      window.serverApi.getAcActivities = async () => ({ activities: [{ id: 50 }] });
+      element.shadowRoot!.querySelector<HTMLElement>('[role=alert] md-outlined-button')!.click();
+      await waitUntil(() => element.activities?.[0]?.id === 50);
+      expect(element.activities?.map(item => item.id)).to.deep.equal([50]);
+    } finally {
+      window.serverApi.getAcActivities = original;
+    }
   });
 
   after(async () => {

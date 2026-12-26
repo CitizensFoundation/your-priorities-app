@@ -230,7 +230,7 @@ export class YpDomain extends YpCollection {
   }
 
   renderDomainLogin() {
-    return html`
+    return this.views.render("yp-login", () => import("../yp-user/yp-login.js"), html`
       <div class="layout vertical center-center">
         <div
           ?is-login-active="${this.collection &&
@@ -246,7 +246,7 @@ export class YpDomain extends YpCollection {
           ></yp-login>
         </div>
       </div>
-    `;
+    `);
   }
 
   override render() {

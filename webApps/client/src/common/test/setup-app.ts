@@ -3,13 +3,53 @@ import { YpAppGlobals } from '../../yp-app/YpAppGlobals.js';
 import { YpAppUser } from '../../yp-app/YpAppUser.js';
 import i18next from 'i18next';
 import HttpApi from 'i18next-http-backend';
-import { html } from 'lit';
-import fetchMock from 'fetch-mock';
+import { nothing } from 'lit';
+// These component fixtures use exact local paths. Never proxy unmatched
+// API calls to a developer's configured backend.
+class ClientTestApi {
+  private responses = new Map<string, unknown>();
+  private original = window.fetch;
+
+  constructor() {
+    window.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (!url.pathname.startsWith("/api/")) return this.original.call(window, input, init);
+      request.signal.throwIfAborted();
+      const key = request.method + " " + url.pathname + url.search;
+      if (!this.responses.has(key)) {
+        return Response.json({ error: "No fixture for " + key }, { status: 404 });
+      }
+      return Response.json(this.responses.get(key));
+    };
+  }
+
+  get(path: string, data: unknown, _options?: unknown) {
+    this.responses.set("GET " + path, data);
+    return this;
+  }
+
+  post(path: string, data: unknown, _options?: unknown) {
+    this.responses.set("POST " + path, data);
+    return this;
+  }
+
+  delete(path: string, data: unknown, _options?: unknown) {
+    this.responses.set("DELETE " + path, data);
+    return this;
+  }
+
+  reset() {
+    window.fetch = this.original;
+  }
+}
 
 declare let __LOCALES_DIR__: string;
 
 export class YpTestHelpers {
   static async setupApp() {
+    // Let icon ligatures render before auditing visible labels.
+    await document.fonts.load('24px "Material Symbols Outlined"');
     window.serverApi = new YpServerApi();
     window.appGlobals = new YpAppGlobals(window.serverApi);
     window.appUser = new YpAppUser(window.serverApi);
@@ -39,6 +79,7 @@ export class YpTestHelpers {
       counter_posts: 10,
       counter_points: 11,
       counter_users: 12,
+      configuration: {},
       Communities: [
         {
           id: 1,
@@ -66,6 +107,8 @@ export class YpTestHelpers {
       configuration: {
 
       },
+      domain_id: 1,
+      Domain: YpTestHelpers.getDomain(),
       Groups: [
         {
           id: 1,
@@ -84,6 +127,7 @@ export class YpTestHelpers {
   static getPost() {
     return {
       id: 1,
+      language: 'en',
       location:{
         latitude: 2,
         longitude: 3,
@@ -144,6 +188,8 @@ export class YpTestHelpers {
       id: 1,
       name: 'Betri Reykjavik Test',
       objectives: '',
+      community_id: 1,
+      Community: YpTestHelpers.getCommunity(),
       counter_posts: 10,
       counter_points: 11,
       counter_users: 12,
@@ -165,42 +211,38 @@ export class YpTestHelpers {
       description: 'Tekinn af ',
       photographer_name: 'Alexander',
       id: 2,
-      formats: '["https://yrpri6-production.s3.amazonaws.com/5dddb81c-6023-4636-aae6-29e013e084d4-desktop-retina.png","https://yrpri6-production.s3.amazonaws.com/5dddb81c-6023-4636-aae6-29e013e084d4-mobile-retina.png","https://yrpri6-production.s3.amazonaws.com/5dddb81c-6023-4636-aae6-29e013e084d4-thumb.png"]',
+      formats: JSON.stringify(Array(4).fill("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/%3E")),
       user_id: 2,
     }] as Array<YpImageData>
   }
 
   static getFetchMock() {
+    const fetchMock = new ClientTestApi();
     return fetchMock.get('/api/domains', { domain: YpTestHelpers.getDomain() }, YpTestHelpers.fetchMockConfig).
       get('/api/videos/hasVideoUploadSupport', { hasTranscriptSupport: true, hasVideoUploadSupport: true }, YpTestHelpers.fetchMockConfig).
       get('/api/audios/hasAudioUploadSupport', { hasAudioUploadSupport: true }, YpTestHelpers.fetchMockConfig).
       get('/api/users/loggedInUser/isloggedin', { notLoggedIn: true }, YpTestHelpers.fetchMockConfig).
       get('/api/users/loggedInUser/memberships', { GroupUsers: [], CommunityUsers: [], DomainUsers: []}, YpTestHelpers.fetchMockConfig).
       get('/api/users/has/AutoTranslation', { hasAutoTranslation: true }, YpTestHelpers.fetchMockConfig).
-      get('/api/users/loggedInUser/promoterRights', 0, YpTestHelpers.fetchMockConfig).
-      get('/api/users/loggedInUser/adminRights', 0, YpTestHelpers.fetchMockConfig)
+      get('/api/users/loggedInUser/promoterRights', {}, YpTestHelpers.fetchMockConfig).
+      get('/api/users/loggedInUser/adminRights', { GroupAdmins: [], CommunityAdmins: [], DomainAdmins: [] }).
+      get('/api/images/2/commentsCount', { count: 0 }).
+      get('/api/images/2/comments', []).
+      get('/api/points/1/commentsCount', { count: 0 }).
+      get('/api/points/1/comments', []).
+      post('/api/users/createActivityFromApp', {})
   }
 
   static renderCommonHeader() {
-    return html`
-      <link
-        href="https://fonts.googleapis.com/css?family=Material+Icons&display=block"
-        rel="stylesheet"
-      />
-      <link
-        href="https://fonts.googleapis.com/css?family=Roboto:300,400,500"
-        rel="stylesheet"
-      />
-
-      <base href="/" />
-
-      <style>
-        html,
-        body {
-          margin: 0;
-          padding: 0;
-        }
-      </style>
-    `;
+    // The first root node is the element that open-wc returns for inspection.
+    // Keep shared test styles out of the fixture so it actually tests the element.
+    if (!document.querySelector("link[data-client-fonts]")) {
+      const fonts = document.createElement("link");
+      fonts.rel = "stylesheet";
+      fonts.href = "/client-fonts.css";
+      fonts.dataset.clientFonts = "";
+      document.head.append(fonts);
+    }
+    return nothing;
   }
 }

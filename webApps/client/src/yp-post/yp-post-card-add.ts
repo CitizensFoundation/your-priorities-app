@@ -2,10 +2,9 @@ import { html, css, nothing } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
 import { YpBaseElement } from '../common/yp-base-element.js';
-import { ShadowStyles } from '../common/ShadowStyles.js';
 
 import '../yp-magic-text/yp-magic-text.js';
-import '@material/web/fab/fab.js';
+import '@material/web/button/filled-button.js';
 import '@material/web/icon/icon.js';
 
 @customElement('yp-post-card-add')
@@ -26,124 +25,54 @@ export class YpPostCardAdd extends YpBaseElement {
   private closedText = '';
 
   static override get styles() {
-    return [
-      super.styles,
-      ShadowStyles,
-      css`
-        :host {
-          margin-top: 8px;
-          margin-bottom: 8px;
-          width: 100%;
-        }
-
-        .topContainer {
-          background-color: var(--md-sys-color-surface);
-          display: flex;
-          justify-content: center;
-          padding: 16px;
-        }
-
-        md-fab {
-          --md-fab-container-shape: 24px;
-          --md-fab-label-text-size: 22px !important;
-          /* Material's .label has overflow:hidden; the default line-height
-             (1.25rem) is shorter than the 22px glyphs, which clips descenders
-             like the "g" tail. Give the line box room for the full glyph. */
-          --md-fab-label-text-line-height: 30px !important;
-          --md-fab-label-text-weight: 500 !important;
-          margin-bottom: 24px;
-          --md-fab-container-elevation: 0;
-          --md-fab-container-shadow-color: transparent;
-          /* Size the pill to its label (dynamic) and never overflow the card.
-             No min-width: forcing the host wider than the inner button makes
-             Material left-align the button inside it, so it looks off-centre
-             for short labels. Letting host = button keeps it centred. */
-          width: auto;
-          max-width: 100%;
-        }
-
-        md-fab:not([has-static-theme]) {
-          --md-sys-color-primary-container: var(--md-sys-color-primary);
-          --md-sys-color-on-primary-container: var(--md-sys-color-on-primary);
-        }
-
-        md-fab[disabled] {
-          --md-sys-color-primary-container: var(--md-sys-color-secondary-container);
-          --md-sys-color-on-primary-container: var(--md-sys-color-on-secondary-container);
-        }
-
-        .addNewIdeaText {
-          font-size: 18px;
-        }
-
-        .closed {
-          font-size: 16px;
-          text-align: center;
-          margin-top: 8px;
-        }
-
-        @media (max-width: 420px) {
-          :host {
-            margin-top: 0;
-          }
-
-          .topContainer {
-            padding-bottom: 0;
-          }
-
-          .closed {
-            font-size: 14px;
-          }
-
-          md-fab {
-            width: 100%;
-            margin-bottom: 0;
-            --md-fab-label-text-size: 18px !important;
-          }
-        }
-
-        [hidden] {
-          display: none !important;
-        }
-      `,
-    ];
+    return [super.styles, css`
+      :host { display: block; min-width: 0; }
+      .createFab {
+        --md-filled-button-container-height: auto;
+        --md-filled-button-container-shape: var(--yp-corner, 1rem);
+        --md-filled-button-label-text-size: 1.0625rem;
+        --md-filled-button-label-text-line-height: 1.5;
+        --md-filled-button-icon-size: 1.375rem;
+        max-width: 100%;
+        min-height: 3rem;
+        margin-block-start: 0.5rem;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .label { padding-block: 0.6875rem; overflow-wrap: anywhere; }
+      .createFab[has-static-theme] {
+        --md-filled-button-container-color: var(--md-sys-color-primary-container);
+        --md-filled-button-label-text-color: var(--md-sys-color-on-primary-container);
+        --md-filled-button-icon-color: var(--md-sys-color-on-primary-container);
+      }
+      @media (max-width: 960px) {
+        .createFab { width: 100%; }
+      }
+    `];
   }
 
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this.addNewText = this.group?.configuration?.alternativeTextForNewIdeaButton || '';
-    this.closedText = this.group?.configuration?.alternativeTextForNewIdeaButtonClosed || '';
+  override willUpdate(changes: Map<PropertyKey, unknown>) {
+    if (changes.has("group")) {
+      this.addNewText = this.group?.configuration?.alternativeTextForNewIdeaButton || "";
+      this.closedText = this.group?.configuration?.alternativeTextForNewIdeaButtonClosed || "";
+    }
   }
 
   override render() {
-    return this.group
-      ? html`
-          <div class="topContainer">
-            <md-fab
-              ?disabled="${this.disableNewPosts}"
-              aria-label="${this.t('post.add_new')}"
-              ?has-static-theme="${this.hasStaticTheme}"
-              lowered
-              ?hidden=${(this.group!.configuration as YpGroupConfiguration)
-                .hideNewPost}
-              size="large"
-              .label="${this.disableNewPosts
-                  ? this.closedText || this._getClosedText()
-                  : this.addNewText || this._getAddNewText()}"
-              ?extended="${this.wide}"
-              class="createFab"
-              variant="primary"
-              @click="${this._newPost}"
-              @keydown="${this._keyDown}"
-            >
-              <md-icon slot="icon">lightbulb_outline</md-icon>
-              <span slot="label" class="addNewIdeaText">
-              </span>
-            </md-fab>
-          </div>
-          ${this._renderHiddenMagicTexts()}
-        `
-      : nothing;
+    if (!this.group || this.group.configuration.hideNewPost) return nothing;
+    const label = this.disableNewPosts
+      ? this.closedText || this.t("closedForNewPosts")
+      : this.addNewText || this.t("post.add_new");
+    return html`
+      <md-filled-button class="createFab"
+        ?disabled=${this.disableNewPosts}
+        ?has-static-theme=${this.hasStaticTheme}
+        @click=${this._newPost}>
+        <md-icon slot="icon">lightbulb_outline</md-icon>
+        <span class="label">${label}</span>
+      </md-filled-button>
+      ${this._renderHiddenMagicTexts()}
+    `;
   }
 
   _renderHiddenMagicTexts() {
@@ -181,27 +110,9 @@ export class YpPostCardAdd extends YpBaseElement {
     this.closedText = e.detail.translation;
   }
 
-  _keyDown(event: KeyboardEvent) {
-    if (event.key === 'Enter' || event.key === ' ') {
-      this._newPost();
-    }
-  }
-
   _newPost() {
     if (!this.disableNewPosts) {
       this.fire('new-post');
     }
-  }
-
-  _getAddNewText() {
-    return this.group?.configuration?.alternativeTextForNewIdeaButton
-      ? ''
-      : this.t('post.add_new');
-  }
-
-  _getClosedText() {
-    return this.group?.configuration?.alternativeTextForNewIdeaButtonClosed
-      ? ''
-      : this.t('closedForNewPosts');
   }
 }

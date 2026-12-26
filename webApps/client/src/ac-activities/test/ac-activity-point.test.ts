@@ -8,6 +8,7 @@ describe('AcActivityPoint', () => {
   let element: AcActivityPoint;
 
   before(async () => {
+    YpTestHelpers.getFetchMock();
     await YpTestHelpers.setupApp();
   });
 
@@ -32,7 +33,6 @@ describe('AcActivityPoint', () => {
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
     await expect(element).shadowDom.to.be.accessible();
   });
 });

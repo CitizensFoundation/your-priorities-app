@@ -1,241 +1,81 @@
-import { directive } from 'lit/directive.js';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
-import { AsyncDirective } from 'lit/async-directive.js';
-import { marked } from 'marked';
-import { YpBaseElement } from '../yp-base-element.js';
-marked.setOptions({
-  // Enable table support
-  gfm: true,
-});
+import { html } from "lit";
+import { Directive, directive } from "lit/directive.js";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
+import type { YpBaseElement } from "../yp-base-element.js";
+import { formatMarkdown } from "./formatMarkdown.js";
+
 type Options = typeof MarkdownDirective.defaultOptions;
 
-//TODO: Add target = _blank to links
-
-/**
- * An async directive to render markdown in a LitElement's render function.
- * Images can be included or removed in the executor's options.
- */
-export class MarkdownDirective extends AsyncDirective {
-  static defaultOptions = {
+export class MarkdownDirective extends Directive {
+  static readonly defaultOptions = {
     includeImages: false,
     includeCodeBlockClassNames: false,
-    loadingHTML: '<p>Loading...</p>',
-    skipSanitization: false,
     handleJsonBlocks: false,
-    targetElement: undefined as YpBaseElement | undefined
+    targetElement: undefined as YpBaseElement | undefined,
+    /** @deprecated Markdown is rendered synchronously. */
+    loadingHTML: "",
+    /** @deprecated All output is sanitized, including streamed reports. */
+    skipSanitization: false,
   };
 
-  inJsonBlock = false;
+  private jsonStart?: number;
+  private jsonContent?: string;
+  private jsonComplete = false;
 
-  hasCompletedJsonParsing = false;
-
-  handleJsonBlocks(rawMarkdown: string, targetElement: YpBaseElement) {
-    const startJsonBlockRegex = /```json/g;
-    let startIndex, endIndex;
-
-    if (!rawMarkdown)
-      return
-
-    startIndex = rawMarkdown.indexOf("```json");
-
-    if (!this.inJsonBlock) {
-
-      if (startIndex !== -1) {
-        this.inJsonBlock = true;
-        targetElement.fire('jsonLoadingStart');
-        rawMarkdown = rawMarkdown.substring(startIndex);
-      }
-    } else if (this.inJsonBlock) {
-      endIndex = rawMarkdown.indexOf('```', startIndex + 6);
-      if (endIndex !== -1) {
-        let jsonContent = rawMarkdown.substring(startIndex+7, endIndex).trim();
-        if (!this.hasCompletedJsonParsing) {
-          targetElement.fire('jsonLoadingEnd', { jsonContent });
-        }
-        this.hasCompletedJsonParsing = true;
-        rawMarkdown = rawMarkdown.substring(0, startIndex);
-      } else {
-        // If the end of the JSON block is not found, process the entire chunk as JSON.
-        targetElement.fire('jsonPartialContent', { jsonContent: rawMarkdown.substring(6).trim() });
-        rawMarkdown = rawMarkdown.substring(0, startIndex);
-      }
+  handleJsonBlocks(markdown: string, target: YpBaseElement) {
+    const start = /\x60{3}json\b/i.exec(markdown);
+    if (!start) {
+      if (this.jsonStart !== undefined && !this.jsonComplete) target.fire("jsonLoadingEnd");
+      this.jsonStart = this.jsonContent = undefined;
+      this.jsonComplete = false;
+      return markdown;
     }
 
-    return rawMarkdown;
-  }
-
-
-  private sanitizeHTMLWithOptions(rawHTML: string, options: Options): string {
-    return rawHTML;
-  }
-
-  private closeCodeBlockIfNeeded(rawMarkdown: string): string {
-    const codeBlockDelimiterCount = (rawMarkdown.match(new RegExp('```', 'g')) || []).length;
-
-    // If there is an odd number of code block delimiters, add one to close the last code block
-    if (codeBlockDelimiterCount % 2 !== 0) {
-      rawMarkdown += "\n```";
+    // The caller supplies the whole message so far, including earlier text.
+    const from = start.index + start[0].length;
+    const end = markdown.indexOf("\x60\x60\x60", from);
+    const complete = end >= 0;
+    const jsonContent = markdown.slice(from, complete ? end : undefined).trim();
+    if (this.jsonStart !== start.index || (this.jsonComplete && !complete)) {
+      this.jsonStart = start.index;
+      this.jsonComplete = false;
+      this.jsonContent = undefined;
+      target.fire("jsonLoadingStart");
     }
-
-    return rawMarkdown;
-  }
-
-  private removeCitations(rawMarkdown: string): string {
-    const regex = /<code>(.*?)<\/code>/g;
-
-    const output = rawMarkdown.replace(regex, (match, p1) => {
-      const innerRegex = /<span class="postCitation">(\d+)<\/span>/g;
-      const cleanedContent = p1.replace(innerRegex, '');
-      return `<code>${cleanedContent}</code>`;
-    });
-
-    return output;
+    if (jsonContent !== this.jsonContent || complete !== this.jsonComplete) {
+      this.jsonContent = jsonContent;
+      this.jsonComplete = complete;
+      target.fire(complete ? "jsonLoadingEnd" : "jsonPartialContent", { jsonContent });
+    }
+    return markdown.slice(0, start.index) + (complete ? markdown.slice(end + 3) : "");
   }
 
   render(rawMarkdown: string, options?: Partial<Options>) {
-    const mergedOptions = Object.assign(
-      MarkdownDirective.defaultOptions,
-      options ?? {}
-    );
-
-    if (options && options.handleJsonBlocks && options.targetElement && rawMarkdown) {
-      rawMarkdown = this.handleJsonBlocks(rawMarkdown, options.targetElement)!;
-    }
-
-    if (rawMarkdown) {
-      rawMarkdown = this.closeCodeBlockIfNeeded(rawMarkdown);
-    }
-    //rawMarkdown = this.removeCitations(rawMarkdown);
-
-    if (!rawMarkdown) {
-      rawMarkdown = '';
-    }
-
-    new Promise<string>((resolve, reject) => {
-      //@ts-ignore
-      marked.parse(rawMarkdown, (error: any, result: any) => {
-        if (error) return reject(error);
-
-        const cssStyles = `
-          table {
-            border-collapse: collapse;
-            border-radius: 5px;
-            background-color: var(--md-sys-color-primary-container);
-            color: var(--md-sys-color-on-primary-container);
-            margin: 16px;
-            width: 100%;
-          }
-
-          img {
-            width: 200px;
-            height: 113px;
-            object-fit: cover;
-          }
-
-
-          ol {
-            margin: 8px;
-          }
-
-          @media (max-width: 800px) {
-            ol {
-              padding: 0px;
-            }
-          }
-
-          th, td {
-            padding: 8px;
-            text-align: left;
-            vertical-align: top;
-          }
-
-          th {
-            font-weight: bold;
-            background-color: var(--md-sys-color-primary-container);
-            color: var(--md-sys-color-on-primary-container);
-          }
-
-          tr:nth-child(even) {
-          }
-
-          tr:hover {
-          }
-
-          p {
-            margin-top: 8px;
-            margin-bottom: 8px;
-          }
-
-          pre {
-            white-space: pre-wrap;
-            white-space: -moz-pre-wrap;
-          }
-
-          a {
-            color: var(--md-sys-color-primary);
-            font-weight: bold;
-          }
-        `;
-
-        // Combine the CSS styles with the generated HTML
-        let formattedMarkdown = `
-            <style>
-            ${cssStyles}
-          </style>
-          ${result}
-        `;
-
-        resolve(formattedMarkdown);
-      });
-    })
-      .then(rawHTML => {
-        rawHTML = rawHTML.replace(/<a href="/g, '<a target="_blank" href="');
-
-        if (mergedOptions.skipSanitization) {
-          return Promise.resolve(rawHTML);
+    const settings = { ...MarkdownDirective.defaultOptions, ...options };
+    const text = settings.handleJsonBlocks && settings.targetElement
+      ? this.handleJsonBlocks(rawMarkdown || "", settings.targetElement) : rawMarkdown || "";
+    // Marked handles incomplete Markdown fences in a streamed response.
+    const content = formatMarkdown(text, settings);
+    return html`
+      <style>
+        .ypMarkdown { overflow-wrap: anywhere; }
+        .ypMarkdown table {
+          width: 100%;
+          border-collapse: collapse;
+          margin-block: 1rem;
+          background: var(--md-sys-color-primary-container);
+          color: var(--md-sys-color-on-primary-container);
         }
-        return Promise.resolve(
-          this.sanitizeHTMLWithOptions(rawHTML, mergedOptions)
-        );
-      })
-      .then(preparedHTML => {
-        let renderedHTML = unsafeHTML(preparedHTML);
-
-        this.setValue(renderedHTML);
-      });
-
-    const placeholderHTML = mergedOptions.skipSanitization
-      ? mergedOptions.loadingHTML
-      : this.sanitizeHTMLWithOptions(mergedOptions.loadingHTML, mergedOptions);
-    return unsafeHTML(placeholderHTML);
+        .ypMarkdown img { width: 200px; max-width: 100%; height: auto; }
+        .ypMarkdown ol, .ypMarkdown ul { margin-block: 0.5rem; padding-inline-start: 1.5rem; }
+        .ypMarkdown th, .ypMarkdown td { padding: 0.5rem; text-align: start; vertical-align: top; }
+        .ypMarkdown p { margin-block: 0.5rem; }
+        .ypMarkdown pre { white-space: pre-wrap; }
+        .ypMarkdown a { color: var(--md-sys-color-primary); font-weight: bold; }
+      </style>
+      <div class="ypMarkdown">${unsafeHTML(content)}</div>
+    `;
   }
 }
 
-/**
- * An asyn directive used to render markedown in a LitElement's render function.
- *
- * Rendering pictures can be enabled through the settings.
- * Css class names for code blocks may also be enabled through settings.
- *
- * setting the "skipSanitization" option to true will skip the sanitization process and render markdown as raw HTML.
- * _Use with caution!_
- *
- * The default loading html may also be replaced.
- * This default HTML is also sanitized by default.
- * If the "skipSanitization" option is true, the default HTML will also not be sanitized.
- *
- * @example render() {
- *            const rawMarkdown = `# Hello World`
- *            return html`<article>${resolveMarkdown(rawMarkdown)}</article>`
- * }
- *
- * @example render() {
- *            const rawMarkdown = `# Hello World
- *            ![image.jpeg](https://host.com/image.jpeg "image.jpeg")`;
- *            return html`<article>${resolveMarkdown(rawMarkdown, { includeImages: true, includeCodeBlockClassNames: true, loadingHTML: "<loading-icon></loading-icon>" })}</article>`
- * }
- * @typedef {Parameters<InstanceType<typeof MarkdownDirective>['render']>} RenderParameters
- * @param {RenderParameters[0]} rawMarkdown Markdown to be rendered.
- * @param {RenderParameters[1]} options
- */
 export const resolveMarkdown = directive(MarkdownDirective);

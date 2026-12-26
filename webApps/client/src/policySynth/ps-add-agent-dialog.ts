@@ -114,7 +114,6 @@ export class PsAddAgentDialog extends YpBaseElement {
   }
 
   private _handleAiModelsChanged(e: CustomEvent) {
-    debugger
     this.selectedAiModelIds = e.detail.selectedAiModelIds;
     this.selectedReasoningModelIds = e.detail.selectedReasoningModelIds;
   }

@@ -318,12 +318,10 @@ export class YpEditDialog extends YpBaseElement {
         <div class="layout horizontal smallHeader">
           <md-icon-button
             id="dismissBtn"
-            .label="${this.t("close")}"
-            icon="close"
             class="closeIconNarrow"
-            dialog-dismiss
+            @click="${this.close}"
             aria-label="${this.t("close")}"
-          ></md-icon-button>
+          ><md-icon>close</md-icon></md-icon-button>
           <md-icon class="smallIcon">${this.icon}</md-icon>
           <div class="flex"></div>
 
@@ -407,7 +405,6 @@ export class YpEditDialog extends YpBaseElement {
                 class="actionButtons"
                 @click="${this.close}"
                 dialogAction="cancel"
-                .label=""
                 >${this.cancelText}</md-text-button
               >
             `
@@ -458,7 +455,6 @@ export class YpEditDialog extends YpBaseElement {
     if (this.disableDialog) {
       return html` <md-icon-button
           @click="${this.close}"
-          .label="${this.t("close")}"
           aria-label="${this.t("close")}"
           title="${this.t("close")}"
           ><md-icon>close</md-icon></md-icon-button
@@ -487,7 +483,6 @@ export class YpEditDialog extends YpBaseElement {
           <span slot="headline">
             <md-icon-button
               @click="${this.close}"
-              .label="${this.t("close")}"
               aria-label="${this.t("close")}"
               title="${this.t("close")}"
               ><md-icon>close</md-icon></md-icon-button
@@ -611,33 +606,14 @@ export class YpEditDialog extends YpBaseElement {
   }
 
   _formError(event: CustomEvent) {
-    if (
-      !navigator.onLine &&
-      this.method === "POST" &&
-      window.fetch !== undefined
-    ) {
-      const serialized = (this.$$("#form") as YpForm).serializeForm();
-      window.appGlobals.offline.sendWhenOnlineNext({
-        body: serialized,
-        method: this.method,
-        params: this.params,
-        url: this.action!,
-      });
-      this.response = { offlineSendLater: true };
-      this.close();
-    } else if (!navigator.onLine) {
-      this._showErrorDialog(this.t("youAreOfflineCantSend"));
-    } else {
-      this._setSubmitDisabledStatus(false);
-      console.log("Form error: ", event.detail.error);
-      this._showErrorDialog(event.detail.error);
-      (this.$$("#spinner") as Progress).hidden = false;
-    }
+    this._formInvalid();
+    this._showErrorDialog(this.t(event.detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
   }
 
   _formInvalid() {
     this._setSubmitDisabledStatus(false);
-    (this.$$("#spinner") as Progress).hidden = false;
+    const spinner = this.$$("#spinner");
+    if (spinner) spinner.hidden = true;
   }
 
   submit() {
@@ -684,8 +660,8 @@ export class YpEditDialog extends YpBaseElement {
     } else if (this.params && this.params.userImages && this.params.postId) {
       this.action = this.baseAction + "/" + this.params.postId + "/user_images";
     } else if (this.params && this.params.statusChange && this.params.postId) {
-      this.action =
-        this.baseAction + "/" + this.params.postId + "/status_change";
+      const path = this.params.disableStatusEmails ? "/status_change_no_emails" : "/status_change";
+      this.action = this.baseAction + "/" + this.params.postId + path;
     } else if (this.params && this.params.postId && this.params.imageId) {
       this.action =
         this.baseAction +
@@ -694,15 +670,6 @@ export class YpEditDialog extends YpBaseElement {
         "/" +
         this.params.imageId +
         "/user_images";
-      // eslint-disable-next-line no-dupe-else-if
-    } else if (
-      this.params &&
-      this.params.statusChange &&
-      this.params.disableStatusEmails === true &&
-      this.params.postId
-    ) {
-      this.action =
-        this.baseAction + "/" + this.params.postId + "/status_change_no_emails";
     } else if (this.params && this.params.postId) {
       this.action = this.baseAction + "/" + this.params.postId;
     } else if (this.params && this.params.userId) {

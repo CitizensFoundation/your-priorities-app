@@ -131,7 +131,7 @@ export class YpUserEdit extends YpEditBase {
           <yp-edit-dialog
             name="userEdit"
             id="editDialog"
-            .title="${this.editHeaderText}"
+            .title=${this.editHeaderText ?? ""}
             doubleWidth
             icon="face"
             .action="${this.action}"
@@ -257,7 +257,7 @@ export class YpUserEdit extends YpEditBase {
                 <input
                   type="hidden"
                   name="uploadedProfileImageId"
-                  .value="${this.uploadedProfileImageId}"
+                  .value=${String(this.uploadedProfileImageId ?? "")}
                 />
                 `: nothing}
 
@@ -266,7 +266,7 @@ export class YpUserEdit extends YpEditBase {
                 <input
                   type="hidden"
                   name="uploadedHeaderImageId"
-                  .value="${this.uploadedHeaderImageId}"
+                  .value=${String(this.uploadedHeaderImageId ?? "")}
                 />
                 `: nothing}
 

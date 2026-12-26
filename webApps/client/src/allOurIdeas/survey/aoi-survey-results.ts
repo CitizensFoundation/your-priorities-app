@@ -1,3 +1,4 @@
+import "../../yp-magic-text/yp-magic-text.js";
 import { css, html, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
 

@@ -30,9 +30,6 @@ export const YpAppStyles = css`
     margin-right: 4px;
   }
 
-  .activeBadge {
-  }
-
   yp-user-info {
     margin-top: 80px;
   }
@@ -145,16 +142,42 @@ export const YpAppStyles = css`
     margin-top: 52px;
   }
 
+  .updateNotice {
+    padding: 1rem 1rem 0.5rem;
+    display: flex;
+    gap: 0.75rem;
+    justify-content: center;
+    align-items: center;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+    background-color: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+  }
+
+  #missingPage {
+    margin: 10vh auto;
+    padding-inline: 1.5rem;
+    max-width: 36rem;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
+  #missingPage a {
+    color: var(--md-sys-color-primary);
+    display: inline-block;
+    padding: 0.875rem;
+  }
+
   .mainPage[agentBundle] {
     margin-top: 0;
   }
 
   #helpIconButton {
-    margin-right: 4px;
+    margin-inline-end: 4px;
   }
 
   #navIconButton[has-no-organizations] {
-    margin-right: 8px;
+    margin-inline-end: 8px;
   }
 
   .activeBadge {

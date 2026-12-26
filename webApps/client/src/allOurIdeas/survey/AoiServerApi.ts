@@ -7,10 +7,10 @@ export class AoiServerApi extends YpServerApi {
     this.baseUrlPath = urlPath;
   }
 
-  public getEarlData(groupId: number): AoiEarlResponse {
+  public getEarlData(groupId: number): Promise<AoiEarlResponse | null> {
     return this.fetchWrapper(
       this.baseUrlPath + `/${groupId}`
-    ) as unknown as AoiEarlResponse;
+    ) as Promise<AoiEarlResponse | null>;
   }
 
   async getPrompt(groupId: number, questionId: number) {
@@ -80,6 +80,22 @@ export class AoiServerApi extends YpServerApi {
     }
   }
 
+  private async addVoteParameters(url: URL) {
+    const user = window.appUser;
+    const account = user.user?.id;
+    await user.ensureBrowserFingerprint();
+    if (user.user?.id !== account) return false;
+    const browserId = user.getBrowserId();
+    if (!browserId || !user.browserFingerprint || user.browserFingerprintConfidence == null) return false;
+    url.searchParams.set("checksum_a", browserId);
+    url.searchParams.set("checksum_b", user.browserFingerprint);
+    url.searchParams.set("checksum_c", String(user.browserFingerprintConfidence));
+    for (const [key, value] of Object.entries(window.appGlobals.originalQueryParameters)) {
+      if (key.startsWith("utm_")) url.searchParams.set(key, String(value));
+    }
+    return true;
+  }
+
   public async postVote(
     groupId: number,
     questionId: number,
@@ -94,29 +110,10 @@ export class AoiServerApi extends YpServerApi {
           this.baseUrlPath
         }/${groupId}/questions/${questionId}/prompts/${promptId}/${
           direction == "skip" ? "skips" : "votes"
-        }?locale=${locale}`
+        }?locale=${encodeURIComponent(locale)}`
       );
 
-      Object.keys(window.appGlobals.originalQueryParameters).forEach((key) => {
-        if (key.startsWith("utm_")) {
-          url.searchParams.append(
-            key,
-            window.aoiAppGlobals.originalQueryParameters[key]
-          );
-        }
-      });
-
-      const browserId = window.appUser.getBrowserId();
-      const browserFingerprint = window.appUser.browserFingerprint;
-      const browserFingerprintConfidence =
-        window.appUser.browserFingerprintConfidence;
-
-      url.searchParams.append("checksum_a", browserId!);
-      url.searchParams.append("checksum_b", browserFingerprint!);
-      url.searchParams.append(
-        "checksum_c",
-        browserFingerprintConfidence!.toString()
-      );
+      if (!await this.addVoteParameters(url)) return null;
 
       return this.fetchWrapper(
         url.toString(),
@@ -125,7 +122,7 @@ export class AoiServerApi extends YpServerApi {
           body: JSON.stringify(body),
         },
         false
-      ) as unknown as AoiVoteResponse;
+      ) as Promise<AoiVoteResponse | null>;
     } else {
       window.appUser.openUserlogin();
       return null;
@@ -141,29 +138,10 @@ export class AoiServerApi extends YpServerApi {
   ): Promise<AoiVoteResponse | null> {
     if (await this.checkLogin()) {
       const url = new URL(
-        `${window.location.protocol}//${window.location.host}${this.baseUrlPath}/${groupId}/questions/${questionId}/prompts/${promptId}/skip.js?locale=${locale}`
+        `${window.location.protocol}//${window.location.host}${this.baseUrlPath}/${groupId}/questions/${questionId}/prompts/${promptId}/skip.js?locale=${encodeURIComponent(locale)}`
       );
 
-      Object.keys(window.appGlobals.originalQueryParameters).forEach((key) => {
-        if (key.startsWith("utm_")) {
-          url.searchParams.append(
-            key,
-            window.aoiAppGlobals.originalQueryParameters[key]
-          );
-        }
-      });
-
-      const browserId = window.appUser.getBrowserId();
-      const browserFingerprint = window.appUser.browserFingerprint;
-      const browserFingerprintConfidence =
-        window.appUser.browserFingerprintConfidence;
-
-      url.searchParams.append("checksum_a", browserId!);
-      url.searchParams.append("checksum_b", browserFingerprint!);
-      url.searchParams.append(
-        "checksum_c",
-        browserFingerprintConfidence!.toString()
-      );
+      if (!await this.addVoteParameters(url)) return null;
 
       return this.fetchWrapper(
         url.toString(),
@@ -172,7 +150,7 @@ export class AoiServerApi extends YpServerApi {
           body: JSON.stringify(body),
         },
         false
-      ) as unknown as AoiVoteResponse;
+      ) as Promise<AoiVoteResponse | null>;
     } else {
       window.appUser.openUserlogin();
       return null;

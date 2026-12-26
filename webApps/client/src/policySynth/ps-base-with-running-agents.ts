@@ -5,14 +5,16 @@ export class PsBaseWithRunningAgentObserver extends YpBaseElement {
   @property({ type: Number })
   currentRunningAgentId: number | undefined;
 
+  private readonly agentChanged = this.handleAgentChange.bind(this);
+
   override connectedCallback(): void {
     super.connectedCallback();
-    window.psAppGlobals.currentRunningAgentId = window.psAppGlobals.currentRunningAgentId;
-    window.psAppGlobals.addCurrentAgentListener(this.handleAgentChange.bind(this));
+    this.currentRunningAgentId = window.psAppGlobals.currentRunningAgentId;
+    window.psAppGlobals.addCurrentAgentListener(this.agentChanged);
   }
 
   override disconnectedCallback(): void {
-    window.psAppGlobals.removeCurrentAgentListener(this.handleAgentChange.bind(this));
+    window.psAppGlobals.removeCurrentAgentListener(this.agentChanged);
     super.disconnectedCallback();
   }
 

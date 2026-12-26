@@ -2,7 +2,6 @@ import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
 
 import "@material/web/iconbutton/icon-button.js";
-import "@material/web/iconbutton/icon-button.js";
 
 import "../yp-user/yp-user-image.js";
 import "../yp-user/yp-user-with-organization.js";
@@ -106,10 +105,7 @@ export class YpPointComment extends YpBaseElementWithLogin {
                   ></yp-point-actions>
                   <div class="extraActions layout horizontal">
                     <md-icon-button
-                      ?hisdden=""
-                      ?hidsddden="${!this.loggedInUser}"
                       hidden
-                      .label="${this.t("point.report")}"
                       aria-label="${this.t("point.report")}"
                       id="reportPointIconButton"
                       @click="${this._reportPoint}"
@@ -121,7 +117,6 @@ export class YpPointComment extends YpBaseElementWithLogin {
                           <div class="layout horizontal self-end">
                             <md-icon-button
                               id="deleteButton"
-                              .label="${this.t("delete")}"
                               aria-label="${this.t("delete")}"
                               @click="${this._deletePoint}"
                               ><md-icon>clear</md-icon></md-icon-button
@@ -201,11 +196,7 @@ export class YpPointComment extends YpBaseElementWithLogin {
   }
 
   _pointChanged() {
-    if (this.point) {
-      this.user = this.point.PointRevisions![0].User;
-    } else {
-      this.user = undefined;
-    }
+    this.user = this.point?.PointRevisions?.[0]?.User ?? this.point?.User;
   }
 
   get hasPointAccess() {
@@ -213,6 +204,6 @@ export class YpPointComment extends YpBaseElementWithLogin {
   }
 
   loginName() {
-    return this.point && this.point.PointRevisions![0].User.name;
+    return this.user?.name ?? "";
   }
 }

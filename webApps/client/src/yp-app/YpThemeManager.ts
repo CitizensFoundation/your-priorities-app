@@ -1,7 +1,6 @@
 //TODO: User facing automatic, dark mode or high contrast themes selection
 
 import {
-  applyTheme,
   argbFromHex,
   themeFromSourceColor,
 } from "@material/material-color-utilities";
@@ -21,6 +20,7 @@ export class YpThemeManager {
   themeColor: string | undefined = "#0327f8";
   themeDarkMode = false;
   themeHighContrast = false;
+  largeFont = false;
   themePrimaryColor: string | undefined;
   themeSecondaryColor: string | undefined;
   themeTertiaryColor: string | undefined;
@@ -382,27 +382,11 @@ export class YpThemeManager {
       }
     }
 
-    if (
-      number &&
-      this.themes[number] &&
-      (this.themes[number].originalName === "wienExtra" ||
-        this.themes[number].originalName === "RoStartup" ||
-        this.themes[number].originalName === "Frumbjörg")
-    ) {
-      const event = new CustomEvent("yp-large-font", {
-        detail: true,
-        bubbles: true,
-        composed: true,
-      });
-      document.dispatchEvent(event);
-    } else if (number && this.themes[number]) {
-      const event = new CustomEvent("yp-large-font", {
-        detail: false,
-        bubbles: true,
-        composed: true,
-      });
-      document.dispatchEvent(event);
-    }
+    this.largeFont = number !== undefined && !!this.themes[number] &&
+      ["wienExtra", "RoStartup", "Frumbjörg"].includes(String(this.themes[number].originalName));
+    document.dispatchEvent(new CustomEvent("yp-large-font", {
+      detail: this.largeFont, bubbles: true, composed: true,
+    }));
   }
 
   sanitizeFontStyles(fontStyles: string) {
@@ -649,190 +633,166 @@ export class YpThemeManager {
       }
     }
 
-    if (false && this.isAppleDevice) {
-      const theme = themeFromSourceColor(
-        argbFromHex(this.themeColor || "#000000"),
-        [
-          {
-            name: "up-vote",
-            value: argbFromHex("#0F0"),
-            blend: true,
-          },
-          {
-            name: "down-vote",
-            value: argbFromHex("#F00"),
-            blend: true,
-          },
-        ]
+    if (this.themeColor) {
+      themeCss = themeFromSourceColorWithContrast(
+        this.getHexColor(this.themeColor),
+        this.themeVariant,
+        isDark,
+        this.themeScheme,
+        this.themeHighContrast ? 1.0 : 0.0,
+        this.useLowestContainerSurface
       );
-
-      applyTheme(theme, { target: document.body, dark: isDark });
     } else {
-      if (this.themeColor) {
-        themeCss = themeFromSourceColorWithContrast(
-          this.getHexColor(this.themeColor),
-          this.themeVariant,
-          isDark,
-          this.themeScheme,
-          this.themeHighContrast ? 1.0 : 0.0,
-          this.useLowestContainerSurface
-        );
+      themeCss = themeFromSourceColorWithContrast(
+        {
+          primary: this.getHexColor(this.themePrimaryColor || "#000000"),
+          secondary: this.getHexColor(this.themeSecondaryColor || "#000000"),
+          tertiary: this.getHexColor(this.themeTertiaryColor || "#000000"),
+          neutral: this.getHexColor(this.themeNeutralColor || "#000000"),
+          neutralVariant: this.getHexColor(
+            this.themeNeutralVariantColor || "#000000"
+          ),
+        },
+        this.themeVariant,
+        isDark,
+        "dynamic",
+        this.themeHighContrast ? 1.0 : 0.0,
+        this.useLowestContainerSurface
+      );
+    }
+
+    const customColors = themeFromSourceColor(
+      argbFromHex(this.themeColor || this.themePrimaryColor || "#000000"),
+      [
+        {
+          name: "up-vote",
+          value: argbFromHex("#2ECC71"),
+          blend: true,
+        },
+        {
+          name: "down-vote",
+          value: argbFromHex("#E74C3C"),
+          blend: true,
+        },
+      ]
+    );
+
+    //console.error(JSON.stringify(customColors, null, 2));
+
+    if (customColors.customColors) {
+      let colorUp,
+        onColorUp,
+        surfaceColorUp,
+        colorContainerUp,
+        onColorContainerUp,
+        colorDown,
+        surfaceColorDown,
+        onColorDown,
+        colorContainerDown,
+        onColorContainerDown;
+
+      if (isDark) {
+        colorUp = customColors.customColors[0].dark.color;
+        onColorUp = customColors.customColors[0].dark.onColor;
+        colorContainerUp = customColors.customColors[0].dark.colorContainer;
+        onColorContainerUp =
+          customColors.customColors[0].dark.onColorContainer;
+
+        colorDown = customColors.customColors[1].dark.color;
+        onColorDown = customColors.customColors[1].dark.onColor;
+        colorContainerDown = customColors.customColors[1].dark.colorContainer;
+        onColorContainerDown =
+          customColors.customColors[1].dark.onColorContainer;
       } else {
-        themeCss = themeFromSourceColorWithContrast(
-          {
-            primary: this.getHexColor(this.themePrimaryColor || "#000000"),
-            secondary: this.getHexColor(this.themeSecondaryColor || "#000000"),
-            tertiary: this.getHexColor(this.themeTertiaryColor || "#000000"),
-            neutral: this.getHexColor(this.themeNeutralColor || "#000000"),
-            neutralVariant: this.getHexColor(
-              this.themeNeutralVariantColor || "#000000"
-            ),
-          },
-          this.themeVariant,
-          isDark,
-          "dynamic",
-          this.themeHighContrast ? 1.0 : 0.0,
-          this.useLowestContainerSurface
-        );
+        colorUp = customColors.customColors[0].light.color;
+        onColorUp = customColors.customColors[0].light.onColor;
+        colorContainerUp = customColors.customColors[0].light.colorContainer;
+
+        onColorContainerUp =
+          customColors.customColors[0].light.onColorContainer;
+
+        colorDown = customColors.customColors[1].light.color;
+        onColorDown = customColors.customColors[1].light.onColor;
+        colorContainerDown =
+          customColors.customColors[1].light.colorContainer;
+        onColorContainerDown =
+          customColors.customColors[1].light.onColorContainer;
       }
 
-      const customColors = themeFromSourceColor(
-        argbFromHex(this.themeColor || this.themePrimaryColor || "#000000"),
-        [
-          {
-            name: "up-vote",
-            value: argbFromHex("#2ECC71"),
-            blend: true,
-          },
-          {
-            name: "down-vote",
-            value: argbFromHex("#E74C3C"),
-            blend: true,
-          },
-        ]
+      surfaceColorUp = this.createSemiTransparentColor(colorContainerUp, 0.01);
+      surfaceColorDown = this.createSemiTransparentColor(
+        colorContainerDown,
+        0.25
       );
 
-      //console.error(JSON.stringify(customColors, null, 2));
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-surface-up",
+        this.intToHex(surfaceColorUp)
+      );
 
-      if (customColors.customColors) {
-        let colorUp,
-          onColorUp,
-          surfaceColorUp,
-          colorContainerUp,
-          onColorContainerUp,
-          colorDown,
-          surfaceColorDown,
-          onColorDown,
-          colorContainerDown,
-          onColorContainerDown;
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-surface-down",
+        this.intToHex(surfaceColorDown)
+      );
 
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-up",
+        this.intToHex(colorUp)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-up-on",
+        this.intToHex(onColorUp)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-container-up",
+        this.intToHex(colorContainerUp)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-on-container-up",
+        this.intToHex(onColorContainerUp)
+      );
 
-        if (isDark) {
-          colorUp = customColors.customColors[0].dark.color;
-          onColorUp = customColors.customColors[0].dark.onColor;
-          colorContainerUp = customColors.customColors[0].dark.colorContainer;
-          onColorContainerUp =
-            customColors.customColors[0].dark.onColorContainer;
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-down",
+        this.intToHex(colorDown)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-down-on",
+        this.intToHex(onColorDown)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-container-down",
+        this.intToHex(colorContainerDown)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-on-container-down",
+        this.intToHex(onColorContainerDown)
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-agent-green",
+        "#2ecc71"
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-agent-green-10",
+        "#d5f6e3"
+      );
 
-
-          colorDown = customColors.customColors[1].dark.color;
-          onColorDown = customColors.customColors[1].dark.onColor;
-          colorContainerDown = customColors.customColors[1].dark.colorContainer;
-          onColorContainerDown =
-            customColors.customColors[1].dark.onColorContainer;
-        } else {
-          colorUp = customColors.customColors[0].light.color;
-          onColorUp = customColors.customColors[0].light.onColor;
-          colorContainerUp = customColors.customColors[0].light.colorContainer;
-
-          onColorContainerUp =
-            customColors.customColors[0].light.onColorContainer;
-
-          colorDown = customColors.customColors[1].light.color;
-          onColorDown = customColors.customColors[1].light.onColor;
-          colorContainerDown =
-            customColors.customColors[1].light.colorContainer;
-          onColorContainerDown =
-            customColors.customColors[1].light.onColorContainer;
-        }
-
-        surfaceColorUp = this.createSemiTransparentColor(colorContainerUp, 0.01);
-        surfaceColorDown = this.createSemiTransparentColor(
-          colorContainerDown,
-          0.25
-        );
-
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-surface-up",
-          this.intToHex(surfaceColorUp)
-        );
-
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-surface-down",
-          this.intToHex(surfaceColorDown)
-        );
-
-
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-up",
-          this.intToHex(colorUp)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-up-on",
-          this.intToHex(onColorUp)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-container-up",
-          this.intToHex(colorContainerUp)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-on-container-up",
-          this.intToHex(onColorContainerUp)
-        );
-
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-down",
-          this.intToHex(colorDown)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-down-on",
-          this.intToHex(onColorDown)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-container-down",
-          this.intToHex(colorContainerDown)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-on-container-down",
-          this.intToHex(onColorContainerDown)
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-agent-green",
-          "#2ecc71"
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-agent-green-10",
-          "#d5f6e3"
-        );
-
-
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-agent-black",
-          "#211e1c"
-        );
-        document.documentElement.style.setProperty(
-          "--yp-sys-color-agent-blue",
-          "#1e90ff"
-        );
-      }
-
-      if (this.useLowestContainerSurface) {
-        themeCss["primary"] = themeCss["secondary"];
-        themeCss["on-primary"] = themeCss["on-secondary"];
-      }
-
-      applyThemeWithContrast(document, themeCss);
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-agent-black",
+        "#211e1c"
+      );
+      document.documentElement.style.setProperty(
+        "--yp-sys-color-agent-blue",
+        "#1e90ff"
+      );
     }
+
+    if (this.useLowestContainerSurface) {
+      themeCss["primary"] = themeCss["secondary"];
+      themeCss["on-primary"] = themeCss["on-secondary"];
+    }
+
+    applyThemeWithContrast(document, themeCss);
   }
 
   hexToRgb(hex: string): string {

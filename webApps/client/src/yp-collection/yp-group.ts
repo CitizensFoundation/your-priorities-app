@@ -17,8 +17,7 @@ import "../yp-post/yp-posts-list.js";
 import "../yp-post/yp-post-card-add.js";
 import "../yp-category/yp-category-list-view.js";
 import { YpPostsList } from "../yp-post/yp-posts-list.js";
-import { YpPostEdit } from "../yp-post/yp-post-edit.js";
-import { YpPostMap } from "../yp-post/yp-post-map.js";
+import type { YpPostMap } from "../yp-post/yp-post-map.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
 import { keyed } from "lit/directives/keyed.js";
 
@@ -70,7 +69,6 @@ export class YpGroup extends YpCollection {
   @property({ type: Number })
   selectedGroupTab = GroupTabTypes.Open;
 
-  @property({ type: Number })
   configCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
   @state()
@@ -80,12 +78,6 @@ export class YpGroup extends YpCollection {
   isImportingCode = false;
 
   @state()
-  haveLoadedAgentsOps = false;
-
-  @state()
-  haveLoadedAllOurIdeas = false;
-
-  @state()
   tabCounters: Record<string, number> = {};
 
   tabCountersLoadId = 0;
@@ -93,6 +85,22 @@ export class YpGroup extends YpCollection {
   hasAutoSelectedDefaultPostStatusTab = false;
   userSelectedPostStatusTab = false;
   configCheckTTL = 45000;
+  @state() private compactIdeas = false;
+
+  private get useCompactIdeas() {
+    return this.compactIdeas && !this.wide && !this.noHeader && !this.hideBigHeaders &&
+      !(this.collection?.configuration as YpGroupConfiguration | undefined)?.hideStatsAndMembership;
+  }
+
+  private toggleCompactIdeas() {
+    this.compactIdeas = !this.compactIdeas;
+    try {
+      localStorage.setItem("yp-compact-ideas", String(this.compactIdeas));
+    } catch {
+      // The layout can still be changed while storage is unavailable.
+    }
+  }
+
   private _configCheckGeneration = 0;
   private _syncingGroupTabSelection = false;
 
@@ -108,6 +116,11 @@ export class YpGroup extends YpCollection {
 
   override connectedCallback() {
     super.connectedCallback();
+    try {
+      this.compactIdeas = localStorage.getItem("yp-compact-ideas") === "true";
+    } catch {
+      // Retain the in-memory choice.
+    }
     this.addListener("yp-post-count", this._updateTabPostCount);
     this.addListener(
       "yp-refresh-activities-scroll-threshold",
@@ -387,10 +400,6 @@ export class YpGroup extends YpCollection {
       const group = cachedGroup ?? groupResults?.group;
       if (!group) return;
       if (!group.configuration) group.configuration = {} as YpGroupConfiguration;
-      if (Number(group.configuration.groupType) === YpGroupType.LiveWorkflow) {
-        await import("../live-workflows/yp-live-workflow.js");
-        if (!this._isCurrentCollectionRequest(request)) return;
-      }
 
       let folderItems: YpGroupData[] | undefined;
       if (group.is_group_folder) {
@@ -398,24 +407,6 @@ export class YpGroup extends YpCollection {
         if (!this._isCurrentCollectionRequest(request)) return;
         folderItems = groupFolder.group.Groups;
       }
-      if (!cachedGroup) {
-        if (
-          !this.haveLoadedAgentsOps &&
-          group.configuration.groupType == YpGroupType.PsAgentWorkflow
-        ) {
-          await import("../policySynth/ps-operations-manager.js");
-          if (!this._isCurrentCollectionRequest(request)) return;
-          this.haveLoadedAgentsOps = true;
-        } else if (
-          !this.haveLoadedAllOurIdeas &&
-          group.configuration.groupType == YpGroupType.AllOurIdeas
-        ) {
-          await import("../allOurIdeas/aoi-survey.js");
-          if (!this._isCurrentCollectionRequest(request)) return;
-          this.haveLoadedAllOurIdeas = true;
-        }
-      }
-
       this._collectionAccessChanged = false;
       this.collection = group;
       if (groupResults) this.hasNonOpenPosts = groupResults.hasNonOpenPosts;
@@ -515,9 +506,9 @@ export class YpGroup extends YpCollection {
       }
 
       //TODO: Get this working
-      const postsMap = this.$$("#postsMap") as YpPostMap;
+      const postsMap = this.$$("#postMap") as YpPostMap;
       if (postsMap) {
-        postsMap.requestUpdate;
+        postsMap.requestUpdate();
       }
     }, 100);
   }
@@ -1061,9 +1052,11 @@ export class YpGroup extends YpCollection {
   override renderTabs() {
     if (this.collection && !this.tabsHidden && !this.hideBigHeaders) {
       return html`
-        <div class="layout vertical center-center">
+        <div class="tabRow">
           <md-tabs
             id="groupTabs"
+            ?labels-only=${this.largeFont || (this.tabLabelWithCount("open").length +
+              this.t("post.tabs.news").length + this.t("post.tabs.location").length > 24)}
             @change="${this._selectGroupTab}"
           >
             <md-secondary-tab ?has-static-theme="${this.hasStaticTheme}"
@@ -1149,15 +1142,15 @@ export class YpGroup extends YpCollection {
                 aria-label="${this.t("posts.posts")}"
                 .statusFilter="${statusFilter}"
                 .group="${this.collection as YpGroupData}"
-                .hideFilterAndSearch="${group.configuration
-                  .hidePostFilterAndSearch}"
+                .hideFilterAndSearch=${!!group.configuration.hidePostFilterAndSearch}
               ></yp-category-list-view>
             `
           : html`
               <yp-posts-list
+                class=${this.useCompactIdeas ? "compact" : ""}
                 id="${statusFilter}PostList"
                 role="main"
-                ?hideCategories="${this.hideBigHeaders}"
+                ?hideCategories=${!!this.hideBigHeaders}
                 aria-label="${this.t("posts.posts")}"
                 .selectedGroupTab="${this.selectedGroupTab}"
                 .listRoute="${this.subRoute}"
@@ -1193,15 +1186,15 @@ export class YpGroup extends YpCollection {
           id="newsfeed"
           .selectedGroupTab="${this.selectedGroupTab}"
           .collectionType="${this.collectionType}"
-          .collectionId="${this.collectionId}"
+          .collectionId=${this.collection!.id}
         ></ac-activities>`;
         break;
       case GroupTabTypes.Map:
-        page = html`<yp-post-map
+        page = this.views.render("yp-post-map", () => import("../yp-post/yp-post-map.js"), html`<yp-post-map
           id="postMap"
           .collectionType="${this.collectionType}"
           .collectionId="${this.collectionId!}"
-        ></yp-post-map>`;
+        ></yp-post-map>`);
         break;
     }
 
@@ -1209,11 +1202,12 @@ export class YpGroup extends YpCollection {
   }
 
   renderAllOurIdeas() {
+    if (!this.collection) return html``;
     return html`
       <aoi-survey
         id="aoiSurvey"
-        .collectionId="${this.collectionId as number}"
-        .collection="${this.collection}"
+        .collectionId=${this.collection.id}
+        .collection=${this.collection}
       ></aoi-survey>
     `;
   }
@@ -1245,22 +1239,35 @@ export class YpGroup extends YpCollection {
           .addLabel="${this.t("addComment")}"
           .selectedGroupTab="${this.selectedGroupTab}"
           .collectionType="${this.collectionType}"
-          .collectionId="${this.collectionId}"
+          .collectionId=${this.collection!.id}
         ></ac-activities>
       </div>
     `;
   }
 
-  override renderHeader() {
+  private renderCreateAction() {
+    if (this.hideBigHeaders || (this.collection?.configuration as YpGroupConfiguration)?.hideNewPost) return nothing;
+    return html`<yp-post-card-add
+      slot="create"
+      class="createFab"
+      .group=${this.collection}
+      .disableNewPosts=${this.disableNewPosts}
+      @new-post=${this._newPost}
+    ></yp-post-card-add>`;
+  }
+
+  override renderHeader(includeCreate = false) {
     return this.collection && !this.noHeader && !this.hideBigHeaders
       ? html`
           <div class="layout vertical center-center header">
             <yp-group-header
+              .compact=${this.useCompactIdeas}
+              @yp-toggle-compact-ideas=${this.toggleCompactIdeas}
               .collection="${this.collection}"
               .collectionType="${this.collectionType}"
               aria-label="${this.collectionType}"
               role="banner"
-            ></yp-group-header>
+            >${includeCreate ? this.renderCreateAction() : nothing}</yp-group-header>
           </div>
         `
       : nothing;
@@ -1291,26 +1298,46 @@ export class YpGroup extends YpCollection {
   static override get styles() {
     return [
       super.styles,
-      //TODO: Fix this hack below
       css`
-        /* The base .createFab rule (yp-collection) sets width:225px and an
-           asymmetric margin-left:64px, which suits the collection-level fab in
-           the tabs row but pushes the centered "add new idea" button off-center
-           here. Let it span the row so it centers under the header. */
         yp-post-card-add.createFab {
-          width: 100%;
+          width: auto;
           max-width: 100%;
-          margin-left: 0;
-          margin-right: 0;
+          margin: 0;
         }
 
+        .tabRow {
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        #groupTabs { width: 100%; }
+
+        @media (max-width: 960px) {
+          .tabRow { width: 100%; }
+          #groupTabs md-secondary-tab {
+            flex: 1 0 auto;
+            box-sizing: border-box;
+            width: auto;
+            padding-inline: clamp(8px, 3vw, 16px);
+          }
+        }
+
+        @media (max-width: 480px) {
+          #groupTabs[labels-only] md-icon { display: none; }
+        }
+
+        @media (max-width: 360px) {
+          #groupTabs md-secondary-tab { padding-inline: 8px; }
+        }
+        .mainContent { margin-inline: var(--yp-page-inset, 1rem); }
         .xlsDownloadContainer {
           padding-left: 32px;
           padding-top: 8px;
         }
 
         yp-posts-list {
-          width: calc(100% - 66px);
+          width: 100%;
+          min-width: 0;
         }
 
         .smallHeaderFixedTop {
@@ -1339,10 +1366,8 @@ export class YpGroup extends YpCollection {
           padding-bottom: 2px;
         }
 
-        @media (max-width: 768px) {
-          yp-posts-list {
-            width: 100%;
-          }
+        @media (max-width: 960px) {
+          .mainContent { margin-inline: 0; }
         }
       `,
     ];
@@ -1366,7 +1391,7 @@ export class YpGroup extends YpCollection {
             .collectionItems="${this.collectionItems}"
             .collection="${this.collection}"
             .collectionType="${this.collectionType}"
-            .collectionItemType="${this.collectionItemType}"
+            .collectionItemType=${this.collectionItemType ?? "group"}
             .collectionId="${this.collectionId!}"
             ?grid="${this.collection?.configuration?.itemViewMode === "grid"}"
             ?useEvenOddItemLayout="${this.useEvenOddItemLayout}"
@@ -1374,7 +1399,7 @@ export class YpGroup extends YpCollection {
         </div>
       </div> `;
     } else {
-      return html`<md-linear-progress indeterminate></md-linear-progress>`;
+      return html`<md-linear-progress aria-label=${this.t("Loading")} indeterminate></md-linear-progress>`;
     }
   }
 
@@ -1398,17 +1423,17 @@ export class YpGroup extends YpCollection {
 
   override render() {
     if (!this.collection || !this.collection.configuration) {
-      return html`<md-linear-progress indeterminate></md-linear-progress>`;
+      return html`<md-linear-progress aria-label=${this.t("Loading")} indeterminate></md-linear-progress>`;
     }
 
     if (this.isNewPost) {
-      return html`
+      return this.views.render("yp-post-edit", () => import("../yp-post/yp-post-edit.js"), html`
         <yp-post-edit
           disableDialog
           new
           .group="${this.collection as YpGroupData}"
         ></yp-post-edit>
-      `;
+      `);
     }
 
     switch (this.cleanedGroupType) {
@@ -1419,16 +1444,24 @@ export class YpGroup extends YpCollection {
         return this.renderGroupFolder();
 
       case YpGroupType.AllOurIdeas:
-        return this.haveLoadedAllOurIdeas ? this.renderAllOurIdeas() : html``;
+        return this.views.render(
+          "aoi-survey", () => import("../allOurIdeas/aoi-survey.js"), this.renderAllOurIdeas()
+        );
 
       case YpGroupType.StaticHtml:
         return this.renderStaticHtml();
 
       case YpGroupType.PsAgentWorkflow:
-        return this.haveLoadedAgentsOps ? this.renderAgentsOps() : html``;
+        return this.views.render(
+          "ps-operations-manager", () => import("../policySynth/ps-operations-manager.js"), this.renderAgentsOps()
+        );
 
       case YpGroupType.LiveWorkflow:
-        return html`<yp-live-workflow .groupId=${(this.collection as YpGroupData).id}></yp-live-workflow>`;
+        return this.views.render(
+          "yp-live-workflow",
+          () => import("../live-workflows/yp-live-workflow.js"),
+          html`<yp-live-workflow .groupId=${this.collection.id}></yp-live-workflow>`
+        );
 
       default:
         return html``;
@@ -1443,18 +1476,7 @@ export class YpGroup extends YpCollection {
     return html`
       <div class="layout vertical center-center">
         <div class="layout vertical topContainer">
-          ${this.renderHeader()}
-          <div class="layout horizontal center-center">
-            <yp-post-card-add
-              ?hidden=${this.hideBigHeaders ||
-              (this.collection!.configuration as YpGroupConfiguration)
-                .hideNewPost}
-              class="createFab"
-              .group="${this.collection}"
-              .disableNewPosts="${this.disableNewPosts}"
-              @new-post="${this._newPost}"
-            ></yp-post-card-add>
-          </div>
+          ${this.noHeader ? this.renderCreateAction() : this.renderHeader(true)}
           <div class="layout horizontal mainContent wrap">
             ${this.renderTabs()}
             <div class="flex"></div>

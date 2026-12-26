@@ -1,10 +1,8 @@
 declare module "lit-flexbox-literals";
-declare module "wavesurfer.js/dist/plugin/wavesurfer.microphone.min.js";
 declare module "lit-google-map";
 declare module "twemoji";
 declare module "luxon";
 declare module "ga";
-declare module "wavesurfer.js";
 declare module "datamaps";
 declare module "iso-639-1/src/data.js";
 declare module "iso-639-1" {
@@ -511,6 +509,8 @@ interface YpHelpPageData {
 
 interface YpEndorsement {
   id: number;
+  /** Client fallback for acknowledgements without a nested Post. */
+  group_id?: number;
   value: number;
   post_id: number;
   Post?: YpPostData;
@@ -625,6 +625,7 @@ interface YpCommunityData extends YpCollectionData {
   hostname?: string;
   description?: string;
   is_community_folder?: boolean;
+  Communities?: YpCommunityData[];
   domain_id?: number;
   is_collection_folder?: boolean;
   only_admins_can_create_groups: boolean;
@@ -1445,16 +1446,24 @@ interface YpBulkStatusUpdateTemplatesData {
   content: string;
 }
 
-interface YpLocaleStorageItemToSendLater {
-  key: string;
-  content: YpContentToSendLater;
+interface YpPendingAction {
+  /** Votes target a post. Keep its group for the local vote count. */
+  groupId?: number;
+  /** The user may come back to review their vote from a different group. */
+  groupVoteLimit?: number;
+  kind: "vote" | "post" | "point";
+  targetId: number;
+  method: "POST" | "DELETE";
+  body: string;
+  summary: string;
 }
 
-interface YpContentToSendLater {
-  params: any;
-  url: string;
-  method: string;
-  body: any;
+interface YpPendingSubmission extends YpPendingAction {
+  ownerId: number;
+  createdAt: number;
+  key: string;
+  status: "pending" | "unconfirmed";
+  revision?: string;
 }
 
 interface YpCreateApiKeyResponse {

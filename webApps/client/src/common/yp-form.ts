@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/ban-ts-ignore */
 /**
 @license
 Copyright (c) 2015 The Polymer Community Authors. All rights reserved.
@@ -15,8 +14,6 @@ found at http://polymer.github.io/PATENTS.txt
 import { YpBaseElement } from './yp-base-element.js';
 import { html, css } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
-import { dom } from '@polymer/polymer/lib/legacy/polymer.dom.js';
-import { FlattenedNodesObserver } from '@polymer/polymer/lib/utils/flattened-nodes-observer.js';
 
 /**
 `<yp-form>` is a wrapper around the HTML `<form>` element, that can
@@ -40,7 +37,8 @@ export class YpForm extends YpBaseElement {
   _form: HTMLFormElement | undefined;
   _defaults: WeakMap<HTMLInputElement | HTMLFormElement, object> | undefined;
 
-  _nodeObserver: FlattenedNodesObserver | undefined;
+  private _nodeObserver?: MutationObserver;
+  private submitting = false;
 
   static get style() {
     return [
@@ -105,78 +103,46 @@ export class YpForm extends YpBaseElement {
    * @return {void}
    * @override
    */
+  private readonly onSubmit = (event: Event) => {
+    event.preventDefault();
+    void this.submit();
+  };
+
+  private readonly onReset = (event: Event) => this.reset(event);
+
   override connectedCallback() {
     super.connectedCallback();
-    this.addGlobalListener('yp-network-error', this._formError.bind(this));
-    // We might have been detached then re-attached.
-    // Avoid searching again for the <form> if we already found it.
-    if (this._form) {
-      return;
-    }
-    // Search for the `<form>`, if we don't find it, observe for
-    // mutations.
-    this._form = this.$$('form') as HTMLFormElement;
-    if (this._form) {
-      this._init();
-      // Since some elements might not be upgraded yet at this time,
-      // we won't be able to look into their shadowRoots for submittables.
-      // We wait a tick and check again for any missing submittable default
-      // values.
-      window.setTimeout(this._saveInitialValues.bind(this), 1);
-    } else {
-      //@ts-ignore
-      this._nodeObserver = dom(this).observeNodes(mutations => {
-        for (let i = 0; i < mutations.addedNodes.length; i++) {
-          if (mutations.addedNodes[i].tagName === 'FORM') {
-            this._form = mutations.addedNodes[i] as HTMLFormElement;
-            // At this point in time, all custom elements are expected
-            // to be upgraded, hence we'll be able to traverse their
-            // shadowRoots.
-            this._init();
-            //@ts-ignore
-            dom(this).unobserveNodes(this._nodeObserver!);
-            this._nodeObserver = undefined;
-          }
-        }
-      });
-    }
+    this.findForm();
+    this._nodeObserver = new MutationObserver(() => this.findForm());
+    this._nodeObserver.observe(this, { childList: true });
   }
 
-  _formError(event: CustomEvent) {
-    if (event.detail.errorId && event.detail.errorId == 'formError') {
-      this.fire('yp-form-error', {});
-    }
-  }
-
-  /**
-   * @return {void}
-   * @override
-   */
   override disconnectedCallback() {
+    this._nodeObserver?.disconnect();
+    this._nodeObserver = undefined;
+    this.detachForm();
     super.disconnectedCallback();
-    this.removeGlobalListener('yp-network-error', this._formError.bind(this));
-    if (this._nodeObserver) {
-      //@ts-ignore
-      dom(this).unobserveNodes(this._nodeObserver);
-      this._nodeObserver = undefined;
-    }
   }
 
-  _init() {
-    this._form!.addEventListener(
-      'submit',
-      (this.submit as any).bind(this),
-      false
-    );
-    this._form!.addEventListener(
-      'reset',
-      (this.reset as any).bind(this),
-      false
-    );
+  private detachForm() {
+    this._form?.removeEventListener('submit', this.onSubmit);
+    this._form?.removeEventListener('reset', this.onReset);
+    this._form = undefined;
+  }
 
-    // Save the initial values.
-    this._defaults = this._defaults || new WeakMap();
+  private findForm() {
+    const form = this.querySelector('form') ?? undefined;
+    if (form === this._form) return;
+    this.detachForm();
+    if (!form) return;
+    this._form = form;
+    form.addEventListener('submit', this.onSubmit);
+    form.addEventListener('reset', this.onReset);
+    this._defaults ??= new WeakMap();
     this._saveInitialValues();
+    void this.updateComplete.then(() => {
+      if (form === this._form) this._saveInitialValues();
+    });
   }
 
   /**
@@ -277,7 +243,7 @@ export class YpForm extends YpBaseElement {
    * @param {Event=} event
    * @return {void}
    */
-  reset(event: CustomEvent) {
+  reset(event?: Event) {
     // We are not using this form for submission, so always cancel its event.
     if (event) event.preventDefault();
 
@@ -335,31 +301,37 @@ export class YpForm extends YpBaseElement {
   }
 
   async _makeAjaxRequest(json: Record<string, string>) {
-    const url = this._form!.getAttribute('action');
-    const method = this._form!.getAttribute('method') || 'GET';
-    const headers = this.headers;
-
-    this.fire('yp-form-submit');
-
-    const bodyParams = Object.keys(json)
-      .map(key => {
-        return encodeURIComponent(key) + '=' + encodeURIComponent(json[key]);
-      })
+    if (this.submitting || !this._form) return;
+    const url = this._form.getAttribute('action');
+    const method = this._form.getAttribute('method')?.toUpperCase() || 'GET';
+    const headers = { ...this.headers, 'content-type': 'application/x-www-form-urlencoded' };
+    const body = Object.keys(json)
+      .map(key => encodeURIComponent(key) + '=' + encodeURIComponent(json[key]))
       .join('&');
 
-    this.headers['content-type'] = 'application/x-www-form-urlencoded';
-
-    const formResults = (await window.serverApi.submitForm(
-      url!,
-      method,
-      headers,
-      bodyParams
-    )) as any | void;
-
-    if (formResults != null) {
-      this.fire('yp-form-response', formResults);
-    } else {
-      this.fire('yp-form-error', {});
+    this.submitting = true;
+    this.fire('yp-form-submit');
+    try {
+      if (!url) {
+        this.fire('yp-form-error');
+        return;
+      }
+      const creatingPost = method === 'POST' && /^\/posts\/\d+$/.test(url);
+      if (!navigator.onLine) {
+        // Only the post editor may save a draft. Never broadcast credentials.
+        this.fire('yp-form-error', creatingPost ? { offline: true, url, body } : { offline: true });
+        return;
+      }
+      const result = await window.serverApi.submitForm(url, method, headers, body);
+      if (!result || result.error || (creatingPost && !result.id)) {
+        this.fire('yp-form-error');
+      } else {
+        this.fire('yp-form-response', result);
+      }
+    } catch {
+      this.fire('yp-form-error');
+    } finally {
+      this.submitting = false;
     }
   }
 
@@ -396,8 +368,7 @@ export class YpForm extends YpBaseElement {
     submittable: HTMLInputElement[] | undefined = undefined
   ) {
     submittable = submittable || [];
-    //@ts-ignore
-    const nodes = dom(parent).querySelectorAll('*');
+    const nodes = parent.querySelectorAll('*');
     for (let i = 0; i < nodes.length; i++) {
       // An element is submittable if it is not disabled, and if it has a
       // name attribute.
@@ -435,30 +406,10 @@ export class YpForm extends YpBaseElement {
     node: HTMLElement,
     ignoreName: boolean
   ) {
-    //@ts-ignore
-    const assignedNodes = dom(node).getDistributedNodes();
-
-    for (let i = 0; i < assignedNodes.length; i++) {
-      if (assignedNodes[i].nodeType === Node.TEXT_NODE) {
-        continue;
-      }
-
-      // Note: assignedNodes does not contain <slot> or <content> because
-      // getDistributedNodes flattens the tree.
-      this._searchSubmittable(
-        submittable,
-        assignedNodes[i] as HTMLInputElement,
-        ignoreName
-      );
-      //@ts-ignore
-      const nestedAssignedNodes = dom(assignedNodes[i]).querySelectorAll('*');
-      for (let j = 0; j < nestedAssignedNodes.length; j++) {
-        this._searchSubmittable(
-          submittable,
-          nestedAssignedNodes[j] as HTMLInputElement,
-          ignoreName
-        );
-      }
+    if (!(node instanceof HTMLSlotElement)) return;
+    for (const child of node.assignedElements({ flatten: true })) {
+      this._searchSubmittable(submittable, child as HTMLInputElement, ignoreName);
+      this._findElements(child as HTMLElement, ignoreName, false, submittable);
     }
   }
 

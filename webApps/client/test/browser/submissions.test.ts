@@ -1,0 +1,466 @@
+import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testing/pure";
+import { YpBaseElement } from "../../src/common/yp-base-element.js";
+import { YpServerApi } from "../../src/common/YpServerApi.js";
+import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
+import { YpOffline } from "../../src/yp-app/YpOffline.js";
+import type { YpForm } from "../../src/common/yp-form.js";
+import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
+import type { YpPointActions } from "../../src/yp-point/yp-point-actions.js";
+import "../../src/common/yp-form.js";
+import "../../src/yp-post/yp-post-actions.js";
+import "../../src/yp-point/yp-point-actions.js";
+import "../../src/yp-app/yp-pending-submissions.js";
+
+const realFetch = window.fetch;
+const account = 321;
+const offline = new YpOffline();
+offline.showToast = () => {};
+const setOnline = (value: boolean) =>
+  Object.defineProperty(navigator, "onLine", { configurable: true, value });
+const user = (id = account) => ({ id, Endorsements: [], PointQualities: [] }) as unknown as YpUserData;
+
+function idea(id = 43) {
+  return {
+    id, name: "Safer crossing", group_id: 8,
+    Group: { id: 8, configuration: { canVote: true, hideVoteCountUntilVoteCompleted: true } },
+    counter_endorsements_up: 4, counter_endorsements_down: 1, counter_points: 0,
+  } as YpPostData;
+}
+
+function vote(postId = 43, value = 1) {
+  return { endorsement: { id: 66, post_id: postId, value, user_id: account } };
+}
+
+async function actions(post = idea()) {
+  const el = await fixture<YpPostActions>(html`<yp-post-actions .post=${post}></yp-post-actions>`);
+  await el.updateComplete;
+  return el;
+}
+
+const pending: YpPendingAction = {
+  kind: "vote", method: "POST", targetId: 43,
+  body: JSON.stringify({ post_id: 43, value: 1 }), summary: "Safer crossing",
+};
+
+function clearPending() {
+  for (const key of Object.keys(localStorage)) {
+    if (/^yp-pending-v2-(321|322)-/.test(key) || key === "yp-send-later-test") localStorage.removeItem(key);
+  }
+}
+
+beforeEach(() => {
+  clearPending();
+  setOnline(true);
+  window.appGlobals = {
+    locale: "en", offline, theme: {}, i18nTranslation: { t: (key: string) => key },
+    activity() {},
+  } as unknown as typeof window.appGlobals;
+  window.serverApi = new YpServerApi();
+  window.appUser = Object.assign(Object.create(YpAppUser.prototype), {
+    user: user(), endorsementPostsIndex: {}, pointQualitiesIndex: {},
+    ratingPostsIndex: {}, groupCurrentVoteCountIndex: {},
+    loggedIn() { return !!this.user; },
+    getBrowserFingerprintData: async () => ({ testId: "abc" }),
+  });
+});
+
+afterEach(() => {
+  fixtureCleanup();
+  window.fetch = realFetch;
+  Reflect.deleteProperty(navigator, "onLine");
+  clearPending();
+});
+
+describe("confirmed votes", () => {
+  it("keeps totals private and permits retry after 503, a network error and an unexpected response", async () => {
+    const el = await actions();
+    const up = el.shadowRoot!.querySelector<HTMLElement>(".up-vote-icon")!;
+    const responses = [new Response(null, { status: 503 }), new Error("network"),
+      Response.json(vote(999)), Response.json(vote())];
+    let requests = 0;
+    window.fetch = async () => {
+      requests++;
+      const result = responses.shift()!;
+      if (result instanceof Error) throw result;
+      return result;
+    };
+    for (let i = 1; i <= 3; i++) {
+      up.click();
+      up.click();
+      await waitUntil(() => !el.votingStateDisabled, "vote stayed disabled");
+      await el.updateComplete;
+      expect(requests).to.equal(i);
+      expect(el.post.counter_endorsements_up).to.equal(4);
+      expect(el.hideVoteCount).to.be.true;
+      expect(up.hasAttribute("selected")).to.be.false;
+      expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("voteFailed");
+    }
+    up.click();
+    await waitUntil(() => el.isEndorsed);
+    expect(requests).to.equal(4);
+    expect(el.post.counter_endorsements_up).to.equal(5);
+    expect(el.hideVoteCount).to.be.false;
+    expect(up.hasAttribute("selected")).to.be.true;
+    expect(window.appUser.endorsementPostsIndex[43].value).to.equal(1);
+  });
+
+  it("serializes a limited group's last vote and synchronizes duplicate views and cached records", async () => {
+    const one = idea();
+    const two = idea(44);
+    const cached = idea();
+    one.Group.configuration.maxNumberOfGroupVotes = 1;
+    two.Group.configuration.maxNumberOfGroupVotes = 1;
+    window.appGlobals.cache = { postItemsCache: { 43: cached } } as unknown as typeof window.appGlobals.cache;
+    const first = await actions(one);
+    const duplicate = await actions(one);
+    const second = await actions(two);
+    let requests = 0;
+    window.fetch = async (_, init) => {
+      requests++;
+      const action = JSON.parse(String(init!.body));
+      return Response.json(init?.method === "DELETE"
+        ? { ...vote(action.post_id, 0), oldEndorsementValue: 1 } : vote(action.post_id));
+    };
+    await Promise.all([first.generateEndorsement(1), duplicate.generateEndorsement(1), second.generateEndorsement(1)]);
+    expect(requests).to.equal(1);
+    expect(duplicate.isEndorsed).to.be.true;
+    expect(one.counter_endorsements_up).to.equal(5);
+    expect(cached.counter_endorsements_up).to.equal(5);
+    expect(second.votingStateDisabled).to.be.true;
+    expect(first.votingStateDisabled).to.be.false;
+    expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(1);
+    await first.generateEndorsement(1);
+    expect(second.votingStateDisabled).to.be.false;
+    expect(cached.counter_endorsements_up).to.equal(4);
+    expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(0);
+    await second.generateEndorsement(1);
+    expect(first.votingStateDisabled).to.be.true;
+    expect(requests).to.equal(3);
+  });
+
+  it("lets voters remove an existing negative vote when positive votes are exhausted", async () => {
+    const post = idea();
+    post.Group.configuration.maxNumberOfGroupVotes = 1;
+    window.appUser.updateEndorsementForPost(44, { ...vote(44).endorsement, group_id: 8 });
+    window.appUser.updateEndorsementForPost(43, { ...vote(43, -1).endorsement, group_id: 8 });
+    const el = await actions(post);
+    expect(el.shadowRoot!.querySelector(".up-vote-icon")!.hasAttribute("disabled")).to.be.true;
+    expect(el.shadowRoot!.querySelector(".down-vote-icon")!.hasAttribute("disabled")).to.be.false;
+    window.fetch = async (_, options) => {
+      expect(options!.method).to.equal("DELETE");
+      return Response.json({ ...vote(43, 0), oldEndorsementValue: -1 });
+    };
+    await el.generateEndorsement(-1);
+    expect(el.isOpposed).to.be.false;
+    expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(1);
+    expect(el.shadowRoot!.querySelector(".down-vote-icon")!.hasAttribute("disabled")).to.be.true;
+  });
+
+  it("rejects error envelopes, other people's votes and inconsistent post IDs", async () => {
+    const el = await actions();
+    for (const reply of [{ ...vote(), error: "No vote" }, { ...vote(), isError: true },
+      { endorsement: { ...vote().endorsement, user_id: account + 1 } },
+      { endorsement: { ...vote().endorsement, Post: { id: 99 } } }]) {
+      window.fetch = async () => Response.json(reply);
+      await el.generateEndorsement(1);
+      expect(el.isEndorsed).to.be.false;
+      expect(el.post.counter_endorsements_up).to.equal(4);
+    }
+  });
+
+  it("updates shared data once, handles changing direction, undo, disabled groups and limits", async () => {
+    const post = idea();
+    const el = await actions(post);
+    const mirror = await actions(post);
+    const methods: string[] = [];
+    const results = [vote(), { ...vote(43, -1), oldEndorsementValue: 1 }, { ...vote(43, 0), oldEndorsementValue: -1 }];
+    window.fetch = async (_, options) => {
+      methods.push(options!.method!);
+      return Response.json(results.shift());
+    };
+    await el.generateEndorsement(1);
+    expect(post.counter_endorsements_up).to.equal(5);
+    expect(mirror.isEndorsed).to.equal(true);
+    await el.generateEndorsement(-1);
+    expect([post.counter_endorsements_up, post.counter_endorsements_down]).to.eql([4, 2]);
+    await el.generateEndorsement(-1);
+    expect(post.counter_endorsements_down).to.equal(1);
+    expect(el.hideVoteCount).to.be.true;
+    expect(window.appUser.endorsementPostsIndex[43]).to.be.undefined;
+    el.maxNumberOfGroupVotes = el.numberOfGroupVotes = 2;
+    await el.generateEndorsement(1);
+    expect(el.votingStateDisabled).to.be.true;
+    post.Group.configuration.canVote = false;
+    el.numberOfGroupVotes = 0;
+    await el.generateEndorsement(1);
+    expect(methods).to.eql(["POST", "POST", "DELETE"]);
+  });
+
+  it("ignores an old response after the account and post change", async () => {
+    const el = await actions();
+    let resolve!: (response: Response) => void;
+    window.fetch = () => new Promise(r => resolve = r);
+    const result = el.generateEndorsement(1);
+    await waitUntil(() => !!resolve);
+    window.appUser.user = user(322);
+    el.post = idea(44);
+    resolve(Response.json(vote()));
+    await result;
+    expect(el.votingStateDisabled).to.be.false;
+    expect(el.post.counter_endorsements_up).to.equal(4);
+    expect(el.endorseValue).to.equal(0);
+    expect(window.appUser.endorsementPostsIndex).to.eql({});
+  });
+
+  it("recovers from a failed point vote without changing its totals or selection", async () => {
+    const point = { id: 9, counter_quality_up: 1, counter_quality_down: 0 };
+    const el = await fixture<YpPointActions>(html`<yp-point-actions .point=${point}></yp-point-actions>`);
+    window.fetch = async () => new Response(null, { status: 503 });
+    await el.generatePointQuality(-1);
+    expect(el.isDownVoted).to.be.false;
+    expect(point.counter_quality_down).to.equal(0);
+    expect(el.shadowRoot!.querySelector('[role=status]')!.textContent).to.contain("voteFailed");
+    window.fetch = async () => Response.json({ pointQuality: { id: 4, point_id: 9, value: -1 } });
+    await el.generatePointQuality(-1);
+    expect(el.isDownVoted).to.be.true;
+    expect(point.counter_quality_down).to.equal(1);
+  });
+});
+
+describe("offline review", () => {
+  it("waits for an explicit send, validates the owner, and retains the exact payload after HTTP errors", async () => {
+    const el = await actions();
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const calls: RequestInit[] = [];
+    let session = account;
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith("/isloggedin")) {
+        expect(options?.cache).to.equal("no-store");
+        return Response.json({ id: session });
+      }
+      expect(url).to.equal("/api/posts/43/endorse");
+      calls.push(options!);
+      return calls.length === 1 ? new Response(null, { status: 503 }) : Response.json(vote());
+    };
+    setOnline(false);
+    await el.generateEndorsement(1);
+    expect(offline.pending()).to.have.length(1);
+    expect(el.isEndorsed).to.be.false;
+    expect(el.hideVoteCount).to.be.true;
+    setOnline(true);
+    window.dispatchEvent(new Event("online"));
+    document.dispatchEvent(new CustomEvent("yp-logged-in", { detail: window.appUser.user }));
+    await ui.updateComplete;
+    expect(calls).to.have.length(0);
+    const shadow = ui.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>(".review")!.click();
+    expect(shadow.querySelector("dialog")?.open).to.be.true;
+    session = 322;
+    const send = () => shadow.querySelector<HTMLButtonElement>("li button")!.click();
+    send();
+    await waitUntil(() => shadow.textContent!.includes("pendingAccount"));
+    expect(calls).to.have.length(0);
+    session = account;
+    send();
+    await waitUntil(() => shadow.textContent!.includes("pendingFailure"));
+    expect(offline.pending()[0].status).to.equal("unconfirmed");
+    expect(JSON.parse(String(calls[0].body))).to.eql({ post_id: 43, value: 1, testId: "abc" });
+    send();
+    send();
+    await waitUntil(() => offline.pending().length === 0);
+    expect(calls).to.have.length(2);
+    expect(calls[1].body).to.equal(calls[0].body);
+    expect(el.isEndorsed).to.be.true;
+    expect(el.post.counter_endorsements_up).to.equal(5);
+  });
+
+  it("rechecks the group vote allowance even after navigating away and retains blocked work", async () => {
+    const first = idea(), second = idea(44);
+    first.Group.configuration.maxNumberOfGroupVotes = second.Group.configuration.maxNumberOfGroupVotes = 1;
+    setOnline(false);
+    await (await actions(first)).generateEndorsement(1);
+    await (await actions(second)).generateEndorsement(1);
+    setOnline(true);
+    const [a, b] = offline.pending();
+    expect(a.groupVoteLimit).to.equal(1);
+    let writes = 0;
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith("/isloggedin")) return Response.json({ id: account });
+      writes++;
+      const action = JSON.parse(String(options!.body));
+      return Response.json(vote(action.post_id));
+    };
+    expect(await offline.send(a)).to.equal("sent");
+    expect(await offline.send(b)).to.equal("limit");
+    expect(offline.pending()).to.eql([b]);
+    window.appUser.groupCurrentVoteCountIndex[8] = 0;
+    window.fetch = async () => Response.json({ id: account, Endorsements: [
+      { ...vote().endorsement, Post: { group_id: 8 } },
+    ] });
+    expect(await offline.send(b)).to.equal("limit");
+    window.appGlobals.currentGroup = second.Group;
+    second.Group.configuration.canVote = false;
+    expect(await offline.send(b)).to.equal("closed");
+    expect(writes).to.equal(1);
+    expect(offline.pending()).to.eql([b]);
+  });
+
+  it("avoids resending a vote that a fresh session confirms and protects a newer choice", async () => {
+    let requests = 0;
+    window.fetch = async () => {
+      requests++;
+      return Response.json({ id: account, Endorsements: [vote().endorsement] });
+    };
+    expect(offline.save(pending, account)).to.be.true;
+    expect(await offline.send(offline.pending()[0])).to.equal("recorded");
+    expect(offline.save({ ...pending, method: "DELETE", body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.send(offline.pending()[0])).to.equal("changed");
+    expect(requests).to.equal(2);
+    expect(offline.pending()).to.have.length(1);
+  });
+
+  it("isolates accounts and legacy data, and never stores generic POST requests", async () => {
+    localStorage.setItem("yp-send-later-test", JSON.stringify({ url: "/api/login", method: "POST" }));
+    localStorage.setItem("yp-pending-v2-321-corrupt", "{");
+    expect(offline.pending()).to.have.length(0);
+    setOnline(false);
+    await window.serverApi.submitForm("/users/login", "POST", {}, "password=test");
+    expect(offline.pending()).to.have.length(0);
+    expect(offline.save({ ...pending, targetId: -1 }, account)).to.be.false;
+    expect(offline.save(pending, account)).to.be.true;
+    const original = offline.pending()[0];
+    window.appUser.user = user(322);
+    expect(offline.pending()).to.have.length(0);
+    setOnline(true);
+    let calls = 0;
+    window.fetch = async () => { calls++; return Response.json({}); };
+    expect(await offline.send(original)).to.equal("changed");
+    expect(offline.discard(original)).to.be.false;
+    window.appUser.user = user();
+    expect(offline.pending()).to.have.length(1);
+    expect(offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.send(original)).to.equal("changed");
+    expect(calls).to.equal(0);
+    expect(offline.pending()).to.have.length(1);
+    expect(offline.discard(offline.pending()[0])).to.be.true;
+    expect(localStorage.getItem("yp-send-later-test")).to.be.a("string");
+  });
+
+  it("keeps a replacement vote when the earlier version was marked for discard", async () => {
+    const el = await actions();
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const shadow = ui.shadowRoot!;
+    setOnline(false);
+    await el.generateEndorsement(1);
+    await ui.updateComplete;
+    expect(el.shadowRoot!.textContent).to.include("pendingSaved");
+    shadow.querySelector<HTMLButtonElement>(".review")!.click();
+    const discard = () => shadow.querySelector<HTMLButtonElement>("li button.secondary")!.click();
+    discard();
+    await ui.updateComplete;
+    expect(shadow.textContent).to.include("pendingConfirmDiscard");
+    expect(offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    await ui.updateComplete;
+    expect(shadow.textContent).not.to.include("pendingConfirmDiscard");
+    discard();
+    await ui.updateComplete;
+    expect(offline.pending()).to.have.length(1);
+    discard();
+    await ui.updateComplete;
+    expect(offline.pending()).to.have.length(0);
+    expect(el.shadowRoot!.textContent).not.to.include("pendingSaved");
+  });
+
+  it("retains unconfirmed attempts and rejects stale retries and mismatched replies", async () => {
+    const point: YpPendingAction = { kind: "point", targetId: 8, method: "POST",
+      body: JSON.stringify({ postId: 43, content: "My point" }), summary: "My point" };
+    expect(offline.save(point, account)).to.be.true;
+    const replies = [{ id: 45, group_id: 9 }, { id: 45, post_id: 44 }, { id: 45, user_id: 322 },
+      { id: 45, group_id: 8, post_id: 43, user_id: account }];
+    window.fetch = async (url) => String(url).endsWith("/isloggedin")
+      ? Response.json(user()) : Response.json(replies.shift());
+    expect(await offline.send(offline.pending()[0])).to.equal("failed");
+    const earlier = offline.pending()[0];
+    expect(await offline.send(earlier)).to.equal("failed");
+    expect(await offline.send(earlier)).to.equal("changed");
+    expect(replies).to.have.length(2);
+    expect(await offline.send(offline.pending()[0])).to.equal("failed");
+    expect(await offline.send(offline.pending()[0])).to.equal("sent");
+    expect(offline.pending()).to.have.length(0);
+  });
+
+  it("preserves points and URL-encoded ideas after unconfirmed or rejected replies", async () => {
+    const body = "name=100%25%20trees&description=green%20%26%20blue";
+    const point = JSON.stringify({ postId: 43, content: "Helpful & safe", value: 1 });
+    for (const [kind, content] of [["post", body], ["point", point]] as const) {
+      expect(offline.save({ kind, targetId: 8, method: "POST", body: content, summary: kind }, account)).to.be.true;
+      const replies = [new Response("<html>Sign in</html>"), Response.json({ error: true }), Response.json({ id: 48 })];
+      window.fetch = async (url, options) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json(user());
+        expect(url).to.equal("/api/" + kind + "s/8");
+        expect(options!.body).to.equal(content);
+        expect(new Headers(options!.headers).get("content-type")).to.equal(
+          kind === "post" ? "application/x-www-form-urlencoded" : "application/json"
+        );
+        return replies.shift()!;
+      };
+      expect(await offline.send(offline.pending()[0])).to.equal("failed");
+      expect(await offline.send(offline.pending()[0])).to.equal("failed");
+      expect(await offline.send(offline.pending()[0])).to.equal("sent");
+      expect(offline.pending()).to.have.length(0);
+    }
+  });
+});
+
+it("fires one error on the submitting form and preserves input across retries", async () => {
+  const forms = await fixture<HTMLElement>(html`<div>
+    <yp-form><form action="/posts/8" method="POST"><input name="name" value="A & B" /></form></yp-form>
+    <yp-form><form action="/posts/9" method="POST"></form></yp-form>
+  </div>`);
+  const [first, second] = forms.querySelectorAll<YpForm>("yp-form");
+  const errors: unknown[] = [];
+  first.addEventListener("yp-form-error", event => errors.push((event as CustomEvent).detail));
+  second.addEventListener("yp-form-error", () => errors.push("wrong"));
+  window.fetch = async () => Response.json({ message: "Slow down" }, { status: 429 });
+  await first.submit();
+  expect(errors).to.eql([{}]);
+  expect(first.querySelector("input")!.value).to.equal("A & B");
+  setOnline(false);
+  await first.submit();
+  expect(errors[1]).to.eql({ offline: true, url: "/posts/8", body: "name=A%20%26%20B" });
+});
+
+class LifetimeProbe extends YpBaseElement {
+  changes = 0;
+  mediaChanges = 0;
+  override connectedCallback() {
+    super.connectedCallback();
+    this.installMediaQueryWatcher("(min-width: 31px)", () => { this.mediaChanges++; });
+  }
+  override _largeFont() { this.changes++; }
+}
+customElements.define("yp-test-lifetime", LifetimeProbe);
+
+it("releases document and media listeners over five detach and reattach cycles", () => {
+  const original = window.matchMedia;
+  const media = Object.assign(new EventTarget(), { matches: true }) as MediaQueryList;
+  window.matchMedia = () => media;
+  const el = new LifetimeProbe();
+  const dispatch = () => {
+    document.dispatchEvent(new CustomEvent("yp-large-font"));
+    media.dispatchEvent(new MediaQueryListEvent("change", { matches: true }));
+  };
+  try {
+    for (let i = 0; i < 5; i++) {
+      document.body.append(el);
+      dispatch();
+      el.remove();
+      dispatch();
+    }
+    expect(el.changes).to.equal(5);
+    expect(el.mediaChanges).to.equal(10);
+  } finally {
+    el.remove();
+    window.matchMedia = original;
+  }
+});

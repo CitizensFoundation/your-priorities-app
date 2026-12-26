@@ -1,8 +1,10 @@
-import { html, css, nothing, PropertyValueMap } from "lit";
-import { property, customElement } from "lit/decorators.js";
+import { live } from "lit/directives/live.js";
+import { repeat } from "lit/directives/repeat.js";
+import { html, css, nothing } from "lit";
+import { property, customElement, state } from "lit/decorators.js";
 
-import "@material/web/select/outlined-select.js";
-import "@material/web/select/select-option.js";
+import "@material/web/button/filled-button.js";
+import "@material/web/icon/icon.js";
 import "@material/web/textfield/filled-text-field.js";
 import "@material/web/menu/menu.js";
 import "@material/web/menu/menu-item.js";
@@ -10,7 +12,6 @@ import "@material/web/menu/menu-item.js";
 import { YpBaseElement } from "../../common/yp-base-element.js";
 import { YpLanguages } from "../../common/languages/ypLanguages.js";
 import { MdFilledTextField } from "@material/web/textfield/filled-text-field.js";
-import { MdMenu } from "@material/web/menu/menu.js";
 import { MdMenuItem } from "@material/web/menu/menu-item.js";
 
 @customElement("yp-language-selector")
@@ -59,20 +60,22 @@ export class YpLanguageSelector extends YpBaseElement {
   }
 
   _refreshLanguage() {
-    this.dropdownVisible = false;
     this.refreshLanguages = !this.refreshLanguages;
-    setTimeout(() => {
-      this.dropdownVisible = true;
-    });
   }
 
   static override get styles() {
     return [
       super.styles,
       css`
-        md-outlined-select {
-          max-width: 250px;
+        .languageField {
+          position: relative;
+          display: inline-block;
+          max-width: 100%;
         }
+
+        md-filled-text-field { width: min(100%, 22rem); }
+        md-menu { max-width: min(24rem, calc(100vw - 32px)); }
+        [slot="headline"] { text-align: start; white-space: normal; }
 
         .translateButton,
         .stopTranslateButton {
@@ -93,79 +96,104 @@ export class YpLanguageSelector extends YpBaseElement {
   }
 
   get foundAutoCompleteLanguages() {
-    return this.languages.filter((item) => {
-      return (
-        item.name.toLowerCase().indexOf(this.autocompleteText.toLowerCase()) >
-        -1
-      );
-    });
+    const filter = this.autocompleteText.trim().toLowerCase().replaceAll("_", "-");
+    const languages = this.languages;
+    if (!filter) return languages;
+    return languages.filter(({ name, language }) =>
+      name.toLowerCase().includes(filter) || language.toLowerCase().includes(filter));
   }
 
-  async openMenu() {
-    (this.$$("md-menu") as MdMenu).open = true;
-    (this.$$("md-filled-text-field") as MdFilledTextField).value ="";
+  @state() private searching = false;
+
+  private get menu() {
+    return this.shadowRoot!.querySelector("md-menu")!;
   }
 
-  _autoCompleteChange(event: CustomEvent) {
+  openMenu() {
+    if (this.menu.open) return;
+    this.autocompleteText = "";
+    this.searching = true;
+    this.menu.open = true;
+  }
+
+  private filterLanguages(event: Event) {
+    this.openMenu();
     this.autocompleteText = (event.target as MdFilledTextField).value;
   }
 
-  _selectLanguage(event: CustomEvent) {
-    this.selectedLocale = (event.currentTarget as MdMenuItem).getAttribute(
-      "data-language"
-    )!;
-
-    localStorage.setItem("yp-user-locale", this.selectedLocale);
-    console.info("Saving locale");
+  private async menuKey(event: KeyboardEvent) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && this.menu.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.menu.close();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) return;
+    event.preventDefault();
+    if (!this.menu.open) {
+      this.openMenu();
+      await this.updateComplete;
+      await this.menu.updateComplete;
+    }
+    const options = this.menu.querySelectorAll<MdMenuItem>("md-menu-item[data-language]");
+    if (!options.length) return;
+    const option = options[event.key === "ArrowUp" ? options.length - 1 : 0];
+    if (event.key === "Enter" && this.autocompleteText) option.click();
+    else option.focus();
   }
 
-  renderMenuItem(index: number, item: YpLanguageMenuItem) {
+  private closeMenu() {
+    this.searching = false;
+    this.autocompleteText = "";
+  }
+
+  _selectLanguage(event: Event) {
+    const selected = (event.currentTarget as MdMenuItem).dataset.language;
+    if (!selected) return;
+    this.selectedLocale = selected;
+    if (!this.noUserEvents) {
+      try {
+        localStorage.setItem("yp-user-locale", selected);
+      } catch {
+        // Language changes should also work without persistent storage.
+      }
+    }
+    this.menu.close();
+  }
+
+  renderMenuItem(item: YpLanguageMenuItem) {
     return html`
       <md-menu-item
         type="option"
-        id="${index}"
-        data-language="${item.language}"
-        @click="${this._selectLanguage}"
+        data-language=${item.language}
+        ?selected=${this.language?.replaceAll("_", "-") === item.language}
+        @click=${this._selectLanguage}
       >
-        <div slot="headline">${item.name}</div>
+        <div slot="headline" dir="auto">${item.name}</div>
       </md-menu-item>
     `;
   }
 
   renderAutoComplete() {
-    let idIndex = 0;
+    const options = this.foundAutoCompleteLanguages;
+    const selected = (this.noUserEvents && this.selectedLocale) || this.language;
     return html`
-      <span style="position: relative">
+      <span class="languageField">
         <md-filled-text-field
-          id="textfield"
-          type="combobox"
-          aria-controls="menu"
-          aria-autocomplete="list"
-          aria-expanded="true"
-          aria-activedescendant="1"
-          .label="${this.t("selectLanguage")}"
-          @click="${this.openMenu}"
-          @keyup=${this._autoCompleteChange}
-          .value="${YpLanguages.getEnglishName(this.language) || ""}"
-        >
-        </md-filled-text-field>
-        <md-menu
-          id="menu"
-          anchor="textfield"
-          role="listbox"
-          aria-labelledby="textfield"
-        >
-          ${this.foundAutoCompleteLanguages.map((item) => {
-            return this.renderMenuItem(idIndex++, item);
-          })}
-          <md-divider
-            ?hidden="${this.foundAutoCompleteLanguages.length == 0}"
-            role="separator"
-            tabindex="-1"
-          ></md-divider>
-          ${this.languages.map((item) => {
-            return this.renderMenuItem(idIndex++, item);
-          })}
+          id="textfield" type="search" autocomplete="off"
+          .label=${this.t("selectLanguage")}
+          @click=${this.openMenu}
+          @keydown=${this.menuKey}
+          @input=${this.filterLanguages}
+          .value=${live(this.searching ? this.autocompleteText : YpLanguages.getEnglishName(selected || ""))}
+        ></md-filled-text-field>
+        <md-menu id="menu" anchor="textfield" role="listbox" default-focus="none"
+          aria-label=${this.t("selectLanguage")} @closed=${this.closeMenu}>
+          ${repeat(options, item => item.language, item => this.renderMenuItem(item))}
+          ${options.length ? nothing : html`<md-menu-item disabled type="option">
+            <div slot="headline" role="status">${this.t("noLanguageFound")}</div>
+          </md-menu-item>`}
         </md-menu>
       </span>
     `;
@@ -197,49 +225,19 @@ export class YpLanguageSelector extends YpBaseElement {
     `;
   }
 
+  private permissionRequest = 0;
+
   override async connectedCallback() {
     super.connectedCallback();
     this.setupBootListener();
+    this.addGlobalListener("yp-refresh-language-selection", this._refreshLanguage.bind(this));
+    this.addGlobalListener("yp-auto-translate", this._autoTranslateEvent.bind(this));
     if (!this.noUserEvents) {
-      const response =
-        (await window.serverApi.hasAutoTranslation()) as YpHasAutoTranslationResponse;
-      if (response && response.hasAutoTranslation === true) {
-        this.hasServerAutoTranslation = true;
-      } else {
-        this.hasServerAutoTranslation = false;
+      const request = ++this.permissionRequest;
+      const response = await window.serverApi.hasAutoTranslation() as YpHasAutoTranslationResponse | null;
+      if (this.isConnected && request === this.permissionRequest) {
+        this.hasServerAutoTranslation = response?.hasAutoTranslation === true;
       }
-    }
-
-    this.addGlobalListener(
-      "yp-refresh-language-selection",
-      this._refreshLanguage.bind(this)
-    );
-
-    this.addGlobalListener(
-      "yp-auto-translate",
-      this._autoTranslateEvent.bind(this)
-    );
-  }
-
-  override disconnectedCallback() {
-    super.disconnectedCallback();
-    this.removeGlobalListener(
-      "yp-auto-translate",
-      this._autoTranslateEvent.bind(this)
-    );
-    this.removeGlobalListener(
-      "yp-refresh-language-selection",
-      this._refreshLanguage.bind(this)
-    );
-  }
-
-  protected override firstUpdated(
-    _changedProperties: PropertyValueMap<any> | Map<PropertyKey, unknown>
-  ): void {
-    super.firstUpdated(_changedProperties);
-    if (_changedProperties.has("language") && this.language) {
-      const textfield = this.$$("md-filled-text-field") as MdFilledTextField;
-      textfield.value = YpLanguages.getEnglishName(this.language) || "";
     }
   }
 
@@ -251,10 +249,6 @@ export class YpLanguageSelector extends YpBaseElement {
     window.appGlobals.stopTranslation();
     this.autoTranslate = false;
     this.fire("yp-language-name", YpLanguages.getEnglishName(this.language));
-    window.appDialogs.getDialogAsync("masterToast", (toast: any) => {
-      toast.text = this.t("autoTranslationStopped");
-      toast.open = true;
-    });
     window.appGlobals.activity("click", "stopTranslation", this.language);
     sessionStorage.setItem("dontPromptForAutoTranslation", "true");
   }
@@ -264,10 +258,6 @@ export class YpLanguageSelector extends YpBaseElement {
       window.appGlobals.startTranslation();
       this.autoTranslate = true;
       this.fire("yp-language-name", YpLanguages.getEnglishName(this.language));
-      window.appDialogs.getDialogAsync("masterToast", (toast: any) => {
-        toast.text = this.t("autoTranslationStarted");
-        toast.open = true;
-      });
     }
     window.appGlobals.activity("click", "startTranslation", this.language);
   }
@@ -286,47 +276,16 @@ export class YpLanguageSelector extends YpBaseElement {
   }
 
   get languages(): YpLanguageMenuItem[] {
-    if (YpLanguages.allLanguages) {
-      let arr = [];
-      const highlighted = [];
-      let highlightedLocales = ["en", "is", "fr", "de", "es", "ar"];
-      if (window.appGlobals.highlightedLanguages) {
-        highlightedLocales = window.appGlobals.highlightedLanguages.split(",");
-      }
-
-      highlightedLocales = highlightedLocales.map((item) =>
-        item.replace("-", "_").toLowerCase()
-      );
-
-      for (let l = 0; l < YpLanguages.allLanguages.length; l++) {
-        const language = YpLanguages.allLanguages[l];
-
-        if (highlightedLocales.indexOf(language.code) > -1) {
-          highlighted.push({
-            language: language.code,
-            name: `${language.nativeName} (${language.englishName})`,
-          });
-        } else {
-          arr.push({
-            language: language.code,
-            name: `${language.nativeName} (${language.englishName})`,
-          });
-        }
-      }
-
-      arr = arr.sort(function (a, b) {
-        if (a.name < b.name) {
-          return -1;
-        }
-        if (a.name > b.name) {
-          return 1;
-        }
-        return 0;
-      });
-      return highlighted.concat(arr);
-    } else {
-      return [];
+    const preferred = window.appGlobals.highlightedLanguages || "en,is,fr,de,es,ar";
+    const highlighted = new Set(preferred.split(",").map(item =>
+      item.trim().replaceAll("_", "-").toLowerCase()));
+    const top: YpLanguageMenuItem[] = [];
+    const rest: YpLanguageMenuItem[] = [];
+    for (const { code, nativeName, englishName } of YpLanguages.allLanguages) {
+      const target = highlighted.has(code.replaceAll("_", "-").toLowerCase()) ? top : rest;
+      target.push({ language: code, name: nativeName === englishName ? englishName : nativeName + " (" + englishName + ")" });
     }
+    return top.concat(rest.sort((a, b) => a.name.localeCompare(b.name)));
   }
 
   _selectedLocaleChanged(oldLocale: string) {

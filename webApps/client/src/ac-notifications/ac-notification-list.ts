@@ -5,7 +5,7 @@ import {
   LitVirtualizer,
   RangeChangedEvent,
 } from "@lit-labs/virtualizer";
-import { FlowLayout } from "@lit-labs/virtualizer/layouts/flow";
+import { virtualList } from "../common/virtualizer.js";
 
 import "@material/web/button/text-button.js";
 import "@material/web/icon/icon.js";
@@ -48,7 +48,6 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   @property({ type: Boolean })
   firstReponse = false;
 
-  @property({ type: Number })
   timer: ReturnType<typeof setTimeout> | undefined;
 
   @property({ type: Number })
@@ -275,7 +274,7 @@ export class AcNotificationList extends YpBaseElementWithLogin {
           ></ac-notification-list-general-item>
         `;
       default:
-        return nothing;
+        return html``;
     }
   }
 
@@ -311,10 +310,9 @@ export class AcNotificationList extends YpBaseElementWithLogin {
                 ? html`
                     <lit-virtualizer
                       scroller
-                      .items=${this.notifications}
+                      ${virtualList(this.notifications, this.renderNotification.bind(this))}
                       id="activitiesList"
                       scrollOffset="300"
-                      .renderItem=${this.renderNotification}
                       @rangeChanged=${this.scrollEvent}
                     ></lit-virtualizer>
                   `

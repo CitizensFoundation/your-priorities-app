@@ -71,16 +71,8 @@ export class YpAcceptInvite extends YpBaseElement {
         </div>
 
         <div class="buttons" slot="actions">
-          <md-text-button
-            @click="${this._cancel}"
-            slot="secondaryAction"
-
-            .label="${this.t('cancel')}"></md-text-button>
-          <md-text-button
-          slot="primaryAction"
-
-            @click="${this._acceptInvite}"
-            .label="${this.t('user.acceptInvite')}"></md-text-button>
+          <md-text-button @click=${this._cancel}>${this.t('cancel')}</md-text-button>
+          <md-text-button @click=${this._acceptInvite}>${this.t('user.acceptInvite')}</md-text-button>
         </div>
       </md-dialog>
     `;
@@ -109,6 +101,7 @@ export class YpAcceptInvite extends YpBaseElement {
         this.token
       )) as YpInviteSenderInfoResponse;
 
+      if (!response?.inviteName) return;
       this.inviteName = response.inviteName;
       this.targetName = response.targetName;
       this.targetEmail = response.targetEmail;
@@ -146,6 +139,7 @@ export class YpAcceptInvite extends YpBaseElement {
         this.token
       )) as YpAcceptInviteResponse;
 
+      if (!response?.redirectTo) return;
       window.appGlobals.notifyUserViaToast(
         this.t('notification.invite_accepted_for') + ' ' + response.name
       );

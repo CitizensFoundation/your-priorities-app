@@ -17,8 +17,7 @@ import { YpCollectionItemsList } from "./yp-collection-items-list.js";
 import { YpServerApi } from "../common/YpServerApi.js";
 
 import "../ac-activities/ac-activities.js";
-import "../yp-post/yp-post-map.js";
-import "../yp-assistants/yp-assistant.js";
+import { LazyViews } from "../common/LazyViews.js";
 
 import { AcActivities } from "../ac-activities/ac-activities.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
@@ -44,6 +43,7 @@ type CollectionAccessState = {
 };
 
 export abstract class YpCollection extends YpBaseElementWithLogin {
+  protected views = new LazyViews(this);
   @property({ type: Boolean })
   noHeader = false;
 
@@ -318,6 +318,10 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
     }
   }
 
+  protected fetchCollection(type: string, id: number) {
+    return window.serverApi.getCollection(type, id);
+  }
+
   async getCollection() {
     if (!this.isConnected) return;
     if (this.collectionId) {
@@ -328,7 +332,7 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
         this.collection = undefined;
       }
       try {
-        const collection = (await window.serverApi.getCollection(
+        const collection = (await this.fetchCollection(
           request.type,
           request.id
         )) as YpCollectionData | undefined;
@@ -500,6 +504,7 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
       const backUrl = configuration.customBackURL;
       if (
         backUrl.startsWith("/community/") ||
+        backUrl.startsWith("/community_folder/") ||
         backUrl.startsWith("/group/") ||
         backUrl.startsWith("/domain/") ||
         backUrl.startsWith("/post/")
@@ -537,10 +542,10 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
       super.styles,
       css`
         md-fab {
-          --md-fab-container-shape: 4px;
+          --md-fab-container-shape: var(--yp-corner, 1rem);
           --md-fab-label-text-size: 16px !important;
           --md-fab-label-text-weight: 600 !important;
-          margin-bottom: 24px;
+          margin-bottom: 0;
           --md-fab-container-elevation: 0;
           --md-fab-container-shadow-color: transparent;
         }
@@ -560,19 +565,19 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
 
         .createFab {
           width: 225px;
-          margin-left: 64px;
+          margin-inline-start: 1rem;
         }
 
         md-tabs {
           border-bottom-color: transparent;
           max-width: 720px;
-          overflow-y: scroll;
+          min-width: 0;
           --md-divider-thickness: 0px;
         }
 
         .mainContent {
-          margin-left: 64px;
-          margin-right: 64px;
+          margin-inline: 64px;
+          align-items: center;
         }
 
         md-secondary-tab {
@@ -609,18 +614,19 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
 
         @media (max-width: 960px) {
           md-tabs {
-            width: 100vw;
+            width: 100%;
             max-width: 100%;
           }
 
-          @media (max-width: 960px) {
-            .createFab {
-              margin-top: 32px;
-              max-width: 100%;
-            }
+          .createFab {
+            margin: 1rem 1rem 0;
+            max-width: calc(100% - 2rem);
           }
 
+          .mainContent > div { min-width: 0; max-width: 100%; }
+
           .mainContent {
+            min-width: 0;
             margin-left: 0;
             margin-right: 0;
           }
@@ -643,17 +649,14 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
 
         @media (max-width: 960px) {
           .header {
-            height: 100%;
+            height: auto;
           }
 
-          .createFab {
-            width: 100%;
-            margin-left: 0;
-          }
+          .createFab { width: 100%; }
 
           .currentPage {
-            margin-bottom: 220px;
-            margin-top: 16px;
+            margin-bottom: 5rem;
+            margin-top: 0;
           }
         }
       `,
@@ -758,17 +761,17 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
         ></ac-activities>`;
         break;
       case CollectionTabTypes.Map:
-        page = html`<yp-post-map
+        page = this.views.render("yp-post-map", () => import("../yp-post/yp-post-map.js"), html`<yp-post-map
           id="postsMap"
           .collectionType="${this.collectionType}"
           .collectionId="${this.collectionId!}"
-        ></yp-post-map>`;
+        ></yp-post-map>`);
         break;
       case CollectionTabTypes.Assistant:
-        page = html`<yp-assistant
+        page = this.views.render("yp-assistant", () => import("../yp-assistants/yp-assistant.js"), html`<yp-assistant
           id="assistant"
           .domainId="${this.collectionId!}"
-        ></yp-assistant>`;
+        ></yp-assistant>`);
         break;
     }
 
@@ -793,23 +796,19 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
                     <md-icon-button
                       hidden
                       class="filterButton"
-                      .label="${this.t("filter")}"
                       aria-label="${this.t("filter")}"
                       ><md-icon>tune</md-icon></md-icon-button
                     >
                     <md-fab
                       ?has-static-theme="${this.hasStaticTheme}"
                       lowered
-                      size="large"
-                      ?extended="${this.wide}"
                       class="createFab"
                       variant="primary"
                       @click="${this.createNewCollection}"
                       ?is-map="${this.selectedTab === CollectionTabTypes.Map}"
                       .label="${this.t(this.createFabLabel)}"
-                      .icon="${this.createFabIcon}"
                     >
-                      <md-icon hidden slot="icon">add_circle</md-icon></md-fab
+                      <md-icon slot="icon">add</md-icon></md-fab
                     >
                   `
                 : nothing}
@@ -821,7 +820,7 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
         </div>
       `;
     } else {
-      return html` <md-linear-progress indeterminate></md-linear-progress> `;
+      return html` <md-linear-progress aria-label=${this.t("Loading")} indeterminate></md-linear-progress> `;
     }
   }
 }

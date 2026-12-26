@@ -1,8 +1,10 @@
+import "../../pl-link.js";
 import * as storage from '../../util/storage.js';
 import * as url from '../../util/url.js';
 import * as api from '../../api.js';
 import { customElement, property } from 'lit/decorators.js';
 import { PlausibleBaseElement } from '../../pl-base-element.js';
+import { ifDefined } from "lit/directives/if-defined.js";
 import { css, html, nothing } from 'lit';
 
 import '../../pl-more-link.js';
@@ -59,7 +61,7 @@ export class PlausableListReport extends PlausibleBaseElementWithState {
 
  override connectedCallback() {
     super.connectedCallback();
-    if (this.timer) this.timer.onTick(this.fetchData.bind(this));
+    this.timer?.onTick(this.fetchData.bind(this), this.connectionSignal);
     this.valueKey = this.valueKey || 'visitors';
     this.showConversionRate = !!this.query.filters!.goal;
   }
@@ -150,7 +152,7 @@ export class PlausableListReport extends PlausibleBaseElementWithState {
   renderListItem(listItem: PlausibleListItemData) {
     const query = new URLSearchParams(window.location.search);
 
-    Object.entries(this.filter!).forEach(([key, valueKey]) => {
+    Object.entries(this.filter ?? {}).forEach(([key, valueKey]) => {
       // @ts-ignore
       query.set(key, listItem[valueKey]);
     });
@@ -176,7 +178,7 @@ export class PlausableListReport extends PlausibleBaseElementWithState {
         >
           <span
             class="flex px-2 py-1.5 group dark:text-gray-300 relative z-2 break-all"
-            tooltip=${this.getTooltipText(listItem)}
+            tooltip=${ifDefined(this.getTooltipText(listItem))}
           >
             <pl-link
               @click="${this.onClick || noop}"

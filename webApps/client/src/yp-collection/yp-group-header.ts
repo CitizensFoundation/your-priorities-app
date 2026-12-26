@@ -1,8 +1,6 @@
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
-
 import { YpCollectionHeader } from "./yp-collection-header.js";
-import { ifDefined } from "lit/directives/if-defined.js";
 import { YpGroupType } from "./ypGroupType.js";
 
 @customElement("yp-group-header")
@@ -10,153 +8,136 @@ export class YpGroupHeader extends YpCollectionHeader {
   @property({ type: Object })
   override collection: YpGroupData | undefined;
 
-  constructor() {
-    super();
-  }
+  @property({ type: Boolean, reflect: true }) compact = false;
 
   static override get styles() {
     return [
       super.styles,
       css`
+        :host { margin: 0; min-width: 0; }
+        .intro {
+          display: grid;
+          align-items: center;
+          grid-template-columns: minmax(0, 1fr) auto;
+          grid-template-areas: "copy create";
+          column-gap: 2rem;
+          margin-inline: var(--yp-page-inset, 1rem);
+          padding-block: 1.75rem 1rem;
+        }
+        .intro[has-media] {
+          grid-template-areas: "copy media" "create media";
+          grid-template-columns: minmax(0, 1fr) minmax(0, 44%);
+        }
+        .summary { grid-area: copy; min-width: 0; overflow-wrap: anywhere; }
+        slot { display: block; grid-area: create; min-width: 0; max-width: 22rem; }
+        .media { grid-area: media; min-width: 0; }
+        .media .image, .media video {
+          width: 100%;
+          height: auto;
+          aspect-ratio: 16 / 9;
+          object-fit: cover;
+          border-radius: var(--yp-corner, 1rem);
+          overflow: hidden;
+        }
+        .media #welcomeHTML { width: 100%; max-width: 100%; }
         .groupType {
-          font-size: 14px;
-          font-weight: 500;
-          color: var(--md-sys-color-primary);
+          font-size: 0.75rem;
+          font-weight: 600;
+          line-height: 1.5;
+          letter-spacing: 0.07em;
+          color: var(--md-sys-color-on-surface-variant);
           text-transform: uppercase;
         }
-
-        .groupType[is-folder] {
-          color: var(--md-sys-color-secondary);
+        .nameAndActions { margin: 0; align-items: center; gap: 0.5rem; }
+        .nameText { min-width: 0; }
+        #compactView {
+          display: grid;
+          place-items: center;
+          width: 44px;
+          height: 44px;
+          flex-shrink: 0;
+          border-radius: 50%;
+          border: 0;
+          color: var(--md-sys-color-on-surface-variant);
+          background: transparent;
+          cursor: pointer;
         }
-
-        .nameAndActions {
-          width: 100%;
-          min-width: 100%;
-          margin-top: 0px;
-          margin-bottom: 8px;
+        #compactView:is(:hover, :focus-visible) { background: var(--md-sys-color-surface-container-high); }
+        #compactView:focus-visible { outline: 3px solid var(--md-sys-color-primary); }
+        :host([compact]) .intro { padding-block: 0.875rem 0.25rem; }
+        :host([compact]) .groupType { display: none; }
+        .collection-name {
+          display: block;
+          text-align: start;
+          font-size: clamp(1.5rem, 3vw, 2.25rem);
+          line-height: 1.35;
+          padding-block: 0.125rem 0.375rem;
         }
-
         .description {
-          max-width: 500px;
-          padding-left: 0;
-        }
-
-        .menuButton {
-        }
-
-        .collectionDescriptionimageCard {
-          margin-top: 0;
-        }
-
-        .topContainer {
-          margin-top: 24px;
-        }
-
-        .stats {
+          display: block;
+          max-width: 64ch;
           width: 100%;
-          text-align: left;
-          justify-content: flex-start;
+          padding: 0;
+          margin: 0 !important;
+          font-size: 1.0625rem;
+          line-height: 1.55;
+          overflow-wrap: anywhere;
         }
-
-        @media (max-width: 600px) {
-          .nameAndActions {
-            width: 100%;
+        .description[largefont] { font-size: 1.1875rem; }
+        .stats { margin: 0.875rem 0 0.25rem; }
+        @media (max-width: 960px) {
+          .intro, .intro[has-media] {
+            grid-template-areas: "media" "copy" "create";
+            grid-template-columns: minmax(0, 1fr);
+            padding-block: 1rem 0.75rem;
           }
-
-
-        .stats {
-           justify-content: center;
-           margin-top: -32px;
-           margin-bottom: 16px;
+          .media { margin-block-end: 1rem; }
+          slot { max-width: none; }
+          .description { font-size: 1rem; line-height: 1.5; }
         }
-
-          .description {
-            width: 90%;
-          }
-
-          .collectionDescriptionimageCard {
-            margin-top: 0;
-            margin-bottom: 12px;
-          }
-
-          .topContainer {
-            margin-top: 0;
-          }
       `,
     ];
   }
+
   get groupTypeName() {
     return this.t("ideas");
   }
 
   get isGroupFolder() {
-    return (
-      (this.collection &&
-        (this.collection as YpGroupData).configuration.groupType ===
-          YpGroupType.Folder) ||
-      (this.collection as YpGroupData).is_group_folder
-    );
+    return this.collection?.configuration.groupType === YpGroupType.Folder ||
+      this.collection?.is_group_folder;
   }
 
   override render() {
+    if (!this.collection) return html``;
+    const media = this.renderMediaContent();
+    const canShowStats = !this.collection.configuration?.hideStatsAndMembership;
+    const label = this.t(this.compact ? "showParticipation" : "compactIdeaList");
     return html`
-      ${this.collection
-        ? html`
-            <div class="layout vertical center-center">
-              <div class="layout vertical topContainer">
-                <div class="allContent">
-                  <div class="layout vertical">
-                    ${!this.wide
-                      ? html`
-                          <div
-                            is-video="${ifDefined(this.collectionVideoURL)}"
-                            id="mobileCardImage"
-                            class="collectionDescriptionimageCard top-card"
-                          >
-                            ${this.renderMediaContent()}
-                          </div>
-                        `
-                      : nothing}
-                    <div class="layout vertical">
-                      <div class="layout horizontal">
-                        <div
-                          class="groupType"
-                          ?is-folder="${this.isGroupFolder}"
-                        >
-                          ${this.groupTypeName}
-                        </div>
-                      </div>
-                      <div class="layout horizontal nameAndActions">
-                        ${this.renderName()}
-                        <div class="flex"></div>
-                        ${this.hasCollectionAccess
-                          ? this.renderMenu()
-                          : nothing}
-                      </div>
-                    </div>
-                    <div class="layout horizontal center-center${!this.wide ? " wrap" : ""}">
-                      <div class="descriptionContainer">
-                        ${this.renderDescription()} ${this.renderStats()}
-                      </div>
-                      ${this.wide
-                        ? html`
-                            <div
-                              is-video="${ifDefined(this.collectionVideoURL)}"
-                              id="cardImage"
-                              class="collectionDescriptionimageCard top-card"
-                            >
-                              ${this.renderMediaContent()}
-                            </div>
-                          `
-                        : nothing}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              ${this.renderFooter()}
-            </div>
-          `
-        : html``}
+      <div class="intro" ?has-media=${media !== nothing}>
+        <div class="summary">
+          <div class="groupType" ?hidden=${this.collection.configuration?.hideGroupType} ?is-folder=${this.isGroupFolder}>${this.groupTypeName}</div>
+          <div class="layout horizontal nameAndActions">
+            ${this.renderName()}
+            <div class="flex"></div>
+            ${!this.wide && canShowStats && !this.isGroupFolder ? html`
+              <button id="compactView" type="button"
+                title=${label} aria-label=${label}
+                aria-controls="participation" aria-expanded=${this.compact ? "false" : "true"}
+                @click=${() => this.fire("yp-toggle-compact-ideas")}>
+                <md-icon>${this.compact ? "unfold_more" : "unfold_less"}</md-icon>
+              </button>` : nothing}
+            ${this.hasCollectionAccess ? this.renderMenu() : nothing}
+          </div>
+          ${this.renderDescription()}
+          ${canShowStats ? html`<div id="participation" ?hidden=${this.compact}>
+            ${this.renderStats()}
+          </div>` : nothing}
+        </div>
+        ${media !== nothing ? html`<div class="media">${media}</div>` : nothing}
+        <slot name="create"></slot>
+      </div>
+      ${this.renderFooter()}
     `;
   }
 }

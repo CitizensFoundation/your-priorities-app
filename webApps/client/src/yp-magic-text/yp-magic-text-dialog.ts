@@ -1,8 +1,6 @@
-import { html, css, nothing } from "lit";
-import { property, customElement } from "lit/decorators.js";
-
-import { ifDefined } from "lit/directives/if-defined.js";
-import { unsafeHTML } from "lit/directives/unsafe-html.js";
+import "@material/web/button/text-button.js";
+import { html, css } from "lit";
+import { customElement } from "lit/decorators.js";
 
 import { YpMagicText } from "./yp-magic-text.js";
 import { MdDialog } from "@material/web/dialog/dialog.js";
@@ -21,9 +19,6 @@ export class YpMagicTextDialog extends YpMagicText {
         #dialog {
           padding: 32px;
           --md-dialog-container-shape: 4px;
-        }
-
-        md-text-button {
         }
 
         .content {
@@ -60,15 +55,13 @@ export class YpMagicTextDialog extends YpMagicText {
     return html`
       <md-dialog  @keydown="${this._onKeyDown}" id="dialog" aria-label="${this.t("textDialog")}">
         <div slot="content" class="content">
-          ${this.finalContent
-            ? html` <div>${unsafeHTML(this.finalContent)}</div> `
-            : html` <div>${this.content}</div> `}
+          <div>${this.renderContent()}</div>
         </div>
         <div class="buttons" slot="actions">
           <md-text-button
             @click="${() => ((this.$$("#dialog") as MdDialog).open = false)}"
           >
-            ${this.closeDialogText}
+            ${this.closeDialogText || this.t("close")}
           </md-text-button>
         </div>
       </md-dialog>
@@ -112,9 +105,5 @@ export class YpMagicTextDialog extends YpMagicText {
     this.disableTranslation = disableTranslation;
     await this.updateComplete;
     (this.$$("#dialog") as MdDialog).open = true;
-    setTimeout(() => {
-      //TODO: What to fire here?
-      this.fire("iron-resize");
-    }, 50);
   }
 }

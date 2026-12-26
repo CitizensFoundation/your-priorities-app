@@ -156,7 +156,6 @@ export class YpCampaignsAnalytics extends PlausibleBaseElementWithState {
       goalGraph.site = this.site;
       goalGraph.proxyUrl = this.proxyUrl;
       goalGraph.method = "aggregate";
-      debugger;
       goalGraph.events = [
         'endorse_up - completed',
         'endorse_down - completed',

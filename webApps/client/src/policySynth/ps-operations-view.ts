@@ -261,7 +261,6 @@ export class PsOperationsView extends PsBaseWithRunningAgentObserver {
     });
 
     this.paper.on("element:pointerclick", (elementView) => {
-      debugger;
       //      this.selectElement((elementView as any).model as dia.Element);
     });
 
@@ -587,7 +586,6 @@ export class PsOperationsView extends PsBaseWithRunningAgentObserver {
   // Function to create a link/edge
 
   private selectElement(el: dia.Element | null): void {
-    debugger;
     // Deselect the current selection if any
     if (this.selection) {
       this.unhighlightCell(this.selection);

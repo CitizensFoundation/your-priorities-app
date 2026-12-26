@@ -33,15 +33,7 @@ export class YpAiChatbotItemBase extends YpBaseElement {
   clusterId!: number;
 
   @property({ type: String })
-  type:
-    | "start"
-    | "error"
-    | "moderation_error"
-    | "info"
-    | "message"
-    | "thinking"
-    | "noStreaming"
-    | undefined;
+  type?: YpAssistantMessageType;
 
   @property({ type: Boolean })
   spinnerActive = false;
@@ -86,17 +78,10 @@ export class YpAiChatbotItemBase extends YpBaseElement {
   }
 
   handleJsonLoadingStart = () => {
-    console.log("JSON loading start event triggered");
     this.jsonLoading = true;
-    this.requestUpdate(); // If needed to trigger a re-render
   };
 
-  handleJsonLoadingEnd = (event: any) => {
-    const jsonContent = event.detail;
-    console.log(
-      "JSON loading end event triggered with JSON content:",
-      jsonContent
-    );
+  handleJsonLoadingEnd = () => {
     this.jsonLoading = false;
   };
 
@@ -363,9 +348,8 @@ export class YpAiChatbotItemBase extends YpBaseElement {
                   (question) => html`
                     <md-outlined-button
                       class="followup-question"
-                      .label="${question}"
                       @click="${() => this.fire("followup-question", question)}"
-                    ></md-outlined-button>
+                    >${question}</md-outlined-button>
                   `
                 )}
               </div>

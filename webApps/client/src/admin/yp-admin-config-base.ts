@@ -1,3 +1,5 @@
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
+import { configValue } from "./config-value.js";
 import {
   LitElement,
   css,
@@ -184,13 +186,11 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         YpMediaHelpers.getImageFormatUrl(this.currentLogoImages);
 
       const imgObj = new Image();
-      imgObj.src = ypImageUrl + "?" + new Date().getTime();
-      imgObj.setAttribute("crossOrigin", "");
+      imgObj.crossOrigin = "anonymous";
+      imgObj.src = ypImageUrl;
       await imgObj.decode();
 
       let newThemeColor = await YpImage.getThemeColorsFromImage(imgObj);
-      this.gettingImageColor = false;
-      console.error("New theme color", newThemeColor);
 
       if (newThemeColor) {
         newThemeColor = newThemeColor.replace("#", "");
@@ -199,7 +199,9 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         this._configChanged();
       }
     } catch (error) {
-      console.log(error);
+      console.warn("Unable to read theme color from image", error);
+    } finally {
+      this.gettingImageColor = false;
     }
   }
 
@@ -439,7 +441,8 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     event.stopPropagation();
     this.requestUpdate();
     const generator = this.$$("#aiImageGenerator") as YpGenerateAiImage;
-    generator.open();
+    if (generator) generator.open();
+    else this.fire("yp-error", this.t("featureLoadError"));
   }
 
   renderTabPage(configItems: Array<YpStructuredConfigData>, itemIndex: number) {
@@ -453,6 +456,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             ${question.type == "html"
               ? html`<div class="layout vertical">
                   <div
+                    data-config-key=${question.text}
                     class="htmlItem ${question.text === "htmlContent"
                       ? "fullWidthHtmlItem"
                       : ""}"
@@ -463,6 +467,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               : html`
                   <div class="layout vertical">
                     <yp-structured-question-edit
+                      data-config-key=${question.text}
                       index="${index}"
                       id="configQuestion_${index}"
                       @yp-answer-content-changed="${question.onChange ||
@@ -644,7 +649,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             sizing="cover"
             .skipCloudFlare="${true}"
             .alt="${this.collection?.name}"
-            .title="${this.collection?.name}"
+            .title=${this.collection?.name ?? ""}
             src="${this.imagePreviewUrl}"
           ></yp-image>
           ${this.gettingImageColor
@@ -664,7 +669,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             class="image"
             sizing="cover"
             .alt="${this.collection?.name}"
-            .title="${this.collection?.name}"
+            .title=${this.collection?.name ?? ""}
             src="${YpMediaHelpers.getImageFormatUrl(this.currentLogoImages)}"
           ></yp-image>
           ${this.gettingImageColor
@@ -683,7 +688,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
           class="image"
           sizing="contain"
           .alt="${this.collection?.name}"
-          .title="${this.collection?.name}"
+          .title=${this.collection?.name ?? ""}
           src="https://yrpri-eu-direct-assets.s3.eu-west-1.amazonaws.com/ypPlaceHolder2.jpg"
         ></yp-image>
       `;
@@ -1150,7 +1155,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       collectionId = this.parentCollectionId;
     } else if (this.collection) {
       collectionType = this.collectionType;
-      collectionId = this.collectionId;
+      collectionId = this.collection.id;
     }
 
     name = this.nameInput?.value;
@@ -1188,7 +1193,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               />
             </form>
           </yp-form>
-          <yp-generate-ai-image
+          ${collectionType && collectionId ? html`<yp-generate-ai-image
             id="aiImageGenerator"
             .collectionType="${collectionType}"
             .collectionId="${collectionId}"
@@ -1200,7 +1205,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               ._logoGeneratingInBackground}"
             @got-image="${this._gotAiImage}"
           >
-          </yp-generate-ai-image>
+          </yp-generate-ai-image>` : nothing}
           ${this.renderTemplatesDialog()}
         `
       : nothing;
@@ -1325,11 +1330,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   }
 
   _getSaveCollectionPath(path: string) {
-    try {
-      return eval(`this.collection.${path}`);
-    } catch (e) {
-      return undefined;
-    }
+    return configValue(this.collection, path);
   }
 
   _clear() {
@@ -1365,20 +1366,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   }
 
   _getCurrentValue(question: YpStructuredQuestionData) {
-    if (this.collection && this.collection.configuration) {
-      if (["textheader", "textdescription"].indexOf(question.type!) == -1) {
-        const looseConfig = this.collection.configuration as LooseObject;
-        if (question.text.indexOf(".") > -1) {
-          try {
-            return eval(`this.collection.configuration.${question.text}`);
-          } catch (e) {
-            console.error(e);
-          }
-        } else {
-          const config = looseConfig[question.text];
-          if (config !== undefined) return config;
-        }
-      }
-    }
+    if (question.type === "textheader" || question.type === "textdescription") return undefined;
+    return configValue(this.collection?.configuration, question.text);
   }
 }

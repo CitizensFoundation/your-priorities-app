@@ -4,9 +4,9 @@ import { YpBaseElement } from "./yp-base-element.js";
 //import insertTextAtCursor from 'insert-text-at-cursor';
 
 import "@material/web/iconbutton/icon-button.js";
-import "./yp-emoji-dialog.js";
+import type { YpEmojiDialog } from "./yp-emoji-dialog.js";
+import { loadElement } from "./LazyViews.js";
 
-//TODO: Load this one later emoji-button is 256KB!
 @customElement("yp-emoji-selector")
 export class YpEmojiSelector extends YpBaseElement {
   private static idCounter = 0;
@@ -16,6 +16,8 @@ export class YpEmojiSelector extends YpBaseElement {
 
   @property({ type: Boolean })
   open: boolean = false;
+
+  @property({ type: Boolean }) loadError = false;
 
   private dialogId = `emojiPickerDialog-${YpEmojiSelector.idCounter++}`;
 
@@ -31,6 +33,7 @@ export class YpEmojiSelector extends YpBaseElement {
         @click="${this.togglePicker}"
         ><md-icon>sentiment_satisfied_alt</md-icon></md-icon-button
       >
+      ${this.loadError ? html`<span role="alert">${this.t("featureLoadError")}</span>` : nothing}
       ${this.open
         ? html`<yp-emoji-dialog
             id="${this.dialogId}"
@@ -43,9 +46,18 @@ export class YpEmojiSelector extends YpBaseElement {
 
   async togglePicker() {
     const trigger = this.$$("#trigger") as HTMLElement;
+    this.loadError = false;
+    try {
+      await loadElement("yp-emoji-dialog", () => import("./yp-emoji-dialog.js"));
+    } catch {
+      this.loadError = true;
+      return;
+    }
+    if (!this.isConnected) return;
     this.open = true;
     await this.updateComplete;
-    const emojiDialog = this.$$("yp-emoji-dialog") as any;
-    emojiDialog.open(trigger, this.inputTarget!);
+    const emojiDialog = this.$$("yp-emoji-dialog") as YpEmojiDialog;
+    await emojiDialog.updateComplete;
+    if (emojiDialog.isConnected) emojiDialog.open(trigger, this.inputTarget!);
   }
 }

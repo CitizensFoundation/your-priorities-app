@@ -1,9 +1,11 @@
+import "@material/web/button/filled-button.js";
 import { html, css, nothing, TemplateResult } from "lit";
-import { property, customElement, query } from "lit/decorators.js";
+import { property, customElement, query, state } from "lit/decorators.js";
 
 import { DateTime } from "luxon";
 
 import "@material/web/radio/radio.js";
+import "@material/web/button/outlined-button.js";
 
 import "@material/web/tabs/secondary-tab.js";
 import "@material/web/tabs/tabs.js";
@@ -13,7 +15,8 @@ import { MdOutlinedSelect } from "@material/web/select/outlined-select.js";
 
 import "../common/yp-generate-ai-image.js";
 import "../common/yp-image.js";
-import "./yp-post-location.js";
+import { LazyViews } from "../common/LazyViews.js";
+import "../common/yp-emoji-selector.js";
 
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
@@ -24,12 +27,15 @@ import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
 
 import "../yp-survey/yp-structured-question-edit.js";
-import { YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
+import { QuestionTranslations } from "../yp-survey/YpSurveyHelpers.js";
 
 import "../yp-edit-dialog/yp-edit-dialog.js";
 
 import "@material/web/iconbutton/filled-icon-button.js";
-import { YpForm } from "../common/yp-form.js";
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
+import "@material/web/progress/circular-progress.js";
+import "../common/yp-form.js";
+import type { YpForm } from "../common/yp-form.js";
 import { TextField } from "@material/web/textfield/internal/text-field.js";
 import { Radio } from "@material/web/radio/internal/radio.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
@@ -50,6 +56,13 @@ export const EditPostTabs: Record<string, number> = {
 
 @customElement("yp-post-edit")
 export class YpPostEdit extends YpEditBase {
+  private views = new LazyViews(this);
+
+  constructor() {
+    super();
+    new QuestionTranslations(this, "idea");
+  }
+  @state() private locationEditorOpen = false;
   @property({ type: String })
   action = "/posts";
 
@@ -177,6 +190,7 @@ export class YpPostEdit extends YpEditBase {
     changedProperties: Map<string | number | symbol, unknown>
   ): void {
     super.updated(changedProperties);
+    this.bindEmojiTargets();
 
     if (changedProperties.has("post")) {
       this._postChanged();
@@ -197,9 +211,6 @@ export class YpPostEdit extends YpEditBase {
     if (changedProperties.has("selectedCoverMediaType")) {
       this._uploadedHeaderImageIdChanged();
     }
-    if (changedProperties.has("group")) {
-      this._groupChanged();
-    }
 
     if (changedProperties.has("selected")) {
       this._selectedChanged();
@@ -209,35 +220,6 @@ export class YpPostEdit extends YpEditBase {
     if (!changedProperties.has("structuredQuestions")) {
       this._setupStructuredQuestions();
     }
-  }
-
-  _getQuestionLengthWithSubOptions(questions: string | any[]) {
-    let length = 0;
-    for (let i = 0; i < questions.length; i++) {
-      length += 1;
-      var question = questions[i];
-      if (
-        question.type === "radios" &&
-        question.radioButtons &&
-        question.radioButtons.length > 0
-      ) {
-        length += question.radioButtons.length;
-      } else if (
-        question.type === "checkboxes" &&
-        question.checkboxes &&
-        question.checkboxes.length > 0
-      ) {
-        length += question.checkboxes.length;
-      } else if (
-        question.type === "dropdown" &&
-        question.dropdownOptions &&
-        question.dropdownOptions.length > 0
-      ) {
-        length += question.dropdownOptions.length;
-      }
-    }
-
-    return length;
   }
 
   customValidation() {
@@ -277,116 +259,6 @@ export class YpPostEdit extends YpEditBase {
     return valid;
   }
 
-  async _getTranslationsIfNeeded() {
-    this.translatedQuestions = undefined;
-    if (
-      this.autoTranslate &&
-      this.language &&
-      this.group &&
-      this.language !== this.group.language
-    ) {
-      const translatedTexts =
-        await window.serverApi.getSurveyQuestionsTranslations(
-          this.group,
-          this.language
-        );
-
-      if (this.autoTranslate && this.language !== this.group.language) {
-        var currentQuestions = JSON.parse(
-          JSON.stringify(this.group.configuration.structuredQuestionsJson)
-        );
-
-        if (
-          translatedTexts.length ===
-          this._getQuestionLengthWithSubOptions(currentQuestions)
-        ) {
-          var translatedItemCount = 0;
-          for (
-            var questionCount = 0;
-            questionCount < currentQuestions.length;
-            questionCount++
-          ) {
-            var question = currentQuestions[questionCount];
-            question.originalText = question.text;
-            question.text = translatedTexts[translatedItemCount++];
-
-            if (
-              question.type === "radios" &&
-              question.radioButtons &&
-              question.radioButtons.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.radioButtons.length;
-                subOptionCount++
-              ) {
-                question.radioButtons[subOptionCount].originalText =
-                  question.radioButtons[subOptionCount].text;
-                question.radioButtons[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "checkboxes" &&
-              question.checkboxes &&
-              question.checkboxes.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.checkboxes.length;
-                subOptionCount++
-              ) {
-                question.checkboxes[subOptionCount].originalText =
-                  question.checkboxes[subOptionCount].text;
-                question.checkboxes[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "dropdown" &&
-              question.dropdownOptions &&
-              question.dropdownOptions.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.dropdownOptions.length;
-                subOptionCount++
-              ) {
-                question.dropdownOptions[subOptionCount].originalText =
-                  question.dropdownOptions[subOptionCount].text;
-                question.dropdownOptions[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            }
-          }
-
-          this.translatedQuestions = currentQuestions;
-        } else {
-          console.error("Questions and Translated texts length does not match");
-          console.error(
-            `Questions: ${this._getQuestionLengthWithSubOptions(
-              currentQuestions
-            )} Translated: ${translatedTexts.length}`
-          );
-        }
-      } else {
-        this.translatedQuestions = undefined;
-      }
-    }
-  }
-
-  _groupChanged() {
-    if (
-      this.group &&
-      this.group.configuration &&
-      this.group.configuration.structuredQuestionsJson &&
-      this.group.configuration.structuredQuestionsJson.length > 0
-    ) {
-      if (window.autoTranslate) {
-        this.autoTranslate = window.autoTranslate;
-      }
-      this._getTranslationsIfNeeded();
-    }
-  }
-
   _generateLogo(event: CustomEvent) {
     event.preventDefault();
     event.stopPropagation();
@@ -415,23 +287,26 @@ export class YpPostEdit extends YpEditBase {
 
         @media (max-width: 960px) {
           .topHeader {
-            margin-left: 8px;
-            margin-right: 8px;
+            margin: 1rem 0 1.5rem;
+            font-size: 1.625rem;
+            line-height: 1.3;
+            overflow-wrap: anywhere;
           }
         }
 
         .outerFrameContainer {
+          box-sizing: border-box;
           max-width: 1034px;
-          width: 1034px;
+          width: 100%;
           background-color: var(--md-sys-color-surface);
           margin: 0 auto;
           padding: 32px;
         }
 
         .frameContainer {
+          box-sizing: border-box;
           max-width: 970px;
-          width: 970px;
-          min-height: 1000px;
+          width: 100%;
           margin-top: 0;
           padding: 32px;
           border-radius: 4px;
@@ -441,6 +316,9 @@ export class YpPostEdit extends YpEditBase {
         }
 
         .mediaAndLocation {
+          min-width: 0;
+          box-sizing: border-box;
+          padding-inline-start: 1.5rem;
           width: 50%;
         }
 
@@ -543,6 +421,7 @@ export class YpPostEdit extends YpEditBase {
           }
 
           .mediaAndLocation {
+            padding: 0;
             width: 100%;
           }
 
@@ -553,8 +432,8 @@ export class YpPostEdit extends YpEditBase {
           .outerFrameContainer {
             max-width: 100%;
             width: 100%;
-            padding: 0;
-            margin-top: 48px;
+            padding: 0 var(--yp-page-inset, 1rem);
+            margin-top: 1.5rem;
           }
 
           .frameContainer {
@@ -667,8 +546,9 @@ export class YpPostEdit extends YpEditBase {
             max-width: 100%;
           }
           .image {
-            width: 300px;
-            height: 169px;
+            width: min(100%, 300px);
+            height: auto;
+            aspect-ratio: 16 / 9;
           }
 
           .videoCam {
@@ -829,8 +709,8 @@ export class YpPostEdit extends YpEditBase {
             class="image"
             sizing="cover"
             .skipCloudFlare="${true}"
-            .alt="${ifDefined(this.post?.name)}"
-            .title="${ifDefined(this.post?.name)}"
+            .alt=${this.post?.name ?? ""}
+            .title=${this.post?.name ?? ""}
             src="${this.imagePreviewUrl}"
           ></yp-image>
         </div>
@@ -842,8 +722,8 @@ export class YpPostEdit extends YpEditBase {
           <yp-image
             class="image"
             sizing="cover"
-            .alt="${ifDefined(this.post?.name)}"
-            .title="${ifDefined(this.post?.name)}"
+            .alt=${this.post?.name ?? ""}
+            .title=${this.post?.name ?? ""}
             src="${YpMediaHelpers.getImageFormatUrl(
               this.post?.PostHeaderImages
             )}"
@@ -855,8 +735,8 @@ export class YpPostEdit extends YpEditBase {
         <yp-image
           class="image"
           sizing="contain"
-          .alt="${ifDefined(this.post?.name)}"
-          .title="${ifDefined(this.post?.name)}"
+          .alt=${this.post?.name ?? ""}
+          .title=${this.post?.name ?? ""}
           src="https://yrpri-eu-direct-assets.s3.eu-west-1.amazonaws.com/ypPlaceHolder2.jpg"
         ></yp-image>
       `;
@@ -930,7 +810,7 @@ export class YpPostEdit extends YpEditBase {
                   ${this.group.Categories.map(
                     (category) => html`
                       <md-select-option
-                        value="${category.id}"
+                        value=${String(category.id)}
                         data-category-id="${category.id}"
                         >${category.name}</md-select-option
                       >
@@ -981,10 +861,10 @@ export class YpPostEdit extends YpEditBase {
                     class="horizontal end-justified layout postEmoji"
                     ?hidden="${this.group.configuration.hideEmoji}"
                   >
-                    <emoji-selector
+                    <yp-emoji-selector
                       id="emojiSelectorDescription"
                       ?hidden="${this.structuredQuestions != undefined}"
-                    ></emoji-selector>
+                    ></yp-emoji-selector>
                   </div>
                 `
               : nothing}
@@ -1073,7 +953,7 @@ export class YpPostEdit extends YpEditBase {
               class="horizontal end-justified layout pointEmoji"
               ?hidden="${this.group!.configuration.hideEmoji}"
             >
-              <emoji-selector id="emojiSelectorPointFor"></emoji-selector>
+              <yp-emoji-selector id="emojiSelectorPointFor"></yp-emoji-selector>
             </div>
           </div>
         `
@@ -1081,20 +961,25 @@ export class YpPostEdit extends YpEditBase {
   }
 
   renderLocationTab() {
-    return !this.locationHidden
-      ? html`
-          ${this.group
-            ? html`<div class="layout horizontal center-center">
-                <yp-post-location
-                  .encodedLocation="${this.encodedLocation}"
-                  .location="${this.location}"
-                  .group="${this.group}"
-                  .post="${this.post}"
-                ></yp-post-location>
-              </div> `
-            : nothing}
-        `
-      : nothing;
+    if (this.locationHidden || !this.group || !window.appGlobals.googleMapsApiKey) return nothing;
+    if (!this.locationEditorOpen && !this.location) {
+      return html`<md-outlined-button type="button" id="addLocation"
+        @click=${() => this.locationEditorOpen = true}>
+        <md-icon slot="icon">location_on</md-icon>${this.t("location.set")}
+      </md-outlined-button>`;
+    }
+    return this.views.render("yp-post-location", () => import("./yp-post-location.js"), html`
+      <yp-post-location
+        .location=${this.location} .group=${this.group} .post=${this.post}
+        @yp-location-changed=${(event: CustomEvent<YpLocationData | null>) => {
+          this.location = event.detail ?? undefined;
+          this.encodedLocation = this.location && JSON.stringify(this.location);
+          if (!this.location && ["map", "streetView"].includes(this.selectedCoverMediaType)) {
+            this.selectedCoverMediaType = "none";
+          }
+        }}
+      ></yp-post-location>
+    `);
   }
 
   renderCoverMediaSelection() {
@@ -1389,65 +1274,34 @@ export class YpPostEdit extends YpEditBase {
   }
 
   async submit(validate = true) {
-    this.submitDisabled = true;
-    if (this.params && this.params.communityId) {
-      this.action = this.action + "/" + this.params.communityId;
-    } else if (this.params && this.params.groupId) {
-      this.action = this.action + "/" + this.params.groupId;
-    } else if (this.params && this.params.organizationId) {
-      this.action = this.action + "/" + this.params.organizationId;
-    } else if (this.params && this.params.userImages && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId + "/user_images";
-    } else if (this.params && this.params.statusChange && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId + "/status_change";
-    } else if (this.params && this.params.postId && this.params.imageId) {
-      this.action =
-        this.action +
-        "/" +
-        this.params.postId +
-        "/" +
-        this.params.imageId +
-        "/user_images";
-      // eslint-disable-next-line no-dupe-else-if
-    } else if (
-      this.params &&
-      this.params.statusChange &&
-      this.params.disableStatusEmails === true &&
-      this.params.postId
-    ) {
-      this.action =
-        this.action + "/" + this.params.postId + "/status_change_no_emails";
-    } else if (this.params && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId;
-    } else if (this.params && this.params.userId) {
-      this.action = this.action + "/" + this.params.userId;
-    } else if (this.params && this.params.domainId) {
-      this.action = this.action + "/" + this.params.domainId;
-    } else if (this.params && this.params.categoryId) {
-      this.action = this.action + "/" + this.params.categoryId;
-    }
-
-    this.requestUpdate();
-
-    const form = this.$$("#form") as YpForm;
-    await this._populateFraudDetectionInputs();
-
-    let validated = false;
-
-    if (validate) {
-      validated = form.validate();
-    } else {
-      validated = true;
-    }
-
-    if (validated) {
-      form.submit();
-      (this.$$("#spinner") as Progress).hidden = false;
-    } else {
+    const id = this.new ? this.group?.id : this.post?.id;
+    if (!id) {
+      this._showErrorDialog(this.t("submissionFailed"));
       this.submitDisabled = false;
-      this.fire("yp-form-invalid");
-      //const error = this.t("form.invalid");
-      //this._showErrorDialog(error);
+      return;
+    }
+    this.submitDisabled = true;
+    this.action = `/posts/${id}`;
+    this.method = this.new ? "POST" : "PUT";
+    this.validationErrorMessage = undefined;
+    const ownerId = window.appUser.user?.id;
+    try {
+      await this._populateFraudDetectionInputs();
+      await this.updateComplete;
+      const form = this.$$("#form") as YpForm;
+      if (!this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
+          id !== (this.new ? this.group?.id : this.post?.id)) {
+        this.submitDisabled = false;
+        return;
+      }
+      if (validate && !form.validate()) {
+        this.fire("yp-form-invalid");
+        return;
+      }
+      (this.$$("#spinner") as Progress).hidden = false;
+      await form.submit();
+    } catch {
+      this._formError();
     }
   }
 
@@ -1605,7 +1459,7 @@ export class YpPostEdit extends YpEditBase {
         >
         </yp-generate-ai-image>
       </yp-edit-dialog>
-      <md-circular-progress id="spinner" hidden></md-circular-progress>
+      <md-circular-progress aria-label=${this.t("Loading")} id="spinner" hidden></md-circular-progress>
     `;
   }
 
@@ -1661,10 +1515,7 @@ export class YpPostEdit extends YpEditBase {
       this.setup(this.post, this.new, undefined, this.group!);
     }
 
-    this.addListener("yp-form-submit", this._formSubmitted);
-    this.addListener("yp-form-response", this._formResponse);
     this.addListener("yp-form-error", this._formError);
-    this.addListener("yp-form-invalid", this._formInvalid);
   }
 
   override disconnectedCallback() {
@@ -1687,38 +1538,34 @@ export class YpPostEdit extends YpEditBase {
       this.setupTranslation.bind(this)
     );
 
-    this.removeListener("yp-form-submit", this._formSubmitted);
-    this.removeListener("yp-form-response", this._formResponse);
     this.removeListener("yp-form-error", this._formError);
-    this.removeListener("yp-form-invalid", this._formInvalid);
   }
 
-  _formSubmitted() {}
-
-  _formError(event: CustomEvent) {
-    if (
-      !navigator.onLine &&
-      this.method === "POST" &&
-      window.fetch !== undefined
-    ) {
-      const serialized = (this.$$("#form") as YpForm).serializeForm();
-      window.appGlobals.offline.sendWhenOnlineNext({
-        body: serialized,
-        method: this.method,
-        params: this.params,
-        url: this.action!,
-      });
-      this.response = { offlineSendLater: true };
-      this.close();
-    } else if (!navigator.onLine) {
-      this._showErrorDialog(this.t("youAreOfflineCantSend"));
+  _formError(event?: CustomEvent) {
+    this.submitDisabled = false;
+    const spinner = this.$$("#spinner");
+    if (spinner) spinner.hidden = true;
+    const detail = event?.detail;
+    const owner = window.appUser.user?.id;
+    if (detail?.offline && this.new && this.group && owner &&
+        detail.url === `/posts/${this.group.id}` && typeof detail.body === "string" &&
+        !this.uploadedAudioId && !this.uploadedVideoId) {
+      const fields = new URLSearchParams(detail.body);
+      const saved = window.appGlobals.offline.save({
+        kind: "post", targetId: this.group.id, method: "POST", body: detail.body,
+        summary: [fields.get("name"), fields.get("description")].filter(Boolean).join(" · "),
+      }, owner);
+      if (saved) {
+        this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
+        YpNavHelpers.redirectTo(`/group/${this.group.id}`);
+        return;
+      }
+      this._showErrorDialog(this.t("pendingSaveFailed"));
     } else {
-      this.submitDisabled = false;
-      console.log("Form error: ", event.detail.error);
-      this._showErrorDialog(this.t("form.invalid"));
-      (this.$$("#spinner") as Progress).hidden = false;
+      this._showErrorDialog(this.t(detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
     }
   }
+
   _showErrorDialog(errorText: string) {
     this.validationErrorMessage = errorText;
   }
@@ -1728,7 +1575,6 @@ export class YpPostEdit extends YpEditBase {
 
   _autoTranslateEvent(event: CustomEvent) {
     this.autoTranslate = event.detail;
-    this._getTranslationsIfNeeded();
   }
 
   _isLastRating(index: number) {
@@ -2131,25 +1977,12 @@ export class YpPostEdit extends YpEditBase {
     }
   }
 
-  _updateEmojiBindings() {
-    setTimeout(() => {
-      const description = this.$$("#description") as HTMLInputElement;
-      const emojiSelector = this.$$(
-        "#emojiSelectorDescription"
-      ) as YpEmojiSelector;
-      if (description && emojiSelector) {
-        emojiSelector.inputTarget = description;
-      } else {
-        console.warn("Post edit: Can't bind emojis :(");
-      }
-      const emojiSelectorPointFor = this.$$(
-        "#emojiSelectorPointFor"
-      ) as YpEmojiSelector;
-      const pointFor = this.$$("#pointFor") as HTMLInputElement;
-      if (emojiSelectorPointFor && pointFor) {
-        emojiSelectorPointFor.inputTarget = pointFor;
-      }
-    }, 500);
+  private bindEmojiTargets() {
+    for (const [field, trigger] of [["#description", "#emojiSelectorDescription"], ["#pointFor", "#emojiSelectorPointFor"]]) {
+      const selector = this.$$(trigger) as YpEmojiSelector | null;
+      const input = this.$$(field) as HTMLInputElement | null;
+      if (selector && input && selector.inputTarget !== input) selector.inputTarget = input;
+    }
   }
 
   _locationHiddenChanged() {
@@ -2169,6 +2002,9 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _formInvalid() {
+    this.submitDisabled = false;
+    const spinner = this.$$("#spinner");
+    if (spinner) spinner.hidden = true;
     if (
       this.newPointShown &&
       !(this.$$("#pointFor") as TextField).checkValidity()
@@ -2308,6 +2144,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _postChanged() {
+    this.locationEditorOpen = false;
     if (this.post?.location) {
       this.location = this.post.location;
       this.encodedLocation = JSON.stringify(this.location);
@@ -2320,7 +2157,6 @@ export class YpPostEdit extends YpEditBase {
       this.selectedCoverMediaType = this.post.cover_media_type;
     }
 
-    this._updateEmojiBindings();
   }
 
   _updateInitialCategory(group: YpGroupData) {
@@ -2655,6 +2491,8 @@ export class YpPostEdit extends YpEditBase {
                   question.type.toLowerCase() === "textarea" ||
                   question.type.toLowerCase() === "textarealong" ||
                   question.type.toLowerCase() === "numberfield" ||
+                  question.type.toLowerCase() === "checkbox" ||
+                  question.type.toLowerCase() === "textareajson" ||
                   question.type.toLowerCase() === "checkboxes" ||
                   question.type.toLowerCase() === "radios" ||
                   question.type.toLowerCase() === "dropdown"

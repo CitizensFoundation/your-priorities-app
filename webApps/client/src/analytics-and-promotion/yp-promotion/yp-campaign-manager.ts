@@ -1,13 +1,15 @@
-import { LitElement, css, html } from 'lit';
-import { property, customElement, query } from 'lit/decorators.js';
-import { YpBaseElementWithLogin } from '../../common/yp-base-element-with-login';
+import "@material/web/dialog/dialog.js";
+import "@material/web/button/filled-tonal-button.js";
+import { css, html, nothing, type PropertyValues } from 'lit';
+import { property, customElement, query, state } from 'lit/decorators.js';
+import { YpBaseElementWithLogin } from '../../common/yp-base-element-with-login.js';
 
 import '@material/web/fab/fab.js';
 import './yp-new-campaign.js';
 import './yp-campaign.js';
 import { YpNewCampaign } from './yp-new-campaign.js';
-import { YpCampaignApi } from './YpCampaignApi';
-import { Dialog } from '@material/web/dialog/internal/dialog';
+import { YpCampaignApi } from './YpCampaignApi.js';
+import type { MdDialog } from '@material/web/dialog/dialog.js';
 
 @customElement('yp-campaign-manager')
 export class YpCampaignManager extends YpBaseElementWithLogin {
@@ -30,8 +32,18 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
 
   campaignToDelete: number | undefined;
 
-  override firstUpdated() {
-    this.getCampaigns();
+  @state() private deleting = false;
+  @state() private error = false;
+  private request = 0;
+
+  override updated(changed: PropertyValues<this>) {
+    super.updated(changed);
+    if (changed.has('collectionId') || changed.has('collectionType')) {
+      this.campaigns = undefined;
+      this.cancelDeleteCampaign();
+      this.newCampaignElement?.discard();
+      if (this.collectionId && this.collectionType) void this.getCampaigns();
+    }
   }
 
   newCampaign() {
@@ -39,100 +51,112 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
   }
 
   getTrackingUrl(campaign: YpCampaignData, medium: string) {
-    const fullHost = location.protocol + '//' + location.host;
-    const url = `${fullHost}/${this.collectionType}/${this.collectionId}?utm_source=${campaign.configuration.utm_source}&utm_medium=${medium}&utm_campaign=${campaign.configuration.utm_campaign}&utm_content=${campaign.id}`;
-    const encodedUrl = encodeURI(url);
-    return encodedUrl;
+    const url = new URL(`/${this.collectionType}/${this.collectionId}`, location.origin);
+    url.search = new URLSearchParams({
+      utm_source: campaign.configuration.utm_source,
+      utm_medium: medium,
+      utm_campaign: campaign.configuration.utm_campaign,
+      utm_content: String(campaign.id),
+    }).toString();
+    return url.href;
   }
 
-  async createCampaign(event: CustomEvent) {
-    const data = event.detail as YpNewCampaignData;
+  private withTrackingUrls(campaign: YpCampaignData) {
+    const configuration = campaign.configuration;
+    return {
+      ...campaign,
+      configuration: {
+        ...configuration,
+        utm_content: String(campaign.id),
+        mediums: configuration.mediums.map(medium => ({
+          ...medium,
+          finaUrl: medium.finaUrl || this.getTrackingUrl(campaign, medium.utm_medium),
+        })),
+      },
+    };
+  }
 
-    const configuration = {
-      utm_campaign: data.name,
-      utm_source: this.collection!.name,
-      audience: data.targetAudience,
-      promotionText: data.promotionText,
-      shareImageUrl: data.shareImageUrl,
-      mediums: [] as YpCampaignMediumData[],
-    } as YpCampaignConfigurationData;
-
-    const campaign = (await this.campaignApi.createCampaign(
-      this.collectionType,
-      this.collectionId,
-      {
-        configuration,
+  async createCampaign(event: CustomEvent<YpNewCampaignData>) {
+    const editor = this.newCampaignElement;
+    if (!this.collection || editor.saving) return;
+    const { collectionType, collectionId } = this;
+    const current = () => this.isConnected && this.collectionType === collectionType && this.collectionId === collectionId;
+    const data = event.detail;
+    editor.saving = true;
+    editor.saveFailed = false;
+    try {
+      // Persist the selected channels in the first write. If the link update
+      // fails, links can be rebuilt from the saved campaign ID on next load.
+      const created = await this.campaignApi.createCampaign(collectionType, collectionId, {
+        configuration: {
+          utm_campaign: data.name, utm_source: this.collection.name, audience: data.targetAudience,
+          promotionText: data.promotionText, shareImageUrl: data.shareImageUrl,
+          mediums: data.mediums.map(utm_medium => ({ utm_medium, active: false })),
+        },
+      }) as YpCampaignData | null;
+      if (!current()) return;
+      if (!created?.id || !Array.isArray(created.configuration?.mediums)) {
+        editor.saveFailed = true;
+        return;
       }
-    )) as YpCampaignData;
-
-    campaign.configuration.utm_content = `${campaign.id}`;
-
-    const mediums: YpCampaignMediumData[] = [];
-
-    for (let i = 0; i < data.mediums.length; i++) {
-      const medium = data.mediums[i];
-      mediums.push({
-        utm_medium: medium,
-        finaUrl: this.getTrackingUrl(campaign, medium),
-        active: false,
-      });
+      editor.discard();
+      const { configuration } = this.withTrackingUrls(created);
+      const result = await this.campaignApi.updateCampaign(collectionType, collectionId, created.id, { configuration });
+      if (!current()) return;
+      await this.getCampaigns();
+      if (current() && result?.id !== created.id) this.error = true;
+    } catch {
+      if (current()) editor.saveFailed = this.error = true;
+    } finally {
+      editor.saving = false;
     }
-
-    campaign.configuration.mediums = mediums;
-
-    await this.campaignApi.updateCampaign(
-      this.collectionType,
-      this.collectionId,
-      campaign.id!,
-      {
-        configuration: campaign.configuration,
-      }
-    );
-
-    this.getCampaigns();
   }
 
   async campaignConfigurationUpdated(event: CustomEvent) {
-    await this.campaignApi.updateCampaign(
-      this.collectionType,
-      this.collectionId,
-      event.detail.campaignId,
-      {
-        configuration: event.detail.configuration,
-      }
+    const updated = await this.campaignApi.updateCampaign(
+      this.collectionType, this.collectionId, event.detail.campaignId,
+      { configuration: event.detail.configuration }
     );
+    if (updated?.id !== event.detail.campaignId) {
+      await this.getCampaigns();
+      this.error = true;
+    }
   }
 
   async getCampaigns() {
-    this.campaignToDelete = undefined;
-    this.campaigns = await this.campaignApi.getCampaigns(
-      this.collectionType,
-      this.collectionId
-    );
+    const request = ++this.request;
+    this.error = false;
+    const campaigns = await this.campaignApi.getCampaigns(this.collectionType, this.collectionId);
+    if (this.isConnected && request === this.request) {
+      if (Array.isArray(campaigns)) {
+        this.campaigns = campaigns.map(campaign => this.withTrackingUrls(campaign));
+      } else this.error = true;
+    }
   }
 
   async reallyDeleteCampaign() {
+    if (!this.campaignToDelete || this.deleting) return;
+    this.deleting = true;
+    const id = this.campaignToDelete;
     try {
-      await this.campaignApi.deleteCampaign(
-        this.collectionType,
-        this.collectionId,
-        this.campaignToDelete!
-      );
-    } catch (error) {
-      this.campaignToDelete = undefined;
-      console.error(error);
+      const deleted = await this.campaignApi.deleteCampaign(this.collectionType, this.collectionId, id);
+      if (this.campaignToDelete !== id) return;
+      this.cancelDeleteCampaign();
+      if (deleted === true) await this.getCampaigns();
+      else this.error = true;
+    } finally {
+      this.deleting = false;
     }
-
-    this.getCampaigns();
   }
 
-  deleteCampaign(event: CustomEvent) {
+  deleteCampaign(event: CustomEvent<number>) {
     this.campaignToDelete = event.detail;
-    (this.$$('#deleteConfirmationDialog') as Dialog).show();
+    (this.$$('#deleteConfirmationDialog') as MdDialog).show();
   }
 
   cancelDeleteCampaign() {
     this.campaignToDelete = undefined;
+    (this.$$('#deleteConfirmationDialog') as MdDialog | null)?.close();
   }
 
   static override get styles() {
@@ -171,26 +195,21 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
 
   renderDeleteConfirmationDialog() {
     return html`
-      <md-dialog id="deleteConfirmationDialog" crimClickAction escapeKeyAction>
-        <div class="layout horizontal center-center">
-          <div class="headerText" slot="headline">${this.t('reallyDeletePromotion')}</div>
-        </div>
-        <md-text-button
-          .label="${this.t('cancel')}"
+      <md-dialog id="deleteConfirmationDialog" @cancel=${(event: Event) => {
+        if (this.deleting) event.preventDefault();
+        else this.campaignToDelete = undefined;
+      }}>
+        <div slot="headline">${this.t('reallyDeletePromotion')}</div>
+        <md-text-button .disabled=${this.deleting}
           class="button"
-          dialogAction="cancel"
           @click="${this.cancelDeleteCampaign}"
           slot="actions"
-        >
-        </md-text-button>
-        <md-tonal-button
-          dialogAction="ok"
+        >${this.t('cancel')}</md-text-button>
+        <md-filled-tonal-button .disabled=${this.deleting}
           class="button okButton"
-          .label="${this.t('delete')}"
           @click="${this.reallyDeleteCampaign}"
           slot="actions"
-        >
-        </md-tonal-button>
+        >${this.t('delete')}</md-filled-tonal-button>
       </md-dialog>
     `;
   }
@@ -209,6 +228,7 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
 
   override render() {
     return html`
+      ${this.error ? html`<div role="alert">${this.t('generalError')}</div>` : nothing}
       <yp-new-campaign
         .collectionType="${this.collectionType}"
         .collection="${this.collection}"

@@ -1,0 +1,210 @@
+import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testing/pure";
+import { YpCache } from "../../src/yp-app/YpCache.js";
+import { YpServerApi } from "../../src/common/YpServerApi.js";
+import "../../src/yp-post/yp-post-map.js";
+import type { YpPostMap } from "../../src/yp-post/yp-post-map.js";
+import { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
+import type { YpPostsFilter } from "../../src/yp-post/yp-posts-filter.js";
+import type { MdOutlinedSelect } from "@material/web/select/outlined-select.js";
+
+class SearchList extends YpPostsList {
+  // Exercise the real search, virtualizer and filter, with deterministic page requests.
+  override scrollEvent() {}
+  override renderPostItem(post: YpPostData) { return html`<p>${post.name}</p>`; }
+}
+customElements.define("yp-search-list-test", SearchList);
+
+interface RequestEntry {
+  url: string;
+  signal?: AbortSignal;
+  reply: (page: YpPostsInfoInterface | YpCategoriesCountInfo | null) => void;
+}
+
+const requests: RequestEntry[] = [];
+const delayed = (url: string, signal?: AbortSignal) =>
+  new Promise(resolve => requests.push({ url, signal, reply: resolve }));
+
+function page(ids: number[], total = ids.length): YpPostsInfoInterface {
+  return { posts: ids.map(id => ({ id, name: "Idea " + id }) as YpPostData), totalPostsCount: total };
+}
+
+function group(id = 1, categories: number[] = []) {
+  return {
+    id, configuration: {}, Categories: categories.map(id => ({ id, name: "Area / " + id })),
+  } as YpGroupData;
+}
+
+function counts(id: number): YpCategoriesCountInfo {
+  return { categoriesCount: [{ category_id: id, count: id }], allPostCount: id };
+}
+
+async function list(data = group()) {
+  const result = await fixture<SearchList>(html`<yp-search-list-test .group=${data}></yp-search-list-test>`);
+  await result.updateComplete;
+  return result;
+}
+
+beforeEach(() => {
+  requests.length = 0;
+  window.appGlobals = {
+    theme: {}, locale: "en", originalQueryParameters: {}, activity() {},
+    i18nTranslation: { t: (k: string) => k },
+  } as unknown as typeof window.appGlobals;
+  window.appGlobals.cache = new YpCache();
+  window.serverApi = new YpServerApi();
+  window.serverApi.getGroupPosts = delayed;
+  window.serverApi.getCategoriesCount = (id, status, signal) => delayed("counts/" + id + "/" + status, signal);
+});
+
+afterEach(() => fixtureCleanup());
+
+it("ignores out-of-order and superseded results even when the transport ignores abort", async () => {
+  const el = await list();
+  const totals: unknown[] = [];
+  el.addEventListener("yp-post-count", e => totals.push((e as CustomEvent).detail));
+  expect(requests[0].url).to.equal("/api/groups/1/posts/newest/null/open?offset=0");
+  const field = el.shadowRoot!.querySelector<HTMLInputElement>("#searchInput")!;
+  field.value = "  tré / hús?x=1&b#  ";
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await el.updateComplete;
+  expect(requests[0].signal?.aborted).to.be.true;
+  expect(requests[1].url).to.equal("/api/groups/1/search/tr%C3%A9%20%2F%20h%C3%BAs%3Fx%3D1%26b%23?offset=0");
+  field.value = "lighting";
+  el._search();
+  await el.updateComplete;
+  expect(requests[1].signal?.aborted).to.be.true;
+  const latest = requests[2];
+  latest.reply(page([7]));
+  await waitUntil(() => el.postsCount === 1);
+  requests[1].reply(page([2, 3]));
+  requests[0].reply(page([1]));
+  await Promise.resolve();
+  expect(el.posts?.map(post => post.id)).to.eql([7]);
+  expect(totals).to.eql([{ type: "open", count: undefined }]);
+  const cache = window.appGlobals.cache;
+  expect(cache.currentPostListForGroup[1]).to.eql(el.posts);
+  expect(cache.getPostCountsForGroup(1)).to.equal(1);
+  expect(cache.getCurrentPostListRequestForGroup(1)?.urlWithoutOffset).to.equal("/api/groups/1/search/lighting");
+  expect(Object.keys(cache.postItemsCache)).to.eql(["7"]);
+});
+
+it("replaces a stale group and filter, and never hides controls after an empty result", async () => {
+  const el = await list();
+  el.searchingFor = "trees";
+  await el.updateComplete;
+  el.group = group(8);
+  await el.updateComplete;
+  expect(el.searchingFor).to.be.undefined;
+  el.filter = "top";
+  await el.updateComplete;
+  el.categoryId = 4;
+  await el.updateComplete;
+  expect(requests.at(-1)!.url).to.equal("/api/groups/8/posts/top/4/open?offset=0");
+  el.searchingFor = "nothing";
+  await el.updateComplete;
+  const latest = requests.at(-1)!;
+  for (const item of requests.slice(0, -1)) {
+    expect(item.signal?.aborted).to.be.true;
+    item.reply(page([88]));
+  }
+  latest.reply(page([]));
+  await waitUntil(() => el.noPosts);
+  expect(el.shadowRoot!.textContent).to.include("noMatchingIdeas");
+  expect(el.shadowRoot!.querySelector<HTMLElement>(".searchContainer")?.hidden).to.be.false;
+  expect(window.appGlobals.cache.currentPostListForGroup[1]).to.be.undefined;
+  expect(window.appGlobals.cache.currentPostListForGroup[8]).to.eql([]);
+  el.shadowRoot!.querySelector<HTMLElement>(".clear-search-trigger")!.click();
+  await el.updateComplete;
+  expect(requests.at(-1)!.url).to.equal("/api/groups/8/posts/top/4/open?offset=0");
+});
+
+it("preserves the page offset on failure, retries once and handles duplicate boundary rows", async () => {
+  const el = await list();
+  requests[0].reply(page([1, 2], 5));
+  await waitUntil(() => el.moreToLoad);
+  const failed = el._loadMoreData();
+  void el._loadMoreData();
+  expect(requests).to.have.length(2);
+  requests[1].reply(null);
+  await failed;
+  await el.updateComplete;
+  expect(el.posts).to.have.length(2);
+  el.shadowRoot!.querySelector<HTMLElement>('[role="alert"] md-text-button')!.click();
+  expect(requests[2].url).to.equal(requests[1].url);
+  expect(requests[2].url).to.include("offset=2");
+  requests[2].reply(page([2, 3], 5));
+  await waitUntil(() => el.moreToLoad);
+  const last = el._loadMoreData();
+  expect(requests[3].url).to.include("offset=4");
+  requests[3].reply(page([4], 5));
+  await last;
+  expect(el.posts?.map(post => post.id)).to.eql([1, 2, 3, 4]);
+  expect(el.moreToLoad).to.be.false;
+});
+
+it("cancels on detach and resumes an interrupted first page on reconnect", async () => {
+  const el = await list();
+  const parent = el.parentElement!;
+  el.remove();
+  expect(requests[0].signal?.aborted).to.be.true;
+  requests[0].reply(page([5]));
+  await el.updateComplete;
+  expect(el.posts).to.be.undefined;
+  parent.append(el);
+  await waitUntil(() => requests.length === 2);
+  requests[1].reply(page([2]));
+  await waitUntil(() => el.posts?.[0]?.id === 2);
+});
+
+it("scopes category counts to the active group and selects by ID without mutating source categories", async () => {
+  const data = group(8, [4, 5]);
+  const el = await list(group(1, [9]));
+  await waitUntil(() => requests.some(r => r.url === "counts/1/open"));
+  el.group = data;
+  await waitUntil(() => requests.some(r => r.url === "counts/8/open"));
+  const stale = requests.find(r => r.url === "counts/1/open")!;
+  expect(stale.signal?.aborted).to.be.true;
+  requests.find(r => r.url === "counts/8/open")!.reply(counts(5));
+  stale.reply(counts(9));
+  const filter = el.shadowRoot!.querySelector<YpPostsFilter>("#postsFilter")!;
+  await waitUntil(() => !!filter.shadowRoot?.querySelector("#categoriesMenu"));
+  const menu = filter.shadowRoot!.querySelector<MdOutlinedSelect>("#categoriesMenu")!;
+  await menu.updateComplete;
+  expect(menu.querySelectorAll("md-select-option")).to.have.length(2);
+  expect(menu.displayText).to.equal("categories.the_all (5)");
+  expect(menu.querySelector("yp-image")).to.equal(null);
+  expect(data.Categories![1].count).to.be.undefined;
+  menu.value = "5";
+  menu.dispatchEvent(new Event("change"));
+  await el.updateComplete;
+  expect(el.categoryId).to.equal(5);
+  expect(menu.displayText).to.equal("Area / 5 (5)");
+  expect(requests.at(-1)!.url).to.include("/posts/newest/5/open?offset=0");
+  expect(filter.buildPostsUrlPath()).to.equal("/group/8/open/posts/newest/5/Area%20%2F%205");
+});
+
+it("shows only current locations, includes zero coordinates, and retries a failed request", async () => {
+  const loads: { id: number; signal?: AbortSignal; reply: (value: unknown) => void }[] = [];
+  window.serverApi.getPostLocations = (_type, id, signal) =>
+    new Promise(resolve => loads.push({ id, signal, reply: resolve }));
+  const map = await fixture<YpPostMap>(html`<yp-post-map collectionType="group" .collectionId=${1}></yp-post-map>`);
+  map.collectionId = 2;
+  await map.updateComplete;
+  expect(loads[0].signal?.aborted).to.equal(true);
+  expect(loads[1].id).to.equal(2);
+  loads[1].reply(null);
+  const retry = () => map.shadowRoot!.querySelector<HTMLElement>(".retry");
+  await waitUntil(() => !!retry());
+  retry()!.click();
+  const location = { latitude: 0, longitude: -1 };
+  loads[2].reply([{ id: 2, name: "Current", location, Group: group(2) }]);
+  loads[0].reply([{ id: 1, name: "Previous", location, Group: group(1) }]);
+  await waitUntil(() => !!map.shadowRoot?.querySelector(".places"));
+  expect(map.shadowRoot!.querySelector("a")?.pathname).to.equal("/post/2");
+  expect(map.shadowRoot!.textContent).not.to.include("Previous");
+  expect(map.shadowRoot!.querySelector("lit-google-map")).to.equal(null);
+  document.dispatchEvent(new CustomEvent("yp-refresh-group-posts"));
+  expect(loads.length).to.equal(4);
+  map.remove();
+  expect(loads[3].signal?.aborted).to.equal(true);
+});

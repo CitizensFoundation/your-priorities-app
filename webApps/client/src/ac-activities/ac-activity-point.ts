@@ -121,7 +121,6 @@ export class AcActivityPoint extends YpBaseElementWithLogin {
                   class="post-name withCursor"
                   href="${this.pointUrl}"
                   @click="${this._goToPoint}"
-                  aria-label="${this.activity.Post!.name}"
                 >
                   <yp-magic-text
                     textOnly

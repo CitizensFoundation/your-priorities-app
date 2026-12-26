@@ -1,0 +1,211 @@
+import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import { YpTestHelpers } from "../../src/common/test/setup-app.js";
+import type { YpStructuredQuestionEdit } from "../../src/yp-survey/yp-structured-question-edit.js";
+import type { YpMagicText } from "../../src/yp-magic-text/yp-magic-text.js";
+import type { YpPostListItem } from "../../src/yp-post/yp-post-list-item.js";
+import type { YpPostCard } from "../../src/yp-post/yp-post-card.js";
+import type { YpPostHeader } from "../../src/yp-post/yp-post-header.js";
+import type { YpRegistrationQuestions } from "../../src/yp-user/yp-registration-questions.js";
+import { YpSurveyHelpers } from "../../src/yp-survey/YpSurveyHelpers.js";
+import "../../src/yp-post/yp-post-list-item.js";
+import "../../src/yp-post/yp-post-card.js";
+import "../../src/yp-post/yp-post-header.js";
+import "../../src/yp-user/yp-registration-questions.js";
+
+function idea(id: number) {
+  const post = YpTestHelpers.getPost();
+  post.id = id;
+  post.language = "is";
+  post.Group.configuration.structuredQuestionsJson = [
+    { uniqueId: "hidden", type: "textField", text: "Private", hiddenToUser: true },
+    { uniqueId: "where", type: "radios", text: "Hvar", radioButtons: [{ text: "A" }, { text: "B" }] },
+    { uniqueId: "count", type: "numberField", text: "Number" },
+    { uniqueId: "agree", type: "checkbox", text: "Agree" },
+  ];
+  post.public_data = {
+    law_issue: { sessionId: "", issueId: "", issueStatus: "" },
+    transcript: { text: "", inProgress: false, noMachineTranslation: false, userEdited: false, language: "is" },
+    structuredAnswersJson: [
+      { uniqueId: "hidden", value: "Confidential" },
+      { uniqueId: "where", value: "Reykjavík" },
+      { uniqueId: "count", value: 0 },
+      { uniqueId: "agree", value: false },
+    ],
+  };
+  return post;
+}
+
+const reply = (label: string) => [
+  ["Hidden", "Where", "A", "B", "Number", "Agree"],
+  ["Confidential", label, "0", "false"],
+];
+
+describe("Structured idea responses", () => {
+  before(async () => {
+    YpTestHelpers.getFetchMock();
+    await YpTestHelpers.setupApp();
+  });
+
+  it("omits hidden answers and preserves zero and No on all three surfaces", async () => {
+    const post = idea(1);
+    const views = [
+      await fixture<YpPostListItem>(html`<yp-post-list-item .post=${post}></yp-post-list-item>`),
+      await fixture<YpPostCard>(html`<yp-post-card .post=${post}></yp-post-card>`),
+      await fixture<YpPostHeader>(html`<yp-post-header .post=${post}></yp-post-header>`),
+    ];
+    for (const view of views) {
+      const description = view.shadowRoot!.querySelector<YpMagicText>("#description")!;
+      await description.updateComplete;
+      const text = description.shadowRoot!.textContent!;
+      expect(text).to.include("Reykjavík");
+      expect(text).to.include("0");
+      expect(text).to.include("No");
+      expect(text).not.to.include("Confidential");
+      expect(text).not.to.include("Private");
+    }
+  });
+
+  it("keeps answers with the right idea and resets them on partial translations", async () => {
+    const requests: { resolve: (data: unknown) => void; signal?: AbortSignal }[] = [];
+    const original = window.serverApi.getSurveyTranslations;
+    window.serverApi.getSurveyTranslations = (_post, _language, signal) =>
+      new Promise(resolve => requests.push({ resolve, signal }));
+    try {
+      const view = await fixture<YpPostListItem>(html`<yp-post-list-item .post=${idea(12)}></yp-post-list-item>`);
+      view.autoTranslate = true;
+      await view.updateComplete;
+      view.post = idea(13);
+      await view.updateComplete;
+      expect(requests[0].signal?.aborted).to.equal(true);
+      requests[1].resolve(reply("New idea"));
+      await waitUntil(() => view.structuredAnswerSummary.includes("New idea"));
+      requests[0].resolve(reply("Obsolete"));
+      await Promise.resolve();
+      expect(view.structuredAnswersFormatted).to.include("Where");
+      expect(view.structuredAnswersFormatted).not.to.include("Confidential");
+      expect(view.structuredAnswerSummary).not.to.include("Obsolete");
+      expect(view.post.public_data!.structuredAnswersJson![1].value).to.equal("Reykjavík");
+
+      view.language = "es";
+      await view.updateComplete;
+      requests[2].resolve([["Wrong length"], []]);
+      await Promise.resolve();
+      expect(view.structuredAnswerSummary).to.include("Reykjavík");
+      expect(view.structuredAnswerSummary).not.to.include("New idea");
+    } finally {
+      window.serverApi.getSurveyTranslations = original;
+    }
+  });
+
+  it("maps all types of choice without modifying the form or shifting later questions", () => {
+    const questions: YpStructuredQuestionData[] = [
+      { type: "radios", text: "One", radioButtons: [{ text: "a" }] },
+      { type: "checkboxes", text: "Two", checkboxes: [{ text: "b" }, { text: "c" }] },
+      { type: "dropdown", text: "Three", dropdownOptions: [{ text: "d", isSpecify: true }] },
+    ];
+    const labels = ["Uno", "A", "Dos", "B", "C", "Tres", "D"];
+    const result = YpSurveyHelpers.translatedQuestions(questions, labels)!;
+    expect(result.map(question => question.text)).to.deep.equal(["Uno", "Dos", "Tres"]);
+    expect(result[1].checkboxes?.[1].originalText).to.equal("c");
+    expect(result[2].dropdownOptions?.[0]).to.deep.include({ text: "D", isSpecify: true });
+    expect(questions[0].radioButtons?.[0].text).to.equal("a");
+    expect(YpSurveyHelpers.translatedQuestions(questions, labels.slice(1))).to.equal(undefined);
+  });
+
+  it("cancels registration translations on group changes and resets the original questions", async () => {
+    const original = window.serverApi.getTranslatedRegistrationQuestions;
+    const requests: { resolve: (data: unknown) => void; signal?: AbortSignal }[] = [];
+    window.serverApi.getTranslatedRegistrationQuestions = (_group, _language, signal) =>
+      new Promise(resolve => requests.push({ resolve, signal }));
+    const group = YpTestHelpers.getGroup();
+    group.language = "is";
+    group.configuration.registrationQuestionsJson = [{ type: "textField", text: "Nafn", uniqueId: "name" }];
+    try {
+      const form = await fixture<YpRegistrationQuestions>(html`
+        <yp-registration-questions .group=${group}></yp-registration-questions>`);
+      form.autoTranslate = true;
+      await form.updateComplete;
+      form.group = { ...group, id: 28 };
+      await form.updateComplete;
+      expect(requests[0].signal?.aborted).to.equal(true);
+      requests[1].resolve(["Name"]);
+      await waitUntil(() => form.structuredQuestions?.[0].text === "Name");
+      requests[0].resolve(["Previous"]);
+      await Promise.resolve();
+      expect(form.structuredQuestions?.[0].text).to.equal("Name");
+      form.autoTranslate = false;
+      await form.updateComplete;
+      expect(form.structuredQuestions?.[0].text).to.equal("Nafn");
+    } finally {
+      window.serverApi.getTranslatedRegistrationQuestions = original;
+    }
+  });
+
+  it("restores a required dropdown and retains the original choice when labels change", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "dropdown", uniqueId: "area", text: "Area", required: true,
+      dropdownOptions: [{ text: "North" }, { text: "South" }],
+    };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .question=${question} .index=${1}></yp-structured-question-edit>`);
+    expect(editor.checkValidity()).to.equal(false);
+    const select = editor.$$("#structuredQuestion_1") as HTMLSelectElement;
+    select.value = "South";
+    select.dispatchEvent(new Event("change"));
+    expect(editor.checkValidity()).to.equal(true);
+    expect(editor.getAnswer()).to.deep.equal({ uniqueId: "area", value: "South" });
+    editor.question = YpSurveyHelpers.translatedQuestions([question], ["Zona", "Norte", "Sur"])![0];
+    await editor.updateComplete;
+    expect(editor.shadowRoot!.textContent).to.include("Sur");
+    expect(editor.getAnswer()?.value).to.equal("South");
+    editor.structuredAnswers = [{ uniqueId: "area", value: "North" }];
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal("North");
+    expect(question.value).to.equal(undefined);
+  });
+
+  it("round-trips saved choices and enforces the maximum on the actual checkbox controls", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "checkboxes", uniqueId: "travel", text: "How do you get here?", maxLength: 2,
+      checkboxes: [{ text: "Walk" }, { text: "Cycle" }, { text: "Other", isSpecify: true }],
+    };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${question}
+        .structuredAnswers=${[{ uniqueId: "travel", value: "Walk,Other:Bus" }]}>
+      </yp-structured-question-edit>`);
+    const boxes = editor.shadowRoot!.querySelectorAll<HTMLInputElement>("md-checkbox");
+    expect(editor.getAnswer()?.value).to.equal("Walk,Other:Bus");
+    expect(boxes[1].disabled).to.equal(true);
+    boxes[0].checked = false;
+    boxes[0].dispatchEvent(new Event("change"));
+    expect(boxes[1].disabled).to.equal(false);
+    expect(editor.getAnswer()?.value).to.equal("Other:Bus");
+    editor.question = YpSurveyHelpers.translatedQuestions([question], ["Viaje", "Caminar", "Bici", "Otro"])![0];
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal("Other:Bus");
+    expect(boxes[0].checked).to.equal(false);
+    boxes[2].checked = false;
+    boxes[2].dispatchEvent(new Event("change"));
+    expect(editor.$$("#structuredQuestion_0_2_checkboxOther")!.hidden).to.equal(true);
+    expect(editor.getAnswer()).to.equal(undefined);
+  });
+
+  it("restores numeric zero and false without mutating the shared question", async () => {
+    const quantity = { type: "numberField", uniqueId: "count", text: "How many?", required: true };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .question=${quantity} .index=${2}
+        .structuredAnswers=${[{ uniqueId: "count", value: 0 }, { uniqueId: "accept", value: false }]}>
+      </yp-structured-question-edit>`);
+    expect(editor.getAnswer()?.value).to.equal(0);
+    expect(editor.checkValidity()).to.equal(true);
+    expect(quantity.type).to.equal("numberField");
+    editor.question = { uniqueId: "accept", text: "Confirm", type: "checkbox", required: true };
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal(false);
+    expect(editor.checkValidity()).to.equal(false);
+    editor.setAnswer(true);
+    expect(editor.checkValidity()).to.equal(true);
+    editor.setAnswer("false");
+    expect(editor.getAnswer()?.value).to.equal(false);
+  });
+});

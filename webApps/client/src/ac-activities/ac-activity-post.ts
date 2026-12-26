@@ -1,3 +1,4 @@
+import "../yp-post/yp-post-cover-media.js";
 import { html, css } from 'lit';
 import { customElement } from 'lit/decorators.js';
 import { YpNavHelpers } from '../common/YpNavHelpers.js';
@@ -180,7 +181,6 @@ export class AcActivityPost extends YpPostBaseWithAnswers(
                 class="layout vertical hasPointer"
                 href="${this.postUrl}"
                 @click="${this._goToPost}"
-                aria-label="${this.activity.Post.name}"
               >
                 ${this.renderPostLinkContent(true)}
               </a>
@@ -238,11 +238,11 @@ export class AcActivityPost extends YpPostBaseWithAnswers(
             id="description"
             textType="postContent"
             .contentLanguage="${post.language}"
-            .content="${this.structuredAnswersFormatted}"
+            .content="${post.public_data?.structuredAnswersJson ? this.structuredAnswersFormatted : post.description}"
             ?noUserInfo="${!post.Group.configuration
               .showWhoPostedPosts}"
             simpleFormat
-            skipSanitize
+            ?disableTranslation=${!!post.public_data?.structuredAnswersJson}
             .contentId="${post.id}"
             class="description"
             .truncate="${post.Group.configuration
@@ -264,9 +264,9 @@ export class AcActivityPost extends YpPostBaseWithAnswers(
     `;
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
-    this.post = this.activity.Post;
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    this.post = this.activity?.Post;
+    super.willUpdate(changes);
   }
 
   get postUrl() {

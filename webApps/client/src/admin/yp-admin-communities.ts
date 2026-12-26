@@ -1,3 +1,4 @@
+import "../common/yp-image.js";
 import { css, html } from "lit";
 import { property, customElement, query } from "lit/decorators.js";
 

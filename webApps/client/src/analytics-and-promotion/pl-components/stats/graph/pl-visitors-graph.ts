@@ -1,19 +1,11 @@
 import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 
-import Chart from 'chart.js/auto';
-import { navigateToQuery } from '../../query';
-import numberFormatter, {
-  durationFormatter,
-} from '../../util/number-formatter.js';
+import { METRIC_MAPPING } from "./metrics.js";
 import * as api from '../../api.js';
 import * as storage from '../../util/storage.js';
-import { GraphTooltip, buildDataSet, dateFormatter } from './graph-util.js';
-import * as url from '../../util/url.js';
 import './pl-top-stats.js';
 import './pl-line-graph.js';
-import { PlausibleStyles } from '../../plausibleStyles';
-import { PlausibleBaseElement } from '../../pl-base-element';
 import { PlausibleBaseElementWithState } from '../../pl-base-element-with-state';
 
 @customElement('pl-visitors-graph')
@@ -43,14 +35,13 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
     return [...super.styles];
   }
 
- override connectedCallback(): void {
+  override connectedCallback(): void {
     super.connectedCallback();
 
     this.metric = storage.getItem(`metric__${this.site.domain}`) || 'visitors';
 
-    this.updateMetric = this.updateMetric.bind(this);
-    this.fetchGraphData = this.fetchGraphData.bind(this);
-    this.fetchTopStatData = this.fetchTopStatData.bind(this);
+    this.timer?.onTick(this.fetchGraphData, this.connectionSignal);
+    this.timer?.onTick(this.fetchTopStatData, this.connectionSignal);
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>): void {
@@ -90,13 +81,10 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
   override firstUpdated() {
     this.fetchGraphData();
     this.fetchTopStatData();
-    if (this.timer) {
-      this.timer.onTick(this.fetchGraphData);
-      this.timer.onTick(this.fetchTopStatData);
-    }
+
   }
 
-  updateMetric(newMetric: string) {
+  updateMetric = (newMetric: string) => {
     if (newMetric === this.metric) {
       storage.setItem(`metric__${this.site.domain}`, '');
       //this.metric = '';
@@ -105,12 +93,9 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
       storage.setItem(`metric__${this.site.domain}`, newMetric);
       this.metric = newMetric;
     }
-  }
+  };
 
-  ///api/stats/localhost/sources?period=day&date=2022-08-14&filters=%7B%7D&with_imported=true&show_noref=false
-  ///api/stats/localhost/sources?period=day&date=2022-08-14&filters=%7B%7D&with_imported=true&show_noref=false
-
-  fetchGraphData() {
+  fetchGraphData = () => {
     if (this.metric) {
       api
         .get(
@@ -123,9 +108,9 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
           this.graphData = res;
         });
     }
-  }
+  };
 
-  fetchTopStatData() {
+  fetchTopStatData = () => {
     api
       .get(
         this.proxyUrl,
@@ -144,7 +129,7 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
         }
         this.topStatData = res;
       });
-  }
+  };
 
   renderInner() {
     const theme =
@@ -153,7 +138,7 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
     return html`
       <pl-line-graph
         .graphData="${this.graphData}"
-        .topStatData="${this.topStatData}"
+        .topStatData=${this.topStatData ?? undefined}
         .site="${this.site}"
         .query="${this.query}"
         .darkTheme="${theme}"
@@ -179,45 +164,10 @@ export class PlausibleVisitorsGraph extends PlausibleBaseElementWithState {
       </div>
     </div>
   ${this.topStatData ? this.renderInner() : nothing}
-</div>
 
 `;
   }
 }
 
-export const METRIC_MAPPING: Record<string, string> = {
-  'Unique visitors (last 30 min)': 'visitors',
-  'Pageviews (last 30 min)': 'pageviews',
-  'Unique visitors': 'visitors',
-  'Visit duration': 'visit_duration',
-  'Total pageviews': 'pageviews',
-  'Bounce rate': 'bounce_rate',
-  'Unique conversions': 'conversions',
-  // 'Time on Page': 'time',
-  // 'Conversion rate': 'conversion_rate',
-  // 'Total conversions': 't_conversions',
-};
-
-export const METRIC_LABELS: Record<string, string> = {
-  visitors: 'Visitors',
-  pageviews: 'Pageviews',
-  bounce_rate: 'Bounce Rate',
-  visit_duration: 'Visit Duration',
-  conversions: 'Converted Visitors',
-  // 'time': 'Time on Page',
-  // 'conversion_rate': 'Conversion Rate',
-  // 't_conversions': 'Total Conversions'
-};
-
-export const METRIC_FORMATTER: Record<string, any> = {
-  visitors: numberFormatter,
-  pageviews: numberFormatter,
-  bounce_rate: (number: number) => `${number}%`,
-  visit_duration: durationFormatter,
-  conversions: numberFormatter,
-  // 'time': durationFormatter,
-  // 'conversion_rate': (number) => (`${Math.max(number, 100)}%`),
-  // 't_conversions': numberFormatter
-};
-
-//const LineGraphWithRouter = withRouter(LineGraph)
+// Preserve the existing SDK exports.
+export { METRIC_MAPPING, METRIC_FORMATTER, METRIC_LABELS } from "./metrics.js";

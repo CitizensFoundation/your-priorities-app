@@ -1,0 +1,196 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { readFile } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+import type { AddressInfo } from "node:net";
+
+const publicDir = resolve("test-results/production/public");
+const types: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json", ".css": "text/css", ".svg": "image/svg+xml",
+  ".png": "image/png", ".jpg": "image/jpeg", ".woff2": "font/woff2", ".ttf": "font/ttf",
+};
+
+export function data() {
+  const domain = {
+    id: 1, name: "Community Forum", domain_name: "Community Forum",
+    configuration: {}, status: "active", counter_posts: 3, counter_points: 12, counter_users: 36,
+  };
+  const community = { ...domain, id: 2, name: "Northside", domain_id: 1, Domain: domain };
+  const group = {
+    ...domain, name: "Safer streets", access: 0, community_id: 2, Community: community,
+    objectives: "Which improvements should we fund this year? Vote for your priorities or propose an idea.",
+    configuration: {
+      groupType: 0, canVote: true, hidePostCover: true, makeMapViewDefault: false,
+    } as Record<string, unknown>,
+    Categories: [] as { id: number; name: string }[],
+  };
+  const posts = [
+    ["Add a crossing at the school", "Help children cross safely at the busy junction on Park Road."],
+    ["Plant trees on Main Street", "Create more shade on the walk to the library."],
+    ["Improve lighting near the park", "Make the footpath easier to see on winter evenings."],
+  ].map(([name, description], index) => ({
+    id: 41 + index, name, description, Group: group, group_id: group.id,
+    user_id: 42, User: { id: 42, name: "Lee" }, language: "en",
+    counter_endorsements_up: 24 - index, counter_endorsements_down: 2,
+    counter_points: 4, public_data: {} as Record<string, unknown>, PostHeaderImages: [], PostImages: [],
+    created_at: "2026-05-24T09:00:00Z", updated_at: "2026-05-24T09:00:00Z",
+  }));
+  return { domain, community, group, posts };
+}
+
+function json(response: ServerResponse, body: unknown, status = 200) {
+  response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  response.end(JSON.stringify(body));
+}
+
+export async function startFixture() {
+  const { domain, community, group, posts } = data();
+  const state = {
+    domain, community, group, posts, userId: 0, rejectVotes: false, workerRevision: 1,
+    rejectRatings: false, rejectLogout: false,
+    votes: new Map<number, { id: number; post_id: number; value: number; user_id: number; Post: { group_id: number } }>(),
+    searchDelays: new Map<string, number>(),
+    pageSize: 100,
+    requestedAssets: [] as string[],
+    requests: [] as { method: string; url: string; body: string }[],
+    uploads: [] as { kind: string; contentType?: string; bytes: Buffer }[],
+    failAssets: new Set<string>(),
+  };
+  async function serve(req: IncomingMessage, res: ServerResponse) {
+    const url = new URL(req.url!, "http://localhost");
+    const path = url.pathname;
+    if (path.startsWith("/api/") || path.startsWith("/upload/")) {
+      const buffers: Buffer[] = [];
+      for await (const item of req) buffers.push(item);
+      const body = Buffer.concat(buffers);
+      if (path.startsWith("/upload/")) {
+        state.uploads.push({ kind: path.slice(8), contentType: req.headers["content-type"], bytes: body });
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      state.requests.push({ method: req.method!, url: path + url.search, body: body.toString() });
+      if (path === "/api/domains") return json(res, { domain });
+      if (path.endsWith("/isloggedin")) return json(res, state.userId ? {
+        id: state.userId, name: "Alex", profile_data: {}, Endorsements: [...state.votes.values()].filter(v => v.user_id === state.userId), PointQualities: [], Ratings: [],
+      } : { notLoggedIn: true });
+      if (path.endsWith("/logout")) {
+        if (state.rejectLogout) return json(res, {}, 503);
+        state.userId = 0;
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("OK");
+        return;
+      }
+      if (path.endsWith("/AutoTranslation")) return json(res, { hasAutoTranslation: false });
+      if (path.endsWith("/hasVideoUploadSupport")) return json(res, { hasVideoUploadSupport: true, hasTranscriptSupport: false });
+      if (path.endsWith("/hasAudioUploadSupport")) return json(res, { hasAudioUploadSupport: true });
+      if (path.endsWith("/adminRights") || path.endsWith("/promoterRights") || path.endsWith("/memberships")) {
+        return json(res, { GroupUsers: [], DomainUsers: [], CommunityUsers: [], GroupAdmins: [], DomainAdmins: [], CommunityAdmins: [] });
+      }
+      if (path === "/api/notifications") return json(res, { notifications: [], unseenCount: 0 });
+      if (path.endsWith("/pages") || path.endsWith("/my_domains")) return json(res, []);
+      if (path === "/api/groups/1") return json(res, { group, hasNonOpenPosts: false });
+      if (path === "/api/groups/1/post_locations") return json(res, [{
+        ...posts[0], location: { latitude: 64.15, longitude: -21.94 },
+      }]);
+      const folder = { ...community, id: 3, name: "Neighborhoods", is_community_folder: true };
+      if (path === "/api/domains/1") return json(res, { ...domain, Communities: [folder] });
+      if (path === "/api/communities/3") return json(res, folder);
+      if (path === "/api/communities/3/communityFolders") return json(res, {
+        ...folder, Communities: [{ ...community, Domain: undefined, in_community_folder_id: 3 }],
+      });
+      if (path === "/api/communities/2") return json(res, {
+        ...community, CommunityFolder: folder, Groups: [group],
+      });
+      if (path.endsWith("/checkNonOpenPosts")) return json(res, { hasNonOpenPosts: false });
+      if (path.startsWith("/api/groups/1/categories_count/")) return json(res, {
+        allPostCount: posts.length, categoriesCount: group.Categories.map(item => ({ category_id: item.id, count: 1 })),
+      });
+      if (path.startsWith("/api/groups/1/posts/")) {
+        const start = Number(url.searchParams.get("offset"));
+        return json(res, { posts: posts.slice(start, start + state.pageSize), totalPostsCount: posts.length });
+      }
+      if (path.startsWith("/api/groups/1/search/")) {
+        const term = decodeURIComponent(path.split("/").at(-1)!).toLowerCase();
+        if (state.searchDelays.has(term)) {
+          await new Promise(resolve => setTimeout(resolve, state.searchDelays.get(term)));
+        }
+        const result = posts.filter(item => item.name.toLowerCase().includes(term));
+        return json(res, { posts: result, totalPostsCount: result.length });
+      }
+      const post = path.match(/^\/api\/posts?\/(\d+)$/);
+      if (post) return json(res, posts.find(row => row.id === Number(post[1])));
+      if (path.endsWith("/navigation")) return json(res, {
+        currentPostIndex: 0, nextPostId: 42, totalPostsCount: 3,
+        context: { groupId: 1, filter: "newest", statusFilter: "open" },
+      });
+      if (path.endsWith("/points")) return json(res, { points: [], count: 0 });
+      const rating = path.match(/^\/api\/ratings\/(\d+)\/(\d+)$/);
+      if (rating) {
+        if (state.rejectRatings) return json(res, {}, 503);
+        const post = posts.find(row => row.id === Number(rating[1]))!;
+        if (req.method === "DELETE") {
+          post.public_data.ratings = [];
+          res.writeHead(200, { "Content-Type": "text/plain" });
+          res.end("OK");
+          return;
+        }
+        const { value } = JSON.parse(body.toString());
+        const type_index = Number(rating[2]);
+        post.public_data.ratings = { [type_index]: { count: 1, averageRating: value } };
+        return json(res, { rating: { id: 8, post_id: post.id, type_index, value }, post });
+      }
+      if (path.endsWith("/endorse")) {
+        if (state.rejectVotes) return json(res, { error: "try again" }, 503);
+        const { post_id, value } = JSON.parse(body.toString());
+        const old = state.votes.get(post_id);
+        const endorsement = { id: 7, post_id, value: req.method === "DELETE" ? 0 : value, user_id: state.userId,
+          Post: { group_id: group.id } };
+        state.votes.set(post_id, endorsement);
+        return json(res, { endorsement, oldEndorsementValue: old?.value });
+      }
+      if (path.includes("/createAndGetPreSignedUploadUrl")) {
+        const video = path.includes("/videos/");
+        return json(res, {
+          presignedUrl: `/upload/${video ? "video" : "audio"}`, [video ? "videoId" : "audioId"]: 9,
+        });
+      }
+      if (path.endsWith("/startTranscodingLoggedIn")) return json(res, { transcodingJobId: "fixture-job" });
+      if (path.endsWith("/getTranscodingJobStatus")) return json(res, { status: "Complete" });
+      return json(res, {});
+    }
+    if (path === "/manifest.json") return json(res, { name: "Your Priorities" });
+    state.requestedAssets.push(path);
+    if (state.failAssets.has(path)) {
+      res.writeHead(503, { "Content-Type": "text/javascript", "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+    // The tenant server supplies its own web manifest icon directory.
+    // A Firefox service worker can forward a navigation without Sec-Fetch-Mode.
+    // Just like the SPA host, serve the entry for extensionless client routes.
+    const name = !extname(path)
+      ? "/index.html" : path.replace(/^\/images\/XmanifestPathX\//, "/images/manifest_yp/");
+    const file = resolve(publicDir, "." + name);
+    if (!file.startsWith(publicDir + sep)) return json(res, {}, 404);
+    const content = await readFile(file).catch(() => null);
+    if (!content) return json(res, {}, 404);
+    res.writeHead(200, { "Content-Type": types[extname(file)] || "application/octet-stream" });
+    if (path === "/sw.js") res.write("// Revision " + state.workerRevision + "\n");
+    res.end(content);
+  }
+
+  const server = createServer((req, res) => {
+    void serve(req, res).catch(error => {
+      console.error(error);
+      if (!res.headersSent) json(res, {}, 500);
+      else res.end();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+  return { origin, state, close: () => { server.closeAllConnections(); server.close(); } };
+}

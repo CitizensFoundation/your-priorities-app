@@ -99,7 +99,6 @@ export class YpCollectionHeader extends YpBaseElement {
   }
 
   _menuSelection(event: CustomEvent) {
-    debugger;
     if (this.collection) {
       if (event.detail.item.id === "editMenuItem")
         window.location.href = `/admin/${this.collectionType}/${this.collection.id}`;
@@ -242,11 +241,15 @@ export class YpCollectionHeader extends YpBaseElement {
       super.styles,
       css`
         .stats {
-          width: 100%;
-          text-align: right;
-          justify-content: flex-end;
-          margin-left: -8px;
-          margin-top: 8px;
+          --yp-stats-align: flex-start;
+          justify-content: flex-start;
+          margin-top: 0.875rem;
+        }
+
+        #card {
+          flex: 1 1 20rem;
+          min-width: 0;
+          overflow-wrap: anywhere;
         }
 
         md-filled-tonal-icon-button {
@@ -264,8 +267,8 @@ export class YpCollectionHeader extends YpBaseElement {
 
         .nameAndActions {
           width: 100%;
-          margin-top: 64px;
-          margin-bottom: 24px;
+          margin-top: 1.75rem;
+          margin-bottom: 0.625rem;
         }
 
         .allContent {
@@ -273,7 +276,7 @@ export class YpCollectionHeader extends YpBaseElement {
           margin-right: 64px;
         }
 
-        @media (max-width: 600px) {
+        @media (max-width: 960px) {
           .allContent {
             margin-left: 16px;
             margin-right: 16px;
@@ -287,10 +290,12 @@ export class YpCollectionHeader extends YpBaseElement {
           font-size: var(--md-sys-typescale-title-medium-size, 36px);
           font-weight: var(--md-sys-typescale-title-medium-weight, 700);
           line-height: var(--md-sys-typescale-title-medium-line-height);
-          text-align: left;
+          text-align: start;
         }
 
         .nameText {
+          min-width: 0;
+          overflow-wrap: anywhere;
           border-radius: 16px;
           margin: 0;
           padding: 0;
@@ -303,15 +308,15 @@ export class YpCollectionHeader extends YpBaseElement {
 
         .descriptionContainer {
           width: 100%;
-          min-width: 532px;
+          min-width: 0;
         }
 
         .description {
-          padding-left: 32px;
+          padding: 0;
         }
 
-        .description[hide-logo-image] {
-          padding-left: 0;
+        @media (min-width: 961px) {
+          #cardImage:has(*) + #card { padding-inline-start: 2rem; }
         }
 
         .image,
@@ -340,7 +345,7 @@ export class YpCollectionHeader extends YpBaseElement {
         :host {
           display: block;
           width: 100%;
-          margin-bottom: 32px;
+          margin-bottom: 1rem;
         }
 
         .topContainer {
@@ -373,13 +378,11 @@ export class YpCollectionHeader extends YpBaseElement {
           }
 
           .nameAndActions {
-            margin-top: 24px;
+            margin-top: 1rem;
           }
 
-          #mobileCardImage {
-            width: 100%;
-            margin-top: 24px;
-          }
+          #mobileCardImage { width: 100%; }
+          #mobileCardImage:has(*) { margin-top: 1.25rem; }
 
           #cardImage {
             width: 100%;
@@ -416,16 +419,6 @@ export class YpCollectionHeader extends YpBaseElement {
             font-size: 24px;
             padding-bottom: 9px;
             min-height: 28px;
-          }
-
-          .description {
-            padding-bottom: 42px;
-          }
-
-          @media (max-width: 600px) {
-            .description {
-              padding-bottom: 24px;
-            }
           }
 
           .textBox {
@@ -639,10 +632,9 @@ export class YpCollectionHeader extends YpBaseElement {
 
   renderName() {
     return html`
-      <h1 class="nameText" aria-label="${this.collection!.name}">
+      <h1 class="nameText">
         <yp-magic-text
           class="collection-name"
-          aria-label="${this.collection!.name}"
           .textType="${YpCollectionHelpers.nameTextType(this.collectionType)}"
           .contentLanguage="${this.collection!.language}"
           ?disableTranslation="${this.collection!.configuration
@@ -657,6 +649,7 @@ export class YpCollectionHeader extends YpBaseElement {
   }
 
   renderDescription() {
+    if (!this.collection?.description && !this.collection?.objectives) return nothing;
     return html`<yp-magic-text
       id="description"
       ?hide-logo-image="${this.hideLogoImage}"
@@ -696,7 +689,7 @@ export class YpCollectionHeader extends YpBaseElement {
                     <div class="flex"></div>
                     ${this.hasCollectionAccess ? this.renderMenu() : nothing}
                   </div>
-                  <div class="layout horizontal ${!this.wide ? "center-center wrap" : ""}">
+                  <div class="layout horizontal wrap">
                     <div
                       is-video="${ifDefined(this.collectionVideoURL)}"
                       id="cardImage"

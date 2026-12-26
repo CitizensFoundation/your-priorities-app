@@ -1,4 +1,4 @@
-import { html, fixture, expect, aTimeout } from '@open-wc/testing';
+import { html, fixture, expect, waitUntil } from '@open-wc/testing';
 
 import { GroupTabTypes, YpGroup } from '../yp-group.js';
 import '../yp-group.js';
@@ -60,42 +60,22 @@ describe('YpGroup', () => {
         collectionId="1">
       </yp-group>
     `);
-    await aTimeout(200);
+    await waitUntil(() => element._hasLoadedAllTabPostCounts(), 'Post status counts did not load');
+    await element.updateComplete;
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
     await expect(element).shadowDom.to.be.accessible();
   });
 
   it('selects the first non-empty post status tab when open is empty', async () => {
-    element.collection = YpTestHelpers.getGroup();
-    element.hasNonOpenPosts = true;
-    element.selectedGroupTab = GroupTabTypes.Open;
-    element.tabCounters = {
-      open: 0,
-      in_progress: 23,
-      successful: 0,
-      failed: 231,
-    };
-
-    element._setupOpenTab();
+    expect(element.tabCounters.in_progress).to.equal(23);
 
     expect(element.selectedGroupTab).to.equal(GroupTabTypes.InProgress);
   });
 
   it('does not move back to the default status after a user selects an empty tab', async () => {
-    element.collection = YpTestHelpers.getGroup();
-    element.hasNonOpenPosts = true;
-    element.selectedGroupTab = GroupTabTypes.Open;
-    element.tabCounters = {
-      open: 0,
-      in_progress: 23,
-      successful: 0,
-      failed: 231,
-    };
-
-    element._setupOpenTab();
+    expect(element.tabCounters.in_progress).to.equal(23);
     expect(element.selectedGroupTab).to.equal(GroupTabTypes.InProgress);
 
     element.userSelectedPostStatusTab = true;
@@ -114,7 +94,7 @@ describe('YpGroup', () => {
     };
 
     await element.refresh();
-    await aTimeout(50);
+    await waitUntil(() => didLoadTabPostCounts, 'Cached group did not request counts');
 
     expect(didLoadTabPostCounts).to.equal(true);
   });

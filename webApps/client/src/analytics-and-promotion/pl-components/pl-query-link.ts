@@ -1,54 +1,26 @@
-import { LitElement, css, html, nothing } from 'lit';
+import { html } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
-
-import { navigateToQuery, generateQueryString } from './query.js';
-import { PlausibleStyles } from './plausibleStyles.js';
+import { generateQueryString, navigateToQuery, type AnalyticsQueryChanges } from './query.js';
 import { PlausibleBaseElement } from './pl-base-element.js';
-import { BrowserHistory } from './util/history.js';
-
-import './pl-link.js';
+import type { BrowserHistory } from './util/history.js';
 
 @customElement('pl-query-link')
 export class PlausibleQueryLink extends PlausibleBaseElement {
-  @property({ type: Object })
-  onClickFunction!: any;
+  @property({ attribute: false }) onClick?: (event: MouseEvent) => void;
+  @property({ type: Object }) query!: PlausibleQueryData;
+  @property({ type: Object }) to!: AnalyticsQueryChanges;
+  @property({ type: Object }) history?: BrowserHistory;
 
-  @property({ type: Object })
-  query!: PlausibleQueryData;
-
-  @property({ type: Object })
-  to!: PlausibleQueryData;
-
-  @property({ type: Object })
-  history!: BrowserHistory;
-
-  constructor() {
-    super();
-    this.onClickFunction = this.onClick.bind(this);
-  }
-
-  onClick(e: CustomEvent) {
-    e.preventDefault();
+  private navigate(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+        event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
     navigateToQuery(this.history, this.query, this.to);
-    //TODO Look into this
-    if (this.onClickFunction) this.onClickFunction(e);
-  }
-
-
-  static override get styles() {
-    return [...super.styles];
+    this.onClick?.(event);
   }
 
   override render() {
-    return html`
-      <pl-link
-        .history=${this.history}
-        .query=${this.query}
-        .to=${{
-          pathname: window.location.pathname,
-          search: generateQueryString(this.to),
-        }}
-        ><slot></slot></pl-link>
-    `;
+    return html`<a href=${location.pathname + '?' + generateQueryString(this.to)}
+      @click=${this.navigate}><slot></slot></a>`;
   }
 }

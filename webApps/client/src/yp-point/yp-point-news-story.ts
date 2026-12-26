@@ -1,4 +1,5 @@
-import { html, css } from "lit";
+import "../yp-magic-text/yp-magic-text.js";
+import { html, css, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
@@ -7,7 +8,6 @@ import "@material/web/iconbutton/icon-button.js";
 import "./yp-point-comment-list.js";
 import "./yp-point-news-story-embed.js";
 import "./yp-point-actions.js";
-import { YpPointCommentList } from "./yp-point-comment-list.js";
 
 @customElement("yp-point-news-story")
 export class YpPointNewsStory extends YpBaseElement {
@@ -36,9 +36,6 @@ export class YpPointNewsStory extends YpBaseElement {
 
     if (changedProperties.has("point")) {
       this._pointChanged();
-    }
-    if (changedProperties.has("open")) {
-      this._openChanged();
     }
   }
 
@@ -132,9 +129,9 @@ export class YpPointNewsStory extends YpBaseElement {
         >
         </yp-magic-text>
 
-        <yp-point-news-story-embed
-          .embedData="${this.point.embed_data}"
-        ></yp-point-news-story-embed>
+        ${this.point.embed_data ? html`<yp-point-news-story-embed
+          .embedData=${this.point.embed_data}
+        ></yp-point-news-story-embed>` : nothing}
         <div class="layout horizontal">
           <yp-point-actions
             .point="${this.point}"
@@ -158,7 +155,6 @@ export class YpPointNewsStory extends YpBaseElement {
             </div>
             <div class="layout horizontal">
               <md-icon-button
-                .label="${this.t("toggleOpenClose")}"
                 aria-label="${this.t("toggleOpenClose")}"
                 class="openCloseButton"
                 @click="${this._setOpen}"
@@ -166,7 +162,6 @@ export class YpPointNewsStory extends YpBaseElement {
                 ><md-icon>keyboard_arrow_right</md-icon>
               </md-icon-button>
               <md-icon-button
-                .label="${this.t("toggleOpenClose")}"
                 aria-label="${this.t("toggleOpenClose")}"
                 class="openCloseButton"
                 @click="${this._setClosed}"
@@ -181,6 +176,7 @@ export class YpPointNewsStory extends YpBaseElement {
           id="commentsList"
           @yp-set-comments-count="${this._setCommentsCount}"
           disableOpenClose
+          .open=${this.open}
           .point="${this.point}"
           ?hidden="${!this.withComments}"
         ></yp-point-comment-list>
@@ -196,24 +192,16 @@ export class YpPointNewsStory extends YpBaseElement {
     }
   }
 
-  _openChanged() {
-    if (this.open) {
-      (this.$$("#commentsList") as YpPointCommentList).refresh();
-    }
-  }
-
   get noComments() {
     return !(this.commentsCount == 0);
   }
 
   _setOpen() {
     this.open = true;
-    (this.$$("#commentsList") as YpPointCommentList).setOpen();
   }
 
   _setClosed() {
     this.open = false;
-    (this.$$("#commentsList") as YpPointCommentList).setClosed();
   }
 
   _setCommentsCount(event: CustomEvent) {
@@ -221,16 +209,12 @@ export class YpPointNewsStory extends YpBaseElement {
   }
 
   _pointChanged() {
-    if (this.point && this.point.PointRevisions) {
-      this.user = this.point.PointRevisions[0].User;
-    } else {
-      this.user = undefined;
-    }
-
+    this.user = this.point?.PointRevisions?.[0]?.User;
+    this.commentsCount = 0;
     this.open = false;
   }
 
   loginName() {
-    return this.point.PointRevisions![0].User.name;
+    return this.user?.name ?? "";
   }
 }

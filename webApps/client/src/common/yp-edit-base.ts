@@ -59,12 +59,12 @@ export abstract class YpEditBase extends YpBaseElement {
 
   override connectedCallback() {
     super.connectedCallback();
-    this.addListener('yp-form-response', this._formResponse.bind(this))
+    this.addListener('yp-form-response', this._formResponse)
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    this.removeListener('yp-form-response', this._formResponse.bind(this))
+    this.removeListener('yp-form-response', this._formResponse)
   }
 
   _logoImageUploaded(event: CustomEvent) {

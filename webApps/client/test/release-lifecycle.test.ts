@@ -52,6 +52,16 @@ function lifecycle(command: "pack" | "publish", failStage = "") {
   }
 }
 
+test("the client tsc binary uses TypeScript 7 and the transpiler API remains available", async () => {
+  const compiler = path.join(import.meta.dirname, "..", "node_modules", ".bin",
+    process.platform === "win32" ? "tsc.cmd" : "tsc");
+  const result = spawnSync(compiler, ["--version"], { encoding: "utf8", shell: process.platform === "win32" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Version 7\./);
+  const { default: ts } = await import("typescript");
+  assert.match(ts.transpileModule("const value: number = 7;", {}).outputText, /value = 7/);
+});
+
 test("the manual release command is not registered as a publish lifecycle hook", () => {
   assert.equal(scripts.publish, undefined);
   assert.ok(scripts.publish_live);

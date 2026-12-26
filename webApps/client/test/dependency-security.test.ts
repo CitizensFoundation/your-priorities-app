@@ -14,8 +14,23 @@ const require = createRequire(import.meta.url);
 // Resolve each override through its consumer, including nested installations.
 const dependency = (consumer: string, name: string) => createRequire(require.resolve(consumer))(name);
 
+test("Policy Synth can still convert formatted text using the updated parser", () => {
+  const { convert } = dependency("@policysynth/agents/aiModelTypes.js", "html-to-text");
+  const text = convert("<h1>Ideas</h1><p>Schools &amp; neighborhoods</p><ul><li>Walk</li><li>Cycle</li></ul>");
+  assert.match(text, /IDEAS[\s\S]+Schools & neighborhoods[\s\S]+Walk[\s\S]+Cycle/);
+  assert.equal(convert("<p>One<br>Two</p>"), "One\nTwo");
+});
+
+test("the dev server can compose middleware with the installed Koa version", async () => {
+  const Koa = dependency("@web/dev-server-core", "koa");
+  const app = new Koa();
+  app.use(async (context: { body?: string }) => { context.body = "ok"; });
+  assert.equal(typeof app.callback(), "function");
+  assert.equal(app.middleware.length, 1);
+});
+
 test("updated lodash cannot delete inherited properties through __proto__", () => {
-  const lodash = dependency("dagre", "lodash");
+  const lodash = dependency("@policysynth/agents/aiModelTypes.js", "lodash");
   const prototype = { protectedValue: true };
   const value = Object.create(prototype);
   lodash.unset(value, "__proto__.protectedValue");

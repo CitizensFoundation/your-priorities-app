@@ -2,12 +2,12 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "rootDir": "../..",
-    "baseUrl": "../..",
     "paths": {
       // The pure entry exports the same helpers, but its declarations omit waitUntil.
-      "@open-wc/testing/pure": ["node_modules/@open-wc/testing/index.d.ts"],
-      "@web/test-runner-commands": ["node_modules/@web/test-runner-commands/browser/commands.d.ts"]
+      "@open-wc/testing/pure": ["../../node_modules/@open-wc/testing/index.d.ts"],
+      "@web/test-runner-commands": ["../../node_modules/@web/test-runner-commands/browser/commands.d.ts"]
     },
     "types": ["node", "mocha"]
   },

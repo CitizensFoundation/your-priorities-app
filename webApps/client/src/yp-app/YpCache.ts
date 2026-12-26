@@ -3,6 +3,7 @@ import { YpCodeBase } from '../common/YpCodeBaseclass.js';
 export interface YpCurrentPostListRequest {
   urlWithoutOffset: string;
   randomSeed?: number;
+  nextOffset?: number;
 }
 
 export class YpCache extends YpCodeBase {
@@ -11,6 +12,8 @@ export class YpCache extends YpCodeBase {
   cachedPostItem: YpPostData | undefined;
 
   backToDomainCommunityItems: Record<number, YpCommunityData | undefined> = {};
+
+  backToFolderCommunityItems: Record<number, YpCommunityData | undefined> = {};
 
   backToCommunityGroupItems: Record<number, YpGroupData | undefined> = {};
 
@@ -92,6 +95,23 @@ export class YpCache extends YpCodeBase {
   }
 
   autoTranslateCache: Record<string, string[] | string> = {};
+
+  // An edited post can retain its ID. Only reuse a response for the same
+  // original text, and bound retained content while scrolling long feeds.
+  private translations = new Map<string, { source: string; text: string }>();
+
+  textTranslation(key: string, source: string) {
+    const item = this.translations.get(key);
+    return item?.source === source ? item.text : undefined;
+  }
+
+  rememberTranslation(key: string, source: string, text: string) {
+    this.translations.delete(key);
+    if (this.translations.size >= 200) {
+      this.translations.delete(this.translations.keys().next().value!);
+    }
+    this.translations.set(key, { source, text });
+  }
 
   addPostsToCacheLater(posts: Array<YpPostData>) {
     const laterTimeoutMs = Math.floor(Math.random() * 500) + 250;

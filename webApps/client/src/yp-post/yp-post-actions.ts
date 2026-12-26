@@ -1,15 +1,15 @@
-import { html, css } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { html, css, PropertyValues } from "lit";
+import { ConfirmedVote, claimVote, confirmVote, countVote, isConfirmedVote } from "./endorsement.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
-import "@material/web/iconbutton/outlined-icon-button.js";
+import "@material/web/iconbutton/filled-icon-button.js";
 import "@material/web/iconbutton/filled-tonal-icon-button.js";
 import "@material/web/labs/badge/badge.js";
 
 import { ifDefined } from "lit/directives/if-defined.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
-import { MdOutlinedIconButton } from "@material/web/iconbutton/outlined-icon-button.js";
 
 @customElement("yp-post-actions")
 export class YpPostActions extends YpBaseElement {
@@ -64,34 +64,74 @@ export class YpPostActions extends YpBaseElement {
   @property({ type: Boolean })
   compact = false;
 
+  @state() private pending = false;
+  @state() private voteMessage?: string;
+  private loginPostId?: number;
+
   override connectedCallback() {
     super.connectedCallback();
-    this.addGlobalListener(
-      "yp-got-endorsements-and-qualities",
-      this._updateEndorsementsFromSignal.bind(this)
-    );
+    this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
+    this.addGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.addGlobalListener("yp-pending-changed", this.pendingChanged);
+    this.addGlobalListener("yp-logged-in", this.onSessionChange);
+    this.syncVote();
     this.setStaticThemeFromConfig();
   }
 
   override disconnectedCallback() {
+    this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
+    this.removeGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.removeGlobalListener("yp-pending-changed", this.pendingChanged);
+    this.removeGlobalListener("yp-logged-in", this.onSessionChange);
     super.disconnectedCallback();
-    this.removeGlobalListener(
-      "yp-got-endorsements-and-qualities",
-      this._updateEndorsementsFromSignal.bind(this)
-    );
   }
 
-  override firstUpdated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ) {
-    super.firstUpdated(changedProperties);
-    if (this.endorsementButtons) {
-      if (this.$$("#actionDown") && this.$$("#actionUp")) {
-        this.$$("#actionDown")!.className += " " + "default-buttons-color";
-        this.$$("#actionUp")!.className += " " + "default-buttons-color";
-      } else {
-        console.debug("Could not find action buttons in post actions");
-      }
+  private onSessionChange = () => {
+    this.voteMessage = undefined;
+    this.syncVote();
+  };
+
+  private pendingChanged = () => {
+    if (this.voteMessage === "pendingSaved" &&
+        !window.appGlobals.offline?.pending().some(item =>
+          item.kind === "vote" && item.targetId === this.post?.id)) {
+      this.voteMessage = undefined;
+    }
+  };
+
+  private voteConfirmed = (event: CustomEvent<ConfirmedVote>) => {
+    if (!this.post || Number(event.detail.result.endorsement.post_id) !== this.post.id) return;
+    countVote(this.post, event.detail);
+    this.voteMessage = undefined;
+    this.setVote(event.detail.result.endorsement.value);
+    this.requestUpdate();
+  };
+
+  private syncVote = () => {
+    if (!this.post) return;
+    const user = window.appUser;
+    const loggedIn = user?.loggedIn();
+    this.setVote(loggedIn ? user.endorsementPostsIndex[this.post.id]?.value ?? 0 : 0);
+    this.numberOfGroupVotes = loggedIn
+      ? user.groupCurrentVoteCountIndex[this.post.group_id] : undefined;
+  };
+
+  private setVote(value: number) {
+    this.endorseValue = value;
+    const config = this.post.Group?.configuration;
+    this.hideVoteCount = !!config?.hideVoteCount ||
+      (!!config?.hideVoteCountUntilVoteCompleted && !value);
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>) {
+    super.willUpdate(changed);
+    if (changed.has("post") && this.post) {
+      const config = this.post.Group?.configuration;
+      this.voteMessage = undefined;
+      this.endorsementButtons = config?.endorsementButtons ?? "hearts";
+      this.smallerIcons = !["hearts", "hats"].includes(this.endorsementButtons);
+      this.maxNumberOfGroupVotes = config?.maxNumberOfGroupVotes;
+      this.syncVote();
     }
   }
 
@@ -104,10 +144,6 @@ export class YpPostActions extends YpBaseElement {
         }
 
         .action-bar {
-          position: absolute;
-        }
-
-        .action-bar[floating] {
           position: relative;
         }
 
@@ -127,53 +163,44 @@ export class YpPostActions extends YpBaseElement {
 
         .action-text {
           font-size: 23px;
-          text-align: left;
+          text-align: start;
+          font-variant-numeric: tabular-nums;
           vertical-align: bottom;
           padding-top: 6px;
           margin-top: 6px;
-          margin-left: 16px;
+          margin-inline-start: 12px;
         }
 
         .action-bar[compact] .action-text {
           font-size: 20px;
           line-height: 36px;
           margin: 0;
-          margin-left: 6px;
+          margin-inline-start: 6px;
           padding: 0;
         }
 
         .action-icon[hide-vote-count] {
-          margin-right: 16px;
+          margin-inline-end: 16px;
         }
 
-        .action-up {
+        .voteStatus {
+          max-width: min(23rem, calc(100vw - 48px));
+          font-size: 0.875rem;
+          line-height: 1.45;
+          color: var(--md-sys-color-error);
+          overflow-wrap: anywhere;
         }
 
-        .action-down {
-        }
-
-        .default-buttons-color {
-        }
-
-        .default-buttons-up-selected {
-        }
-
-        .default-buttons-down-selected {
-        }
-
-        .hearts-up-selected {
-        }
-
-        .hearts-down-selected {
+        .voteStatus[saved] {
+          color: var(--md-sys-color-on-surface);
         }
 
         .action-debate {
-          margin-left: 8px;
-          margin-right: 16px;
+          margin-inline: 8px 16px;
         }
 
         .top-debate[force-show-debate] {
-          margin-left: 16px;
+          margin-inline-start: 16px;
         }
 
         md-filled-icon-button[is-static-theme] {
@@ -199,40 +226,24 @@ export class YpPostActions extends YpBaseElement {
           margin-bottom: -18px;
         }
 
-        .debate-text {
-          padding-top: 10px;
-          padding-right: 6px;
-        }
+        .action-up, .action-down { align-items: center; }
 
-        .down-text {
-          padding-right: 16px;
-          padding-top: 0px;
-          padding-left: 4px;
-          padding-bottom: 8px;
-        }
-
-        .action-bar[compact] .down-text,
-        .action-bar[compact] .up-text {
-          margin-right: 0;
+        .down-text, .up-text {
           padding: 0;
+          margin-block: 0;
+          line-height: 40px;
         }
 
-        .up-text {
-          padding-top: 0px;
-          margin-right: 32px;
-          padding-left: 4px;
-          padding-bottom: 8px;
-        }
+        .up-text { margin-inline-end: clamp(16px, 6vw, 32px); }
+        .action-bar[compact] .up-text { margin-inline-end: 12px; }
+        .action-bar { flex-wrap: wrap; row-gap: 0.5rem; }
 
-        .up-text[rtl] {
-          margin-right: -8px;
-        }
-
-        .down-vote-icon {
-          margin-right: 0px;
-        }
-
-        md-filled-tonal-icon-button.mainIcons {
+        /* Unselected icons sit on the neutral surface, including in dark mode. */
+        md-filled-icon-button.mainIcons:not([selected]) {
+          --md-filled-icon-button-toggle-icon-color: var(--md-sys-color-on-surface);
+          --md-filled-icon-button-toggle-hover-icon-color: var(--md-sys-color-on-surface);
+          --md-filled-icon-button-toggle-focus-icon-color: var(--md-sys-color-on-surface);
+          --md-filled-icon-button-toggle-pressed-icon-color: var(--md-sys-color-on-surface);
         }
 
         .action-bar[compact] md-filled-icon-button.mainIcons {
@@ -245,20 +256,8 @@ export class YpPostActions extends YpBaseElement {
           margin-top: 2px;
         }
 
-        md-filled-tonal-icon-button[smaller-icons] {
-        }
-
-        .debate-icon {
-        }
-
         .up-vote-icon {
-          margin-left: 8px;
-        }
-
-        @media (max-width: 320px) {
-          :host {
-            width: 250px;
-          }
+          margin-inline-start: 4px;
         }
 
         .shareButtonContainer {
@@ -294,10 +293,6 @@ export class YpPostActions extends YpBaseElement {
           direction: rtl;
         }
 
-        action-up[only-up-vote-showing] {
-          margin-right: -16px;
-        }
-
         md-filled-icon-button.thumbs-with-color-up {
           --md-sys-color-primary: var(--yp-sys-color-up);
           --md-sys-color-on-primary: var(--yp-sys-color-up-on);
@@ -322,7 +317,8 @@ export class YpPostActions extends YpBaseElement {
         ?hidden="${this.hideDebate || this.forceHideDebate}"
       >
         <md-filled-tonal-icon-button
-          aria-label="${this.t("debate")}"
+          aria-label="${this.t("debate")} (${YpFormattingHelpers.number(this.post.counter_points)})"
+          @click=${this._goToPostIfNotHeader}
         >
           <md-icon>chat_bubble_outline</md-icon>
         </md-filled-tonal-icon-button>
@@ -350,8 +346,10 @@ export class YpPostActions extends YpBaseElement {
       return html`
         <div
           ?rtl="${this.rtl}"
-          title="${ifDefined(this.disabledTitle)}"
-          floating="${this.floating}"
+          aria-busy=${this.pending}
+          title="${ifDefined(this.post.Group?.configuration?.canVote === false
+            ? this.t("votingDisabled") : this.disabledTitle)}"
+          ?floating=${this.floating}
           ?compact="${this.compact}"
           class="action-bar layout horizontal center-center"
         >
@@ -365,10 +363,10 @@ export class YpPostActions extends YpBaseElement {
               toggle
               ?hide-vote-count="${this.hideVoteCount}"
               ?selected="${this.isEndorsed}"
-              .smaller-icons="${this.smallerIcons}"
+              ?smaller-icons="${this.smallerIcons}"
               ?disabled="${this.votingStateDisabled}"
               .title="${this.customVoteUpHoverText}"
-              aria-label="${this.customVoteUpHoverText}"
+              aria-label="${this.hideVoteCount ? this.customVoteUpHoverText : upVoteCountLabel}"
               class="action-icon up-vote-icon mainIcons ${this
                 .endorsementButtons == "thumbsWithColor"
                 ? "thumbs-with-color-up"
@@ -384,8 +382,7 @@ export class YpPostActions extends YpBaseElement {
               ?rtl="${this.rtl}"
               class="action-text up-text"
               ?hidden="${this.hideVoteCount}"
-              role="text"
-              aria-label="${upVoteCountLabel}"
+              aria-hidden="true"
             >
               <span aria-hidden="true">${formattedUpVotes}</span>
             </div>
@@ -400,10 +397,10 @@ export class YpPostActions extends YpBaseElement {
               toggle
               ?is-static-theme="${this.hasStaticTheme}"
               ?selected="${this.isOpposed}"
-              smaller-icons="${this.smallerIcons}"
-              ?disabled="${this.votingStateDisabled}"
+              ?smaller-icons="${this.smallerIcons}"
+              ?disabled="${this.voteDisabled(-1)}"
               title="${this.customVoteDownHoverText}"
-              aria-label="${this.customVoteDownHoverText}"
+              aria-label="${this.hideVoteCount ? this.customVoteDownHoverText : downVoteCountLabel}"
               class="action-icon down-vote-icon mainIcons ${this
                 .endorsementButtons == "thumbsWithColor"
                 ? "thumbs-with-color-down"
@@ -417,13 +414,15 @@ export class YpPostActions extends YpBaseElement {
             <div
               class="action-text down-text"
               ?hidden="${this.hideVoteCount}"
-              role="text"
-              aria-label="${downVoteCountLabel}"
+              aria-hidden="true"
             >
               <span aria-hidden="true">${formattedDownVotes}</span>
             </div>
           </div>
           ${this.forceShowDebate ? this.renderDebate() : ""}
+        </div>
+        <div class="voteStatus" role="status" ?saved=${this.voteMessage === "pendingSaved"}>
+          ${this.voteMessage ? this.t(this.voteMessage) : ""}
         </div>
       `;
     }
@@ -438,17 +437,15 @@ export class YpPostActions extends YpBaseElement {
   }
 
   get votingStateDisabled() {
-    if (this.allDisabled) {
-      return true;
-    } else if (
-      !this.isEndorsed &&
-      this.maxNumberOfGroupVotes &&
-      this.numberOfGroupVotes
-    ) {
-      return this.maxNumberOfGroupVotes <= this.numberOfGroupVotes;
-    } else {
-      return false;
-    }
+    return this.voteDisabled(1);
+  }
+
+  private voteDisabled(value: number) {
+    if (this.pending || this.allDisabled || this.votingDisabled ||
+        this.post?.Group?.configuration?.canVote === false) return true;
+    // Even at the limit, the selected control must remain available for undo.
+    return !this.isEndorsed && this.endorseValue !== value &&
+      !!this.maxNumberOfGroupVotes && (this.numberOfGroupVotes ?? 0) >= this.maxNumberOfGroupVotes;
   }
 
   get onlyUpVoteShowing() {
@@ -510,7 +507,9 @@ export class YpPostActions extends YpBaseElement {
 
   get hideDebate() {
     return (
-      !this.forceShowDebate &&
+      this.post?.Group?.configuration?.disablePostPageLink ||
+      this.post?.Group?.configuration?.resourceLibraryLinkMode ||
+      (!this.forceShowDebate &&
       (!this.wide ||
         this.forceSmall ||
         this.headerMode ||
@@ -521,116 +520,11 @@ export class YpPostActions extends YpBaseElement {
         (this.post &&
           this.post.Group &&
           this.post.Group.configuration &&
-          this.post.Group.configuration.hideDebateIcon))
+          this.post.Group.configuration.hideDebateIcon)))
     );
   }
 
-  override async updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ) {
-    super.updated(changedProperties);
-
-    // TODO: Test this well is it working as expected
-    if (changedProperties.has("post") && this.post) {
-      await this.updateComplete;
-      YpFormattingHelpers.removeClass(
-        this.$$("#actionUp"),
-        "hearts-up-selected"
-      );
-      YpFormattingHelpers.removeClass(
-        this.$$("#actionDown"),
-        "hearts-down-selected"
-      );
-      YpFormattingHelpers.removeClass(
-        this.$$("#actionUp"),
-        "default-buttons-up-selected"
-      );
-      YpFormattingHelpers.removeClass(
-        this.$$("#actionDown"),
-        "default-buttons-down-selected"
-      );
-      this.endorseValue = 0;
-
-      if (
-        this.post.Group.configuration &&
-        this.post.Group.configuration.canVote != undefined &&
-        this.post.Group.configuration.canVote == false
-      ) {
-        this.votingDisabled = true;
-        this.allDisabled = true;
-        this.disabledTitle = this.t("votingDisabled");
-      } else {
-        this.votingDisabled = false;
-        this.allDisabled = false;
-      }
-      if (
-        this.post.Group.configuration &&
-        this.post.Group.configuration.endorsementButtons != undefined
-      ) {
-        this.endorsementButtons =
-          this.post.Group.configuration.endorsementButtons;
-      } else {
-        this.endorsementButtons = "hearts";
-      }
-
-      if (this.post.Group.configuration) {
-        if (
-          this.post.Group.configuration.hideVoteCount ||
-          this.post.Group.configuration.hideVoteCountUntilVoteCompleted
-        ) {
-          this.hideVoteCount = true;
-        }
-      }
-
-      if (this.post.Group.configuration?.maxNumberOfGroupVotes) {
-        this.maxNumberOfGroupVotes =
-          this.post.Group.configuration.maxNumberOfGroupVotes;
-        this.numberOfGroupVotes =
-          window.appUser.groupCurrentVoteCountIndex[this.post.Group.id];
-      } else {
-        this.maxNumberOfGroupVotes = undefined;
-        this.numberOfGroupVotes = undefined;
-      }
-
-      this._updateEndorsements();
-    }
-  }
-
-  _updateEndorsementsFromSignal(event: CustomEvent) {
-    if (this.post) {
-      this._updateEndorsements(event);
-    }
-  }
-
-  _updateEndorsements(event: CustomEvent | undefined = undefined) {
-    if (
-      window.appUser &&
-      window.appUser.loggedIn() &&
-      window.appUser.user &&
-      window.appUser.user.Endorsements
-    ) {
-      const thisPostsEndorsement =
-        window.appUser.endorsementPostsIndex[this.post.id];
-      if (thisPostsEndorsement)
-        this._setEndorsement(thisPostsEndorsement.value);
-      else this._setEndorsement(0);
-
-      if (
-        event &&
-        event.detail &&
-        event.detail.maxGroupId === this.post.Group.id
-      ) {
-        this.numberOfGroupVotes = event.detail.groupCurrentVoteCount;
-      }
-    }
-  }
-
   endorseModeIcon(endorsementButtons: string, upDown: string) {
-    if (endorsementButtons != "hearts" && endorsementButtons != "hats") {
-      this.smallerIcons = true;
-    } else {
-      this.smallerIcons = false;
-    }
     if (endorsementButtons == "thumbs" && upDown == "up") {
       return "thumb_up";
     } else if (endorsementButtons == "thumbs" && upDown == "down") {
@@ -655,165 +549,77 @@ export class YpPostActions extends YpBaseElement {
     return undefined;
   }
 
-  async _setEndorsement(value: number) {
-    this.endorseValue = value;
-
-    await this.updateComplete;
-
-    if (this.$$("#actionUp")) {
-      if (
-        value !== 0 &&
-        this.post.Group.configuration &&
-        !this.post.Group.configuration.hideVoteCount
-      ) {
-        this.hideVoteCount = false;
-      }
-
-      if (this.endorsementButtons == "hearts") {
-        if (value > 0) {
-          this.$$("#actionUp")!.className += " " + "hearts-up-selected";
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionDown"),
-            "hearts-down-selected"
-          );
-        } else if (value < 0) {
-          this.$$("#actionDown")!.className += " " + "hearts-down-selected";
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionUp"),
-            "hearts-up-selected"
-          );
-        } else {
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionUp"),
-            "hearts-up-selected"
-          );
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionDown"),
-            "hearts-down-selected"
-          );
-        }
-      } else {
-        if (value > 0) {
-          this.$$("#actionUp")!.className +=
-            " " + "default-buttons-up-selected";
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionDown"),
-            "default-buttons-down-selected"
-          );
-        } else if (value < 0) {
-          this.$$("#actionDown")!.className +=
-            " " + "default-buttons-down-selected";
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionUp"),
-            "default-buttons-up-selected"
-          );
-        } else {
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionUp"),
-            "default-buttons-up-selected"
-          );
-          YpFormattingHelpers.removeClass(
-            this.$$("#actionDown"),
-            "default-buttons-down-selected"
-          );
-        }
-      }
-    } else {
-      console.debug("Could not find action buttons in post actions");
-    }
-
-    this.requestUpdate();
-  }
-
-  _enableVoting() {
-    if (!this.votingDisabled) {
-      this.allDisabled = false;
-    }
-  }
-
   generateEndorsementFromLogin(value: number) {
-    if (!window.appUser.endorsementPostsIndex[this.post.id]) {
-      this.generateEndorsement(value);
+    if (this.isConnected && this.post?.id === this.loginPostId &&
+        !window.appUser.endorsementPostsIndex[this.post.id]?.value) {
+      void this.generateEndorsement(value);
     }
+    this.loginPostId = undefined;
   }
 
   async generateEndorsement(value: number) {
-    if (window.appUser.loggedIn() === true) {
-      let method: string;
-
-      if (this.endorseValue === value) {
-        method = "DELETE";
-      } else {
-        method = "POST";
+    if (!this.post || this.voteDisabled(value) || (value !== 1 && value !== -1)) return;
+    const post = this.post;
+    const user = window.appUser;
+    if (!user.loggedIn() || !user.user) {
+      this.loginPostId = post.id;
+      user.loginForEndorse(this, { value });
+      return;
+    }
+    const ownerId = user.user.id;
+    const release = claimVote(ownerId, post.id, this.maxNumberOfGroupVotes ? post.group_id : undefined);
+    if (!release) return;
+    const current = () => user.user?.id === ownerId && post === this.post;
+    const method = this.endorseValue === value ? "DELETE" : "POST";
+    this.pending = true;
+    this.voteMessage = undefined;
+    try {
+      const fingerprint = await user.getBrowserFingerprintData("endorsement");
+      if (!current() || !this.isConnected) return;
+      const body = { post_id: post.id, value, ...fingerprint };
+      const offline = window.appGlobals.offline;
+      if (!navigator.onLine) {
+        const saved = offline?.save({
+          kind: "vote", targetId: post.id, groupId: post.group_id, method,
+          groupVoteLimit: Number(this.maxNumberOfGroupVotes) || undefined,
+          body: JSON.stringify(body), summary: post.name,
+        }, ownerId);
+        this.voteMessage = saved ? "pendingSaved" : "pendingSaveFailed";
+        return;
       }
-
-      const fingerprintData =
-        await window.appUser.getBrowserFingerprintData("endorsement");
-      const endorseResponse = (await window.serverApi.endorsePost(
-        this.post.id,
-        method,
-        { post_id: this.post.id, value: value, ...fingerprintData }
-      )) as YpEndorseResponse | void;
-
-      if (endorseResponse) {
-        this._enableVoting();
-        const endorsement = endorseResponse.endorsement;
-        const oldEndorsementValue = endorseResponse.oldEndorsementValue;
-        window.appUser.updateEndorsementForPost(
-          this.post.id,
-          endorsement,
-          this.post.Group
-        );
-        this._setEndorsement(endorsement.value);
-        if (oldEndorsementValue) {
-          if (oldEndorsementValue > 0)
-            this.post.counter_endorsements_up =
-              this.post.counter_endorsements_up - 1;
-          else if (oldEndorsementValue < 0)
-            this.post.counter_endorsements_down =
-              this.post.counter_endorsements_down - 1;
-        }
-        if (endorsement.value > 0)
-          this.post.counter_endorsements_up =
-            this.post.counter_endorsements_up + 1;
-        else if (endorsement.value < 0)
-          this.post.counter_endorsements_down =
-            this.post.counter_endorsements_down + 1;
+      const earlier = offline?.pending().find(
+        item => item.kind === "vote" && item.targetId === post.id
+      );
+      const result = await window.serverApi.endorsePost(post.id, method, body);
+      if (user.user?.id !== ownerId) return;
+      if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
+        if (current()) this.voteMessage = "voteFailed";
+        return;
       }
-    } else {
-      this._enableVoting();
-      window.appUser.loginForEndorse(this, { value: value });
+      if (earlier) offline.discard(earlier);
+      confirmVote(result, post);
+    } catch {
+      if (current()) this.voteMessage = "voteFailed";
+    } finally {
+      release();
+      this.pending = false;
     }
   }
 
-  upVote() {
-    this.allDisabled = true;
-    this.generateEndorsement(1);
-    window.appGlobals.activity(
-      "clicked",
-      "endorse_up",
-      this.post ? this.post.id : -1
-    );
-    this._setVoteHidingStatus();
+  upVote(event?: Event) {
+    this.vote(1, event);
   }
 
-  downVote() {
-    this.allDisabled = true;
-    this.generateEndorsement(-1);
-    window.appGlobals.activity(
-      "clicked",
-      "endorse_down",
-      this.post ? this.post.id : -1
-    );
-    this._setVoteHidingStatus();
+  downVote(event?: Event) {
+    this.vote(-1, event);
   }
 
-  _setVoteHidingStatus() {
-    if (
-      this.post.Group.configuration &&
-      !this.post.Group.configuration.hideVoteCount
-    ) {
-      this.hideVoteCount = false;
-    }
+  private vote(value: number, event?: Event) {
+    // Material's toggle would otherwise select the button before confirmation.
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (this.voteDisabled(value)) return;
+    void this.generateEndorsement(value);
+    window.appGlobals.activity("clicked", value > 0 ? "endorse_up" : "endorse_down", this.post.id);
   }
 }

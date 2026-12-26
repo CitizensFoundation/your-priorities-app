@@ -100,7 +100,6 @@ export class YpAppGlobals extends YpCodeBase {
 
   highlightedLanguages: string | undefined;
 
-  magicTextIronResizeDebouncer: number | undefined;
 
   signupTermsPageId: number | undefined;
 
@@ -235,30 +234,41 @@ export class YpAppGlobals extends YpCodeBase {
     return locale.replace(/-/g, "_").toLowerCase();
   }
 
-  changeLocaleIfNeededAfterWait(locale: string, force: boolean) {
-    const normalizedLocale = this.normalizeLocale(locale);
-    if (
-      window.appGlobals.haveLoadedLanguages === true &&
-      normalizedLocale &&
-      this.language != normalizedLocale
-    ) {
-      if (force || !this.normalizeLocale(localStorage.getItem("yp-user-locale"))) {
-        i18next.changeLanguage(normalizedLocale, () => {
-          //TODO: Fix moment
-          //moment.locale([locale, 'en']);
-          this.language = normalizedLocale;
-          this.locale = normalizedLocale;
-          this.updateDocumentLanguage(normalizedLocale);
-          this.fireGlobal("yp-language-loaded", { language: normalizedLocale });
-          this.fireGlobal("language-loaded", { language: normalizedLocale });
-        });
-      }
+  private queuedLocale?: { locale: string; force: boolean };
+  private pendingLocale?: string;
+
+  private storedLocale() {
+    try {
+      return this.normalizeLocale(localStorage.getItem("yp-user-locale"));
+    } catch {
+      return undefined;
     }
+  }
+
+  private languageReady(locale: string) {
+    this.language = this.locale = locale;
+    this.updateDocumentLanguage(locale);
+    this.fireGlobal("yp-language-loaded", { language: locale });
+    this.fireGlobal("language-loaded", { language: locale });
+  }
+
+  changeLocaleIfNeededAfterWait(locale: string, force: boolean) {
+    const normalized = this.normalizeLocale(locale);
+    if (!this.haveLoadedLanguages || !normalized || (!force && this.storedLocale())) return;
+    if (this.pendingLocale === normalized || (!this.pendingLocale && this.language === normalized)) return;
+
+    this.pendingLocale = normalized;
+    i18next.changeLanguage(normalized, () => {
+      // i18next may run the callback for a superseded change after the new one.
+      if (this.pendingLocale !== normalized || window.appGlobals !== this) return;
+      this.pendingLocale = undefined;
+      this.languageReady(normalized);
+    });
   }
 
   updateDocumentLanguage(locale: string) {
     const documentLanguage = locale.replace(/_/g, "-").toLowerCase();
-    const languagePrefix = documentLanguage.substring(0, 2);
+    const languagePrefix = documentLanguage.split("-")[0];
     const rtlLanguages = [
       "fa",
       "ar",
@@ -285,16 +295,8 @@ export class YpAppGlobals extends YpCodeBase {
 
   changeLocaleIfNeeded(locale: string, force = false) {
     if (!this.normalizeLocale(locale)) return;
-    if (window.appGlobals.haveLoadedLanguages) {
-      this.changeLocaleIfNeededAfterWait(locale, force);
-    } else {
-      setTimeout(() => {
-        console.warn(
-          "Locales not loaded while trying to load languages, trying again in 100 ms"
-        );
-        this.changeLocaleIfNeeded(locale, force);
-      }, 100);
-    }
+    if (this.haveLoadedLanguages) this.changeLocaleIfNeededAfterWait(locale, force);
+    else if (force || !this.queuedLocale?.force) this.queuedLocale = { locale, force };
   }
 
   //TODO: Test this well
@@ -419,7 +421,7 @@ export class YpAppGlobals extends YpCodeBase {
       defaultLocale = localeByTld[tld] || "en";
     }
 
-    const storedLocale = this.normalizeLocale(localStorage.getItem("yp-user-locale"));
+    const storedLocale = this.storedLocale();
     if (storedLocale) {
       defaultLocale = storedLocale;
     }
@@ -439,7 +441,11 @@ export class YpAppGlobals extends YpCodeBase {
 
     if (localeFromUrl) {
       defaultLocale = localeFromUrl;
-      localStorage.setItem("yp-user-locale", localeFromUrl);
+      try {
+        localStorage.setItem("yp-user-locale", localeFromUrl);
+      } catch {
+        // Private browsing may allow translation but deny persistent storage.
+      }
     }
 
     const localesFolder =
@@ -454,16 +460,13 @@ export class YpAppGlobals extends YpCodeBase {
         },
       },
       () => {
-        window.appGlobals.locale = defaultLocale;
-        window.appGlobals.i18nTranslation = i18next;
-        window.appGlobals.haveLoadedLanguages = true;
-        this.language = defaultLocale;
-        this.updateDocumentLanguage(defaultLocale);
-        //TODO: Fix moment
-        //moment.locale([defaultLocale, 'en']);
-        // wait for 2 seconds
-        this.fireGlobal("yp-language-loaded", { language: defaultLocale });
-        this.fireGlobal("language-loaded", { language: defaultLocale });
+        if (window.appGlobals !== this) return;
+        this.i18nTranslation = i18next;
+        this.haveLoadedLanguages = true;
+        const queued = this.queuedLocale;
+        this.queuedLocale = undefined;
+        this.languageReady(defaultLocale);
+        if (queued) this.changeLocaleIfNeededAfterWait(queued.locale, queued.force);
       }
     );
   }

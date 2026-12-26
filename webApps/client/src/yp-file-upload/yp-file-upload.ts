@@ -18,6 +18,7 @@ import { customElement, property } from "lit/decorators.js";
 import "@material/web/progress/linear-progress.js";
 import "@material/web/icon/icon.js";
 import "@material/web/iconbutton/outlined-icon-button.js";
+import "@material/web/iconbutton/filled-icon-button.js";
 import "@material/web/button/outlined-button.js";
 
 //import '../yp-post/yp-posts-list.js';
@@ -26,7 +27,7 @@ import "../common/yp-emoji-selector.js";
 import "./yp-set-video-cover.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
-//import { YpMediaRecorder } from '../yp-media-recorder/yp-media-recorder.js';
+import type { YpMediaRecorder } from "../yp-media-recorder/yp-media-recorder.js";
 
 @customElement("yp-file-upload")
 export class YpFileUpload extends YpBaseElement {
@@ -343,8 +344,8 @@ export class YpFileUpload extends YpBaseElement {
               .ariaLabel="${this.t("deleteFile")}"
               aria-label="${this.t("deleteFile")}"
               class="removeButton layout self-start"
-              @click="${this.clear}"
-              ?hidden="${!this.currentFile || this.currentVideoId}"
+              @click="${() => this.clear()}"
+              ?hidden=${!this.currentFile || !!this.currentVideoId}
               ><md-icon>delete</md-icon></md-outlined-icon-button
             >
           </div>
@@ -363,12 +364,12 @@ export class YpFileUpload extends YpBaseElement {
               (item) => html`
               <div class="file">
                 <div class="name">
-                  <span>${this.uploadStatus}</span>
+                  <span role="status">${this.uploadStatus}</span>
                   <div class="commands">
                     <md-outlined-icon-button
                       title="${this.retryText}"
                       aria-label="${this.retryText}"
-                      @click="${this._retryUpload}"
+                      @click="${() => this.retry(item)}"
                       ?hidden="${!item.error}"
                     >
                       <md-icon>autorenew</md-icon>
@@ -376,7 +377,7 @@ export class YpFileUpload extends YpBaseElement {
                     <md-outlined-icon-button
                       title="${this.removeText}"
                       aria-label="${this.removeText}"
-                      @click="${this._cancelUpload}"
+                      @click="${() => this.cancel(item)}"
                       ?hidden="${item.complete}"
                     >
                       <md-icon>cancel</md-icon>
@@ -394,7 +395,8 @@ export class YpFileUpload extends YpBaseElement {
                 </div>
                 <div ?hidden="${item.complete}">
                   <md-linear-progress
-                    .value="${item.progress}"
+                    aria-label="${this.uploadStatus || this.t("uploadFile")}"
+                    max="100" .value="${item.progress}"
                     class="uploadLinearProgress"
                     ?indeterminate="${this.indeterminateProgress}"
                     .error="${item.error}"
@@ -404,17 +406,6 @@ export class YpFileUpload extends YpBaseElement {
             `
             )}
         </div>
-        ${this.currentVideoId && false &&
-        this.transcodingComplete &&
-        !this.coverImageSelected &&
-        !this.autoChooseFirstVideoFrameAsPost
-        ? html`<yp-set-video-cover
-              .noDefaultCoverImage="${this.noDefaultCoverImage}"
-              .videoId="${this.currentVideoId}"
-              @set-cover="${this._setVideoCover}"
-              @set-default-cover="${this._setDefaultImageAsVideoCover}"
-            ></yp-set-video-cover> `
-        : nothing}
       </div>
       <input
         type="file"
@@ -450,10 +441,7 @@ export class YpFileUpload extends YpBaseElement {
   clear(skipEvents = false) {
     let abortedUploadCount = 0;
     for (const file of this.files) {
-      if (file.xhr && !file.complete) {
-        file.xhr.abort();
-        abortedUploadCount += 1;
-      }
+      if (this.stopUpload(file)) abortedUploadCount++;
     }
     this.files = [];
     this._showDropText();
@@ -540,67 +528,29 @@ export class YpFileUpload extends YpBaseElement {
     };
   }
 
-  _hasRecorderApp() {
-    const isIOs =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-    const isAndroid = /Android/.test(navigator.userAgent) && !window.MSStream;
-    if (this.videoUpload) {
-      if (isIOs || isAndroid) {
-        return true;
-      } else {
-        return false;
-      }
-    } else if (this.audioUpload) {
-      return false;
-    } else {
-      return true;
-    }
-  }
-
   _fileClick() {
-    const isFirefox =
-      /firefox/.test(navigator.userAgent.toLowerCase()) && !window.MSStream;
-    const rawChrome = navigator.userAgent.match(/Chrom(e|ium)\/([0-9]+)\./);
-    const chromeVersion = rawChrome ? parseInt(rawChrome[2], 10) : false;
-    const isSamsungBrowser = /SamsungBrowser/.test(navigator.userAgent);
-    const isIOs =
-      /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-
-    // Always open media recorder for video uploads to show aspect ratio choice
-    if (this.videoUpload) {
-      this._openMediaRecorder();
-    } else if (this._hasRecorderApp()) {
-      this._openFileInput();
-    } else {
-      if (
-        (isIOs && this.audioUpload) ||
-        isFirefox ||
-        (chromeVersion && !isSamsungBrowser)
-      ) {
-        this._openMediaRecorder();
-      } else {
-        this._openFileInput();
-      }
-    }
+    if (this.videoUpload || this.audioUpload) this._openMediaRecorder();
+    else this._openFileInput();
   }
 
-  _openFileInput(aspect: string | undefined = undefined) {
-    if (aspect) {
-      this.videoAspect = aspect;
-    }
-    const elem = this.$$("#fileInput");
-    if (elem && document.createEvent) {
-      // sanity check
-      const evt = document.createEvent("MouseEvents");
-      evt.initEvent("click", true, false);
-      elem.dispatchEvent(evt);
+  _openFileInput(aspect?: string) {
+    if (aspect) this.videoAspect = aspect;
+    const input = this.$$("#fileInput") as HTMLInputElement | null;
+    if (input) {
+      // File selection must still work when capture permission is denied.
+      if (this.videoUpload || this.audioUpload) {
+        this.capture = false;
+        input.removeAttribute("capture");
+      }
+      input.value = "";
+      input.click();
     }
   }
 
   _openMediaRecorder() {
     window.appGlobals.activity("open", "mediaRecorder");
     window.appDialogs.getMediaRecorderAsync(
-      (dialog: any /*YpMediaRecorder*/) => {
+      (dialog: YpMediaRecorder) => {
         dialog.open({
           callbackFunction: this._dataFromMediaRecorder.bind(this),
           videoRecording: this.videoUpload,
@@ -612,8 +562,9 @@ export class YpFileUpload extends YpBaseElement {
     );
   }
 
-  _dataFromMediaRecorder(file: YpUploadFileData) {
-    this._prepareSelectedFiles([file]);
+  _dataFromMediaRecorder(recording: File, aspect?: string) {
+    if (aspect) this.videoAspect = aspect;
+    const [file] = this._prepareSelectedFiles([recording as YpUploadFileData]);
     file.progress = 0;
     file.error = false;
     file.complete = false;
@@ -636,7 +587,7 @@ export class YpFileUpload extends YpBaseElement {
   }
 
   private _prepareSelectedFiles(files: Array<YpUploadFileData>) {
-    if (!this.replaceFilesOnSelect || this.multi) {
+    if (this.multi || (!this.replaceFilesOnSelect && !this.audioUpload && !this.videoUpload)) {
       return files;
     }
 
@@ -644,218 +595,177 @@ export class YpFileUpload extends YpBaseElement {
     return files.slice(0, 1);
   }
 
-  /**
-   * Cancels the file upload for a specific file
-   *
-   * @param {object} a file, an element of the files array
-   */
+  private readonly uploads = new Map<YpUploadFileData, AbortController>();
+
+  private stopUpload(file: YpUploadFileData) {
+    const controller = this.uploads.get(file);
+    if (!controller && (!file.xhr || file.complete || file.error)) return false;
+    this.uploads.delete(file);
+    controller?.abort();
+    file.xhr?.abort();
+    return true;
+  }
+
   cancel(file: YpUploadFileData) {
-    if (file && file.xhr) {
-      file.xhr.abort();
-      this.files.splice(this.files.indexOf(file), 1);
-      this._showDropText();
+    if (!this.files.includes(file)) return;
+    if (this.currentFile === file && !this.multi) {
+      this.clear();
+      return;
     }
+    if (this.stopUpload(file)) this.fire("file-upload-complete");
+    this.files = this.files.filter(item => item !== file);
+    this._showDropText();
   }
 
-  /**
-   * Cancels the file upload
-   *
-   * @param {object}, an event object
-   */
-  _cancelUpload(e: { model: { __data__: { item: YpUploadFileData } } }) {
-    this.cancel(e.model.__data__.item);
+  protected retry(file: YpUploadFileData) {
+    if (file.error && this.files.includes(file)) void this.uploadFile(file);
   }
 
-  /**
-   * Retries to upload the file
-   *
-   * @param {object}, an event object
-   */
-  _retryUpload(e: {
-    model: { item: YpUploadFileData; __data__: { item: any } };
-  }) {
-    e.model.item.error = false;
-    e.model.item.progress = 0;
-    // The async helps give visual feedback of a retry occurring, even though it's less efficient.
-    setTimeout(() => {
-      this.uploadFile(e.model.__data__.item);
-    }, 50);
-  }
-
-  /**
-   * Whether or not to display the drop text
-   */
   _showDropText() {
     this.shownDropText = !this.files.length && this.droppable;
   }
 
   async uploadFile(file: YpUploadFileData) {
-    if (this.videoUpload || this.audioUpload || this.attachmentUpload) {
-      this.indeterminateProgress = true;
-      this.currentFile = file;
+    if (this.uploads.has(file)) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    this.uploads.set(file, controller);
+    file.progress = 0;
+    file.error = file.complete = false;
+    file.xhr = undefined;
+    this.fire("file-upload-starting");
+    this._showDropText();
+    const media = this.videoUpload ? "videos" : this.audioUpload ? "audios" : undefined;
+    const kind = this.videoUpload ? "video" : this.audioUpload ? "audio" :
+      this.attachmentUpload ? "attachment" : "image";
+    const signed = !!media || this.attachmentUpload;
+    const group = this.group;
+    const aspect = this.videoAspect ?? (window.innerHeight > window.innerWidth ? "portrait" : "landscape");
+    const activity = kind + "Upload";
+    window.appGlobals.activity("starting", activity);
+    this.uploadStatus = this.t(this.attachmentUpload ? "attachmentUpload" :
+      this.audioUpload ? "uploadingAudio" : this.videoUpload ? "uploadingVideo" : "uploadingImage");
+    this.indeterminateProgress = signed;
+    this.transcodingComplete = false;
+    this.requestUpdate();
 
-      let mediaUrl: string;
-      let fallbackMediaUrl: string | undefined;
-      let ajaxBody = {};
-      // default: logged-in flow only when no group is present
-      this.useLoggedInPresign = !this.group;
-
-      if (this.videoUpload) {
-        window.appGlobals.activity("starting", "videoUpload");
-        this.uploadStatus = this.t("uploadingVideo");
-        this.headers = { "Content-Type": "video/mp4" };
-
-        if (this.group) {
-          mediaUrl =
-            "/api/videos/" + this.group.id + "/createAndGetPreSignedUploadUrl";
-          fallbackMediaUrl = "/api/videos/createAndGetPreSignedUploadUrlLoggedIn";
-        } else {
-          mediaUrl = "/api/videos/createAndGetPreSignedUploadUrlLoggedIn";
-          this.useLoggedInPresign = true;
-        }
-      } else if (this.audioUpload) {
-        window.appGlobals.activity("starting", "audioUpload");
-        this.uploadStatus = this.t("uploadingAudio");
-        this.headers = { "Content-Type": "audio/mp4" };
-
-        if (this.group) {
-          mediaUrl =
-            "/api/audios/" + this.group.id + "/createAndGetPreSignedUploadUrl";
-          fallbackMediaUrl = "/api/audios/createAndGetPreSignedUploadUrlLoggedIn";
-        } else {
-          mediaUrl = "/api/audios/createAndGetPreSignedUploadUrlLoggedIn";
-          this.useLoggedInPresign = true;
-        }
-      } else if (this.attachmentUpload) {
-        window.appGlobals.activity("starting", "attachmentUpload");
-        this.uploadStatus = this.t("attachmentUpload");
-
-        if (this.group) {
-          ajaxBody = {
-            filename: file.name,
-            contentType: file.type,
-          };
-          mediaUrl =
-            "/api/groups/" + this.group.id + "/getPresignedAttachmentURL";
-        } else {
-          console.error("No group for attachment upload");
-          return;
-        }
-      }
-
-      let response;
-      try {
-        response = await this._createPresignUrlWithFallback(
-          mediaUrl!,
-          ajaxBody,
-          fallbackMediaUrl
-        );
-      } catch (error) {
-        this.indeterminateProgress = false;
-        this.uploadStatus = this.t("errorUploading");
-        this.fire("error", { error });
-        this.fire("file-upload-complete");
-        window.appGlobals.activity("error", "mediaUpload");
-        return;
-      }
-
-      this.target = response.presignedUrl;
-      if (this.videoUpload) this.currentVideoId = response.videoId;
-      else this.currentAudioId = response.audioId;
-      this.method = "PUT";
-      this.indeterminateProgress = false;
-      this.reallyUploadFile(this.currentFile);
-    } else {
-      window.appGlobals.activity("starting", "imageUpload");
-      this.uploadStatus = this.t("uploadingImage");
-      this.reallyUploadFile(file);
-    }
-  }
-
-  private async _createPresignUrlWithFallback(
-    primaryUrl: string,
-    ajaxBody: Record<string, unknown>,
-    fallbackUrl?: string
-  ) {
+    let target = this.target;
+    let mediaId: number | undefined;
+    let useLoggedInPresign = !group;
     try {
-      return await window.serverApi.createPresignUrl(primaryUrl, ajaxBody);
-    } catch (primaryError) {
-      if (fallbackUrl) {
-        console.warn("Primary presign failed, retrying fallback", primaryError);
-        this.useLoggedInPresign = true;
-        return await window.serverApi.createPresignUrl(fallbackUrl, ajaxBody);
+      if (signed) {
+        this.currentFile = file;
+        if (!group && !media) throw new Error("Missing attachment group");
+        const signedPath = media ? `/api/${media}/createAndGetPreSignedUploadUrlLoggedIn` : undefined;
+        const path = media
+          ? group ? `/api/${media}/${group.id}/createAndGetPreSignedUploadUrl` : signedPath!
+          : `/api/groups/${group!.id}/getPresignedAttachmentURL`;
+        const body = this.attachmentUpload ? { filename: file.name, contentType: file.type } : {};
+        let response;
+        try {
+          response = await window.serverApi.createPresignUrl(path, body);
+        } catch (error) {
+          if (!signedPath || !group || signal.aborted) throw error;
+          useLoggedInPresign = true;
+          response = await window.serverApi.createPresignUrl(signedPath, body);
+        }
+        if (signal.aborted) return;
+        mediaId = this.videoUpload ? response?.videoId : response?.audioId;
+        if (!response?.presignedUrl || (media && !mediaId)) throw new Error("Upload was not authorized");
+        target = response.presignedUrl;
+        this.useLoggedInPresign = useLoggedInPresign;
+        if (this.videoUpload) this.currentVideoId = mediaId;
+        if (this.audioUpload) this.currentAudioId = mediaId;
       }
-      throw primaryError;
+
+      this.indeterminateProgress = false;
+      const xhr = await this.sendFile(file, target, media ? { "Content-Type": kind + "/mp4" } : this.headers, signed);
+      if (signal.aborted) return;
+      window.appGlobals.activity("complete", activity);
+
+      let success: Record<string, unknown> = this.attachmentUpload ? { xhr, filename: file.name } : { xhr };
+      if (media && mediaId) {
+        this.indeterminateProgress = true;
+        this.uploadStatus = this.t(this.videoUpload ? "transcodingVideo" : "transcodingAudio");
+        const options: Record<string, unknown> = this.videoUpload ? { aspect } : {};
+        if (group && (this.containerType === "posts" || this.containerType === "points")) {
+          const key = `${kind}${this.containerType === "posts" ? "Post" : "Point"}UploadLimitSec`;
+          options[key] = group.configuration[key as keyof YpGroupConfiguration];
+        }
+        const job = await window.serverApi.startTranscoding(media, mediaId, "startTranscodingLoggedIn", options);
+        if (signal.aborted) return;
+        if (!job?.transcodingJobId) throw new Error("Unable to start transcoding");
+        window.appGlobals.activity("start", "mediaTranscoding");
+        const detail = await this.waitForTranscoding(media, mediaId, job.transcodingJobId, signal);
+        if (signal.aborted) return;
+        success = { detail, [this.videoUpload ? "videoId" : "audioId"]: mediaId, useLoggedInPresign };
+        this.transcodingComplete = true;
+        window.appGlobals.activity("complete", "mediaTranscoding");
+      }
+      file.complete = true;
+      file.progress = 100;
+      this.uploadStatus = this.t(this.videoUpload ? "selectCoverImage" : "uploadCompleted");
+      this.fire("success", success);
+      if (this.videoUpload && this.autoChooseFirstVideoFrameAsPost) this.clear(true);
+    } catch (error) {
+      if (signal.aborted) return;
+      file.error = true;
+      this.uploadStatus = this.t("errorUploading");
+      this.fire("error", { xhr: file.xhr, error });
+      window.appGlobals.activity("error", "mediaUpload");
+    } finally {
+      if (this.uploads.get(file) === controller) {
+        this.uploads.delete(file);
+        this.indeterminateProgress = false;
+        this.fire("file-upload-complete");
+        this.requestUpdate();
+      }
     }
   }
 
-  _checkTranscodingJob(jobId: string) {
-    setTimeout(async () => {
-      let mediaType, mediaId;
-      if (this.videoUpload) {
-        mediaType = "videos";
-        mediaId = this.currentVideoId;
-      } else {
-        mediaType = "audios";
-        mediaId = this.currentAudioId;
+  private async waitForTranscoding(media: string, id: number, job: string, signal: AbortSignal) {
+    while (!signal.aborted) {
+      await new Promise<void>(resolve => {
+        const timer = window.setTimeout(() => {
+          signal.removeEventListener("abort", cancel);
+          resolve();
+        }, 1000);
+        const cancel = () => { clearTimeout(timer); resolve(); };
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      if (signal.aborted) return;
+      const detail = await window.serverApi.getTranscodingJobStatus(media, id, job);
+      if (!detail?.status || detail.error || ["Error", "Failed", "Canceled"].includes(detail.status)) {
+        throw new Error("Unable to prepare uploaded media");
       }
+      if (detail.status === "Complete") return detail;
+    }
+    return undefined;
+  }
 
-      if (mediaId) {
-        const detail = await window.serverApi.getTranscodingJobStatus(
-          mediaType,
-          mediaId,
-          jobId
-        );
-
-        if (this.currentFile) {
-          const fileIndex = this.files.indexOf(
-            this.currentFile as YpUploadFileData
-          );
-          if (detail.status === "Complete") {
-            this.files[fileIndex].complete = true;
-            this.uploadStatus = this.t("uploadCompleted");
-            this.transcodingComplete = true;
-            if (this.videoUpload) {
-              if (detail && this.currentVideoId) {
-                this.fire("success", {
-                  detail: detail,
-                  videoId: this.currentVideoId,
-                  useLoggedInPresign: this.useLoggedInPresign,
-                });
-              } else {
-                console.error("No detail or video id");
-              }
-
-              this.uploadStatus = this.t("selectCoverImage");
-              if (this.autoChooseFirstVideoFrameAsPost) {
-                this.clear(true);
-              }
-            } else
-              this.fire("success", {
-                detail: detail,
-                audioId: this.currentAudioId,
-                useLoggedInPresign: this.useLoggedInPresign,
-              });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("complete", "mediaTranscoding");
-          } else if (detail.error) {
-            this.files[fileIndex].error = true;
-            this.files[fileIndex].complete = false;
-            this.files[fileIndex].progress = 100;
-            this.requestUpdate();
-            this.fire("error", { xhr: event });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("error", "mediaTranscoding");
-          } else {
-            this._checkTranscodingJob(jobId);
-          }
-        } else {
-          console.error("Trying to process non file");
+  private sendFile(file: YpUploadFileData, target: string, headers: Record<string, string>, signed: boolean) {
+    return new Promise<XMLHttpRequest>((resolve, reject) => {
+      const xhr = file.xhr = new XMLHttpRequest();
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total > 0 && this.uploads.has(file)) {
+          file.progress = Math.floor(event.loaded / event.total * 1000) / 10;
+          this.requestUpdate();
         }
-      } else {
-        console.error("No media edit for transcoding check");
+      };
+      xhr.open(signed ? "PUT" : this.method, target.replace("<name>", encodeURIComponent(file.name)), true);
+      for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+      xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error("Upload interrupted"));
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(xhr);
+        else reject(new Error(`Upload failed with status ${xhr.status}`));
+      };
+      if (signed) xhr.send(file);
+      else {
+        const form = new FormData();
+        form.append("file", file, file.name);
+        xhr.send(form);
       }
-    }, 1000);
+    });
   }
 
   _setVideoCover(event: CustomEvent) {
@@ -868,195 +778,14 @@ export class YpFileUpload extends YpBaseElement {
     this.coverImageSelected = true;
   }
 
-  /**
-   * Really uploads a file
-   *
-   * @param {object} a file, an element of the files array
-   */
-  reallyUploadFile(file: YpUploadFileData) {
-    if (!file) {
-      return;
-    }
-
-    let aspect = this.videoAspect;
-
-    if (!aspect) {
-      if (window.innerHeight > window.innerWidth) {
-        aspect = "portrait";
-      } else {
-        aspect = "landscape";
-      }
-    }
-
-    this.fire("file-upload-starting");
-    this._showDropText();
-    const fileIndex = this.files.indexOf(file);
-
-    const xhr = (file.xhr = new XMLHttpRequest());
-
-    xhr.upload.onprogress = (e) => {
-      const done = e.loaded,
-        total = e.total;
-      this.files[fileIndex].progress = Math.floor((done / total) * 1000) / 10;
-    };
-
-    const url = this.target.replace("<name>", file.name);
-    xhr.open(this.method, url, true);
-    for (const key in this.headers) {
-      // eslint-disable-next-line no-prototype-builtins
-      if (this.headers.hasOwnProperty(key)) {
-        xhr.setRequestHeader(key, this.headers[key]);
-      }
-    }
-
-    xhr.onload = async () => {
-      if (xhr.status === 200) {
-        if (this.videoUpload && this.currentVideoId) {
-          this.indeterminateProgress = true;
-          this.uploadStatus = this.t("transcodingVideo");
-
-          // Server now expects the logged-in transcoding endpoint even for group uploads
-          const startType = "startTranscodingLoggedIn";
-
-          let options;
-
-          if (this.containerType === "posts" && this.group) {
-            options = {
-              videoPostUploadLimitSec:
-                this.group.configuration.videoPostUploadLimitSec,
-              aspect: "",
-            };
-          } else if (this.containerType === "points" && this.group) {
-            options = {
-              videoPointUploadLimitSec:
-                this.group.configuration.videoPointUploadLimitSec,
-              aspect: "",
-            };
-          } else {
-            options = {};
-          }
-
-          options.aspect = aspect;
-
-          let response: StartTranscodingResponse | undefined;
-          try {
-            response = (await window.serverApi.startTranscoding(
-              "videos",
-              this.currentVideoId,
-              startType,
-              options
-            )) as StartTranscodingResponse;
-          } catch (error) {
-            this.indeterminateProgress = false;
-            this.files[fileIndex].error = true;
-            this.files[fileIndex].progress = 100;
-            this.uploadStatus = this.t("errorUploading");
-            this.fire("error", { xhr, error });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("error", "mediaTranscoding");
-            return;
-          }
-
-          if (!response || !response.transcodingJobId) {
-            this.indeterminateProgress = false;
-            this.files[fileIndex].error = true;
-            this.files[fileIndex].progress = 100;
-            this.uploadStatus = this.t("errorUploading");
-            this.fire("error", { xhr });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("error", "mediaTranscoding");
-            return;
-          }
-
-          this._checkTranscodingJob(response.transcodingJobId);
-
-          window.appGlobals.activity("complete", "videoUpload");
-          window.appGlobals.activity("start", "mediaTranscoding");
-        } else if (this.audioUpload && this.currentAudioId) {
-          this.indeterminateProgress = true;
-          this.uploadStatus = this.t("transcodingAudio");
-
-          const startType = "startTranscodingLoggedIn";
-
-          let options;
-          if (this.containerType === "posts" && this.group) {
-            options = {
-              audioPostUploadLimitSec:
-                this.group.configuration.audioPostUploadLimitSec,
-            };
-          } else if (this.containerType === "points" && this.group) {
-            options = {
-              audioPointUploadLimitSec:
-                this.group.configuration.audioPointUploadLimitSec,
-            };
-          } else {
-            options = {};
-          }
-
-          let response: StartTranscodingResponse | undefined;
-          try {
-            response = (await window.serverApi.startTranscoding(
-              "audios",
-              this.currentAudioId,
-              startType,
-              options
-            )) as StartTranscodingResponse;
-          } catch (error) {
-            this.indeterminateProgress = false;
-            this.files[fileIndex].error = true;
-            this.files[fileIndex].progress = 100;
-            this.uploadStatus = this.t("errorUploading");
-            this.fire("error", { xhr, error });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("error", "mediaTranscoding");
-            return;
-          }
-
-          if (!response || !response.transcodingJobId) {
-            this.indeterminateProgress = false;
-            this.files[fileIndex].error = true;
-            this.files[fileIndex].progress = 100;
-            this.uploadStatus = this.t("errorUploading");
-            this.fire("error", { xhr });
-            this.fire("file-upload-complete");
-            window.appGlobals.activity("error", "mediaTranscoding");
-            return;
-          }
-
-          this._checkTranscodingJob(response.transcodingJobId);
-
-          window.appGlobals.activity("complete", "audioUpload");
-          window.appGlobals.activity("start", "mediaTranscoding");
-        } else if (this.attachmentUpload) {
-          this.uploadStatus = this.t("uploadCompleted");
-          this.fire("file-upload-complete");
-          this.files[fileIndex].complete = true;
-          this.fire("success", { xhr: xhr, filename: file.name });
-          window.appGlobals.activity("complete", "attachmentUpload");
-        } else {
-          this.uploadStatus = this.t("uploadCompleted");
-          this.fire("file-upload-complete");
-          this.files[fileIndex].complete = true;
-          this.fire("success", { xhr: xhr, videoId: this.currentVideoId });
-          window.appGlobals.activity("complete", "imageUpload");
-        }
-      } else {
+  override disconnectedCallback() {
+    for (const file of this.uploads.keys()) {
+      if (this.stopUpload(file)) {
+        file.error = true;
         this.fire("file-upload-complete");
-        this.files[fileIndex].error = true;
-        this.files[fileIndex].complete = false;
-        this.files[fileIndex].progress = 100;
-        this.requestUpdate();
-        this.fire("error", { xhr: xhr });
-        window.appGlobals.activity("error", "mediaUpload");
       }
-    };
-
-    if (this.videoUpload || this.audioUpload || this.attachmentUpload) {
-      xhr.send(file);
-    } else {
-      const formData = new FormData();
-      formData.append("file", file, file.name);
-      xhr.send(formData);
     }
+    this.indeterminateProgress = false;
+    super.disconnectedCallback();
   }
 }

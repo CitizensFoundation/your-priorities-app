@@ -71,6 +71,7 @@ export class PlausibleDatePicker extends PlausibleBaseElementWithState {
   }
 
   override disconnectedCallback(): void {
+    super.disconnectedCallback();
     document.removeEventListener('keydown', this.handleKeydown);
     document.removeEventListener('mousedown', this.handleClick, false);
   }
@@ -123,6 +124,8 @@ export class PlausibleDatePicker extends PlausibleBaseElementWithState {
         class="flex rounded shadow bg-white mr-2 sm:mr-4 cursor-pointer dark:bg-gray-800"
       >
         <pl-query-button
+          .history=${this.history}
+          aria-label=${this.t("previousPeriod")}
           .to=${{ date: prevDate }}
           .query=${this.query}
           class="${leftClasses}"
@@ -142,6 +145,8 @@ export class PlausibleDatePicker extends PlausibleBaseElementWithState {
           </svg>
         </pl-query-button>
         <pl-query-button
+          .history=${this.history}
+          aria-label=${this.t("nextPeriod")}
           .to=${{ date: nextDate }}
           .query=${this.query}
           class=${rightClasses}

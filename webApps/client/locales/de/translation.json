@@ -1,4 +1,7 @@
 {
+  "previousPost": "Zur vorherigen Idee",
+  "nextPost": "Zur nächsten Idee",
+  "sortIdeas": "Sortieren nach",
   "alternativeTextForNewIdeaSaveButton": "Alternative zum Ideenspeicher-Button",
   "choose": "Wähle",
   "registrationQuestionsInfo": "Fragen zur Registrierung",
@@ -531,6 +534,7 @@
     "invalid": "Füllen Sie das komplette Formular aus"
   },
   "post": {
+    "categoryMenuLabel": "Nach Kategorie filtern",
     "most_debated": "Am meisten diskutiert",
     "deleteConfirmation": "Sind Sie sicher, dass Sie diese Idee löschen wollen?",
     "move": "Idee verschieben",

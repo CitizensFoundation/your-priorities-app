@@ -1,7 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 
-import { navigateToQuery, generateQueryString } from './query.js';
+import { navigateToQuery, type AnalyticsQueryChanges } from './query.js';
 import { PlausibleStyles } from './plausibleStyles.js';
 import { PlausibleBaseElement } from './pl-base-element.js';
 import { BrowserHistory } from './util/history.js';
@@ -18,10 +18,10 @@ export class PlausibleQueryButton extends PlausibleBaseElement {
   onClick: Function | undefined;
 
   @property({ type: Object })
-  history!: BrowserHistory;
+  history?: BrowserHistory;
 
   @property({ type: Object })
-  to!: PlausibleQueryData;
+  to!: AnalyticsQueryChanges;
 
   static override get styles() {
     return [
@@ -33,14 +33,11 @@ export class PlausibleQueryButton extends PlausibleBaseElement {
     return html`
       <button
         class="${this.className}"
+        aria-label=${this.getAttribute("aria-label") || ""}
         @click=${(event: CustomEvent) => {
           event.preventDefault();
           navigateToQuery(this.history, this.query, this.to);
           if (this.onClick) this.onClick(event);
-          this.history.push({
-            pathname: window.location.pathname,
-            search: generateQueryString(this.to),
-          });
         }}
         type="button"
         ?disabled=${this.disabled}

@@ -193,9 +193,6 @@ export class PlausibleFilters extends PlausibleBaseElementWithState {
       <div key=${key}>
         <div
           class="px-3 md:px-4 sm:py-2 py-3 text-sm leading-tight flex items-center justify-between"
-          key="{key"
-          +
-          value}
         >
           <pl-link
             title=${`Edit filter: ${formattedFilters[key]}`}
@@ -206,7 +203,7 @@ export class PlausibleFilters extends PlausibleBaseElementWithState {
               search: window.location.search,
             }}
             class="group flex w-full justify-between items-center"
-            .style=${{ width: 'calc(100% - 1.5rem)' }}
+            style="width: calc(100% - 1.5rem)"
           >
             <span class="inline-block w-full truncate"
               >${this.filterText(key, value)}</span

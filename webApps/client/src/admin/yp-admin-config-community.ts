@@ -904,11 +904,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
             <md-outlined-select
               .label="${this.t("inCommunityFolder")}"
               @change="${this._communityFolderSelected}"
-              .value="${ifDefined(
-                this.inCommunityFolderId != null
-                  ? String(this.inCommunityFolderId)
-                  : ""
-              )}"
+              .value=${String(this.inCommunityFolderId ?? "")}
             >
               <md-select-option value="">
                 ${this.t("none")}
@@ -916,7 +912,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
               ${this.availableCommunityFolders?.map(
                 (communityFolder, index) => html`
                   <md-select-option
-                    value="${communityFolder.id}"
+                    value=${String(communityFolder.id)}
                     ?selected="${this.inCommunityFolderId ==
                     communityFolder.id}"
                     >${communityFolder.name}</md-select-option
@@ -934,11 +930,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
             <md-outlined-select
               .label="${this.t("signupTermsSelectPage")}"
               @change="${this._signupTermsPageSelected}"
-              .value="${ifDefined(
-                this.signupTermsPageId != null
-                  ? String(this.signupTermsPageId)
-                  : ""
-              )}"
+              .value=${String(this.signupTermsPageId ?? "")}
             >
               <md-select-option value="">
                 ${this.t("none")}
@@ -946,7 +938,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
               ${this.translatedPages?.map(
                 (page, index) => html`
                   <md-select-option
-                    value="${page.id}"
+                    value=${String(page.id ?? "")}
                     ?selected="${this.signupTermsPageId == page.id}"
                     >${this._getLocalizePageTitle(page)}</md-select-option
                   >
@@ -963,9 +955,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
             <md-outlined-select
               .label="${this.t("welcomeSelectPage")}"
               @change="${this._welcomePageSelected}"
-              .value="${ifDefined(
-                this.welcomePageId != null ? String(this.welcomePageId) : ""
-              )}"
+              .value=${String(this.welcomePageId ?? "")}
             >
               <md-select-option value="">
                 ${this.t("none")}
@@ -973,7 +963,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
               ${this.translatedPages?.map(
                 (page, index) => html`
                   <md-select-option
-                    value="${page.id}"
+                    value=${String(page.id ?? "")}
                     ?selected="${this.welcomePageId == page.id}"
                     >${this._getLocalizePageTitle(page)}</md-select-option
                   >
@@ -1172,10 +1162,8 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
                 <div>
                   <md-filled-button
                     style="padding: 8px;"
-                    raised
-                    .label="${this.t("deleteSsnLoginList")}"
                     @click="${this._deleteSsnLoginList}"
-                    ></md-filled-button
+                    >${this.t("deleteSsnLoginList")}</md-filled-button
                   >
                 </div>
               </div>

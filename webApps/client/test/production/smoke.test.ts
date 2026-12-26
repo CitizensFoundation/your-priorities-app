@@ -1,0 +1,1022 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { after, before, test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Browser, Page } from "puppeteer-core";
+import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
+import type { YpMediaRecorder } from "../../src/yp-media-recorder/yp-media-recorder.js";
+import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
+import type { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
+import type { YpGroup } from "../../src/yp-collection/yp-group.js";
+import { pathToFileURL } from "node:url";
+import { capture, captured, firefox, launchBrowser, openFixture } from "./browser.ts";
+import { writeReview } from "./gallery.ts";
+
+let firstVote = 0;
+let compactVote = 0;
+
+let browser: Browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser?.close(); });
+
+async function fixture(t: TestContext, width?: number, height?: number) {
+  const site = await openFixture(browser, width, height);
+  t.after(async () => {
+    try {
+      if (site.errors.length) {
+        t.diagnostic(site.logs.slice(-10).join("\n"));
+        await capture(site.page, "failure-" + t.name.replace(/[^a-z0-9]+/gi, "-"));
+      }
+      assert.deepEqual(site.errors, [], "Unexpected uncaught page errors");
+    } finally {
+      await site.dispose();
+    }
+  });
+  return site;
+}
+
+async function settle(page: Page) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+}
+
+async function checkScreen(page: Page, name: string) {
+  await settle(page);
+  await capture(page, name);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(overflow <= 1, name + " overflows horizontally by " + overflow + "px");
+  const separated = await page.evaluate(() => window.findYP(".stat")
+    .filter(item => item.checkVisibility() && item.querySelector(".stats-text"))
+    .some(item => {
+      const icon = item.querySelector("md-icon")!.getBoundingClientRect();
+      const count = item.querySelector(".stats-text")!.getBoundingClientRect();
+      return icon.bottom < count.top || count.bottom < icon.top;
+    }));
+  assert.equal(separated, false, name + " detached a count from its icon");
+  await page.addScriptTag({ path: "node_modules/axe-core/axe.min.js" });
+  const violations = await page.evaluate(async () => {
+    const results = await window.axe.run(document, {
+      runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] },
+    });
+    return results.violations.map(v => [v.id, v.nodes.map(n => n.target)]);
+  });
+  assert.deepEqual(violations, [], name + " accessibility");
+  // Auditing hidden controls can start another font load in Firefox.
+  await settle(page);
+}
+
+async function waitFor(page: Page, selector: string) {
+  await page.waitForFunction(css => !!window.findYP(css).length, {}, selector);
+}
+
+async function scrollToSearch(page: Page) {
+  await page.evaluate(() => window.findYP("#searchInput")[0].scrollIntoView({ block: "start" }));
+  await waitFor(page, ".up-vote-icon");
+  await settle(page);
+  assert.ok(await page.evaluate(() =>
+    window.findYP("#searchInput")[0].getBoundingClientRect().top >=
+    window.findYP(".top-app-bar")[0].getBoundingClientRect().bottom - 1
+  ), "The fixed toolbar must leave the whole search field visible");
+  assert.ok(await page.evaluate(() => {
+    const header = window.findYP("yp-top-app-bar")[0];
+    const target = (header.getRootNode() as ShadowRoot).elementFromPoint(64, 20);
+    return !!target && header.contains(target);
+  }), "Scrolled content must stay behind the toolbar");
+}
+
+async function click(page: Page, selector: string, host?: string) {
+  await page.waitForFunction((css, tag) => {
+    const root = tag ? window.findYP(tag)[0]?.shadowRoot : document;
+    return root && window.findYP(css, root).some(node => node.checkVisibility() && !node.hasAttribute("disabled"));
+  }, {}, selector, host);
+  await page.evaluate((css, tag) => {
+    const root = tag ? window.findYP(tag)[0].shadowRoot! : document;
+    window.findYP(css, root).find(node => node.checkVisibility() && !node.hasAttribute("disabled"))!.click();
+  }, selector, host);
+}
+
+async function signedIn(page: Page) {
+  await page.waitForFunction(() => window.appUser?.loggedIn() && window.appUser.user?.id === 7);
+}
+
+test("mobile group loads only the initial chunks and opens the first idea from the keyboard", async t => {
+  const site = await fixture(t);
+  const { page } = site;
+  await site.go("/group/1", ".up-vote-icon");
+  await checkScreen(page, "mobile");
+  const layout = await page.evaluate(() => {
+    const box = (css: string) => window.findYP(css)[0].getBoundingClientRect();
+    return {
+      top: box(".up-vote-icon").top,
+      button: box("yp-post-card-add").top,
+      heading: box("yp-group-header").top,
+      search: box("#searchInput").top,
+      sort: box("#mainListMenu").top,
+      scripts: performance.getEntriesByType("resource")
+        .filter(entry => entry.name.endsWith(".js")).map(entry => new URL(entry.name).pathname.slice(1)),
+      fonts: [...document.fonts].filter(font => font.status === "loaded").map(font => font.family),
+    };
+  });
+  assert.ok(layout.top > layout.search && layout.top < 680, "First vote should fit comfortably on screen");
+  assert.ok(layout.button > layout.heading + 80 && layout.button < layout.search);
+  assert.ok(Math.abs(layout.search - layout.sort) < 2);
+  assert.ok(layout.fonts.some(name => name.includes("Material Symbols Outlined")));
+  const report = JSON.parse(readFileSync("test-results/production/size.json", "utf8"));
+  assert.deepEqual(layout.scripts.sort(), Object.keys(report.initial).sort());
+  firstVote = layout.top;
+  t.diagnostic("First vote at " + layout.top + " CSS pixels on 390 × 844");
+  await page.evaluate(() => window.findYP("#mainArea")[0].focus());
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => window.findYP(".up-vote-icon")[0].matches(":focus-within")), true);
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Tab");
+  await page.keyboard.up("Shift");
+  await page.keyboard.press("Enter");
+  await waitFor(page, "yp-post-header");
+  assert.ok(new URL(page.url()).pathname.startsWith("/post/41"));
+  await checkScreen(page, "detail");
+  await page.evaluate(() => {
+    const points = window.findYP("yp-post-points")[0];
+    const editor = window.findYP("md-filled-text-field", points.shadowRoot!).find(el => el.checkVisibility());
+    if (!editor) throw new Error("Missing debate editor");
+    editor.focus();
+  });
+  await page.keyboard.press("ArrowRight");
+  await settle(page);
+  assert.ok(new URL(page.url()).pathname.startsWith("/post/41"));
+  await click(page, ".rightArrowNavigationButton");
+  await page.waitForFunction(() => location.pathname.startsWith("/post/42") &&
+    window.findYP(".postPositionCounter").some(n => n.textContent.trim() === "2 / 3"));
+  await click(page, ".leftArrowNavigationButton");
+  await page.waitForFunction(() => location.pathname.startsWith("/post/41") &&
+    window.findYP(".postPositionCounter").some(n => n.textContent.trim() === "1 / 3"));
+});
+
+test("idea navigation leaves the debate editor clear from phone to desktop", async t => {
+  const { page, go } = await fixture(t, 320, 844);
+  await go("/group/1", ".up-vote-icon");
+  await click(page, "#mainArea");
+  await waitFor(page, "yp-post-header");
+  await waitFor(page, ".rightArrowNavigationButton");
+  for (const width of [320, 390, 768, 981, 1280]) {
+    await page.setViewport({ width, height: 844 });
+    await settle(page);
+    const measurements = await page.evaluate(() => {
+      const el = (selector: string) => window.findYP(selector).find(n => n.checkVisibility())!;
+      const box = (selector: string) => el(selector).getBoundingClientRect();
+      const prev = box(".leftArrowNavigationButton");
+      const next = box(".rightArrowNavigationButton");
+      const title = box(".postTitle");
+      const frame = box(".frameContainer");
+      const editor = box("yp-post-points");
+      const bounds = box(".actionBar");
+      const tabs = window.findYP("md-secondary-tab", el("yp-post").shadowRoot!).filter(tab => tab.checkVisibility());
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        count: tabs.length,
+        tabsFit: tabs.every(tab => {
+          const b = tab.getBoundingClientRect();
+          return b.left >= -1 && b.right <= innerWidth + 1;
+        }),
+        buttonsFit: prev.left >= 0 && next.right <= innerWidth && prev.right < next.left &&
+          (innerWidth >= 1216
+            ? prev.right < frame.left && next.left > frame.right
+            : prev.top >= bounds.top && next.bottom <= bounds.bottom &&
+              next.bottom <= title.top && prev.bottom < editor.top),
+        plain: el("#postCard").shadowRoot!.querySelector(".plainPost") !== null,
+      };
+    });
+    assert.ok(measurements.overflow <= 1 && measurements.count === 4 && measurements.tabsFit &&
+      measurements.buttonsFit && measurements.plain, width + " " + JSON.stringify(measurements));
+  }
+});
+
+test("compact mobile view keeps the objective, restores counts on demand and respects desktop layout", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  await site.go("/group/1", ".up-vote-icon");
+  const layout = () => page.evaluate(() => ({
+    first: window.findYP(".up-vote-icon")[0].getBoundingClientRect().top,
+    participation: window.findYP("#participation")[0].checkVisibility(),
+    objective: window.findYP(".description", window.findYP("yp-group-header")[0].shadowRoot!)[0].checkVisibility(),
+    compact: window.findYP("#compactView")[0]?.getAttribute("aria-expanded"),
+  }));
+  const standard = await layout();
+  assert.equal(standard.participation, true);
+  const requests = () => state.requests.filter(r => r.url.includes("/posts/")).length;
+  const before = requests();
+  await page.evaluate(() => window.findYP("#compactView")[0].focus());
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => window.findYP("#compactView")[0].getAttribute("aria-expanded") === "false");
+  await checkScreen(page, "compact");
+  const compact = await layout();
+  assert.equal(compact.participation, false);
+  assert.equal(compact.objective, true);
+  assert.ok(compact.first < standard.first - 60, JSON.stringify({ compact, standard }));
+  assert.equal(requests(), before, "density should not refetch ideas");
+  compactVote = compact.first;
+  t.diagnostic("Compact view first vote at " + compact.first + " CSS pixels on 390 × 844");
+  await site.go("/group/1", ".up-vote-icon");
+  assert.equal((await layout()).compact, "false");
+  await page.setViewport({ width: 1280, height: 980 });
+  await page.waitForFunction(() => !window.findYP("#compactView").length);
+  await settle(page);
+  assert.equal((await layout()).participation, true);
+  await page.setViewport({ width: 390, height: 844 });
+  await waitFor(page, "#compactView");
+  await click(page, "#compactView");
+  await settle(page);
+  const expanded = await layout();
+  assert.equal(expanded.participation, true);
+  assert.equal(expanded.compact, "true");
+});
+
+test("desktop group aligns its heading, controls and ideas", async t => {
+  const site = await fixture(t, 1280, 980);
+  await site.go("/group/1", ".up-vote-icon");
+  await checkScreen(site.page, "desktop");
+  const [heading, search, idea] = await site.page.evaluate(() =>
+    [".collection-name", "#searchInput", "#postName"].map(css => window.findYP(css)[0].getBoundingClientRect().left)
+  );
+  assert.ok(Math.abs(heading - search) < 2 && Math.abs(search - idea) < 2);
+});
+
+test("deep links load the editor, emoji picker and post details on demand", async t => {
+  const site = await fixture(t);
+  site.state.userId = 7;
+  const { page } = site;
+  await site.go("/group/1/new_post", "#emojiSelectorDescription");
+  await checkScreen(page, "new-idea");
+  assert.equal(await page.evaluate(() => !!customElements.get("yp-emoji-dialog")), false);
+  await click(page, "#trigger", "#emojiSelectorDescription");
+  await waitFor(page, "emoji-picker");
+  await page.waitForFunction(() => window.findYP(".emoji-menu button.emoji").length > 0);
+  await capture(page, "emoji");
+  await click(page, ".emoji-menu button.emoji", "emoji-picker");
+  await page.waitForFunction(() => window.findYP<HTMLInputElement>("#description")[0]?.value?.length > 0);
+  await site.go("/post/41", "yp-post-header");
+  assert.equal(await page.evaluate(() => !!customElements.get("yp-post-edit")), false);
+  await checkScreen(page, "direct-post");
+});
+
+test("login and ratings dialogs load when requested and release the loading status", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+  await site.go("/group/1", "yp-post-ratings-info");
+  await click(page, "button", "yp-post-ratings-info");
+  await waitFor(page, "yp-login");
+  await waitFor(page, "#loginDialog[open]");
+  await checkScreen(page, "login");
+  assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+  state.userId = 7;
+  await site.go("/group/1", "yp-post-ratings-info");
+  await signedIn(page);
+  await click(page, "button", "yp-post-ratings-info");
+  await waitFor(page, "#ratingsDialog[open]");
+  await checkScreen(page, "ratings");
+  assert.ok(await page.evaluate(() => {
+    const dialog = window.findYP("#ratingsDialog")[0];
+    const headline = dialog.querySelector('[slot="headline"]')!.getBoundingClientRect();
+    const idea = dialog.querySelector(".idea")!.getBoundingClientRect();
+    const close = dialog.querySelector(".closeButton")!.getBoundingClientRect();
+    return headline.bottom <= idea.top && close.width < headline.width / 2;
+  }), "Ratings keep the title above the idea and a separate close button");
+  state.rejectRatings = true;
+  const score = '.choices button:nth-child(4)';
+  await click(page, score);
+  await waitFor(page, '.error[role="status"]');
+  assert.equal(await page.evaluate(() => window.appUser.ratingPostsIndex[41]), undefined);
+  state.rejectRatings = false;
+  await click(page, score);
+  await waitFor(page, score + '[aria-pressed="true"]');
+  assert.equal(await page.evaluate(() => window.appUser.ratingPostsIndex[41][0].value), 4);
+  await click(page, score);
+  await waitFor(page, score + '[aria-pressed="false"]');
+  await click(page, ".closeButton", "yp-dialog-ratings");
+  assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+  assert.deepEqual(state.requests.filter(r => r.url === "/api/ratings/41/0").map(r => r.method),
+    ["POST", "POST", "DELETE"]);
+});
+
+test("sharing uses the selected idea and reports only completed actions", async t => {
+  const { page, go, origin } = await fixture(t);
+  await page.evaluateOnNewDocument(() => {
+    Object.defineProperties(navigator, {
+      share: { configurable: true, value: undefined },
+      clipboard: { configurable: true, value: {
+        writeText: async (value: string) => sessionStorage.setItem("test-copy", value),
+      } },
+    });
+    window.open = () => { throw new Error("Unexpected external navigation"); };
+  });
+  await go("/group/1", ".up-vote-icon");
+  await page.evaluate(() => {
+    const activity = window.appGlobals.activity.bind(window.appGlobals);
+    window.appGlobals.activity = (type, action, id, target) => {
+      if (type !== "postShared") return activity(type, action, id, target);
+      sessionStorage.setItem("test-share", JSON.stringify([action, id]));
+    };
+  });
+  const openShare = async (index: number) => {
+    await page.evaluate(i => {
+      const button = window.findYP(".share md-filled-tonal-icon-button")[i];
+      button.focus();
+      button.click();
+    }, index);
+    await page.waitForFunction(() => window.findYP("yp-share-menu[opened]").length === 1);
+    await settle(page);
+    return page.evaluate(() => window.findYP("yp-share-menu[opened]")[0].getAttribute("url"));
+  };
+  assert.equal(await openShare(0), origin + "/post/41");
+  await checkScreen(page, "share");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !window.findYP("yp-share-menu")[0].checkVisibility());
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("test-share")), null);
+  assert.equal(await page.evaluate(() => window.findYP(".share md-filled-tonal-icon-button")[0]
+    .matches(":focus-within")), true);
+  assert.equal(await openShare(1), origin + "/post/42");
+  await click(page, "#clipboard", "yp-share-menu");
+  await page.waitForFunction(() => !!sessionStorage.getItem("test-share"));
+  assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("test-share")!)), ["clipboard", 42]);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("test-copy")),
+    "Plant trees on Main Street\n\n" + origin + "/post/42");
+  await page.waitForFunction(() => !window.findYP("yp-share-menu")[0].checkVisibility());
+  await page.evaluate(() => {
+    sessionStorage.removeItem("test-share");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+      writeText: async () => { throw new DOMException("Denied by test", "NotAllowedError"); },
+    } });
+    document.addEventListener("yp-open-toast", event => {
+      const message = (event as CustomEvent).detail?.text;
+      if (message === window.appGlobals.i18nTranslation.t("clipboardFailed")) {
+        sessionStorage.setItem("test-denied", "true");
+      }
+    });
+  });
+  assert.equal(await openShare(0), origin + "/post/41");
+  await click(page, "#clipboard", "yp-share-menu");
+  await page.waitForFunction(() => !!sessionStorage.getItem("test-denied") &&
+    !window.findYP("yp-share-menu")[0].checkVisibility());
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("test-share")), null);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "share", { value: async ({ url }: ShareData) => {
+      sessionStorage.setItem("test-native", url!);
+    } });
+    window.findYP(".share md-filled-tonal-icon-button")[0].click();
+  });
+  await page.waitForFunction(() => sessionStorage.getItem("test-native") !== null);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("test-native")), origin + "/post/41");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(sessionStorage.getItem("test-share")!)), ["native", 41]);
+  assert.equal(new URL(page.url()).pathname, "/group/1");
+});
+
+test("share and translation dialogs register their actions on the first open", async t => {
+  const { page, go } = await fixture(t);
+  await go("/group/1", ".up-vote-icon");
+  const names = await page.evaluate(async () => {
+    await window.appDialogs.getDialogAsync("shareDialog", () => {});
+    return window.findYP("yp-share-menu")[0].querySelectorAll(":scope > *").length;
+  });
+  assert.equal(names, 5);
+  assert.equal(await page.evaluate(() => window.findYP("yp-share-menu > :not(:defined)").length), 0);
+  assert.equal(await page.evaluate(() => window.findYP("share-target-x").length), 1);
+  await page.evaluate(async () => {
+    await window.appDialogs.getDialogAsync<HTMLElement>("autoTranslateDialog", dialog => {
+      const choices = dialog.shadowRoot!.querySelector<HTMLElement & { open: boolean }>("md-dialog")!;
+      choices.open = true;
+    });
+  });
+  const labels = await page.evaluate(() => Array.from(window.findYP("yp-autotranslate-dialog")[0].shadowRoot!
+    .querySelectorAll("md-text-button"), button => button.textContent.trim()));
+  assert.deepEqual(labels.map(label => label.toLowerCase()), ["never", "no", "yes", "always"]);
+  await checkScreen(page, "translate");
+  await click(page, ".buttons md-text-button:nth-child(2)", "yp-autotranslate-dialog");
+  await page.waitForFunction(() => !window.findYP("yp-autotranslate-dialog")[0].shadowRoot!
+    .querySelector("md-dialog[open]"));
+  assert.equal(await page.evaluate(() => sessionStorage.getItem("dontPromptForAutoTranslation")), "true");
+});
+
+test("cookie choices have visible labels, fit a narrow screen and wait for input", async t => {
+  const site = await fixture(t, 320, 760);
+  const { page } = site;
+  await site.go("/group/1", ".up-vote-icon");
+  await page.evaluate(() => window.appDialogs.openPixelCookieConfirm("fixture"));
+  await waitFor(page, "#pixelTrackingCookieConfirm[open]");
+  await delay(220);
+  await checkScreen(page, "consent");
+  const buttons = await page.evaluate(() =>
+    window.findYP("#pixelTrackingCookieConfirm md-text-button")
+      .map(button => ({ text: button.textContent.trim(), bounds: button.getBoundingClientRect().toJSON() })));
+  assert.equal(buttons.length, 2);
+  for (const { text, bounds } of buttons) assert.ok(text.length && bounds.left >= 0 && bounds.right <= 320);
+  assert.equal(await page.evaluate(() => localStorage.getItem("consentGivenForFacebookPixelTracking")), null);
+  await click(page, "#pixelTrackingCookieConfirm [slot=dismiss]");
+  assert.equal(await page.evaluate(() => localStorage.getItem("disableFacebookPixelTracking")), "true");
+  assert.equal(await page.evaluate(() => window.findYP("#pixelTrackingCookieConfirm[open]").length), 0);
+});
+
+test("an older, slower search cannot replace the latest matching idea", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.searchDelays.set("trees", 450);
+  await site.go("/group/1", ".up-vote-icon");
+  async function search(term: string) {
+    await page.evaluate(value => {
+      const input = window.findYP<HTMLInputElement>("#searchInput")[0];
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+      input.focus();
+    }, term);
+    const request = page.waitForRequest(req => req.url().includes("/search/" + encodeURIComponent(term)));
+    await page.keyboard.press("Enter");
+    await request;
+  }
+  await search("trees");
+  await search("lighting");
+  await waitFor(page, "#postCard43");
+  await delay(500);
+  const view = () => page.evaluate(() => {
+    const list = window.findYP<YpPostsList>("yp-posts-list")[0];
+    return [list.postsCount, list.posts?.map(post => post.id)];
+  });
+  assert.deepEqual(await view(), [1, [43]]);
+  await search("a/b?#");
+  await page.waitForFunction(() => window.findYP<YpPostsList>("yp-posts-list")[0].noPosts);
+  assert.deepEqual(await view(), [0, []]);
+  await page.keyboard.press("Escape");
+  await waitFor(page, "#postCard41");
+  assert.deepEqual(await view(), [3, [41, 42, 43]]);
+});
+
+test("rejected votes can be retried, with hidden totals revealed only on confirmation", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.group.configuration.hideVoteCountUntilVoteCompleted = true;
+  state.rejectVotes = true;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await click(page, ".up-vote-icon");
+  await page.waitForFunction(() => window.findYP(".voteStatus")[0].textContent?.includes("not confirmed"));
+  const vote = () => page.evaluate(() => {
+    const action = window.findYP<YpPostActions>("yp-post-actions")[0];
+    return [action.post.counter_endorsements_up, action.endorseValue, action.hideVoteCount, action.votingStateDisabled];
+  });
+  assert.deepEqual(await vote(), [24, 0, true, false]);
+  await capture(page, "vote-error");
+  state.rejectVotes = false;
+  await click(page, ".up-vote-icon");
+  await page.waitForFunction(() => window.appUser.endorsementPostsIndex[41]?.value === 1);
+  assert.deepEqual(await vote(), [25, 1, false, false]);
+  assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
+});
+
+test("pending work survives failed sign-out and is private to the signed-in account", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await page.setOfflineMode(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await click(page, ".up-vote-icon");
+  await waitFor(page, "button.review");
+  const pending = () => page.evaluate(() => window.appGlobals.offline.pending());
+  const [saved] = await pending();
+  assert.equal(saved.ownerId, 7);
+  assert.equal(saved.kind, "vote");
+  assert.equal(await page.evaluate(() => window.appUser.logout()), false);
+  assert.equal(await page.evaluate(() => window.appUser.user?.id), 7);
+  await page.setOfflineMode(false);
+  await page.waitForFunction(() => navigator.onLine);
+  state.rejectLogout = true;
+  assert.equal(await page.evaluate(() => window.appUser.logout()), false);
+  assert.equal(await page.evaluate(() => window.appUser.user?.id), 7);
+  state.rejectLogout = false;
+  state.userId = 8;
+  await click(page, "button.review");
+  await click(page, ".buttons button", "yp-pending-submissions");
+  await page.waitForFunction(() =>
+    window.findYP('[role="status"]', window.findYP("yp-pending-submissions")[0].shadowRoot!)[0]?.textContent?.trim()
+  );
+  assert.equal(state.requests.some(r => r.url.endsWith("/endorse")), false);
+  await page.evaluate(() => window.appUser.checkLogin(true));
+  assert.deepEqual(await pending(), []);
+  assert.equal(await page.evaluate(() => !!window.findYP("button.review").length), false);
+  state.userId = 7;
+  await page.evaluate(() => window.appUser.checkLogin(true));
+  await click(page, "button.review");
+  state.rejectVotes = true;
+  await click(page, ".buttons button", "yp-pending-submissions");
+  await waitFor(page, "dialog[open] .warning");
+  assert.equal((await pending())[0].status, "unconfirmed");
+  await capture(page, "review-pending");
+  state.rejectVotes = false;
+  await click(page, ".buttons button", "yp-pending-submissions");
+  await page.waitForFunction(() => window.appGlobals.offline.pending().length === 0);
+  assert.deepEqual(state.requests.filter(r => r.url.endsWith("/endorse")).map(r => r.body),
+    [saved.body, saved.body]);
+  const reloaded = page.waitForNavigation({ waitUntil: "domcontentloaded" });
+  await page.evaluate(() => { void window.appUser.logout(); });
+  await reloaded;
+  await waitFor(page, ".up-vote-icon");
+  assert.equal(state.userId, 0);
+  assert.equal(await page.evaluate(() => window.appUser.loggedIn()), false);
+});
+
+test("two tabs reviewing the same uncertain vote make only one request per reviewed revision", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.rejectVotes = true;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  assert.equal(await page.evaluate(() => window.appGlobals.offline.save({
+    kind: "vote", targetId: 41, groupId: 1, method: "POST",
+    body: JSON.stringify({ post_id: 41, value: 1 }), summary: "Crossing",
+  }, 7)), true);
+  await other.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [saved] = await page.evaluate(() => window.appGlobals.offline.pending());
+    assert.equal(saved.status, attempt === 0 ? "pending" : "unconfirmed");
+    state.rejectVotes = attempt < 2;
+    const results = await Promise.all([page, other].map(tab => tab.evaluate(
+      item => window.appGlobals.offline.send(item), saved
+    )));
+    assert.deepEqual(results.sort(), ["changed", state.rejectVotes ? "failed" : "sent"]);
+    assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, attempt + 1);
+  }
+  for (const tab of [page, other]) {
+    await tab.waitForFunction(() => !window.findYP("button.review").length, { polling: 50 });
+    assert.deepEqual(await tab.evaluate(() => window.appGlobals.offline.pending()), []);
+  }
+});
+
+test("two tabs cannot spend the last group vote twice while reviewing offline work", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.group.configuration.maxNumberOfGroupVotes = 1;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  const saved = await page.evaluate(() => {
+    for (const id of [41, 42]) window.appGlobals.offline.save({
+      kind: "vote", targetId: id, groupId: 1, groupVoteLimit: 1, method: "POST",
+      body: JSON.stringify({ post_id: id, value: 1 }), summary: "Idea " + id,
+    }, 7);
+    return window.appGlobals.offline.pending();
+  });
+  assert.equal(saved.length, 2);
+  const results = await Promise.all([page, other].map((tab, index) =>
+    tab.evaluate(item => window.appGlobals.offline.send(item), saved[index])));
+  assert.deepEqual(results.sort(), ["limit", "sent"]);
+  const left = await page.evaluate(() => window.appGlobals.offline.pending());
+  assert.equal(left.length, 1);
+  assert.equal(left[0].status, "pending");
+  await page.bringToFront();
+  await click(page, "button.review");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => window.findYP("dialog[open] [role=status]")
+    .some(el => el.textContent.includes("used all your votes")));
+  await capture(page, "vote-limit");
+  assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 1);
+});
+
+test("community folders open from the domain, a shared link and the Back button", async t => {
+  const site = await fixture(t);
+  const { page } = site;
+  const folder = 'a[href="/community_folder/3"]';
+  const community = 'a[href="/community/2"]';
+  await site.go("/domain/1", folder);
+  await checkScreen(page, "domain");
+  await click(page, folder);
+  await waitFor(page, community);
+  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
+  assert.equal(await page.evaluate(() => window.findYP(".createFab").length), 0);
+  await checkScreen(page, "folder");
+  await click(page, community);
+  await waitFor(page, 'a[href="/group/1"]');
+  await checkScreen(page, "community");
+  await page.goBack();
+  await waitFor(page, community);
+  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
+  await site.go("/community/3", community);
+  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
+  await site.go("/community_folder/3", community);
+  assert.ok(site.state.requests.some(r => r.url === "/api/communities/3/communityFolders"));
+});
+
+test("project lists keep long titles and controls within tablet and desktop widths", async t => {
+  const site = await fixture(t, 768, 960);
+  const { page, state } = site;
+  state.group.name = "Fußgängerverkehrsanlagen und Straßensicherheitsverbesserungen";
+  state.group.counter_users = 1342567;
+  await site.go("/community/2", 'a[href="/group/1"]');
+  for (const [width, name] of [[768, "community-tablet"], [1280, "community-wide"], [320, "community-narrow"]] as const) {
+    await page.setViewport({ width, height: 960 });
+    await settle(page);
+    await checkScreen(page, name);
+    const card = await page.evaluate(() => {
+      const link = window.findYP('a[href="/group/1"]')[0].getBoundingClientRect();
+      return { left: link.left, right: link.right };
+    });
+    assert.ok(card.left >= 0 && card.right <= width, JSON.stringify(card));
+  }
+});
+
+test("direct chart links show four labeled measures and update without loading analytics", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  Object.assign(state.group.configuration, {
+    isDataVisualizationGroup: true,
+    dataForVisualizationJson: {
+      overallTargetPercent: 75, overallActualPercent: 62, yearTargetPercent: 50, yearActualPercent: 30,
+      overallTargetAmount: 225, overallActualAmount: 186, currentYear: "2026",
+      overallColor: "#367770", yearColor: "#6D538C", yearTargetAmount: 50, yearActualAmount: 30,
+    },
+  });
+  await site.go("/group_data_viz/1", ".ring");
+  await checkScreen(page, "charts");
+  assert.deepEqual(await page.evaluate(() => window.findYP("circle.amount")
+    .map(circle => [circle.getAttribute("stroke-dasharray"), circle.getAttribute("pathLength")])),
+    [["75 100", "100"], ["62 100", "100"], ["50 100", "100"], ["30 100", "100"]]);
+  await page.evaluate(() => {
+    const chart = window.findYP<HTMLElement & { group: YpGroupData }>("yp-data-visualization")[0];
+    const group = structuredClone(chart.group);
+    group.configuration.dataForVisualizationJson!.yearActualPercent = 120;
+    chart.group = group;
+  });
+  await page.waitForFunction(() => window.findYP(".ring")[3].textContent.includes("120%"));
+  assert.equal(await page.evaluate(() => window.findYP("circle.amount")[3].getAttribute("stroke-dasharray")), "100 100");
+  assert.equal(await page.evaluate(() => !!customElements.get("yp-promotion-app")), false);
+});
+
+test("unknown routes give visitors a way home", async t => {
+  const site = await fixture(t);
+  await site.go("/no-such-view/8", '#missingPage a[href="/"]');
+  await checkScreen(site.page, "not-found");
+  assert.match(await site.page.evaluate(() => window.findYP("#missingPage h1")[0].textContent), /couldn’t find/);
+});
+
+test("a new worker lets visitors finish their work before reloading", async t => {
+  const site = await fixture(t, 320, 780);
+  const { page, state } = site;
+  await site.go("/group/1", ".up-vote-icon");
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  assert.equal(await page.evaluate(() => window.findYP("#reloadApp").length), 0);
+  await page.evaluate(() => { window.findYP<HTMLInputElement>("#searchInput")[0].value = "unsent"; });
+  async function update() {
+    state.workerRevision++;
+    await page.evaluate(async () => { await (await navigator.serviceWorker.ready).update(); });
+    await waitFor(page, "#reloadApp");
+  }
+  await update();
+  await checkScreen(page, "update");
+  await click(page, "#dismissUpdate");
+  await page.waitForFunction(() => window.findYP("#reloadApp").length === 0);
+  assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#searchInput")[0].value), "unsent");
+  await update();
+  await Promise.all([page.waitForNavigation({ waitUntil: "domcontentloaded" }), click(page, "#reloadApp")]);
+  await waitFor(page, ".up-vote-icon");
+  assert.equal(await page.evaluate(() => window.findYP("#reloadApp").length), 0);
+});
+
+test("the worker caches versioned assets only and serves the offline page only on navigation", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  await site.go("/group/1", ".up-vote-icon");
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const paths = await page.evaluate(async () => {
+    const script = performance.getEntriesByType("resource").find(r => r.name.endsWith(".js"))!.name;
+    await fetch(script);
+    await fetch(script + "?private=1");
+    await fetch("/api/users/loggedInUser/isloggedin");
+    await fetch("/api/groups/1/search/trees");
+    const names = await caches.keys();
+    const cached = await Promise.all(names.map(async name => (await caches.open(name)).keys()));
+    return { script, urls: cached.flat().map(request => request.url), names };
+  });
+  assert.equal(paths.names.length, 1);
+  assert.match(paths.names[0], /^yrpri-client-assets-[a-f0-9]{12}$/);
+  assert.ok(paths.urls.includes(paths.script));
+  assert.ok(paths.urls.every(url => !url.endsWith(".html")));
+  assert.ok(paths.urls.every(url => !url.includes("/api/") && !url.includes("?")));
+  // Cut off the loopback server itself. Chrome can keep a service worker
+  // online when only the page target is emulating offline mode.
+  site.close();
+  assert.equal(await page.evaluate(async () => (await fetch("/api/users/loggedInUser/isloggedin"))
+    .status).catch(() => "offline"), "offline");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  // Chrome may not expose service-worker navigations as Puppeteer responses.
+  assert.equal(await page.evaluate(() =>
+    (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).responseStatus
+  ), 503);
+  assert.match(await page.title(), /Offline/);
+  assert.equal(await page.evaluate(() => document.querySelector("yp-app")), null);
+  await capture(page, "offline");
+});
+
+for (const kind of ["audio", "video"] as const) {
+  test(kind + " recorder supports MP4 preview and upload or offers a file when unavailable", async t => {
+    const site = await fixture(t);
+    const { page, state } = site;
+    state.userId = 7;
+    await site.go("/group/1", ".up-vote-icon");
+    await signedIn(page);
+    const recorder = "yp-media-recorder";
+    await page.evaluate(async kind => {
+      const upload = document.createElement("yp-file-upload") as YpFileUpload;
+      upload.id = "captureUpload";
+      upload.audioUpload = kind === "audio";
+      upload.videoUpload = kind === "video";
+      upload.group = window.findYP<YpGroup>("yp-group")[0].collection as YpGroupData;
+      upload.containerType = "posts";
+      upload.uploadLimitSeconds = 30;
+      document.body.append(upload);
+      await upload.updateComplete;
+    }, kind);
+    // The Chrome simulation must exercise real encoding. Firefox builds
+    // without native MP4 support must leave the normal picker available.
+    if (firefox && !(await page.evaluate(kind => window.MediaRecorder?.isTypeSupported(kind + "/mp4"), kind))) {
+      await click(page, "#button", "#captureUpload");
+      await waitFor(page, "yp-media-recorder");
+      await page.waitForFunction(() => window.findYP("#uploadFile").some(el => el.checkVisibility()));
+      assert.equal(await page.evaluate(() => {
+        const root = window.findYP("yp-media-recorder")[0].shadowRoot!;
+        return !root.querySelector("#enable") && !!root.querySelector('[role="alert"]');
+      }), true);
+      await capture(page, kind + "-file");
+      await click(page, "#cancel", recorder);
+      assert.equal(state.uploads.length, 0);
+      t.diagnostic(kind + " MP4 unavailable, verified file picker fallback");
+      return;
+    }
+    async function start() {
+      await click(page, "#button", "#captureUpload");
+      await click(page, "#enable", recorder);
+      await click(page, "#record", recorder);
+      return page.evaluateHandle(() => window.findYP<YpMediaRecorder>("yp-media-recorder")[0]
+        .mediaStream!.getTracks());
+    }
+    const cancelled = await start();
+    await click(page, "#cancel", recorder);
+    assert.equal(await cancelled.evaluate(tracks => tracks.every(track => track.readyState === "ended")), true);
+    assert.equal(state.uploads.length, 0);
+    const active = await start();
+    await delay(650);
+    await click(page, "#pause", recorder);
+    await click(page, "#pause", recorder);
+    await delay(450);
+    await click(page, "#stop", recorder);
+    await page.waitForFunction(kind => {
+      const preview = window.findYP<HTMLMediaElement>("#" + kind + "Previewer")[0];
+      return preview?.readyState >= 2 && preview.duration > 0 && !preview.error;
+    }, {}, kind);
+    assert.equal(await active.evaluate(tracks => tracks.every(track => track.readyState === "ended")), true);
+    const byteLength = await page.evaluate(() =>
+      window.findYP<YpMediaRecorder>("yp-media-recorder")[0].recordedData!.size);
+    assert.ok(byteLength > 1000);
+    await capture(page, kind + "-preview");
+    await click(page, "#send", recorder);
+    await page.waitForFunction(() =>
+      (document.getElementById("captureUpload") as YpFileUpload).transcodingComplete);
+    assert.equal(state.uploads.length, 1);
+    const [upload] = state.uploads;
+    assert.equal(upload.kind, kind);
+    assert.equal(upload.contentType, kind + "/mp4");
+    assert.equal(upload.bytes.length, byteLength);
+    assert.equal(upload.bytes.subarray(4, 8).toString(), "ftyp");
+    assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+    await Promise.all([cancelled.dispose(), active.dispose()]);
+  });
+}
+
+for (const feature of ["yp-post", "yp-post-edit", "yp-dialog-ratings"]) {
+  test("retries a failed " + feature + " download without reloading", async t => {
+    const site = await fixture(t);
+    const { page, state } = site;
+    const report: { chunks: { name: string; modules: string[] }[] } =
+      JSON.parse(readFileSync("test-results/production/size.json", "utf8"));
+    const chunk = report.chunks.find(chunk => chunk.modules.some(file => file.endsWith("/" + feature + ".js")));
+    assert.ok(chunk, "No chunk for " + feature);
+    const path = "/" + chunk.name;
+    state.failAssets.add(path);
+    state.userId = 7;
+    if (feature === "yp-dialog-ratings") {
+      state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+      await site.go("/group/1", "yp-post-ratings-info");
+      await click(page, "button", "yp-post-ratings-info");
+    } else {
+      await site.go(feature === "yp-post" ? "/post/41" : "/group/1/new_post", ".retryFeature");
+    }
+    await waitFor(page, ".retryFeature");
+    const before = await page.evaluate(() => performance.timeOrigin);
+    assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+    assert.equal(await page.evaluate(tag => !!customElements.get(tag), feature), false);
+    if (feature === "yp-dialog-ratings") await capture(page, "retry-ratings");
+    state.failAssets.clear();
+    await click(page, ".retryFeature");
+    await waitFor(page, feature);
+    await page.waitForFunction(() => !window.findYP(".retryFeature").length);
+    assert.equal(await page.evaluate(() => performance.timeOrigin), before);
+    assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+    assert.equal(state.requestedAssets.filter(url => url === path).length, 2);
+  });
+}
+
+for (const [name, width, locale] of [
+  ["narrow", 320, "en"], ["enlarged", 390, "en"], ["rtl", 390, "ar"],
+  ["categories", 360, "is"], ["long", 320, "de"], ["dark", 390, "en"],
+  ["contrast", 390, "en"],
+] as const) {
+  test(name + " group keeps controls usable within the viewport", async t => {
+    const site = await fixture(t, width, 844);
+    const { state, page } = site;
+    await page.evaluateOnNewDocument((name, locale) => {
+      localStorage.setItem("yp-user-locale", locale);
+      if (name === "dark") localStorage.setItem("md3-yp-dark-mode", "true");
+      if (name === "contrast") localStorage.setItem("md3-yp-high-contrast-mode", "true");
+    }, name, locale);
+    if (locale !== "en") {
+      state.group.Categories.push({ id: 21, name: locale === "ar" ? "مسارات المشاة" : "Lýsing og öryggi gangandi vegfarenda" });
+    }
+    if (name === "long") {
+      state.group.name = "Fußgängerverkehrsanlagen und Straßensicherheitsverbesserungen";
+      state.posts[0].name = "Verkehrssicherheitsverbesserungen für Fußgänger auf dem Schulweg";
+    }
+    if (name === "rtl") {
+      state.group.name = "شوارع أكثر أمانًا";
+      state.group.objectives = "ما التحسينات التي ينبغي أن نموّلها هذا العام؟ صوّت لأولوياتك أو اقترح فكرة.";
+      state.posts[0].name = "إضافة معبر للمشاة بجوار المدرسة";
+      state.posts[0].description = "ساعدوا الأطفال على عبور التقاطع المزدحم بأمان.";
+    }
+    await site.go("/group/1", ".up-vote-icon");
+    if (locale !== "en") await waitFor(page, "#categoriesMenu");
+    if (name === "enlarged") {
+      await page.evaluate(() => {
+        document.documentElement.style.fontSize = "200%";
+        window.appGlobals.theme.largeFont = true;
+        document.dispatchEvent(new CustomEvent("yp-large-font", { detail: true }));
+      });
+      await settle(page);
+    }
+    const titleVisible = await page.evaluate(() =>
+      window.findYP(".collection-name")[0].getBoundingClientRect().top >=
+      window.findYP(".top-app-bar")[0].getBoundingClientRect().bottom);
+    if (name === "enlarged") {
+      await capture(page, "enlarged-heading");
+      // At 200% type the list starts outside the virtualizer's render window.
+      await scrollToSearch(page);
+    }
+    await checkScreen(page, name);
+    const metrics = await page.evaluate(() => {
+      const box = (css: string) => window.findYP(css)[0].getBoundingClientRect();
+      const inside = (css: string) => box(css).left >= -1 && box(css).right <= innerWidth + 1;
+      const separate = (first: string, second: string) =>
+        box(first).right <= box(second).left || box(second).right <= box(first).left;
+      return {
+        locale: document.documentElement.lang, direction: document.documentElement.dir,
+        category: window.findYP("#categoriesMenu")[0]?.getAttribute("label"),
+        categoryText: window.findYP("#categoriesMenu")[0]?.shadowRoot?.querySelector("#label")?.textContent,
+        categoryExpected: window.findYP('#categoriesMenu [data-category-id="-1"] [slot="headline"]')[0]?.textContent,
+        controls: ["#groupTabs", "#searchInput", "#mainListMenu", ".up-vote-icon", ".down-vote-icon",
+          "#postName", ".collection-name", "yp-post-card-add"].every(inside),
+        noOverlap: separate(".up-vote-icon", ".up-text") && separate(".down-vote-icon", ".down-text"),
+        headingSize: parseFloat(getComputedStyle(window.findYP("#postName")[0]).fontSize),
+        hiddenCoverRequests: performance.getEntriesByType("resource").filter(entry => entry.name.includes("imgur")).length,
+        dark: window.appGlobals.theme.themeDarkMode,
+        contrast: window.appGlobals.theme.themeHighContrast,
+      };
+    });
+    assert.equal(metrics.locale, locale);
+    assert.ok(metrics.controls && metrics.noOverlap && titleVisible, JSON.stringify(metrics));
+    if (name === "enlarged") assert.ok(metrics.headingSize >= 40);
+    assert.equal(metrics.hiddenCoverRequests, 0);
+    if (locale !== "en") {
+      assert.ok(metrics.category && metrics.category !== "Filter ideas by category");
+      assert.ok(metrics.categoryExpected?.includes("(3)"));
+      assert.equal(metrics.categoryText, metrics.categoryExpected);
+    }
+    if (name === "rtl") assert.equal(metrics.direction, "rtl");
+    if (name === "dark") assert.equal(metrics.dark, true);
+    if (name === "contrast") assert.equal(metrics.contrast, true);
+    await click(page, "#compactView");
+    await page.waitForFunction(() => window.findYP("yp-posts-list.compact").length > 0);
+    if (name === "enlarged") {
+      await scrollToSearch(page);
+    }
+    await checkScreen(page, "compact-" + name);
+    assert.equal(await page.evaluate(() => window.findYP("#participation")[0].checkVisibility()), false);
+  });
+}
+
+for (const [name, width] of [["media", 390], ["media-wide", 1280], ["grid", 1280]] as const) {
+  test(name + " renders cover images and navigates once when selected", async t => {
+    const site = await fixture(t, width, width === 390 ? 844 : 980);
+    const { page, state } = site;
+    state.group.configuration.hidePostCover = false;
+    if (name === "grid") state.group.configuration.itemViewMode = "grid";
+    const image = { formats: JSON.stringify(["/images/manifest_yp/icon-512x512.png"]) };
+    for (const post of state.posts) Object.assign(post, { PostHeaderImages: [image], cover_media_type: "image" });
+    await site.go("/group/1", ".up-vote-icon");
+    await page.waitForFunction(() => window.findYP<HTMLImageElement>("yp-post-cover-media")
+      .some(cover => window.findYP<HTMLImageElement>("img", cover.shadowRoot!).some(img => img.naturalWidth > 0)));
+    await checkScreen(page, name);
+    if (name === "media") {
+      await click(page, "#compactView");
+      await checkScreen(page, "compact-media");
+    }
+    const layout = await page.evaluate(() => {
+      const [first, second] = window.findYP("#mainArea").map(node => node.getBoundingClientRect());
+      const media = window.findYP("yp-post-cover-media")[0].getBoundingClientRect();
+      return { sameRow: Math.abs(first.y - second.y) < 2, x: media.left + 24, y: media.top + 24,
+        mediaWidth: media.width, mediaHeight: media.height, history: history.length };
+    });
+    assert.equal(layout.sameRow, name === "grid");
+    assert.ok(layout.mediaWidth > 160 && layout.mediaHeight > 100);
+    await page.mouse.click(layout.x, layout.y);
+    await waitFor(page, "yp-post-header");
+    assert.equal(await page.evaluate(() => history.length), layout.history + 1);
+    await page.waitForFunction(() => {
+      const header = window.findYP("#postCard")[0];
+      return header && window.findYP<HTMLImageElement>("img", header.shadowRoot!)
+        .some(img => img.naturalWidth > 0 && img.checkVisibility());
+    });
+    assert.ok(new URL(page.url()).pathname.startsWith("/post/41"));
+  });
+}
+
+test("virtualized pagination keeps every idea and reaches the final page by scrolling", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  const first = state.posts[0];
+  state.posts.length = 0;
+  state.pageSize = 20;
+  for (let id = 1; id <= 67; id++) {
+    state.posts.push({ ...first, name: "Neighborhood idea " + id, id });
+  }
+  state.group.counter_posts = state.posts.length;
+  await site.go("/group/1", "#postCard1");
+  const list = async () => page.evaluate(() => window.findYP<YpPostsList>("yp-posts-list")[0].posts?.length);
+  assert.equal(await list(), 20);
+  for (const count of [40, 60, 67]) {
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await page.waitForFunction(n => window.findYP<YpPostsList>("yp-posts-list")[0].posts?.length === n, {}, count);
+    await settle(page);
+  }
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await waitFor(page, "#postCard67");
+  const ids = await page.evaluate(() => window.findYP<YpPostsList>("yp-posts-list")[0].posts!.map(post => post.id));
+  assert.deepEqual(ids, state.posts.map(post => post.id));
+  assert.deepEqual(state.requests.filter(r => r.url.startsWith("/api/groups/1/posts/"))
+    .map(r => new URL(r.url, site.origin).searchParams.get("offset")), ["0", "20", "40", "60"]);
+  const count = await page.evaluate(() => window.findYP("yp-post-list-item").length);
+  assert.ok(count < ids.length && count > 0);
+});
+
+test("shows locations on demand without requesting an external map when the tenant has no key", async t => {
+  const site = await fixture(t);
+  const { page } = site;
+  await site.go("/group/1", ".up-vote-icon");
+  assert.equal(await page.evaluate(() => !!customElements.get("lit-google-map")), false);
+  await page.evaluate(() => window.findYP("md-secondary-tab", window.findYP("#groupTabs")[0]).at(-1)!.click());
+  await waitFor(page, "yp-post-map");
+  await waitFor(page, ".places a");
+  const location = await page.evaluate(() => ({
+    href: window.findYP<HTMLAnchorElement>(".places a")[0]?.pathname,
+    coordinates: window.findYP(".places bdi")[0]?.textContent,
+    loadedMap: !!customElements.get("lit-google-map"),
+  }));
+  assert.deepEqual(location, { href: "/post/41", coordinates: "64.15, -21.94", loadedMap: false });
+});
+test("the offline review compares the current build and opens full-size screenshots", async t => {
+  const file = writeReview(captured, firstVote, compactVote);
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.goto(pathToFileURL(file).href);
+  const valid = await page.evaluate(async () => {
+    await Promise.all(Array.from(document.images).filter(image => image.hasAttribute("src")).map(image => image.decode()));
+    return document.querySelectorAll("[data-screen]").length;
+  });
+  assert.equal(valid, captured.size);
+  await page.click('button[data-pair="rtl"]');
+  assert.equal(await page.$eval("[data-pair=rtl]", el => el.getAttribute("aria-pressed")), "true");
+  await page.click("#rtl button");
+  assert.equal(await page.$eval("dialog", el => el.open), true);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector("dialog:not([open])");
+  await page.setViewport({ width: 320, height: 760 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  t.diagnostic("Review " + file);
+});

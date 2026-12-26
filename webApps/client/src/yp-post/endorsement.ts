@@ -1,0 +1,66 @@
+// Both a list and the post header can render the same object at the same time.
+export interface ConfirmedVote {
+  result: YpEndorseResponse;
+  counted: WeakSet<YpPostData>;
+}
+
+export function isConfirmedVote(
+  result: YpEndorseResponse | null | undefined,
+  postId: number,
+  expected: number,
+  userId: number
+): result is YpEndorseResponse {
+  if (!result || typeof result !== "object" || ("error" in result && result.error) ||
+      ("isError" in result && result.isError)) return false;
+  const vote = result.endorsement;
+  return !!vote && Number(vote.post_id) === postId && vote.value === expected &&
+    (!vote.Post || vote.Post.id == null || Number(vote.Post.id) === postId) &&
+    (!("user_id" in vote) || Number(vote.user_id) === userId) &&
+    (result.oldEndorsementValue == null || [-1, 0, 1].includes(result.oldEndorsementValue));
+}
+
+export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) {
+  if (counted.has(post)) return;
+  counted.add(post);
+  const old = result.oldEndorsementValue;
+  const value = result.endorsement.value;
+  post.counter_endorsements_up = Math.max(0,
+    (post.counter_endorsements_up || 0) - Number(old > 0) + Number(value > 0));
+  post.counter_endorsements_down = Math.max(0,
+    (post.counter_endorsements_down || 0) - Number(old < 0) + Number(value < 0));
+}
+
+export function confirmVote(result: YpEndorseResponse, post?: YpPostData, savedGroupId?: number) {
+  const vote = result.endorsement;
+  const postId = Number(vote.post_id);
+  const cached = window.appGlobals.cache?.postItemsCache?.[postId];
+  const detail: ConfirmedVote = { result, counted: new WeakSet() };
+  if (post) countVote(post, detail);
+  if (cached) countVote(cached, detail);
+
+  const groupId = vote.Post?.group_id ?? post?.group_id ?? savedGroupId ?? cached?.group_id;
+  const group = post?.Group ?? cached?.Group ?? window.appGlobals.currentGroup;
+  window.appUser.updateEndorsementForPost(
+    postId, { ...vote, post_id: postId, group_id: groupId },
+    group?.id === groupId ? group : undefined
+  );
+  document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail }));
+}
+
+export function countPositiveVotes(votes: YpEndorsement[] | undefined, groupId: number) {
+  return votes?.filter(vote =>
+    (vote.Post?.group_id ?? vote.group_id) === groupId && vote.value > 0
+  ).length ?? 0;
+}
+
+// The same post can be mounted in a list and its detail view. When a group
+// limits votes, wait for the count to settle before accepting another vote.
+const inFlight = new Set<string>();
+
+export function claimVote(userId: number, postId: number, limitedGroupId?: number) {
+  const keys = [`${userId}:post:${postId}`];
+  if (limitedGroupId) keys.push(`${userId}:group:${limitedGroupId}`);
+  if (keys.some(key => inFlight.has(key))) return;
+  for (const key of keys) inFlight.add(key);
+  return () => { for (const key of keys) inFlight.delete(key); };
+}

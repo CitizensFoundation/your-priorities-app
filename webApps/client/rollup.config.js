@@ -6,7 +6,6 @@ import { dirname, join } from 'path';
 import terser from "@rollup/plugin-terser";
 import resolve from "@rollup/plugin-node-resolve";
 import replace from "@rollup/plugin-replace";
-import commonjs from '@rollup/plugin-commonjs';
 import copy from 'rollup-plugin-copy';
 import { rollupPluginHTML as html } from '@web/rollup-plugin-html';
 
@@ -55,50 +54,134 @@ function getLocalesHash() {
 
 const localesHash = getLocalesHash();
 
-export default {
-  input: 'index.html',
-  output: {
-    entryFileNames: '[hash].js',
-    chunkFileNames: '[hash].js',
-    assetFileNames: '[hash][extname]',
-    format: 'es',
-    dir: 'dist',
-  },
-  onwarn(warning) {
-    if (warning.code !== "THIS_IS_UNDEFINED") {
-      console.error(`(!) ${warning.message}`);
-    }
-  },
-  plugins: [
-    replace({ "Reflect.decorate": "undefined" }),
-    replace({
-      preventAssignment: true,
-      __VERSION__: getCustomVersion(pkg.version),
-      __LOCALES_DIR__: `"locales-${localesHash}"`,
-    }),
-    html({
-      minify: true,
-      publicPath: '/',
-      injectServiceWorker: true,
-      extractAssets: false,
-      serviceWorkerPath: '/sw.js',
-    }),
-    copy({
-      targets: [
-        { src: 'locales/*', dest: `dist/locales-${localesHash}` },
-        { src: 'topo', dest: 'dist/' },
-        { src: 'images', dest: 'dist/' },
-        { src: 'styles', dest: 'dist/' },
-        { src: 'sw.js', dest: 'dist/' },
-        { src: 'offline.html', dest: 'dist/' },
-        // TODO: Remove this after the new version has been fully launched
-        { src: '../old/client/build/bundled/src', dest: 'dist/' },
-        { src: '../old/client/build/bundled/bower_components', dest: 'dist/' },
-        { src: 'node_modules/broadcastchannel-polyfill/index.js', dest: 'dist/node_modules/broadcastchannel-polyfill/' },
-      ],
-    }),
-    resolve(),
-    terser({}),
-    //summary(),
-  ],
-};
+// Keep dev and production font lists identical. Preserve Fontsource's unicode
+// ranges so each browser only requests the weights and scripts it uses.
+function clientFonts() {
+  const assets = new Map();
+  const add = (source, extension) => {
+    const hash = createHash('sha256').update(source).digest('hex').slice(0, 16);
+    const fileName = 'fonts/' + hash + extension;
+    assets.set(fileName, source);
+    return '/' + fileName;
+  };
+  const css = fs.readFileSync(join(__dirname, 'client-fonts.css'), 'utf8')
+    .replace(/@import url\("\/([^"]+)"\);/g, (_, name) => {
+      const path = join(__dirname, name);
+      const folder = dirname(path);
+      assets.set('fonts/' + folder.split(/[\\/]/).pop() + '-LICENSE.txt',
+        fs.readFileSync(join(folder, 'LICENSE')));
+      return fs.readFileSync(path, 'utf8').replace(
+        /url\(["']?\.\/([^"')]+\.woff2)["']?\)/g,
+        (_, file) => 'url(' + add(fs.readFileSync(join(folder, file)), '.woff2') + ')'
+      );
+    });
+  const href = add(css, '.css');
+  return {
+    href,
+    plugin: {
+      name: 'client-fonts',
+      buildStart() {
+        for (const [fileName, source] of assets) {
+          this.emitFile({ type: 'asset', fileName, source });
+        }
+      },
+    },
+  };
+}
+
+function publicAssetsWorker() {
+  return {
+    name: 'public-assets-worker',
+    generateBundle(_, bundle) {
+      const publicAssets = Object.values(bundle)
+        .filter(output => output.type === 'chunk' || /^emoji\/\w+\.json$/.test(output.fileName) || /^fonts\/\w+\.(woff2|css)$/.test(output.fileName))
+        .map(output => '/' + output.fileName)
+        .sort();
+      const source = fs.readFileSync(join(__dirname, 'sw.js'), 'utf8')
+        .replace('/*__PUBLIC_ASSETS__*/[]', JSON.stringify(publicAssets))
+        .replace('__PUBLIC_LOCALES__', 'locales-' + localesHash)
+        .replace("/*__OFFLINE_HTML__*/'Offline'", () =>
+          JSON.stringify(fs.readFileSync(join(__dirname, 'offline.html'), 'utf8')));
+      const version = createHash('sha256')
+        .update(source)
+        .digest('hex').slice(0, 12);
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: source.replace('__ASSET_VERSION__', version),
+      });
+    },
+  };
+}
+
+export function createClientConfig({ dir = 'dist', modules = 'ts-out', includeLegacy = true } = {}) {
+  const fonts = clientFonts();
+  const emojiData = fs.readFileSync(join(__dirname, "node_modules/emoji-picker-element-data/en/emojibase/data.json"));
+  const emojiFile = "emoji/" + createHash("sha256").update(emojiData).digest("hex").slice(0, 16) + ".json";
+  const input = fs.readFileSync(join(__dirname, 'index.html'), 'utf8')
+    .replace('/client-fonts.css', fonts.href)
+    .replace('/ts-out/', `/${modules}/`);
+  return {
+    output: {
+      entryFileNames: '[hash].js',
+      chunkFileNames: '[hash].js',
+      assetFileNames: '[hash][extname]',
+      format: /** @type {const} */ ('es'),
+      dir,
+    },
+    onwarn(warning, warn) {
+      if (warning.code !== 'THIS_IS_UNDEFINED') warn(warning);
+    },
+    plugins: [
+      replace({ preventAssignment: true, 'Reflect.decorate': 'undefined' }),
+      replace({
+        preventAssignment: true,
+        __VERSION__: getCustomVersion(pkg.version),
+        __EMOJI_SOURCE__: JSON.stringify("/" + emojiFile),
+        __LOCALES_DIR__: `"locales-${localesHash}"`,
+      }),
+      html({
+        input: { html: input, name: 'index.html' },
+        minify: true,
+        publicPath: '/',
+        injectServiceWorker: false,
+        extractAssets: false,
+        transformHtml: page => page.replace('</body>', `<script>
+          if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+              navigator.serviceWorker.register('/sw.js').catch(error =>
+                console.warn('Service worker unavailable', error));
+            });
+          }
+        </script></body>`),
+      }),
+      copy({
+        targets: [
+          { src: 'locales/*', dest: `${dir}/locales-${localesHash}` },
+          { src: 'topo', dest: dir },
+          { src: 'images', dest: dir },
+          { src: 'styles', dest: dir },
+          { src: 'offline.html', dest: dir },
+          ...(includeLegacy ? [
+            { src: '../old/client/build/bundled/src', dest: dir },
+            { src: '../old/client/build/bundled/bower_components', dest: dir },
+          ] : []),
+        ],
+      }),
+      {
+        name: "client-emoji",
+        buildStart() {
+          this.emitFile({ type: "asset", fileName: emojiFile, source: emojiData });
+          this.emitFile({ type: "asset", fileName: "emoji/LICENSE.txt", source:
+            fs.readFileSync(join(__dirname, "node_modules/emoji-picker-element-data/LICENSE")) });
+        },
+      },
+      fonts.plugin,
+      publicAssetsWorker(),
+      resolve(),
+      terser({ maxWorkers: 4 }),
+    ],
+  };
+}
+
+export default createClientConfig();

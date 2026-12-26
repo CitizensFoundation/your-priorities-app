@@ -8,7 +8,7 @@ export class YpServerApi extends YpServerApiBase {
 
   public isloggedin() {
     return this.fetchWrapper(
-      this.baseUrlPath + '/users/loggedInUser/isloggedin'
+      this.baseUrlPath + '/users/loggedInUser/isloggedin', { cache: 'no-store' }
     );
   }
 
@@ -38,8 +38,8 @@ export class YpServerApi extends YpServerApiBase {
 
   public logout() {
     return this.fetchWrapper(this.baseUrlPath + '/users/logout', {
-      method: 'POST',
-    });
+      method: 'POST', cache: 'no-store',
+    }, false);
   }
 
   public setLocale(body: Record<string, unknown>) {
@@ -194,6 +194,10 @@ export class YpServerApi extends YpServerApiBase {
     return this.fetchWrapper(this.baseUrlPath + `/domains/${window.appGlobals.domain?.id}/my_domains`) as any;
   }
 
+  public getCommunityFolder(id: number) {
+    return this.fetchWrapper(this.baseUrlPath + `/communities/${id}/communityFolders`);
+  }
+
   public getGroupFolder(groupId: number) {
     return this.fetchWrapper(
       this.baseUrlPath +
@@ -201,14 +205,16 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getCategoriesCount(id: number, tabName: string | undefined) {
+  public getCategoriesCount(id: number, tabName: string | undefined, signal?: AbortSignal) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/groups/${id}/categories_count/${tabName}`
+      this.baseUrlPath + `/groups/${id}/categories_count/${tabName}`,
+      { signal },
+      !signal
     );
   }
 
-  public getGroupPosts(searchUrl: string) {
-    return this.fetchWrapper(searchUrl);
+  public getGroupPosts(searchUrl: string, signal?: AbortSignal) {
+    return this.fetchWrapper(searchUrl, { signal }, !signal);
   }
 
   public getPostNavigation(
@@ -273,18 +279,16 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getTranslation(translateUrl: string) {
-    return this.fetchWrapper(translateUrl);
+  public getTranslation(translateUrl: string, signal?: AbortSignal) {
+    return this.fetchWrapper(translateUrl, { signal }, !signal);
   }
 
-  public getTranslatedRegistrationQuestions(
-    groupId: number,
-    targetLanguage: string
-  ) {
+  public getTranslatedRegistrationQuestions(groupId: number, targetLanguage: string, signal?: AbortSignal) {
     return this.fetchWrapper(
       this.baseUrlPath +
-      `/groups/${groupId}/translatedRegistrationQuestions?targetLanguage=${targetLanguage}`
-    ) as unknown as Array<string>;
+      `/groups/${groupId}/translatedRegistrationQuestions?targetLanguage=${encodeURIComponent(targetLanguage)}`,
+      { signal }, false
+    );
   }
 
   public sendRegistrationQuestions(
@@ -386,17 +390,19 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getSurveyTranslations(post: YpPostData, language: string) {
+  public getSurveyTranslations(post: YpPostData, language: string, signal?: AbortSignal) {
     return this.fetchWrapper(
       this.baseUrlPath +
-      `/posts/${post.id}/translatedSurvey?targetLanguage=${language}&groupId=${post.Group.id}`
+      `/posts/${post.id}/translatedSurvey?targetLanguage=${encodeURIComponent(language)}&groupId=${post.Group.id}`,
+      { signal }, false
     );
   }
 
-  public getSurveyQuestionsTranslations(group: YpGroupData, language: string) {
+  public getSurveyQuestionsTranslations(group: YpGroupData, language: string, signal?: AbortSignal) {
     return this.fetchWrapper(
       this.baseUrlPath +
-      `/groups/${group.id}/translatedSurveyQuestions?targetLanguage=${language}`
+      `/groups/${group.id}/translatedSurveyQuestions?targetLanguage=${encodeURIComponent(language)}`,
+      { signal }, false
     );
   }
 
@@ -555,21 +561,23 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getSurveyGroup(surveyGroupId: number) {
+  public getSurveyGroup(surveyGroupId: number, signal?: AbortSignal) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/groups/${surveyGroupId}/survey`
+      this.baseUrlPath + `/groups/${surveyGroupId}/survey`, { signal }, false
     );
   }
 
-  public postSurvey(surveyGroupId: number, body: Record<string, unknown>) {
-    return this.fetchWrapper(
-      this.baseUrlPath + `/groups/${surveyGroupId}/survey`,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-      false
-    );
+  public async postSurvey(surveyGroupId: number, body: Record<string, unknown>) {
+    if (!navigator.onLine) return false;
+    // This action creates a new response on every call. Only the endpoint's
+    // explicit acknowledgement can clear a draft, never a login or proxy page.
+    const response = await fetch(this.baseUrlPath + `/groups/${surveyGroupId}/survey`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      redirect: "error",
+      body: JSON.stringify(body),
+    });
+    return response.status === 200 && !response.redirected && (await response.text()).trim() === "OK";
   }
 
   public deleteActivity(
@@ -794,9 +802,10 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getPostLocations(type: string, id: number) {
+  public getPostLocations(type: string, id: number, signal?: AbortSignal) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/${type}/${id}/post_locations`
+      this.baseUrlPath + `/${type}/${id}/post_locations`,
+      { signal }, !signal, undefined, !!signal
     );
   }
 

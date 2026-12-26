@@ -3,12 +3,18 @@ import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 
 import { YpCollection, CollectionTabTypes } from "./yp-collection.js";
 import { YpCollectionItemsList } from "./yp-collection-items-list.js";
-import { customElement } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 import { AcActivities } from "../ac-activities/ac-activities.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 
 @customElement("yp-community")
 export class YpCommunity extends YpCollection {
+  @property({ type: Boolean }) folder = false;
+
+  protected override fetchCollection(type: string, id: number) {
+    return this.folder ? window.serverApi.getCommunityFolder(id) : super.fetchCollection(type, id);
+  }
+
   constructor() {
     super("community", "group", "edit", "group.new");
   }
@@ -37,29 +43,31 @@ export class YpCommunity extends YpCollection {
   override refresh() {
     if (!this.collection) return;
 
-    super.refresh();
-    const isAdmin = YpAccessHelpers.checkCommunityAccess(
-      this.collection as YpCommunityData
-    );
     const community = this.collection as YpCommunityData;
-    if (
-      this.collection &&
-      this.collection.configuration &&
-      (this.collection.configuration as YpCommunityConfiguration)
-        .redirectToGroupId &&
-      !isAdmin
-    ) {
-      YpNavHelpers.redirectTo(
-        "/group/" +
-          (this.collection.configuration as YpCommunityConfiguration)
-            .redirectToGroupId
-      );
-    } else if (community) {
-      this.collectionItems = community.Groups;
-      this.setFabIconIfAccess(
-        community.only_admins_can_create_groups,
-        YpAccessHelpers.checkCommunityAccess(community)
-      );
+    if (community.is_community_folder && !this.folder && location.pathname.startsWith("/community/")) {
+      // Old shared links use the regular community path even for folders.
+      history.replaceState(history.state, "", location.href.replace("/community/", "/community_folder/"));
+      window.dispatchEvent(new CustomEvent("location-changed"));
+      return;
+    }
+    super.refresh();
+    const isAdmin = YpAccessHelpers.checkCommunityAccess(community);
+    const redirect = community.configuration?.redirectToGroupId;
+    if (!this.folder && redirect && !isAdmin) {
+      YpNavHelpers.redirectTo("/group/" + redirect);
+    } else {
+      this.collectionItemType = this.folder ? "community" : "group";
+      if (this.folder) {
+        // Member-only children can omit the parent domain in this response.
+        this.collectionItems = community.Communities?.map(child =>
+          child.Domain ? child : { ...child, Domain: community.Domain }
+        ) ?? [];
+        this.createFabIcon = undefined;
+        this.createFabLabel = undefined;
+      } else {
+        this.collectionItems = community.Groups;
+        this.setFabIconIfAccess(community.only_admins_can_create_groups, isAdmin);
+      }
       if (
         community.CommunityHeaderImages &&
         community.CommunityHeaderImages.length > 0
@@ -78,16 +86,11 @@ export class YpCommunity extends YpCollection {
         community.configuration.facebookPixelId
       );
 
-      if (this.collectionItems && this.collectionItems.length > 0) {
-        window.appGlobals.setAnonymousGroupStatus(
-          this.collectionItems[0] as YpGroupData
-        );
-        window.appGlobals.setRegistrationQuestionGroup(
-          this.collectionItems[0] as YpGroupData
-        );
-      }
-
-      this._hideMapIfNotUsedByGroups();
+      const firstGroup = this.folder ? undefined : community.Groups?.[0];
+      window.appGlobals.setAnonymousGroupStatus(firstGroup);
+      window.appGlobals.setRegistrationQuestionGroup(firstGroup);
+      if (this.folder) this.locationHidden = true;
+      else this._hideMapIfNotUsedByGroups();
       this._openHelpPageIfNeededOnce();
 
       this._setupCommunityBackPath(community);
@@ -156,7 +159,7 @@ export class YpCommunity extends YpCollection {
 
   scrollToGroupItem() {
     if (
-      this.selectedTab === CollectionTabTypes.News &&
+      this.selectedTab === CollectionTabTypes.Newsfeed &&
       window.appGlobals.cache.cachedActivityItem
     ) {
       const list = this.$$("#collectionActivities") as AcActivities;
@@ -166,20 +169,8 @@ export class YpCommunity extends YpCollection {
       } else {
         console.warn("No community activities for scroll to item");
       }
-    } else if (
-      this.selectedTab === CollectionTabTypes.Collection &&
-      this.collection
-    ) {
-      if (
-        window.appGlobals.cache.backToCommunityGroupItems &&
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-      ) {
-        (this.$$("#collectionItems") as YpCollectionItemsList).scrollToItem(
-          window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-        );
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id] =
-          undefined;
-      }
+    } else if (this.selectedTab === CollectionTabTypes.Collection) {
+      this.scrollToCollectionItemSubClass();
     }
   }
 
@@ -220,16 +211,14 @@ export class YpCommunity extends YpCollection {
   }
 
   scrollToCollectionItemSubClass() {
-    if (
-      this.collection &&
-      window.appGlobals.cache.backToCommunityGroupItems &&
-      window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-    ) {
-      (this.$$("#collectionItems") as YpCollectionItemsList).scrollToItem(
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-      );
-      window.appGlobals.cache.backToCommunityGroupItems[this.collection.id] =
-        undefined;
+    if (!this.collection) return;
+    const cache = window.appGlobals.cache;
+    const back = this.folder ? cache.backToFolderCommunityItems : cache.backToCommunityGroupItems;
+    const item = back?.[this.collection.id];
+    const list = this.$$("#collectionItems") as YpCollectionItemsList | null;
+    if (item && list) {
+      list.scrollToItem(item);
+      delete back[this.collection.id];
     }
   }
 

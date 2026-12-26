@@ -3,6 +3,7 @@ import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 
 import { YpCollection } from "../yp-collection/yp-collection.js";
 import { html, LitElement, css, TemplateResult, nothing } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { customElement, property } from "lit/decorators.js";
 
 import "@material/web/textfield/outlined-text-field.js";
@@ -130,13 +131,15 @@ export class YpPoint extends YpBaseElement {
       : html`<md-icon class="sadFace">sentiment_dissatisfied</md-icon>`;
   }
 
+  private readonly refreshPermissions = () => this.requestUpdate();
+
   override connectedCallback() {
     super.connectedCallback();
     this.addGlobalListener(
       "yp-got-admin-rights",
-      this.requestUpdate.bind(this)
+      this.refreshPermissions
     );
-    this.addGlobalListener("yp-logged-in", this.requestUpdate.bind(this));
+    this.addGlobalListener("yp-logged-in", this.refreshPermissions);
     this.addGlobalListener(
       "yp-pause-media-playback",
       this._pauseMediaPlayback.bind(this)
@@ -151,9 +154,9 @@ export class YpPoint extends YpBaseElement {
     super.disconnectedCallback();
     this.removeGlobalListener(
       "yp-got-admin-rights",
-      this.requestUpdate.bind(this)
+      this.refreshPermissions
     );
-    this.removeGlobalListener("yp-logged-in", this.requestUpdate.bind(this));
+    this.removeGlobalListener("yp-logged-in", this.refreshPermissions);
     this.removeGlobalListener(
       "yp-pause-media-playback",
       this._pauseMediaPlayback
@@ -587,8 +590,8 @@ export class YpPoint extends YpBaseElement {
           .linkPoint="${this.linkPoint}"
           ?hidden="${this.isEditingSomething}"
           @click="${this._linkIfNeeded}"
-          role="${this.linkPoint ? "link" : nothing}"
-          tabindex="${this.linkPoint ? "0" : nothing}"
+          role=${ifDefined(this.linkPoint ? "link" : undefined)}
+          tabindex=${ifDefined(this.linkPoint ? 0 : undefined)}
           @keydown="${this._linkIfNeededKeyDown}"
         >
           <yp-magic-text
@@ -677,20 +680,18 @@ export class YpPoint extends YpBaseElement {
                     aria-controls="${this.transcriptRegionId}"
                     aria-expanded="${this.openTranscript ? "true" : "false"}"
                     class="openCloseButton"
-                    icon="keyboard_arrow_right"
                     @click="${this._setOpen}"
                     ?hidden="${this.openTranscript}"
-                  ></md-icon-button>
+                  ><md-icon>keyboard_arrow_right</md-icon></md-icon-button>
                   <md-icon-button
                     aria-label="${this.t("hideTranscript")}"
                     title="${this.t("hideTranscript")}"
                     aria-controls="${this.transcriptRegionId}"
                     aria-expanded="${this.openTranscript ? "true" : "false"}"
                     class="openCloseButton"
-                    icon="keyboard_arrow_down"
                     @click="${this._setClosed}"
                     ?hidden="${!this.openTranscript}"
-                  ></md-icon-button>
+                  ><md-icon>keyboard_arrow_down</md-icon></md-icon-button>
                 </div>
               </div>
               <div
@@ -749,25 +750,19 @@ export class YpPoint extends YpBaseElement {
     return html`
       <div class="layout horizontal self-end" hidden>
         <md-icon-button
-          .label="${this.t("editAdminComment")}"
           aria-label="${this.t("editAdminComment")}"
           ?hidden="${!this.hasAdminCommentAccess}"
-          icon="comment"
           @click="${this._editAdminComment}"
-        ></md-icon-button>
+        ><md-icon>comment</md-icon></md-icon-button>
         <md-icon-button
-          .label="${this.t("edit")}"
           aria-label="${this.t("edit")}"
           ?hidden="${!this.canEditPoint}"
-          icon="create"
           @click="${this._editPoint}"
-        ></md-icon-button>
+        ><md-icon>create</md-icon></md-icon-button>
         <md-icon-button
-          .label="${this.t("delete")}"
           aria-label="${this.t("delete")}"
-          icon="clear"
           @click="${this._deletePoint}"
-        ></md-icon-button>
+        ><md-icon>clear</md-icon></md-icon-button>
       </div>
     `;
   }
@@ -801,7 +796,6 @@ export class YpPoint extends YpBaseElement {
             ></yp-point-actions>
             <div class="flex"></div>
             <md-icon-button
-              .label="${this.t("point.report")}"
               aria-label="${this.t("point.report")}"
               id="reportPointIconButton"
               @click="${this._reportPoint}"
@@ -885,19 +879,8 @@ export class YpPoint extends YpBaseElement {
   }
 
   get pointUrl() {
-    if (this.point && this.post) {
-      return (
-        window.location.protocol +
-        "//" +
-        window.location.hostname +
-        "/post/" +
-        this.post.id +
-        "/" +
-        this.point.id
-      );
-    } else {
-      return "";
-    }
+    return this.point && this.post
+      ? new URL(`/post/${this.post.id}/${this.point.id}`, window.location.origin).href : "";
   }
 
   _linkIfNeeded() {

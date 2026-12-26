@@ -7,18 +7,11 @@ export class YpBaseElementWithLogin extends YpBaseElement {
   loggedInUser: YpUserData|undefined;
 
   private _loggedInListener = this._loggedIn.bind(this);
-  private _adminRightsListener = this.requestUpdate.bind(this);
-
-  constructor() {
-    super();
-
-    if (window.appUser && window.appUser.user) {
-      this.loggedInUser = window.appUser.user;
-    }
-  }
+  private _adminRightsListener = () => this.requestUpdate();
 
   override connectedCallback() {
     super.connectedCallback();
+    this.loggedInUser = window.appUser?.user ?? undefined;
     this.addGlobalListener(
       'yp-logged-in',
       this._loggedInListener

@@ -1,5 +1,5 @@
 import { html, css, nothing } from 'lit';
-import { property, customElement } from 'lit/decorators.js';
+import { property, customElement, state } from 'lit/decorators.js';
 
 import { YpBaseElement } from '../common/yp-base-element.js';
 
@@ -7,7 +7,8 @@ import '../common/yp-image.js';
 
 import '@material/web/iconbutton/icon-button.js';
 
-import '@lit-labs/virtualizer'
+import { virtualList } from "../common/virtualizer.js";
+import '@material/web/button/text-button.js';
 
 import './yp-point-comment.js';
 import './yp-point-comment-edit.js';
@@ -42,6 +43,7 @@ export class YpPointCommentList extends YpBaseElement {
   @property({ type: String })
   commentType: 'points' | 'images' | undefined;
 
+  @state() private loadFailed = false;
   private readonly commentsRegionId: string;
 
   constructor() {
@@ -52,17 +54,14 @@ export class YpPointCommentList extends YpBaseElement {
   override updated(changedProperties: Map<string | number | symbol, unknown>): void {
     super.updated(changedProperties);
 
-    if (changedProperties.has('point')) {
-      this._pointChanged();
+    const changedItem = changedProperties.has('point') || changedProperties.has('image');
+    if (changedItem) {
+      this.comments = [];
+      this.commentsCount = undefined;
+      this.commentType = this.point ? 'points' : this.image ? 'images' : undefined;
+      this.loadFailed = false;
     }
-
-    if (changedProperties.has('image')) {
-      this._imageChanged();
-    }
-
-    if (changedProperties.has('open')) {
-      this._openChanged();
-    }
+    if (changedItem || (changedProperties.has('open') && this.open)) void this.refresh();
   }
 
   static override get styles() {
@@ -145,7 +144,7 @@ export class YpPointCommentList extends YpBaseElement {
   renderComment(comment: YpPointData, index: number) {
     return html` <yp-point-comment
       .point="${comment}"
-      .tabindex="0"></yp-point-comment>`;
+      tabindex="0"></yp-point-comment>`;
   }
 
   override render() {
@@ -162,7 +161,7 @@ export class YpPointCommentList extends YpBaseElement {
           </div>
           <div
             class="layout horizontal center-center"
-            ?hidden="${this.noComments}">
+            ?hidden=${this.commentsCount !== 0}>
             <div class="commentText">${this.t('noComments')}</div>
           </div>
           <div class="layout horizontal">
@@ -180,12 +179,15 @@ export class YpPointCommentList extends YpBaseElement {
               aria-controls="${this.open ? this.commentsRegionId : nothing}"
               aria-expanded="${this.open ? "true" : "false"}"
               class="openCloseButton"
-              icon="keyboard_arrow_down"
               @click="${this.setClosed}"
               ?hidden="${!this.open}"><md-icon>keyboard_arrow_down</md-icon></md-icon-button>
           </div>
         </div>
 
+        ${this.loadFailed ? html`<div role="alert">
+          ${this.t('loadCommentsFailed')}
+          <md-text-button @click=${this.refresh}>${this.t('retryAction')}</md-text-button>
+        </div>` : nothing}
         ${
           this.open && this.comments
             ? html`
@@ -196,10 +198,7 @@ export class YpPointCommentList extends YpBaseElement {
                 aria-live="polite"
               >
                 <lit-virtualizer
-                  .items=${this.comments}
-                  .scrollTarget="${window}"
-                  .renderItem=${this.renderComment}
-                  @rangeChanged=${this.scrollEvent}></lit-virtualizer>
+                  ${virtualList(this.comments, this.renderComment)}></lit-virtualizer>
 
               </div>
 
@@ -210,22 +209,8 @@ export class YpPointCommentList extends YpBaseElement {
             `
           : html``
         }
-        </div>
       </div>
     `;
-  }
-
-  scrollEvent(event: any) {
-    if (
-      this.comments &&
-      //      !this.moreFromScrollTriggerActive &&
-      event.last != -1 &&
-      event.last < this.comments.length &&
-      event.last + 5 >= this.comments.length
-    ) {
-      //      this.moreFromScrollTriggerActive = true;
-      //      this._loadMoreData();
-    }
   }
 
   override connectedCallback() {
@@ -236,16 +221,6 @@ export class YpPointCommentList extends YpBaseElement {
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.removeListener('yp-point-deleted', this.refresh);
-  }
-
-  _openChanged() {
-    if (this.open && (this.point || this.image)) {
-      this.refresh();
-    }
-  }
-
-  get noComments() {
-    return !(this.commentsCount == 0);
   }
 
   setOpen() {
@@ -262,60 +237,38 @@ export class YpPointCommentList extends YpBaseElement {
     }, 20);
   }
 
-  _pointChanged() {
-    this.comments = [];
-    this.commentsCount = undefined;
-    if (this.point) {
-      this.commentType = 'points';
-      this.refresh();
-    }
-  }
+  private requestId = 0;
 
-  refresh() {
-    this._getComments();
-    this._getCommentsCount();
-  }
-
-  _imageChanged() {
-    if (this.image) {
-      this.commentType = 'images';
-      this.refresh();
-    }
-  }
-
-  get hasContent() {
-    return this.point || this.image
-  }
-
-  async _getComments() {
-    if (this.hasContent && this.commentType) {
-      const comment = await window.serverApi.getComments(
-        this.commentType,
-        this.point ? this.point.id : this.image!.id
-      );
-      this.comments = comment;
-      if (comment && comment.length > 0) {
-        //TODO: Fix this
-        //this.$$('#list').scrollToIndex(comment.length - 1);
+  async refresh() {
+    const type = this.commentType;
+    const item = this.point ?? this.image;
+    const requestId = ++this.requestId;
+    if (!item || !type) return;
+    const isCurrent = () => this.isConnected && requestId === this.requestId &&
+      item === (this.point ?? this.image) && type === this.commentType;
+    this.loadFailed = false;
+    this.loadingList = true;
+    try {
+      // A collapsed thread only needs its count.
+      const [count, comments] = await Promise.all([
+        window.serverApi.getCommentsCount(type, item.id) as Promise<YpCommentCountsResponse | null>,
+        this.open ? window.serverApi.getComments(type, item.id) : undefined,
+      ]);
+      if (!isCurrent()) return;
+      if (count && Number.isFinite(count.count)) {
+        this.commentsCount = count.count;
+        this.fire('yp-set-comments-count', { count: this.commentsCount });
+      } else {
+        this.loadFailed = true;
       }
-      setTimeout(() => {
-        //TODO: Do we need this
-        //this.$$('#list').fire('iron-resize');
-      });
-    }
-  }
-
-  async _getCommentsCount() {
-    if (this.hasContent && this.commentType) {
-      const response = await window.serverApi.getCommentsCount(
-        this.commentType,
-        this.point ? this.point.id : this.image!.id
-      ) as YpCommentCountsResponse
-
-      this.commentsCount = response.count
-      this.fire('yp-set-comments-count', { count: this.commentsCount });
-    } else {
-      console.error('No point for comment count');
+      if (this.open) {
+        if (Array.isArray(comments)) this.comments = comments;
+        else this.loadFailed = true;
+      }
+    } catch {
+      if (isCurrent()) this.loadFailed = true;
+    } finally {
+      if (isCurrent()) this.loadingList = false;
     }
   }
 }

@@ -1,4 +1,4 @@
-import { YpServerApiBase } from '../../common/YpServerApiBase';
+import { YpServerApiBase } from '../../common/YpServerApiBase.js';
 
 export class YpCampaignApi extends YpServerApiBase {
   public createCampaign(

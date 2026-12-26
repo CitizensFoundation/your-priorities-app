@@ -1,5 +1,7 @@
+import "../common/languages/yp-language-selector.js";
+import "../common/yp-image.js";
+import "../yp-magic-text/yp-magic-text.js";
 import { html, css, nothing } from "lit";
-import { ifDefined } from "lit/directives/if-defined.js";
 import { customElement, property } from "lit/decorators.js";
 
 import "./yp-registration-questions.js";
@@ -803,7 +805,7 @@ export class YpLogin extends YpBaseElement {
         autocomplete="username"
         @input="${this._onLoginEmailInput}"
         ?error="${!!this.emailErrorMessage}"
-        .errorText="${ifDefined(this.emailErrorMessage)}"
+        .errorText=${this.emailErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="password"
@@ -816,7 +818,7 @@ export class YpLogin extends YpBaseElement {
         @keyup="${this.onEnterLogin}"
         @input="${this._onLoginPasswordInput}"
         ?error="${!!this.passwordErrorMessage}"
-        .errorText="${ifDefined(this.passwordErrorMessage)}"
+        .errorText=${this.passwordErrorMessage ?? ""}
       ></md-outlined-text-field>
       <div style="width: 100%">${this.renderForgotPasswordButton()}</div> `;
   }
@@ -976,7 +978,7 @@ export class YpLogin extends YpBaseElement {
         charCounter
         @input="${this._onRegistrationNameInput}"
         ?error="${!!this.registrationNameErrorMessage}"
-        .errorText="${ifDefined(this.registrationNameErrorMessage)}"
+        .errorText=${this.registrationNameErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="regEmail"
@@ -989,7 +991,7 @@ export class YpLogin extends YpBaseElement {
         autocomplete="username"
         @input="${this._onRegistrationEmailInput}"
         ?error="${!!this.registrationEmailErrorMessage}"
-        .errorText="${ifDefined(this.registrationEmailErrorMessage)}"
+        .errorText=${this.registrationEmailErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="regPassword"
@@ -1001,7 +1003,7 @@ export class YpLogin extends YpBaseElement {
         @keyup="${this.onEnterRegistration}"
         @input="${this._onRegistrationPasswordInput}"
         ?error="${!!this.registrationPasswordErrorMessage}"
-        .errorText="${ifDefined(this.registrationPasswordErrorMessage)}"
+        .errorText=${this.registrationPasswordErrorMessage ?? ""}
       ></md-outlined-text-field>
       ${this.registrationQuestionsGroup
         ? html`
@@ -1078,11 +1080,9 @@ export class YpLogin extends YpBaseElement {
         >
         <md-filled-button
           ?hidden="${this.forceSecureSamlLogin}"
-          raised
           class="boldButton"
-          .label="${this.submitText}"
           @click="${() => this._validateAndSend(false)}"
-        ></md-filled-button>
+        >${this.submitText}</md-filled-button>
       </div>
     `;
   }
@@ -1098,7 +1098,7 @@ export class YpLogin extends YpBaseElement {
         @cancel="${this.scrimDisableAction}"
         ?is-safari="${this.isSafari}"
       >
-        <div slot="headline">[[t('oneTimeLoginWithName')]]</div>
+        <div slot="headline">${this.t("oneTimeLoginWithName")}</div>
         <div slot="content">
           <md-filled-text-field
             id="oneTimeLoginWithNameId"
@@ -1439,10 +1439,7 @@ export class YpLogin extends YpBaseElement {
 
   _openSamlLogin() {
     if (this.forceSecureSamlLogin && window.appUser && window.appUser.user) {
-      window.appUser.logout();
-      setTimeout(() => {
-        window.appUser.logout();
-      });
+      void window.appUser.logout();
     }
 
     const domainName = window.location.hostname.split(".").slice(-2).join(".");

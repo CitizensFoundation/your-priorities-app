@@ -1,11 +1,10 @@
-/* eslint-disable @typescript-eslint/ban-ts-ignore */
+import "@material/web/button/outlined-button.js";
 import { html, css, PropertyValueMap, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
 
-import "@material/web/iconbutton/icon-button.js";
 import "@material/web/iconbutton/icon-button.js";
 import { MdDialog } from "@material/web/dialog/dialog.js";
 import { MdFilledTextField } from "@material/web/textfield/filled-text-field.js";
