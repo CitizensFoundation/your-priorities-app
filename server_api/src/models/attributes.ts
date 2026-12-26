@@ -1,3 +1,4 @@
+import type { MediaMeta } from "./media/types.js";
 import type { ModeratedData } from "./documents.js";
 import type {
   DomainConfiguration,
@@ -28,7 +29,7 @@ export interface Attributes {
   Audio: Timestamps & {
     name: string | null;
     description: string | null;
-    meta: Record<string, unknown> | null;
+    meta: MediaMeta | null;
     public_meta: Record<string, unknown> | null;
     formats: string[] | null;
     listens: string | number | null;
@@ -436,7 +437,7 @@ export interface Attributes {
   Video: Timestamps & {
     name: string | null;
     description: string | null;
-    meta: Record<string, unknown> | null;
+    meta: MediaMeta | null;
     public_meta: Record<string, unknown> | null;
     formats: string[] | null;
     views: string | number | null;

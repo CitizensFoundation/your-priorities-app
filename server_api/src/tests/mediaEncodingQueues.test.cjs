@@ -2,23 +2,6 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
-
-const audioModelPath = require.resolve("../models/audio.cjs");
-const videoModelPath = require.resolve("../models/video.cjs");
-const loggerPath = require.resolve("../utils/logger.cjs");
-const applicationQueuePath = require.resolve("../services/workers/queue.cjs");
-const awsS3ClientPath = require.resolve("../utils/awsS3Client.js");
-const bullmqPath = require.resolve("bullmq");
-
-const injectMockModule = (modulePath, moduleExports) => {
-  const mockModule = new Module(modulePath);
-  mockModule.filename = modulePath;
-  mockModule.loaded = true;
-  mockModule.exports = moduleExports;
-  require.cache[modulePath] = mockModule;
-};
-
 const createDataTypesStub = () =>
   new Proxy(
     {},
@@ -26,21 +9,10 @@ const createDataTypesStub = () =>
       get() {
         return {};
       },
-    }
+    },
   );
 
-test("media encoding queues are created lazily and reused", async (t) => {
-  const pathsToRestore = [
-    audioModelPath,
-    videoModelPath,
-    loggerPath,
-    applicationQueuePath,
-    awsS3ClientPath,
-    bullmqPath,
-  ];
-  const originals = new Map(
-    pathsToRestore.map((modulePath) => [modulePath, require.cache[modulePath]])
-  );
+test("media encoding queues are created lazily and reused", async () => {
   const createdQueueNames = [];
   const addedJobs = [];
 
@@ -55,34 +27,7 @@ test("media encoding queues are created lazily and reused", async (t) => {
     }
   }
 
-  injectMockModule(loggerPath, {
-    error() {},
-    info() {},
-    warn() {},
-  });
-  injectMockModule(applicationQueuePath, { add() {} });
-  injectMockModule(awsS3ClientPath, {
-    getPresignedPutObjectUrlForBucket: async () => "https://example.com/upload",
-  });
-  injectMockModule(bullmqPath, { Queue: FakeQueue });
-  delete require.cache[audioModelPath];
-  delete require.cache[videoModelPath];
-
-  t.after(() => {
-    for (const modulePath of [audioModelPath, videoModelPath]) {
-      delete require.cache[modulePath];
-    }
-
-    for (const [modulePath, originalModule] of originals) {
-      if (originalModule) {
-        require.cache[modulePath] = originalModule;
-      } else {
-        delete require.cache[modulePath];
-      }
-    }
-  });
-
-  const createMediaModel = (modelPath) => {
+  const createMediaModel = (define) => {
     function MediaModel() {}
 
     const sequelize = {
@@ -98,11 +43,15 @@ test("media encoding queues are created lazily and reused", async (t) => {
       },
     };
 
-    return require(modelPath)(sequelize, createDataTypesStub());
+    return define(
+      sequelize,
+      createDataTypesStub(),
+      (name) => new FakeQueue(name),
+    );
   };
 
-  const Audio = createMediaModel(audioModelPath);
-  const Video = createMediaModel(videoModelPath);
+  const Audio = createMediaModel((await import("../models/audio.js")).default);
+  const Video = createMediaModel((await import("../models/video.js")).default);
 
   assert.deepEqual(createdQueueNames, []);
 
@@ -110,7 +59,7 @@ test("media encoding queues are created lazily and reused", async (t) => {
     new Promise((resolve, reject) => {
       Audio.startYrpriEncoderTranscodingJob(
         { meta: { fileKey: "audio.mp4", maxDuration: 10 } },
-        (error, result) => (error ? reject(error) : resolve(result))
+        (error, result) => (error ? reject(error) : resolve(result)),
       );
     });
 
@@ -124,7 +73,7 @@ test("media encoding queues are created lazily and reused", async (t) => {
         id: 7,
         meta: { aspect: "landscape", fileKey: "video.mp4", maxDuration: 20 },
       },
-      (error, result) => (error ? reject(error) : resolve(result))
+      (error, result) => (error ? reject(error) : resolve(result)),
     );
   });
 
@@ -135,6 +84,20 @@ test("media encoding queues are created lazily and reused", async (t) => {
       { queue: "AudioEncoding", name: "audio-encoding" },
       { queue: "AudioEncoding", name: "audio-encoding" },
       { queue: "VideoEncoding", name: "video-encoding" },
-    ]
+    ],
   );
+  assert.deepEqual(addedJobs[0].data, {
+    fileKey: "audio.mp4",
+    duration: "10.000",
+    flacFilename: "audio.flac",
+    acBackgroundJobId: 42,
+  });
+  assert.deepEqual(addedJobs[2].data, {
+    fileKey: "video.mp4",
+    duration: "20.000",
+    flacFilename: "video.flac",
+    portrait: false,
+    thumbnailPattern: "video.mp4_thumbs-7-{count}",
+    acBackgroundJobId: 42,
+  });
 });

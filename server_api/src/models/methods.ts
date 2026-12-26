@@ -1,3 +1,9 @@
+import type { Audio } from "./instances.js";
+import type {
+  MediaInstance,
+  MediaMethods,
+  VideoMethods,
+} from "./media/types.js";
 import type { Post, Point, Video, AcActivity } from "./instances.js";
 import type { NewsInput, CommentInput } from "./pointWriting.js";
 import type { IdentityMethods, PasswordCallback } from "./userIdentity.js";
@@ -67,6 +73,8 @@ type PostCounter = Extract<
   keyof Attributes["Group"] & keyof Attributes["Community"]
 >;
 export interface InstanceMethods {
+  Audio: MediaInstance<Audio>;
+  Video: MediaInstance<Video>;
   Post: CollectionCounters<PostCounter> & {
     simple(): Pick<Post, "id" | "name">;
     setupModerationData(): void;
@@ -148,6 +156,8 @@ export interface InstanceMethods {
 }
 
 export interface StaticMethods {
+  Audio: MediaMethods<Audio>;
+  Video: VideoMethods;
   Image: {
     defaultAttributesPublic: string[];
     createFormatsFromSharpFile(file: Express.Multer.File): string[];

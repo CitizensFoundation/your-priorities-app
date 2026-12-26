@@ -8,7 +8,14 @@ export type DomainConfiguration = Partial<YpDomainConfiguration> & {
 export type CommunityConfiguration = Partial<YpCommunityConfiguration>;
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
 export type PostData = NonNullable<YpPostData["data"]> & ModeratedData;
-export type PublicPostData = Partial<NonNullable<YpPostData["public_data"]>>;
+type PostPublicFields = NonNullable<YpPostData["public_data"]>;
+export type PublicPostData = Omit<Partial<PostPublicFields>, "transcript"> & {
+  transcript?: Partial<PostPublicFields["transcript"]> & {
+    audioId?: number;
+    videoId?: number;
+    inProgressDate?: Date | string;
+  };
+};
 export type PublicPointData = YpPointPublicData;
 export type UserProfile = Partial<YpUserProfileData> & {
   isAnonymousUser?: boolean;

@@ -1,6 +1,6 @@
 import type { BackendSequelize, ModelRegistry } from "./types.js";
 import { DataTypes, type Sequelize } from "sequelize";
-import defineAudio from "./audio.cjs";
+import defineAudio from "./audio.js";
 import defineBulkStatusUpdate from "./bulk_status_update.js";
 import defineCampaign from "./campaign.js";
 import defineCategory from "./category.js";
@@ -26,7 +26,7 @@ import defineRelationship from "./relationship.js";
 import defineRequestToJoin from "./request_to_join.js";
 import defineUser from "./user.js";
 import defineUserLegacyPassword from "./user_legacy_password.js";
-import defineVideo from "./video.cjs";
+import defineVideo from "./video.js";
 import defineAcActivity from "../services/models/ac_activity.js";
 import defineAcBackgroundJob from "../services/models/ac_background_job.js";
 import defineAcCampaign from "../services/models/ac_campaign.js";

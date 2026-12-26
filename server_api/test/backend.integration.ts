@@ -414,6 +414,86 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       },
     );
 
+    await ctx.test(
+      "media completion verifies ownership and removal detaches the requested group relation",
+      async () => {
+        const metadata = {
+          fileKey: "sample.mp4",
+          endPoint: "example.invalid",
+          publicBucket: "media",
+          thumbnailBucket: "thumbs",
+        };
+        const video = await models.Video.create({
+          ...client,
+          meta: metadata,
+          user_id: user.id,
+        });
+        const audio = await models.Audio.create({
+          ...client,
+          meta: metadata,
+          user_id: user.id,
+        });
+        const point = await models.Point.create({
+          ...client,
+          user_id: user.id,
+          group_id: group.id,
+          content: "Audio comment",
+          status: "published",
+          value: 0,
+        });
+        const request = {
+          user: { id: user.id + 1 },
+          body: {},
+          params: { groupId: String(group.id), videoId: String(video.id) },
+          query: { htmlVideo: "1" },
+        } as unknown as YpRequest;
+        const statuses: number[] = [];
+        const response = {
+          sendStatus: (code: number) => statuses.push(code),
+        } as unknown as import("express").Response;
+        const attach = () =>
+          new Promise<void>((resolve, reject) =>
+            models.Audio.completeUploadAndAddToPoint(
+              request,
+              response,
+              { audioId: audio.id, pointId: point.id },
+              (error) => (error ? reject(error) : resolve()),
+            ),
+          );
+        await assert.rejects(attach());
+        assert.equal((await audio.reload()).listenable, false);
+        request.user = { id: user.id };
+        await attach();
+        assert.equal((await audio.reload()).listenable, true);
+        assert.equal((await point.getPointAudios())[0]?.id, audio.id);
+        await new Promise<void>((resolve, reject) =>
+          models.Video.setupThumbnailsAfterTranscoding(
+            video,
+            20,
+            request,
+            (error) => (error ? reject(error) : resolve()),
+          ),
+        );
+        assert.equal((await video.getVideoImages()).length, 2);
+        assert.match(models.Video.getThumbnailUrl(video, 2), /-00002\.png$/);
+        await group.addGroupHtmlVideo(video);
+        await models.Video.removeVideoFromCollection(request, response, {
+          groupId: group.id,
+          videoId: video.id,
+        });
+        assert.deepEqual(statuses, [200]);
+        assert.equal(await models.Video.findByPk(video.id), null);
+        assert.equal(
+          (await models.Video.unscoped().findByPk(video.id))?.deleted,
+          true,
+        );
+        assert.equal(
+          await group.hasGroupHtmlVideo(video, { scope: false }),
+          false,
+        );
+      },
+    );
+
     const page = { published: true, content: { en: "text" } };
     await models.Page.bulkCreate([
       { ...page, title: { en: "D" }, domain_id: domain.id },
