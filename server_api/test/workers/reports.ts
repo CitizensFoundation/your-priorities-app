@@ -1,3 +1,4 @@
+import { deletionFixture } from "./deletion.js";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -163,6 +164,60 @@ export async function checkReports(
         });
         await assert.rejects(run(outside), /does not belong/);
         assert.equal(uploads.size, 5);
+      },
+    );
+    await ctx.test(
+      "community user sheets keep registration answers scoped and preserve base columns",
+      async () => {
+        const { community, group, author } = await deletionFixture(
+          fixture,
+          "reportusers",
+        );
+        const questions: YpStructuredQuestionData[] = [
+          { type: "segment", text: "Info" },
+          { type: "textField", text: "id" },
+          { type: "textDescription", text: "Help" },
+          { type: "textField", text: "Home town" },
+          { type: "checkbox", text: "Confirmed" },
+        ];
+        await community.update({
+          name: "Long [] /: ? * name, cut at 31 characters",
+          configuration: { registrationQuestionsJson: questions },
+        });
+        await group.update({
+          configuration: { registrationQuestionsJson: questions.slice(3) },
+        });
+        await author.update({
+          private_profile_data: {
+            registration_answers: [
+              { id: "preserved" },
+              { "Home town": "Here" },
+              { Confirmed: false },
+            ],
+          },
+          ssn: "0000",
+        });
+        await community.addCommunityUser(author);
+        await group.addGroupUser(author);
+        await community.addCommunityUser(user);
+        const book = await spreadsheet(
+          await makeJob({
+            type: "start-xls-users-community-report-generation",
+            communityId: community.id,
+            exportType: "usersxls",
+          }),
+        );
+        assert.equal(book.worksheets.length, 2);
+        const [all, members] = book.worksheets;
+        assert.equal(all.rowCount, 3);
+        assert.equal(members.rowCount, 2);
+        assert.equal(all.columnCount, 8);
+        assert.equal(all.getCell("A3").value, author.id);
+        assert.equal(all.getCell("D3").value, "0000");
+        assert.equal(all.getCell("F3").value, "preserved");
+        assert.equal(members.getCell("F2").value, "Here");
+        assert.equal(members.getCell("G2").value, false);
+        assert.ok(all.name.length <= 31);
       },
     );
     const pairwise = () =>

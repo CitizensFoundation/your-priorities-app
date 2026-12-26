@@ -17,7 +17,7 @@ const preparePosts = require("./common_utils.cjs").preparePosts;
 
 const uploadToS3 = require("./common_utils.cjs").uploadToS3;
 const sanitizeFilename = require("sanitize-filename");
-const {getAnswerFor} = require("./xls_community_users_report.cjs");
+const {registrationColumns, registrationAnswers} = require("./registration.js");
 const {addPostPointsToSheet} = require("./add_points_to_sheet.cjs");
 
 const getSubCodeFromDropdown = (dropdowns, answer) => {
@@ -377,18 +377,7 @@ const addPostToSheet = (worksheet, post, group) => {
     pointsAgainst: pointsDownText,
   });
 
-  const registrationQuestions = group.configuration.registrationQuestionsJson;
-
-  if (registrationQuestions && post.User && post.User.private_profile_data && post.User.private_profile_data.registration_answers) {
-    const answers = post.User.private_profile_data.registration_answers;
-    for (let i=0;i<registrationQuestions.length;i++) {
-      if (registrationQuestions[i].type!=="segment" && registrationQuestions[i].type!=="textDescription") {
-        const key = registrationQuestions[i].text;
-        const value = getAnswerFor(registrationQuestions[i].text, answers);
-        _.merge(row, { [key]: value });
-      }
-    }
-  }
+  Object.assign(row, registrationAnswers(registrationColumns(group.configuration.registrationQuestionsJson),post.User));
 
   worksheet.addRow(row);
 };
@@ -633,23 +622,7 @@ async function exportToXls(options, callback) {
     { header: "Post transcript", key: "postTranscript", width: 15 }
   );
 
-  const registrationQuestions = group.configuration.registrationQuestionsJson;
-
-  if (registrationQuestions) {
-    for (let i=0;i<registrationQuestions.length;i++) {
-      if (registrationQuestions[i].type!=="segment" && registrationQuestions[i].type!=="textDescription") {
-        try {
-          columns.push({
-            header: registrationQuestions[i].text,
-            key: registrationQuestions[i].text,
-            width: 30
-          })
-        } catch (ex) {
-          log.error(ex);
-        }
-      }
-    }
-  }
+  columns.push(...registrationColumns(group.configuration.registrationQuestionsJson));
 
   worksheet.columns = columns;
 
