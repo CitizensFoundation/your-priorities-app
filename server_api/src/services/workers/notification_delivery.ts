@@ -24,7 +24,7 @@ function report(delivery: Delivery) {
           score != null ? Math.round(score * 100) + "%" : undefined,
       }
     : undefined;
-  const source = info?.lastReportedBy?.at(-1)?.source;
+  const source = info?.lastReportedBy?.[0]?.source;
   queue.add(
     "send-one-email",
     {

@@ -13,7 +13,7 @@ const CommunityLabeling = require("../engine/moderation/image_labeling/Community
 const estimateToxicityScoreForPost = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForPost;
 const estimateToxicityScoreForPoint = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForPoint;
 const estimateToxicityScoreForCollection = require('../engine/moderation/toxicity_analysis.cjs').estimateToxicityScoreForCollection;
-const performManyModerationActions = require("../engine/moderation/process_moderation_items.cjs").performManyModerationActions;
+const performManyModerationActions = require("../engine/moderation/process_moderation_items.js").performManyModerationActions;
 
 let airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
@@ -72,7 +72,7 @@ ModerationWorker.prototype.process = async function(workPackage, callback) {
       }
       break;
     case 'perform-many-moderation-actions':
-      performManyModerationActions(workPackage, callback);
+      performManyModerationActions(workPackage).then(() => callback(), callback);
       break;
     default:
       callback("Unknown type for workPackage: " + workPackage.type);

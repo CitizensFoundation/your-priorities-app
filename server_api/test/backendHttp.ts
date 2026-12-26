@@ -1,3 +1,4 @@
+import { checkModeration } from "./http/moderation.js";
 import { checkAnalytics } from "./http/analytics.js";
 import { checkMetadata, mountMetadata } from "./http/metadata.js";
 import assert from "node:assert/strict";
@@ -222,6 +223,7 @@ export async function checkHttp(
     await checkMemory(fixture);
     await checkMetadata(fixture);
     await checkAnalytics(fixture);
+    await checkModeration(fixture);
   } finally {
     server.close();
     await once(server, "close");

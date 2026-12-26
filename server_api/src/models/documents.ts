@@ -130,9 +130,8 @@ export interface ModerationReport {
   userId: number | null;
   userEmail?: string | null;
 }
-export interface Moderation {
+export interface Moderation extends YpToxicityScore {
   lastReportedBy?: ModerationReport[];
-  toxicityScore?: number;
   textUsedForScore?: string;
 }
 export interface ModeratedData {

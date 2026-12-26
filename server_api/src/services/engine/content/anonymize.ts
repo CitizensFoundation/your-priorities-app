@@ -29,8 +29,9 @@ export class ContentAnonymizer {
     );
   }
 
-  async pointActivities(point_id: number, user_id: number) {
+  async pointActivities(point_id: number, user_id?: number) {
     await this.activities({ point_id });
+    if (!user_id) return;
     await models.PointRevision.update(this.identity, {
       where: { point_id, user_id },
       transaction: this.transaction,
@@ -152,7 +153,7 @@ export async function anonymize(job: AnonymizationJob, anonymousId: number) {
       case "anonymize-point-activities":
         return content.pointActivities(
           targetId(job.pointId, "pointId"),
-          targetId(job.userId, "userId"),
+          job.userId ? targetId(job.userId, "userId") : undefined,
         );
       case "anonymize-point-content":
         return content.point(
