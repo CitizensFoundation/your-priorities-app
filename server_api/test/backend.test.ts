@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { globSync, readFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { parse } from "@babel/parser";
+import * as t from "@babel/types";
+import type { Request, RequestHandler, Response } from "express";
+import type { Model, ModelStatic } from "sequelize";
+
+// This file runs in its own test process. Never sync a developer database, send
+// errors to Airbrake, or initialize the web app's HTML cache while loading routers.
+for (const name of [
+  "FORCE_DB_SYNC",
+  "FORCE_DB_INDEX_SYNC",
+  "AIRBRAKE_PROJECT_ID",
+  "PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY",
+  "REDIS_WORKER_URL",
+  "REDIS_URL",
+])
+  delete process.env[name];
+Object.assign(process.env, {
+  NODE_ENV: "test",
+  SKIP_INDEX_HTML_CACHE: "1",
+  WINSTON_LOG_LEVEL: "none",
+  S3_BUCKET: "offline-tests",
+  AWS_EC2_METADATA_DISABLED: "true",
+});
+
+const src = resolve(import.meta.dirname, "../src");
+const { default: models } = await import("../src/models/index.cjs");
+const { default: auth } = await import("../src/authorization.cjs");
+after(() => models.sequelize.close());
+
+function checkFixture(name: string, lines: string[]) {
+  const file = new URL("./fixtures/backend/" + name + ".txt", import.meta.url);
+  assert.deepEqual(lines, readFileSync(file, "utf8").trimEnd().split("\n"));
+}
+
+test("model factories register the same tables, associations and foreign keys", () => {
+  const entries = Object.entries(models).filter(
+    ([name]) => name !== "sequelize" && name !== "Sequelize",
+  ) as [string, ModelStatic<Model>][];
+  const lines: string[] = [];
+  for (const [name, model] of entries.sort(([a], [b]) =>
+    a.localeCompare(b, "en"),
+  )) {
+    lines.push(name + " " + model.tableName);
+    for (const alias of Object.keys(model.associations).sort()) {
+      const a = model.associations[alias];
+      lines.push(
+        "  " +
+          [alias, a.associationType, a.target.name, a.foreignKey].join(" "),
+      );
+    }
+  }
+  checkFixture("models", lines);
+});
+
+interface RouteLayer {
+  route: {
+    path: string;
+    methods: Record<string, boolean>;
+    stack: { handle: RequestHandler }[];
+  };
+}
+
+test("Express routes retain their order, permissions and middleware count", async (ctx) => {
+  const guards = new Map<RequestHandler, string>([
+    [auth.isLoggedIn, "login"],
+    [auth.isLoggedInNoAnonymousCheck, "login-including-anonymous"],
+  ]);
+  const can = auth.can.bind(auth);
+  ctx.mock.method(auth, "can", (...actions: string[]) => {
+    const guard = can(...actions);
+    guards.set(guard, actions.join("|"));
+    return guard;
+  });
+  const lines: string[] = [];
+  const files = globSync("{controllers,services/controllers}/*.{cjs,cts,ts}", {
+    cwd: src,
+  });
+  for (const file of files.sort()) {
+    if (file.endsWith(".d.ts") || basename(file) === "allOurIdeas.ts") continue;
+    const { default: router } = await import(
+      pathToFileURL(resolve(src, file)).href
+    );
+    lines.push(file.replace(/\.\w+$/, ""));
+    for (const { route } of router.stack as RouteLayer[]) {
+      const handlers = route.stack.map(
+        ({ handle }) => guards.get(handle) ?? "-",
+      );
+      lines.push(
+        "  " +
+          [
+            Object.keys(route.methods).join("|").toUpperCase(),
+            route.path,
+            ...handlers,
+          ].join(" "),
+      );
+    }
+  }
+  checkFixture("routes", lines);
+});
+
+test("worker job names and concurrency stay compatible with existing queues", () => {
+  // Importing the worker entry point starts a live Redis consumer.
+  const file = resolve(src, "services/workers/main.cjs");
+  const program = parse(readFileSync(file, "utf8"), {
+    sourceType: "unambiguous",
+    plugins: ["typescript"],
+  });
+  const jobs: string[] = [];
+  t.traverseFast(program, (node) => {
+    if (
+      !t.isCallExpression(node) ||
+      !t.isMemberExpression(node.callee) ||
+      !t.isIdentifier(node.callee.object, { name: "queue" }) ||
+      !t.isIdentifier(node.callee.property, { name: "process" })
+    )
+      return;
+    const [name, concurrency] = node.arguments;
+    assert(t.isStringLiteral(name) && t.isNumericLiteral(concurrency));
+    jobs.push(name.value + " " + concurrency.value);
+  });
+  checkFixture("workers", jobs);
+});
+
+test("the runtime JavaScript inventory cannot grow during the port", () => {
+  const legacy = globSync("**/*.{js,cjs}", {
+    cwd: src,
+    exclude: [
+      "**/old/**",
+      "**/scripts/**",
+      "tests/**",
+      "deleteUnwantedDeclerations.cjs",
+    ],
+  });
+  assert.ok(legacy.length <= 166, "Runtime JavaScript files: " + legacy.length);
+});
+
+type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
+function request(actor: Actor, url: string) {
+  return Object.assign(new EventEmitter(), {
+    originalUrl: "/api/" + url,
+    headers: {},
+    user:
+      actor === "guest"
+        ? undefined
+        : {
+            id: actor === "owner" ? 1 : 2,
+            profile_data: { isAnonymousUser: actor === "anonymous" },
+          },
+    isAuthenticated: () => actor !== "guest",
+  }) as unknown as Request;
+}
+
+async function allowed(action: string, req: Request) {
+  return new Promise<boolean>((resolve, reject) => {
+    auth.can(action)(req, {} as Response, (error?: Error) => {
+      if (!error) resolve(true);
+      else if (error.name === "UnauthorizedError") resolve(false);
+      else reject(error);
+    });
+  });
+}
+
+for (const actor of [
+  "guest",
+  "anonymous",
+  "outsider",
+  "member",
+  "admin",
+  "owner",
+] as const) {
+  test(
+    "private community and group permissions for " + actor,
+    { timeout: 3000 },
+    async (ctx) => {
+      const admin = actor === "admin" || actor === "owner";
+      const member = admin || actor === "member";
+      const Community = {
+        user_id: 1,
+        access: 2,
+        configuration: {},
+        hasCommunityUsers: async () => actor === "member",
+        hasCommunityAdmins: async () => actor === "admin",
+      };
+      const group = {
+        user_id: 1,
+        access: 2,
+        configuration: {},
+        Community,
+        hasGroupUsers: async () => actor === "member",
+        hasGroupAdmins: async () => actor === "admin",
+      };
+      ctx.mock.method(models.Community, "findOne", async () => Community);
+      ctx.mock.method(models.Group, "findOne", async () => group);
+      for (const [action, url, expected] of [
+        ["view community", "communities/5", member],
+        ["edit community", "communities/5", admin],
+        ["create group", "groups/5", member],
+        ["view group", "groups/8", member],
+        ["edit group", "groups/8", admin],
+        ["create post", "posts/8", member],
+      ] as const) {
+        assert.equal(
+          await allowed(action, request(actor, url)),
+          expected,
+          action,
+        );
+      }
+    },
+  );
+}
+
+test(
+  "public viewing, anonymous participation and missing records",
+  { timeout: 3000 },
+  async (ctx) => {
+    const group = {
+      user_id: 1,
+      access: 0,
+      Community: { access: 0 },
+      configuration: { allowAnonymousUsers: false },
+    };
+    ctx.mock.method(models.Group, "findOne", async () => group);
+    assert(await allowed("view group", request("guest", "groups/8")));
+    assert.equal(
+      await allowed("create post", request("guest", "posts/8")),
+      false,
+    );
+    assert.equal(
+      await allowed("create post", request("anonymous", "posts/8")),
+      false,
+    );
+    group.configuration.allowAnonymousUsers = true;
+    assert(await allowed("create post", request("anonymous", "posts/8")));
+    ctx.mock.method(models.Community, "findOne", async () => null);
+    assert.equal(
+      await allowed("view community", request("admin", "communities/5")),
+      false,
+    );
+  },
+);

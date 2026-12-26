@@ -1,0 +1,258 @@
+AcActivity ac_activities
+  AcActivities BelongsToMany AcNotification AcActivityId
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Image BelongsTo Image image_id
+  Invite BelongsTo Invite invite_id
+  Point BelongsTo Point point_id
+  Post BelongsTo Post post_id
+  PostStatusChange BelongsTo PostStatusChange post_status_change_id
+  User BelongsTo User user_id
+  Users BelongsToMany User AcActivityId
+AcBackgroundJob ac_background_jobs
+AcCampaign ac_campaigns
+  AcList BelongsTo AcList ac_list_id
+  User BelongsTo User user_id
+AcClientActivity ac_client_activities
+AcDelayedNotification ac_delayed_notifications
+  AcNotifications BelongsToMany AcNotification AcDelayedNotificationId
+  User BelongsTo User user_id
+AcFollowing ac_followings
+  OtherUser BelongsTo User OtherUserId
+  User BelongsTo User user_id
+AcList ac_lists
+  Community BelongsTo Community community_id
+  Group BelongsTo Group group_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+AcListUser ac_list_users
+  AcList BelongsTo AcList ac_list_id
+  User BelongsTo User user_id
+AcMute ac_mutes
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  OtherUser BelongsTo User OtherUserId
+  Point BelongsTo Point point_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+AcNewsFeedItem ac_news_feed_items
+  AcActivity BelongsTo AcActivity ac_activity_id
+  AcNotification BelongsTo AcNotification ac_notification_id
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Point BelongsTo Point point_id
+  Post BelongsTo Post post_id
+  Promotion BelongsTo Promotion promotion_id
+  User BelongsTo User user_id
+AcNewsFeedProcessedRange ac_news_feed_processed_ranges
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+AcNotification ac_notifications
+  AcActivities BelongsToMany AcActivity AcNotificationId
+  AcDelayedNotifications BelongsToMany AcDelayedNotification AcNotificationId
+  User BelongsTo User user_id
+AcTranslationCache translation_cache
+AcWatching ac_watching
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Point BelongsTo Point point_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+  WatchingUser BelongsTo User WatchingUserId
+Audio audios
+  PointAudios BelongsToMany Point AudioId
+  PostAudios BelongsToMany Post AudioId
+  User BelongsTo User user_id
+BulkStatusUpdate bulk_status_updates
+  Community BelongsTo Community community_id
+  Group BelongsTo Group group_id
+  User BelongsTo User user_id
+Campaign campaigns
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+Category categories
+  CategoryHeaderImages BelongsToMany Image CategoryId
+  CategoryIconImages BelongsToMany Image CategoryId
+  Group BelongsTo Group group_id
+  Posts HasMany Post CategoryId
+Community communities
+  Campaigns HasMany Campaign CommunityId
+  CommunityAdmins BelongsToMany User CommunityId
+  CommunityFolder BelongsTo Community in_community_folder_id
+  CommunityFolders HasMany Community in_community_folder_id
+  CommunityHeaderImages BelongsToMany Image CommunityId
+  CommunityLogoImages BelongsToMany Image CommunityId
+  CommunityLogoVideos BelongsToMany Video CommunityId
+  CommunityPromoters BelongsToMany User CommunityId
+  CommunityUsers BelongsToMany User CommunityId
+  Domain BelongsTo Domain domain_id
+  Groups HasMany Group community_id
+  User BelongsTo User user_id
+Domain domains
+  Communities HasMany Community domain_id
+  DomainAdmins BelongsToMany User DomainId
+  DomainHeaderImages BelongsToMany Image DomainId
+  DomainLogoImages BelongsToMany Image DomainId
+  DomainLogoVideos BelongsToMany Video DomainId
+  DomainUsers BelongsToMany User DomainId
+  Users BelongsToMany User DomainId
+Endorsement endorsements
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+GeneralDataStore general_data_store
+Group groups
+  Campaigns HasMany Campaign GroupId
+  Categories HasMany Category group_id
+  Community BelongsTo Community community_id
+  Endorsements HasMany Endorsement group_id
+  GroupAdmins BelongsToMany User GroupId
+  GroupFolder BelongsTo Group in_group_folder_id
+  GroupFolders HasMany Group in_group_folder_id
+  GroupHeaderImages BelongsToMany Image GroupId
+  GroupHtmlImages BelongsToMany Image GroupId
+  GroupHtmlVideos BelongsToMany Video GroupId
+  GroupLogoImages BelongsToMany Image GroupId
+  GroupLogoVideos BelongsToMany Video GroupId
+  GroupPromoters BelongsToMany User GroupId
+  GroupUsers BelongsToMany User GroupId
+  Images BelongsToMany Image GroupId
+  IsoCountry BelongsTo IsoCountry iso_country_id
+  Points HasMany Point group_id
+  Posts HasMany Post group_id
+  User BelongsTo User user_id
+Image images
+  CategoryHeaderImages BelongsToMany Category ImageId
+  CategoryIconImages BelongsToMany Category ImageId
+  CommunityHeaderImages BelongsToMany Community ImageId
+  CommunityLogoImages BelongsToMany Community ImageId
+  DomainHeaderImages BelongsToMany Domain ImageId
+  DomainLogoImages BelongsToMany Domain ImageId
+  GroupHeaderImages BelongsToMany Group ImageId
+  GroupHtmlImages BelongsToMany Group ImageId
+  GroupLogoImages BelongsToMany Group ImageId
+  Groups BelongsToMany Group ImageId
+  PostHeaderImages BelongsToMany Post ImageId
+  PostImages BelongsToMany Post ImageId
+  PostUserImages BelongsToMany Post ImageId
+  User BelongsTo User user_id
+  UserHeaderImages BelongsToMany User ImageId
+  UserProfileImages BelongsToMany User ImageId
+  VideoImages BelongsToMany Video ImageId
+Invite invites
+  Community BelongsTo Community community_id
+  FromUser BelongsTo User from_user_id
+  Group BelongsTo Group group_id
+  Post BelongsTo Post post_id
+  ToUser BelongsTo User to_user_id
+IsoCountry tr8n_iso_countries
+  Groups HasMany Group iso_country_id
+Organization organizations
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  OrgLogoImgs BelongsToMany Image OrganizationId
+  OrganizationAdmins BelongsToMany User OrganizationId
+  OrganizationHeaderImages BelongsToMany Image OrganizationId
+  OrganizationUsers BelongsToMany User OrganizationId
+  User BelongsTo User user_id
+Page pages
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  User BelongsTo User user_id
+Point points
+  Community BelongsTo Community community_id
+  Domain BelongsTo Domain domain_id
+  Group BelongsTo Group group_id
+  Image BelongsTo Image image_id
+  ParentPoint BelongsTo Point parent_point_id
+  PointAudios BelongsToMany Audio PointId
+  PointQualities HasMany PointQuality PointId
+  PointRevisions HasMany PointRevision PointId
+  PointVideos BelongsToMany Video PointId
+  Post BelongsTo Post post_id
+  PostStatusChange BelongsTo PostStatusChange post_status_change_id
+  User BelongsTo User user_id
+PointQuality point_qualities
+  Point BelongsTo Point point_id
+  User BelongsTo User user_id
+PointRevision point_revisions
+  Point BelongsTo Point point_id
+  User BelongsTo User user_id
+Post posts
+  Category BelongsTo Category category_id
+  Endorsements HasMany Endorsement PostId
+  Group BelongsTo Group group_id
+  Points HasMany Point PostId
+  PostAudios BelongsToMany Audio PostId
+  PostHeaderImages BelongsToMany Image PostId
+  PostImages BelongsToMany Image PostId
+  PostRevisions HasMany PostRevision PostId
+  PostUserImages BelongsToMany Image PostId
+  PostVideos BelongsToMany Video PostId
+  Ratings HasMany Rating PostId
+  User BelongsTo User user_id
+PostRevision post_revisions
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+PostStatusChange post_status_changes
+  PointQualities HasMany PointQuality PostStatusChangeId
+  PointRevisions HasMany PointRevision PostStatusChangeId
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+Promotion promotions
+  Group BelongsTo Group group_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+Rating ratings
+  Point BelongsTo Point point_id
+  Post BelongsTo Post post_id
+  User BelongsTo User user_id
+Relationship relationships
+  OtherUser BelongsTo User other_user_id
+  User BelongsTo User user_id
+RequestToJoin requests_to_join
+  Community BelongsTo Community community_id
+  Group BelongsTo Group group_id
+  User BelongsTo User user_id
+User users
+  Campaigns HasMany Campaign UserId
+  CommunityAdmins BelongsToMany Community UserId
+  CommunityPromoters BelongsToMany Community UserId
+  CommunityUsers BelongsToMany Community UserId
+  DomainAdmins BelongsToMany Domain UserId
+  DomainUsers BelongsToMany Domain UserId
+  Endorsements HasMany Endorsement UserId
+  GroupAdmins BelongsToMany Group UserId
+  GroupPromoters BelongsToMany Group UserId
+  GroupUsers BelongsToMany Group UserId
+  OrganizationAdmins BelongsToMany Organization UserId
+  OrganizationUsers BelongsToMany Organization UserId
+  PointQualities HasMany PointQuality UserId
+  Points HasMany Point UserId
+  Posts HasMany Post UserId
+  UserHeaderImages BelongsToMany Image UserId
+  UserLegacyPasswords HasMany UserLegacyPassword UserId
+  UserProfileImages BelongsToMany Image UserId
+  UserProfileVideos BelongsToMany Video UserId
+UserLegacyPassword user_legacy_passwords
+  User BelongsTo User user_id
+Video videos
+  CommunityLogoVideos BelongsToMany Community VideoId
+  DomainLogoVideos BelongsToMany Domain VideoId
+  GroupHtmlVideos BelongsToMany Group VideoId
+  GroupLogoVideos BelongsToMany Group VideoId
+  PointVideos BelongsToMany Point VideoId
+  PostVideos BelongsToMany Post VideoId
+  User BelongsTo User user_id
+  UserProfileVideos BelongsToMany User VideoId
+  VideoImages BelongsToMany Image VideoId

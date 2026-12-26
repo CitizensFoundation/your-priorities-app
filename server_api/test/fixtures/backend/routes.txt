@@ -1,0 +1,412 @@
+controllers/audios
+  GET /hasAudioUploadSupport -
+  PUT /audioListen -
+  PUT /:postId/completeAndAddToPost edit post -
+  POST /:groupId/createAndGetPreSignedUploadUrl create media -
+  POST /createAndGetPreSignedUploadUrlLoggedIn login-including-anonymous -
+  POST /:groupId/:audioId/startTranscoding create media -
+  POST /:audioId/startTranscodingLoggedIn login-including-anonymous -
+  PUT /:audioId/getTranscodingJobStatus -
+controllers/bulkStatusUpdates
+  GET /:communityId edit bulkStatusUpdate -
+  POST /:communityId create bulkStatusUpdate -
+  PUT /:communityId/:id/perform_bulk_status_update edit bulkStatusUpdate -
+  PUT /:id edit bulkStatusUpdate -
+  PUT /:id/sendTest edit bulkStatusUpdate -
+  PUT /:communityId/:id/updateConfig edit bulkStatusUpdate -
+  DELETE /:communityId/:id edit bulkStatusUpdate -
+controllers/categories
+  GET /:id view category -
+  GET /:id/translatedText view category -
+  POST /:groupId create category -
+  PUT /:id edit category -
+  DELETE /:id edit category -
+  GET /:id/getPostsCount edit category -
+controllers/communities
+  GET /:communityFolderId/communityFolders view community -
+  DELETE /:communityId/:activityId/delete_activity edit community -
+  DELETE /:communityId/user_membership login-including-anonymous view community -
+  POST /:communityId/user_membership login-including-anonymous view community -
+  GET /:domainId/getTemplates view domain -
+  POST /:communityId/:userEmail/invite_user edit community -
+  DELETE /:communityId/remove_many_admins edit community -
+  DELETE /:communityId/remove_many_promoters edit community -
+  DELETE /:communityId/remove_many_users_and_delete_content edit community -
+  DELETE /:communityId/remove_many_users edit community -
+  DELETE /:communityId/:userId/remove_and_delete_user_content edit community -
+  DELETE /:communityId/:userId/remove_admin edit community -
+  DELETE /:communityId/:userId/remove_promoter edit community -
+  DELETE /:communityId/:userId/remove_user edit community -
+  POST /:communityId/:email/add_admin edit community -
+  POST /:communityId/:email/add_promoter edit community -
+  GET /:communityId/pages view community -
+  GET /:communityId/pages_for_admin edit community -
+  POST /:communityId/add_page edit community -
+  PUT /:communityId/:pageId/update_page_locale edit community -
+  PUT /:communityId/:pageId/update_page_weight edit community -
+  PUT /:communityId/:pageId/publish_page edit community -
+  PUT /:communityId/:pageId/un_publish_page edit community -
+  DELETE /:communityId/:pageId/delete_page edit community -
+  POST /:communityId/news_story login-including-anonymous view community -
+  GET /:communityId/admin_users edit community -
+  GET /:communityId/promotion_users edit community -
+  GET /:communityId/users edit community -
+  GET /:communityId/posts view community -
+  GET /:id view community -
+  GET /:id/basic view community -
+  GET /:id/translatedText view community -
+  POST /:domainId create community -
+  PUT /:id edit community -
+  DELETE /:id edit community -
+  DELETE /:id/delete_content edit community -
+  DELETE /:id/anonymize_content edit community -
+  GET /:id/post_locations view community -
+  DELETE /:communityId/:itemId/:itemType/:actionType/process_one_moderation_item edit community -
+  DELETE /:communityId/:actionType/process_many_moderation_item edit community -
+  GET /:communityId/flagged_content edit community -
+  GET /:communityId/moderate_all_content edit community -
+  GET /:communityId/flagged_content_count edit community -
+  GET /:communityId/export_users edit community -
+  GET /:communityId/export_logins edit community -
+  GET /:communityId/:ssnListId/ssn_login_list_count edit community -
+  DELETE /:communityId/:ssnListId/delete_ssn_login_list edit community -
+  POST /:communityId/upload_ssn_login_list edit community -
+  GET /:id/wordcloud edit community -
+  GET /:id/similarities_weights edit community -
+  GET /:id/stats_posts edit community -
+  GET /:id/stats_points edit community -
+  GET /:id/stats_votes edit community -
+  GET /:id/get_translation_texts edit community -
+  PUT /:id/update_translation edit community -
+  GET /:id/recursiveMap edit community -
+  PUT /:communityId/:type/start_report_creation edit community -
+  POST /:id/clone edit community -
+  GET /:communityId/:jobId/report_creation_progress edit community -
+  PUT /:communityId/:type/:selectedMethod/:collectionType/start_endorsement_fraud_action edit community -
+  GET /:communityId/:jobId/endorsement_fraud_action_status edit community -
+  GET /:communityId/getFraudAudits edit community -
+  GET /:communityId/:type/getPlausibleSeries edit community marketing -
+  PUT /:communityId/plausibleStatsProxy edit community marketing -
+  GET /:communityId/get_campaigns edit community marketing -
+  POST /:communityId/create_campaign edit community marketing -
+  PUT /:communityId/:campaignId/update_campaign edit community marketing -
+  DELETE /:communityId/:campaignId/delete_campaign edit community marketing -
+  GET /:communityId/group_folders_simple edit community -
+  POST /:communityId/:start_generating/ai_image view community -
+  GET /:communityId/:jobId/poll_for_generating_ai_image view community -
+controllers/domains
+  GET /:domainId/availableCommunityFolders view domain -
+  DELETE /:domainId/:activityId/delete_activity edit domain -
+  GET /:domainId/pages view domain -
+  GET /:domainId/pages_for_admin edit domain -
+  POST /:domainId/add_page edit domain -
+  GET /:domainId/users edit domain -
+  GET /:domainId/admin_users edit domain -
+  PUT /:domainId/:pageId/update_page_locale edit domain -
+  PUT /:domainId/:pageId/update_page_weight edit domain -
+  PUT /:domainId/:pageId/publish_page edit domain -
+  PUT /:domainId/:pageId/un_publish_page edit domain -
+  DELETE /:domainId/:pageId/delete_page edit domain -
+  POST /:domainId/news_story login-including-anonymous view domain -
+  GET /oldBoot -
+  GET / -
+  GET /:id/translatedText view domain -
+  GET /:id view domain -
+  PUT /:id edit domain -
+  GET /:id/my_domains view domain -
+  POST /:id edit domain -
+  DELETE /:id edit domain -
+  GET :id/news view domain -
+  DELETE /:domainId/:itemId/:itemType/:actionType/process_one_moderation_item edit domain -
+  DELETE /:domainId/:actionType/process_many_moderation_item edit domain -
+  GET /:domainId/flagged_content edit domain -
+  GET /:domainId/moderate_all_content edit domain -
+  GET /:domainId/flagged_content_count edit domain -
+  DELETE /:domainId/remove_many_admins edit domain -
+  DELETE /:domainId/remove_many_users_and_delete_content edit domain -
+  DELETE /:domainId/remove_many_users edit domain -
+  DELETE /:domainId/:userId/remove_and_delete_user_content edit domain -
+  DELETE /:domainId/:userId/remove_admin edit domain -
+  POST /:domainId/:email/add_admin edit domain -
+  DELETE /:domainId/:userId/remove_user edit domain -
+  GET /:domainId/export_logins edit domain -
+  GET /:id/wordcloud edit domain -
+  GET /:id/similarities_weights edit domain -
+  GET /:id/stats_posts edit domain -
+  GET /:id/stats_points edit domain -
+  GET /:id/stats_votes edit domain -
+  PUT /:domainId/plausibleStatsProxy edit domain -
+  GET /:domainId/get_campaigns edit domain -
+  POST /:domainId/create_campaign edit domain -
+  PUT /:domainId/:campaignId/update_campaign edit domain -
+  DELETE /:domainId/:campaignId/delete_campaign edit domain -
+  POST /:domainId/:start_generating/ai_image view domain -
+  GET /:domainId/:jobId/poll_for_generating_ai_image view domain -
+controllers/externalIds
+  GET /:externalId/points -
+controllers/groups
+  POST /:id/getPresignedAttachmentURL add to group -
+  DELETE /:groupId/:activityId/delete_activity edit group -
+  DELETE /:groupId/user_membership login-including-anonymous view group -
+  POST /:groupId/user_membership login-including-anonymous add to group -
+  POST /:groupId/sendEmailInvitesForAnons edit group -
+  POST /:groupId/:userEmail/invite_user edit group -
+  POST /:groupId/add_page edit group -
+  POST /:domainId/create_community_for_group create community -
+  POST /:communityId create group -
+  DELETE /:groupId/:userId/remove_admin edit group -
+  DELETE /:groupId/:userId/remove_promoter edit group -
+  GET /:groupId/has_promotion_access view group -
+  DELETE /:groupId/remove_many_admins edit group -
+  DELETE /:groupId/remove_many_promoters edit group -
+  DELETE /:groupId/remove_many_users_and_delete_content edit group -
+  DELETE /:groupId/remove_many_users edit group -
+  DELETE /:groupId/:userId/remove_and_delete_user_content edit group -
+  DELETE /:groupId/:userId/remove_user edit group -
+  POST /:groupId/:email/add_admin edit group -
+  POST /:groupId/:email/add_promoter edit group -
+  GET /:groupId/pages view group -
+  GET /:groupId/pages_for_admin edit group -
+  PUT /:groupId/:type/start_report_creation edit group -
+  GET /:groupId/:jobId/report_creation_progress edit group -
+  POST /:groupId/:start_generating/ai_image view group -
+  GET /:groupId/:jobId/poll_for_generating_ai_image view group -
+  GET /:groupId/export_group edit group -
+  GET /:groupId/export_group_docx edit group -
+  PUT /:groupId/:pageId/update_page_locale edit group -
+  PUT /:groupId/:pageId/update_page_weight edit group -
+  PUT /:groupId/:pageId/publish_page edit group -
+  PUT /:groupId/:pageId/un_publish_page edit group -
+  DELETE /:groupId/:pageId/delete_page edit group -
+  POST /:groupId/post/news_story login-including-anonymous add to group -
+  POST /:groupId/news_story login-including-anonymous add to group -
+  GET /:groupId/admin_users edit group -
+  GET /:groupId/promotion_users edit group -
+  GET /:groupId/users edit group -
+  GET /:groupId/default_post_image/:imageId view group -
+  PUT /:id edit group -
+  DELETE /:id edit group -
+  DELETE /:id/delete_content edit group -
+  DELETE /:id/anonymize_content edit group -
+  POST /:id/clone edit group -
+  POST /:id/cloneToCommunity/:communityId edit group -
+  GET /:id/checkNonOpenPosts view group -
+  GET /:id/configuration view group -
+  GET /:groupFolderId/groupFolder view group -
+  GET /:id view group -
+  GET /:id/translatedText view group -
+  GET /:id/translatedSurveyQuestions view group -
+  GET /:id/translatedRegistrationQuestions view group -
+  GET /:id/search/:term view group -
+  GET /:id/posts/:filter/:categoryId{/:status} view group -
+  GET /:id/categories view group -
+  GET /:id/post_locations view group -
+  GET /:id/categories_count/:tabName view group -
+  PUT /:id/:groupId/mergeWithGroup edit post -
+  DELETE /:groupId/:itemId/:itemType/:actionType/process_one_moderation_item edit group -
+  DELETE /:groupId/:actionType/process_many_moderation_item edit group -
+  GET /:groupId/flagged_content edit group -
+  GET /:groupId/moderate_all_content edit group -
+  GET /:groupId/flagged_content_count edit group -
+  POST /:id/campaignCreateAndStart edit group -
+  GET /:groupId/:jobId/getCampaignSendStatus edit group -
+  GET /:id/getCampaigns edit group -
+  GET /:id/getList edit group -
+  PUT /:id/:listId/addListUsers edit group -
+  GET /:id/:listId/getListUsers edit group -
+  POST /:id/marketingTrackingOpen view group -
+  POST /:id/triggerTrackingGoal view group -
+  PUT /:id/:pointId/adminComment edit group -
+  GET /:groupId/survey view group -
+  POST /:groupId/survey view group -
+  GET /:id/wordcloud edit group -
+  GET /:id/similarities_weights edit group -
+  GET /:id/stats_posts edit group -
+  GET /:id/stats_points edit group -
+  GET /:id/stats_votes edit group -
+  GET /:id/get_translation_texts edit group -
+  PUT /:id/update_translation edit group -
+  PUT /:id/update_structured_translations edit group -
+  POST /:id/upload_document add to group - -
+  PUT /:id/convert_docx_survey_to_json - -
+  PUT /:groupId/plausibleStatsProxy edit group marketing -
+  GET /:domainId/getTemplates view domain -
+  GET /:groupId/:type/getPlausibleSeries edit group marketing -
+  GET /:groupId/get_campaigns edit group marketing -
+  POST /:groupId/create_campaign edit group marketing -
+  PUT /:groupId/:campaignId/update_campaign edit group marketing -
+  DELETE /:groupId/:campaignId/delete_campaign edit group marketing -
+  GET /:groupId/get_posts_with_public_private view group -
+  GET /:groupId/:pointId/get_parent_point view group -
+controllers/images
+  DELETE /:domainId/:imageId/deleteImageFromDomain edit domain -
+  DELETE /:communityId/:imageId/deleteImageFromCommunity edit community -
+  DELETE /:groupId/:imageId/deleteImageFromGroup edit group -
+  DELETE /:postId/:imageId/deleteImageFromPost edit post -
+  GET /:imageId/comments view image -
+  GET /:imageId/commentsCount view image -
+  POST /:imageId/comment login-including-anonymous view image -
+  POST / - -
+  GET /:postId/user_images view post -
+  POST /:postId/user_images add post user images -
+  PUT /:postId/user_images add post user images -
+  DELETE /:postId/:imageId/user_images edit post -
+controllers/index
+  GET / -
+  GET /domain{/*splat} -
+  GET /organization{/*splat} -
+  GET /community{/*splat} -
+  GET /agent_bundle{/*splat} -
+  GET /group{/*splat} -
+  GET /post{/*splat} -
+  GET /user{/*splat} -
+controllers/legacyPages
+  GET /:id -
+controllers/legacyPosts
+  GET /:id -
+controllers/legacyUsers
+  GET /:id -
+controllers/nonSpa
+  GET /{*splat} -
+controllers/organizations
+  GET /:domainId/domainOrganizations create domainOrganization -
+  GET /:id view organization -
+  POST /:domainId create domainOrganization -
+  PUT /:id edit organization -
+  DELETE /:id edit organization -
+  DELETE /:organizationId/:userId/remove_user edit organization -
+  POST /:organizationId/:userId/add_user edit organization -
+controllers/points
+  PUT /:id/report vote on point -
+  GET /:parentPointId/comments view point -
+  GET /:parentPointId/commentsCount view point -
+  POST /:parentPointId/comment login-including-anonymous add to point -
+  PUT /:pointId edit point -
+  GET /:id/translatedText view point -
+  GET /:id/videoTranscriptStatus view point -
+  GET /:id/audioTranscriptStatus view point -
+  POST /:groupId create point -
+  DELETE /:id delete point -
+  POST /:id/pointQuality vote on point -
+  DELETE /:id/pointQuality vote on point -
+  GET /url_preview login-including-anonymous -
+controllers/posts
+  DELETE /:postId/:activityId/delete_activity edit post -
+  POST /:id/status_change_no_emails send status change -
+  POST /:id/status_change send status change -
+  GET /:id/navigation view post -
+  GET /:id view post -
+  GET /:id/translatedSurvey view post -
+  GET /:id/translatedText view post -
+  GET /:id/:statusId/translatedStatusText view post -
+  PUT /:id/report vote on post -
+  GET /:id/newPoints view post -
+  GET /:id/points view post -
+  PUT /:id/editTranscript edit post -
+  POST /:groupId create post -
+  GET /:id/videoTranscriptStatus edit post -
+  GET /:id/audioTranscriptStatus edit post -
+  PUT /:id edit post -
+  PUT /:id/:groupId/move edit post -
+  DELETE /:id edit post -
+  DELETE /:id/delete_content edit post -
+  DELETE /:id/anonymize_content edit post -
+  POST /:id/endorse vote on post -
+  DELETE /:id/endorse vote on post -
+  PUT /:postId/plausibleStatsProxy edit post -
+  GET /:postId/get_campaigns edit post -
+  POST /:postId/create_campaign edit post -
+  PUT /:postId/:campaignId/update_campaign edit post -
+  DELETE /:postId/:campaignId/delete_campaign edit post -
+controllers/ratings
+  POST /:post_id/:type_index rate post -
+  DELETE /:post_id/:type_index rate post -
+  GET /:post_id/:custom_rating_index/translatedText rate post -
+controllers/users
+  POST /login -
+  PUT /setRegistrationAnswers -
+  POST /register -
+  POST /register_anonymously -
+  DELETE /:userId/:itemId/:itemType/:actionType/process_one_moderation_item edit user -
+  DELETE /:userId/:actionType/process_many_moderation_item edit user -
+  GET /:userId/moderate_all_content edit user -
+  PUT /:id edit user -
+  GET /:id edit user -
+  GET /loggedInUser/promoterRights -
+  GET /loggedInUser/adminRights -
+  GET /loggedInUser/adminRightsWithNames -
+  GET /loggedInUser/memberships -
+  GET /loggedInUser/membershipsWithNames -
+  PUT /loggedInUser/setLocale -
+  GET /loggedInUser/isloggedin -
+  DELETE /delete_current_user -
+  DELETE /anonymize_current_user -
+  POST /logout -
+  POST /forgot_password -
+  GET /reset/:token -
+  POST /createActivityFromApp -
+  POST /reset/:token -
+  GET /get_invite_info/:token -
+  POST /accept_invite/:token login -
+  PUT /missingEmail/setEmail login-including-anonymous -
+  PUT /missingEmail/emailConfirmationShown login -
+  DELETE /disconnectFacebookLogin login -
+  DELETE /disconnectSamlLogin login -
+  POST /createApiKey login -
+  PUT /missingEmail/linkAccounts login -
+  GET /available/groups -
+  GET /has/AutoTranslation -
+  GET /has/PlausibleSiteName -
+  GET /PlausibleFavIcon/:sourceName -
+  GET /:id/status_update/:bulkStatusUpdateId -
+  POST /auth/audkenni-rest/start -
+  POST /auth/audkenni-rest/continue -
+  GET /auth/audkenni-rest/poll/:id -
+  GET /auth/facebook -
+  GET /auth/audkenni -
+  GET /auth/oidc -
+  GET /auth/saml -
+  GET /auth/facebook/callback -
+  GET /auth/oidc/callback -
+  GET /auth/audkenni/callback -
+  GET /auth/twitter/callback - -
+  GET /auth/google -
+  GET /auth/google/callback - -
+  GET /auth/github -
+  GET /auth/github/callback - -
+controllers/videos
+  GET /hasVideoUploadSupport -
+  PUT /videoView -
+  PUT /:postId/completeAndAddToPost edit post -
+  PUT /:groupId/completeAndAddToGroup edit group -
+  PUT /:communityId/completeAndAddToCommunity edit community -
+  PUT /:domainId/completeAndAddToDomain edit domain -
+  DELETE /:domainId/:videoId/deleteVideoFromDomain edit domain -
+  DELETE /:communityId/:videoId/deleteVideoFromCommunity edit community -
+  DELETE /:groupId/:videoId/deleteVideoFromGroup edit group -
+  POST /:groupId/createAndGetPreSignedUploadUrl create media -
+  POST /createAndGetPreSignedUploadUrlLoggedIn login-including-anonymous -
+  POST /:groupId/:videoId/startTranscoding create media -
+  POST /:videoId/startTranscodingLoggedIn login-including-anonymous -
+  GET /:videoId/formatsAndImages -
+  PUT /:videoId/setVideoCover -
+  PUT /:videoId/getTranscodingJobStatus -
+services/controllers/activities
+  GET /domains/:id view domain -
+  GET /communities/:id view community -
+  GET /groups/:id view group -
+  GET /posts/:id view post -
+services/controllers/news_feeds
+  GET /domains/:id view domain login-including-anonymous -
+  GET /communities/:id view community login-including-anonymous -
+  GET /groups/:id view group login-including-anonymous -
+  GET /posts/:id view post login-including-anonymous -
+services/controllers/notifications
+  GET / login-including-anonymous -
+  PUT /markAllViewed login-including-anonymous -
+  PUT /setIdsViewed login-including-anonymous -
+services/controllers/recommendations
+  GET /domains/:id view domain -
+  GET /communities/:id view community -
+  GET /groups/:id view group -
+  PUT /groups/:id/getPostRecommendations view group -
