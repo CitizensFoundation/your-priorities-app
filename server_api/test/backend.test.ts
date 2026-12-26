@@ -11,7 +11,7 @@ import { normalizeRedisUrl } from "../src/utils/redisUrl.js";
 import { getFingerprintDataFromBody } from "../src/utils/fingerprint_data.js";
 import { requireUser } from "../src/httpTypes.js";
 import { pathToFileURL } from "node:url";
-import { parse } from "@babel/parser";
+import { registerWorkers } from "../src/services/workers/registry.js";
 import {
   robotsTxt,
   botsWithJavascript,
@@ -19,7 +19,6 @@ import {
   isCustomBot,
 } from "../src/bot_control.js";
 import { normalizeImageGenerationProfileOptions } from "../src/services/llms/imageGeneration/imageModelConfig.js";
-import * as t from "@babel/types";
 import type { Request, RequestHandler, Response } from "express";
 import type { Model, ModelStatic } from "sequelize";
 
@@ -118,27 +117,79 @@ test("Express routes retain their order, permissions and middleware count", asyn
   checkFixture("routes", lines);
 });
 
-test("worker job names and concurrency stay compatible with existing queues", () => {
-  // Importing the worker entry point starts a live Redis consumer.
-  const file = resolve(src, "services/workers/main.cjs");
-  const program = parse(readFileSync(file, "utf8"), {
-    sourceType: "unambiguous",
-    plugins: ["typescript"],
-  });
+test("worker job names and concurrency stay compatible with existing queues", async () => {
   const jobs: string[] = [];
-  t.traverseFast(program, (node) => {
-    if (
-      !t.isCallExpression(node) ||
-      !t.isMemberExpression(node.callee) ||
-      !t.isIdentifier(node.callee.object, { name: "queue" }) ||
-      !t.isIdentifier(node.callee.property, { name: "process" })
-    )
-      return;
-    const [name, concurrency] = node.arguments;
-    assert(t.isStringLiteral(name) && t.isNumericLiteral(concurrency));
-    jobs.push(name.value + " " + concurrency.value);
-  });
+  const noop = () => {};
+  await registerWorkers(
+    {
+      process(name, concurrency) {
+        jobs.push(name + " " + concurrency);
+      },
+    },
+    {
+      "send-one-email": noop,
+      "process-notification-delivery": noop,
+      "process-activity": noop,
+      "delayed-job": noop,
+      "process-notification-news-feed": noop,
+      "process-bulk-status-update": noop,
+      "process-deletion": noop,
+      "process-anonymization": noop,
+      "process-voice-to-text": noop,
+      "process-moderation": noop,
+      "process-similarities": noop,
+      "process-fraud-action": noop,
+      "process-reports": noop,
+      "process-marketing": noop,
+    },
+    async () => {
+      assert.equal(jobs.length, 14);
+      return noop;
+    },
+  );
   checkFixture("workers", jobs);
+});
+
+test("queues preserve Redis selection, priority and callback behavior", async () => {
+  const { jobOptions, queueOptions, wrapProcessor } =
+    await import("../src/services/workers/queue.js");
+  const settings = queueOptions({
+    REDIS_WORKER_URL: "rediss://alice:secret@localhost:6380",
+    REDIS_URL: "redis://ignored",
+    MAIN_WORKER_QUEUE_NAME: "worker",
+    MAIN_QUEUE_NAME: "other",
+  });
+  assert.equal(settings.prefix, "worker");
+  assert.equal(settings.connection.host, "localhost");
+  assert.equal(settings.connection.port, 6380);
+  assert.equal(settings.connection.username, "alice");
+  assert.ok(settings.connection.tls);
+  assert.deepEqual(jobOptions(), {
+    attempts: 1,
+    removeOnComplete: true,
+    removeOnFail: true,
+    priority: 1000,
+  });
+  assert.deepEqual(
+    (["now", "critical", "high", "medium", "low"] as const).map(
+      (p) => jobOptions(p).priority,
+    ),
+    [1, 5, 100, 1000, 10000],
+  );
+  assert.equal(jobOptions({ priority: "high" }).priority, 1000);
+  assert.equal(jobOptions("high", { delay: 30 }).delay, 30);
+  const processor = wrapProcessor((job: number, done) => done(null, job + 1));
+  assert.equal(await processor(4), 5);
+  await assert.rejects(
+    wrapProcessor((_, done) => done(new Error("callback failed")))({}),
+    /callback failed/,
+  );
+  await assert.rejects(
+    wrapProcessor(async () => {
+      throw new Error("async failed");
+    })({}),
+    /async failed/,
+  );
 });
 
 test("the runtime JavaScript inventory cannot grow during the port", () => {
@@ -151,7 +202,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 146, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 144, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";

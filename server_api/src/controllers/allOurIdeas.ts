@@ -432,7 +432,12 @@ export class AllOurIdeasController {
       });
   }
 
-  public async exportXls(req: Request, res: Response): Promise<void> {
+  public async exportXls(req: YpRequest, res: Response): Promise<void> {
+    const userId = req.user?.id;
+    if (!userId) {
+      res.sendStatus(401);
+      return;
+    }
     AcBackgroundJob.createJob({}, {}, (error: string, jobId: number) => {
       if (error) {
         log.error("Could not create backgroundJob", {
@@ -441,18 +446,17 @@ export class AllOurIdeasController {
         });
         res.sendStatus(500);
       } else {
-        let reportType;
-        reportType = "start-aoi-xls-report-generation";
+        const reportType = "start-aoi-xls-report-generation";
 
         queue.add(
           "process-reports",
           {
             type: reportType,
-            questionId: req.query.questionId,
-            userId: (req.user as any).id,
+            questionId: typeof req.query.questionId === "string" ? req.query.questionId : undefined,
+            userId,
             exportType: req.params.type,
             fileEnding: req.params.fileEnding ? req.params.fileEnding : "xlsx",
-            translateLanguage: req.query.translateLanguage,
+            translateLanguage: typeof req.query.translateLanguage === "string" ? req.query.translateLanguage : undefined,
             selectedFraudAuditId: req.body.selectedFraudAuditId,
             jobId: jobId,
             communityId: req.params.communityId,

@@ -68,5 +68,5 @@ export YP_DEV_DATABASE_HOST=
 export GOOGLE_APPLICATION_CREDENTIALS=
 export GOOGLE_CLOUD_PROJECT_ID=
 
-node ts-out/services/workers/main.cjs
+node ts-out/services/workers/main.js
 

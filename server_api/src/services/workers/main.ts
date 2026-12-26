@@ -1,0 +1,113 @@
+import i18n from "../utils/i18n.js";
+import Backend from "i18next-fs-backend";
+import log from "../../utils/loggerTs.js";
+import path from "node:path";
+import activity from "./activity.cjs";
+import notification_delivery from "./notification_delivery.cjs";
+import notification_news_feed from "./notification_news_feed.cjs";
+import bulk_status_update from "./bulk_status_update.cjs";
+import deletions from "./deletions.cjs";
+import delayedJobs from "./delayed_jobs.cjs";
+import anonymizations from "./anonymizations.cjs";
+import moderation from "./moderation.cjs";
+import email from "./email.cjs";
+import queue from "./queue.js";
+import speechToText from "./speech_to_text.cjs";
+import similarities from "./similarities.cjs";
+import reports from "./reports.cjs";
+import marketing from "./marketing.cjs";
+import fraudManagement from "./fraud_management.cjs";
+import { registerWorkers } from "./registry.js";
+
+const localesPath = path.resolve(import.meta.dirname, "../locales");
+
+i18n.use(Backend).init(
+  {
+    preload: [
+      "en",
+      "fr",
+      "mk",
+      "cy",
+      "sk",
+      "bg",
+      "cs",
+      "it",
+      "da",
+      "kl",
+      "th",
+      "es",
+      "cnr",
+      "lv",
+      "et",
+      "el",
+      "sv",
+      "sq",
+      "uz",
+      "uk",
+      "ca",
+      "hr",
+      "ro",
+      "ru",
+      "ro_md",
+      "pt_br",
+      "hu",
+      "tr",
+      "is",
+      "nl",
+      "no",
+      "pl",
+      "zh_tw",
+      "ky",
+    ],
+
+    fallbackLng: "en",
+    lowerCaseLng: true,
+
+    // this is the defaults
+    backend: {
+      // path where resources get loaded from
+      loadPath: localesPath + "/{{lng}}/translation.json",
+
+      // path to post missing resources
+      addPath: localesPath + "/{{lng}}/translation.missing.json",
+
+      // jsonIndent to use when storing json files
+      jsonIndent: 2,
+    },
+  },
+  async (err) => {
+    log.info("Have Loaded i18n", { err: err });
+
+    await registerWorkers(
+      queue,
+      {
+        "send-one-email": (data, done) => email.sendOne(data, done),
+        "process-notification-delivery": (data, done) =>
+          notification_delivery.process(data, done),
+        "process-activity": (data, done) => activity.process(data, done),
+        "delayed-job": (data, done) => delayedJobs.process(data, done),
+        "process-notification-news-feed": (data, done) =>
+          notification_news_feed.process(data, done),
+        "process-bulk-status-update": (data, done) =>
+          bulk_status_update.process(data, done),
+        "process-deletion": (data, done) => deletions.process(data, done),
+        "process-anonymization": (data, done) =>
+          anonymizations.process(data, done),
+        "process-voice-to-text": (data, done) =>
+          speechToText.process(data, done),
+        "process-moderation": (data, done) => moderation.process(data, done),
+        "process-similarities": (data, done) =>
+          similarities.process(data, done),
+        "process-fraud-action": (data, done) =>
+          fraudManagement.process(data, done),
+        "process-reports": (data, done) => reports.process(data, done),
+        "process-marketing": (data, done) => marketing.process(data, done),
+      },
+      async () => {
+        const { GenerativeAiWorker } = await import("./generativeAi.js");
+        const worker = new GenerativeAiWorker();
+        return (data, done) => worker.process(data, done);
+      },
+    );
+  },
+);

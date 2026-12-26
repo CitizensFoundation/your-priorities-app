@@ -1,3 +1,4 @@
+import type { JobDone } from "./jobTypes.js";
 import { AoiIconGenerator } from "../engine/allOurIdeas/iconGenerator.js";
 import models from "../../models/index.cjs";
 import { CollectionImageGenerator } from "../llms/imageGeneration/collectionImageGenerator.js";
@@ -8,7 +9,7 @@ const Image = dbModels.Image as ImageClass;
 const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
 
 export class GenerativeAiWorker {
-  async process(workPackage: YpGenerativeAiWorkPackageData, callback: any) {
+  async process(workPackage: YpGenerativeAiWorkPackageData, callback: JobDone) {
     log.info(`Processing workPackage: ${JSON.stringify(workPackage)}`);
     switch (workPackage.type) {
       case "collection-image":
