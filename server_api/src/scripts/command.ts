@@ -62,11 +62,24 @@ export async function runCommand(
 }
 
 // Data intended for the operator goes to stdout, never through error reporting.
+export async function runText(
+  report: (db: Database, args: Args) => Promise<string>,
+) {
+  const level = log.level;
+  log.level = "error";
+  try {
+    await runCommand(async (db, args) => {
+      process.stdout.write(await report(db, args));
+    });
+  } finally {
+    log.level = level;
+  }
+}
+
 export async function runReport(
   report: (db: Database, args: Args) => Promise<unknown>,
 ) {
-  await runCommand(async (db, args) => {
-    const rows = await report(db, args);
-    console.log(JSON.stringify(rows, null, 2));
-  });
+  await runText(
+    async (db, args) => JSON.stringify(await report(db, args), null, 2) + "\n",
+  );
 }

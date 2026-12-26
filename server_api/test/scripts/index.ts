@@ -1,3 +1,4 @@
+import { checkCsvCommands } from "./csv.js";
 import { checkProcessCommands } from "./process.js";
 import { checkUtilitiesCommands } from "./utilities.js";
 import { checkLinkedCommands } from "./linked.js";
@@ -27,4 +28,5 @@ export async function checkCommands(fixture: WorkerFixture) {
   await checkLinkedCommands(fixture);
   await checkUtilitiesCommands(fixture);
   await checkProcessCommands(fixture);
+  await checkCsvCommands(fixture);
 }

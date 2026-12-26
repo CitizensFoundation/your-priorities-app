@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Database } from "../models/types.js";
-import { type Args, CommandError, positiveInt, runCommand } from "./command.js";
+import { type Args, CommandError, positiveInt, runText } from "./command.js";
 
 export async function createInvitesAndShow(
   db: Database,
@@ -49,7 +49,7 @@ export async function createInvitesAndShow(
 }
 
 if (import.meta.main)
-  await runCommand(async (db, args) => {
+  await runText(async (db, args) => {
     // Only print the URLs after the transaction commits. Do not log tokens.
-    for (const url of await createInvitesAndShow(db, args)) console.log(url);
+    return (await createInvitesAndShow(db, args)).join("\n") + "\n";
   });
