@@ -1,0 +1,56 @@
+import type { Database } from "../models/types.js";
+import log from "../utils/loggerTs.js";
+
+export type Args = readonly string[];
+export class CommandError extends Error {}
+
+export function argument(value: string | undefined, name: string) {
+  if (!value?.trim()) throw new CommandError("Missing " + name);
+  return value;
+}
+
+export function integer(value: string | undefined, name: string) {
+  if (
+    !value ||
+    !/^-?\d+$/.test(value) ||
+    !Number.isSafeInteger(Number(value))
+  ) {
+    throw new CommandError("Invalid " + name);
+  }
+  return Number(value);
+}
+
+export function nonnegative(value: string | undefined, name: string) {
+  const n = integer(value, name);
+  if (n < 0) throw new CommandError("Invalid " + name);
+  return n;
+}
+
+export function positiveInt(value: string | undefined, name: string) {
+  const n = integer(value, name);
+  if (n <= 0) throw new CommandError("Invalid " + name);
+  return n;
+}
+
+// Importing a command must not start work. Only its entry point owns the pool.
+export async function runCommand(
+  command: (db: Database, args: Args) => Promise<unknown>,
+) {
+  const { default: db } = await import("../models/index.cjs");
+  try {
+    const result = await command(db, process.argv.slice(2));
+    log.info("Command completed", { result });
+  } catch (error) {
+    // Sequelize exceptions can contain the complete statement and its values.
+    log.error(
+      error instanceof CommandError ? error.message : "Database command failed",
+      {
+        errorType: error instanceof Error ? error.name : "Unknown",
+      },
+    );
+    process.exitCode = 1;
+  } finally {
+    const { default: queue } = await import("../services/workers/queue.cjs");
+    await Promise.all([queue.close(), db.sequelize.close()]);
+  }
+}

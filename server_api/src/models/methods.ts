@@ -279,7 +279,7 @@ export interface StaticMethods {
     addVideosAndCommunityLinksToGroups(groups: Group[], done: Done): void;
     addUserToGroupIfNeeded(
       groupId: DbId,
-      req: YpRequest,
+      req: Pick<YpRequest, "user" | "ypDomain">,
       done: Done,
       transaction?: Transaction,
     ): void;

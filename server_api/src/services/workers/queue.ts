@@ -87,6 +87,7 @@ function reportError(context: string, error: Error) {
 }
 
 export class YpQueue {
+  private readonly pending = new Set<Promise<void>>();
   private readonly workers = new Map<JobName, Pick<Worker, "close">>();
   private readonly queues = new Map<
     JobName,
@@ -134,9 +135,11 @@ export class YpQueue {
     priority?: PriorityArgument,
     options?: JobsOptions,
   ) {
-    void this.enqueue(name, workPackage, priority, options).catch(
+    const pending = this.enqueue(name, workPackage, priority, options).catch(
       (error: Error) => reportError("Queue Error", error),
     );
+    this.pending.add(pending);
+    void pending.finally(() => this.pending.delete(pending));
   }
 
   // Batch commands must wait for Redis to accept a job before closing the queue.
@@ -174,6 +177,9 @@ export class YpQueue {
       [...this.workers.values()].map((worker) => worker.close()),
     );
     this.workers.clear();
+    // Short-lived CLI processes can finish just after an afterCommit handler
+    // queues work. Let those writes finish before disconnecting from Redis.
+    await Promise.all(this.pending);
     await Promise.all([...this.queues.values()].map((queue) => queue.close()));
     this.queues.clear();
   }
