@@ -289,6 +289,60 @@ export async function checkGroups({
   );
 
   await ctx.test(
+    "concurrent first access shares a single campaign list with the administrator as owner",
+    async () => {
+      const target = await db.Group.create({
+        name: "New list",
+        community_id: community.id,
+        access: 0,
+      });
+      await target.addGroupAdmin(user);
+      const path = "/groups/" + target.id + "/getList";
+      const rows = await Promise.all(
+        [1, 2, 3].map(async () => {
+          const response = await request(path);
+          assert.equal(response.status, 200);
+          return (await response.json()) as [
+            { id: number; user_id: number; group_id: number },
+            boolean,
+          ];
+        }),
+      );
+      assert.equal(rows.filter(([, created]) => created).length, 1);
+      const [list] = rows[0];
+      for (const [row] of rows) {
+        assert.equal(row.id, list.id);
+        assert.equal(row.group_id, target.id);
+        assert.equal(row.user_id, user.id);
+      }
+      assert.equal(
+        await db.AcList.count({ where: { group_id: target.id } }),
+        1,
+      );
+      const input = { listUsersEntries: [] };
+      assert.equal(
+        (
+          await request(
+            "/groups/" + group.id + "/" + list.id + "/addListUsers",
+            "PUT",
+            input,
+          )
+        ).status,
+        404,
+      );
+      assert.equal(
+        (
+          await request(
+            "/groups/" + target.id + "/" + list.id + "/addListUsers",
+            "PUT",
+            input,
+          )
+        ).status,
+        200,
+      );
+    },
+  );
+  await ctx.test(
     "group campaign lists and tracking use the same campaign and recipient",
     async () => {
       const base = `/groups/${group.id}`;

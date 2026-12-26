@@ -184,7 +184,11 @@ export interface StaticMethods {
     deletePage: PageWrite;
   };
   AcList: {
-    getList(groupId: DbId, done: Done<[AcList, boolean]>): void;
+    getList(
+      groupId: DbId,
+      done: Done<[AcList, boolean]>,
+      actorId?: number,
+    ): void;
     addListUsers(
       listId: DbId,
       body: { listUsersEntries: { sms: string }[] },

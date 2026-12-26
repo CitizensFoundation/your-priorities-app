@@ -30,11 +30,35 @@ export default function defineAcList(
     AcList.belongsTo(models.User, { foreignKey: "user_id" });
   };
 
-  AcList.getList = (groupId, done) => {
-    AcList.findOrCreate({ where: { group_id: Number(groupId) } }).then(
-      (list) => done(null, list),
-      (error) => done(error),
-    );
+  AcList.getList = (groupId, done, actorId) => {
+    // There is no unique constraint on group_id. Serialize the first lookup
+    // on its parent row so two administrators receive the same list.
+    sequelize
+      .transaction(async (transaction) => {
+        const group = await sequelize.models.Group.findByPk(groupId, {
+          attributes: ["id", "user_id"],
+          rejectOnEmpty: true,
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        const existing = await AcList.findOne({
+          where: { group_id: group.id },
+          order: [["id", "ASC"]],
+          transaction,
+        });
+        if (existing) return [existing, false] as const;
+        const owner = actorId ?? group.user_id;
+        if (!owner) throw new Error("A group list requires an owner");
+        const created = await AcList.create(
+          { group_id: group.id, user_id: owner },
+          { transaction },
+        );
+        return [created, true] as const;
+      })
+      .then(
+        ([list, created]) => done(null, [list, created]),
+        (error) => done(error),
+      );
   };
 
   AcList.addListUsers = async (listId, body, done) => {
