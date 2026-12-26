@@ -16,7 +16,6 @@ export async function checkProcessCommands(fixture: WorkerFixture) {
       const env = {
         PATH: process.env.PATH,
         NODE_ENV: "test",
-        WINSTON_LOG_LEVEL: "none",
         DB_POOL_MIN: "0",
         AWS_EC2_METADATA_DISABLED: "true",
         YP_DEV_DATABASE_NAME: database,

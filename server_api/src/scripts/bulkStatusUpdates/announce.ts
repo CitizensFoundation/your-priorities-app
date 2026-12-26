@@ -1,5 +1,4 @@
 import type { Database } from "../../models/types.js";
-import { insertPoint } from "../../models/pointWriting.js";
 import { statusTemplate } from "../../services/engine/posts/bulkPlan.js";
 import { completed } from "../../utils/callback.js";
 import { CommandError, integer, positiveInt } from "../command.js";
@@ -18,6 +17,7 @@ export async function announce(
   userId: number,
   selection: Selection = {},
 ) {
+  const { insertPoint } = await import("../../models/pointWriting.js");
   return db.sequelize.transaction(async (transaction) => {
     const update = await db.BulkStatusUpdate.findByPk(id, {
       transaction,

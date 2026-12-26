@@ -1,4 +1,3 @@
-import models from "../../../../models/index.cjs";
 import type { DbId } from "../../../../models/methods.js";
 import type { ClientActivityData } from "../../../models/activityTypes.js";
 import { send } from "../request.js";
@@ -8,6 +7,7 @@ function number(value: DbId | null | undefined) {
 }
 
 async function eventProperties(data: ClientActivityData) {
+  const { default: models } = await import("../../../../models/index.cjs");
   let groupId = number(data.groupId);
   let communityId: number | null | undefined;
   if (groupId) {
