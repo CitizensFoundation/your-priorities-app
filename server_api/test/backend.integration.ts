@@ -2,7 +2,7 @@ import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { checkHttp } from "./backendHttp.js";
+import { checkHttp, type QueuedJob } from "./backendHttp.js";
 
 for (const key of [
   "FORCE_DB_SYNC",
@@ -267,8 +267,14 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     const { default: applicationQueue } =
       await import("../src/services/workers/queue.cjs");
     const deliveries: string[] = [];
-    ctx.mock.method(applicationQueue, "add", (name: string) =>
-      deliveries.push(name),
+    const jobs: QueuedJob[] = [];
+    ctx.mock.method(
+      applicationQueue,
+      "add",
+      (name: string, data: unknown, priority?: string, options?: unknown) => {
+        deliveries.push(name);
+        jobs.push({ name, data, priority, options });
+      },
     );
     await user.addOrganizationUser(organization);
     await community.addCommunityAdmin(user);
@@ -643,7 +649,7 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       /sms/,
     );
     assert.equal(await models.AcListUser.count(), 0);
-    await checkHttp(ctx, models, user, domain, community, group);
+    await checkHttp(ctx, models, user, domain, community, group, jobs);
   } finally {
     await sequelize.close();
   }

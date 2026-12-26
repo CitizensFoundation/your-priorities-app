@@ -107,7 +107,9 @@ export async function groupCreationFixture(
       user_id: outsider.id,
       community_id: otherCommunity.id,
     });
-    const router = require(path.join(apiRoot, "src/controllers/groups.cjs"));
+    const router = require(
+      path.join(apiRoot, "src/controllers/groups.ts"),
+    ).default;
     const access = await import("../../access.js");
     const identify: RequestHandler = (req, _res, next) => {
       req.user = user;

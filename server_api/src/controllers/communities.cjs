@@ -43,7 +43,7 @@ const {
   validateImageGenerationStartRequest,
   canPollImageGenerationJob,
   publicJobFields,
-} = require("../utils/ai_image_generation_guard.cjs");
+} = require("../utils/ai_image_generation_guard.js");
 
 const getFromAnalyticsApi =
   require("../services/engine/analytics/manager.cjs").getFromAnalyticsApi;

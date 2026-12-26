@@ -236,7 +236,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 96, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 94, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -628,3 +628,50 @@ test(
     assert.equal(await allowed("create post", samlRequest()), false);
   },
 );
+
+test("group forms preserve checkbox conventions, numeric limits, ratings and question order", async () => {
+  const { updateGroupConfigParameters } =
+    await import("../src/controllers/groups/settings.js");
+  const group = models.Group.build({
+    name: "Survey",
+    theme_id: 5,
+    configuration: { defaultLocale: "is" },
+  });
+  const submit = (body: object) =>
+    updateGroupConfigParameters(
+      { body } as import("../src/httpTypes.js").YpRequest,
+      group,
+    );
+  submit({
+    canVote: "false",
+    inheritThemeFromCommunity: "1",
+    videoPostUploadLimitSec: "620",
+    customRatingsText: "Quality,4,Q,Cost,2,C",
+    structuredQuestions: JSON.stringify([
+      { type: "textField" },
+      { type: "textDescription" },
+      { type: "radios" },
+    ]),
+  });
+  assert.equal(group.theme_id, null);
+  assert.equal(group.configuration?.defaultLocale, "is");
+  assert.equal(group.configuration?.canVote, true);
+  assert.equal(group.configuration?.videoPostUploadLimitSec, 600);
+  assert.deepEqual(group.configuration?.customRatings, [
+    { name: "Quality", numberOf: "4", emoji: "Q" },
+    { name: "Cost", numberOf: "2", emoji: "C" },
+  ]);
+  assert.deepEqual(group.configuration?.structuredQuestionsJson, [
+    { type: "textField", questionIndex: 1 },
+    { type: "textDescription" },
+    { type: "radios", questionIndex: 2 },
+  ]);
+  submit({
+    canVote: false,
+    customRatingsText: true,
+    structuredQuestions: "{invalid",
+  });
+  assert.equal(group.configuration?.canVote, false);
+  assert.equal(group.configuration?.customRatings, null);
+  assert.equal(group.configuration?.structuredQuestionsJson, null);
+});

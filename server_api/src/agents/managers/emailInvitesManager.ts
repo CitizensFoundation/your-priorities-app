@@ -8,7 +8,6 @@ import queue from "../../services/workers/queue.cjs";
 import { NotificationAgentQueueManager } from "./notificationAgentQueueManager.js";
 const dbModels: Models = models;
 const Group = dbModels.Group as GroupClass;
-const User = dbModels.User as UserClass;
 const Community = dbModels.Community as CommunityClass;
 const Domain = dbModels.Domain as DomainClass;
 
@@ -22,7 +21,7 @@ export class AgentInviteManager {
     link: string,
     agentRunId: number,
     groupId: number,
-    senderUser: UserClass,
+    senderUser: { name?: string | null },
     inviteeEmail: string
   ): Promise<void> {
     try {
@@ -55,7 +54,7 @@ export class AgentInviteManager {
 
       const emailContent = EmailTemplateRenderer.renderEmail(
         "",
-        senderUser.name,
+        senderUser.name ?? "",
         agentRun.Subscription?.Plan?.AgentProduct?.name || "",
         agentRun.workflow,
         link,

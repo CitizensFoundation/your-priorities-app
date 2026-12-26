@@ -327,7 +327,7 @@ export default function defineGroup(
         const group = groupId && groupsById.get(groupId);
         if (!group) continue;
         group.GroupLogoVideos = [video];
-        Object.assign(group.dataValues, { GroupLogoVideos: [video] });
+        Object.assign(group.dataValues ?? group, { GroupLogoVideos: [video] });
       }
 
       if (linkedCommunityIds.length) {

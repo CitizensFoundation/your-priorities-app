@@ -30,7 +30,7 @@ import activities from "./services/controllers/activities.cjs";
 import notifications from "./services/controllers/notifications.cjs";
 import recommendations from "./services/controllers/recommendations.cjs";
 import posts from "./controllers/posts.cjs";
-import groups from "./controllers/groups.cjs";
+import groups from "./controllers/groups.js";
 import communities from "./controllers/communities.cjs";
 import domains from "./controllers/domains.cjs";
 import organizations from "./controllers/organizations.cjs";

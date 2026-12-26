@@ -2,66 +2,25 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-const Module = require("node:module");
+process.env.NODE_ENV = "test";
+delete process.env.FORCE_DB_SYNC;
+delete process.env.FORCE_DB_INDEX_SYNC;
+const { createImageGuard } = require("../utils/ai_image_generation_guard.js");
 
-const guardPath = path.resolve(
-  __dirname,
-  "../utils/ai_image_generation_guard.cjs"
-);
-
-const loadGuard = ({ community, domain }) => {
-  const source = fs.readFileSync(guardPath, "utf8");
-  const module = { exports: {} };
-  const baseRequire = Module.createRequire(guardPath);
-
-  const mockedRequire = (request) => {
-    switch (request) {
-      case "../models/index.cjs":
-        return {
-          Community: {
-            async findOne() {
-              return community;
-            },
-          },
-          Domain: {
-            async findOne() {
-              return domain;
-            },
-          },
-        };
-      case "./logger.cjs":
-        return {
-          error() {},
-        };
-      case "uuid":
-        return {
-          v4() {
-            return "test-uuid";
-          },
-        };
-      default:
-        return baseRequire(request);
-    }
-  };
-
-  const wrapped = Module.wrap(source);
-  const compiled = vm.runInThisContext(wrapped, {
-    filename: guardPath,
-  });
-
-  compiled(
-    module.exports,
-    mockedRequire,
-    module,
-    guardPath,
-    path.dirname(guardPath)
-  );
-
-  return module.exports;
-};
+const loadGuard = ({ community, domain }) => ({
+  validateImageGenerationStartRequest: createImageGuard({
+    Community: {
+      async findOne() {
+        return community;
+      },
+    },
+    Domain: {
+      async findOne() {
+        return domain;
+      },
+    },
+  }),
+});
 
 const allowedRedisClient = {
   async eval() {
@@ -93,7 +52,7 @@ test("allows logged-in regular domain image generation when community creation i
     {
       collectionType: "domain",
       collectionId: 3,
-    }
+    },
   );
 
   assert.equal(result.allowed, true);
@@ -124,7 +83,7 @@ test("denies non-admin regular domain image generation when only admins can crea
     {
       collectionType: "domain",
       collectionId: 3,
-    }
+    },
   );
 
   assert.equal(result.allowed, false);
@@ -156,7 +115,7 @@ test("allows logged-in regular community image generation when group creation is
     {
       collectionType: "community",
       collectionId: 4,
-    }
+    },
   );
 
   assert.equal(result.allowed, true);
@@ -187,7 +146,7 @@ test("denies non-admin regular community image generation when only admins can c
     {
       collectionType: "community",
       collectionId: 4,
-    }
+    },
   );
 
   assert.equal(result.allowed, false);

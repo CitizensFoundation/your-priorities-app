@@ -405,7 +405,10 @@ const normalizeImageGenerationProfileOptions = (
   generationContext: YpAiImageGenerationContext,
   imageType?: YpAiGenerateImageTypes,
 ):
-  | (NormalizedOptions & { imageGenerationProfile: YpAiImageGenerationProfile })
+  | (NormalizedOptions & {
+      imageQuality: YpAiGenerateImageQuality;
+      imageGenerationProfile: YpAiImageGenerationProfile;
+    })
   | { error: string } => {
   const profileName =
     imageGenerationProfile ||
@@ -456,6 +459,7 @@ const normalizeImageGenerationProfileOptions = (
 
   return {
     ...options,
+    imageQuality: profile.imageQuality,
     imageGenerationProfile: profileName,
   };
 };

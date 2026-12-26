@@ -31,7 +31,7 @@ const {
   validateImageGenerationStartRequest,
   canPollImageGenerationJob,
   publicJobFields,
-} = require("../utils/ai_image_generation_guard.cjs");
+} = require("../utils/ai_image_generation_guard.js");
 
 var sendDomainOrError = function (res, domain, context, user, error, errorStatus) {
   if (error || !domain) {

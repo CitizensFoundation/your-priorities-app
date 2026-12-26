@@ -34,9 +34,9 @@ interface InviteActivity {
   invite_id: number;
   email?: string;
   token: string;
-  sender_name: string;
-  invite_type: number;
-  invite_link: string;
+  sender_name?: string;
+  invite_type?: number;
+  invite_link?: string;
 }
 
 export interface ActivityMethods {

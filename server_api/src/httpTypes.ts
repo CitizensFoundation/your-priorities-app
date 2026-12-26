@@ -63,3 +63,9 @@ export function requireUser(
   res.sendStatus(401);
   return false;
 }
+
+export function userSummary(user: Express.User | undefined) {
+  if (!user) return null;
+  const { id, name, email } = user;
+  return { id, name, email };
+}
