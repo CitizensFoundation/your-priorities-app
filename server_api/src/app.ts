@@ -47,8 +47,8 @@ import legacyPosts from "./controllers/legacyPosts.js";
 import legacyUsers from "./controllers/legacyUsers.js";
 import legacyPages from "./controllers/legacyPages.js";
 import nonSPArouter from "./controllers/nonSpa.js";
-import generateSitemap from "./utils/sitemap_generator.cjs";
-import generateManifest from "./utils/manifest_generator.cjs";
+import generateSitemap from "./utils/sitemap_generator.js";
+import generateManifest from "./utils/manifest_generator.js";
 import toJson from "./utils/to_json.js";
 import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.js";
 import sso from "passport-sso";
@@ -541,26 +541,7 @@ export class YourPrioritiesApi {
   }
 
   setupSitemapRoute(): void {
-    this.app.get(
-      "/sitemap.xml",
-      async (req: YpRequest, res: express.Response) => {
-        try {
-          const url = req.get("host") + req.originalUrl;
-          const redisKey = "cache:sitemapv14:" + url;
-
-          const sitemap = await req.redisClient.get(redisKey);
-          if (sitemap) {
-            res.header("Content-Type", "application/xml");
-            res.send(sitemap);
-          } else {
-            generateSitemap(req, res);
-          }
-        } catch (error) {
-          log.error("Error getting sitemap from redis", { error });
-          generateSitemap(req, res);
-        }
-      }
-    );
+    this.app.get("/sitemap.xml", generateSitemap);
   }
 
   bearerCallback = function () {
@@ -945,9 +926,7 @@ export class YourPrioritiesApi {
       }
     );
 
-    this.app.get("/manifest.json", (req, res) => {
-      generateManifest(req, res);
-    });
+    this.app.get("/manifest.json", generateManifest);
   }
 
   initializePassportStrategies() {

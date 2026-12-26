@@ -3,8 +3,7 @@ import log from "../../utils/loggerTs.js";
 import toJson from "../../utils/to_json.js";
 import { type ApiHandler, userSummary } from "../../httpTypes.js";
 import { Op } from "sequelize";
-import community_mapping_toolsModule from "../../utils/community_mapping_tools.cjs";
-const { getMapForCommunity } = community_mapping_toolsModule;
+import {getMapForCommunity} from "../../utils/community_mapping_tools.js";
 import plausiblemanagerModule from "../../services/engine/analytics/plausible/manager.cjs";
 const { getPlausibleStats, plausibleStatsProxy } = plausiblemanagerModule;
 import analyticsmanagerModule from "../../services/engine/analytics/manager.cjs";
@@ -100,12 +99,9 @@ export class CommunityAnalyticsController {
 
   static readonly recursiveMap: ApiHandler = async (req, res) => {
     try {
-      let map = await getMapForCommunity(req.params.id, {
+      const map = await getMapForCommunity(req.params.id, {
         targetLocale: req.query.useEnglish ? "en" : undefined,
       });
-      if (map.children && map.children.length > 0) {
-        map = map.children[0];
-      }
       res.send(map);
     } catch (error) {
       log.error("Error in getting recursiveMap", { error });

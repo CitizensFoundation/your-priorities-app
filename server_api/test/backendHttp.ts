@@ -1,3 +1,4 @@
+import { checkMetadata, mountMetadata } from "./http/metadata.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import express from "express";
@@ -164,6 +165,7 @@ export async function checkHttp(
     await import("../src/controllers/allOurIdeas.js");
   app.use("/allOurIdeas", new AllOurIdeasController(new Map()).router);
   mountMemory(app);
+  await mountMetadata(app, db);
   const auth = (await import("../src/authorization.cjs")).default;
   const errors: express.ErrorRequestHandler = (error, _req, res, next) => {
     if (error instanceof auth.UnauthorizedError) return res.sendStatus(401);
@@ -217,6 +219,7 @@ export async function checkHttp(
     await checkPages(fixture);
     await checkPairwise(fixture);
     await checkMemory(fixture);
+    await checkMetadata(fixture);
   } finally {
     server.close();
     await once(server, "close");

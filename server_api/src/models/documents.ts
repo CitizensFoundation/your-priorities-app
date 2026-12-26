@@ -1,22 +1,25 @@
 // JSONB documents are extensible across deployments. Give frequently used
 // fields their shared client types while retaining server-only properties.
-export type DomainConfiguration = Partial<YpDomainConfiguration> & {
-  ziggeoApplicationToken?: string;
-  preloadCssUrl?: string;
-  plausibleDataDomains?: string;
-  ga4Tag?: string;
-  forceSecureSamlEmployeeLogin?: boolean;
-  customSAMLErrorHTML?: string;
-  useNewVersion?: boolean;
-};
-export type CommunityConfiguration = Omit<
-  Partial<YpCommunityConfiguration>,
-  "ssnLoginListDataId"
-> & {
-  ssnLoginListDataId?: number | null;
-  externalId?: string;
-  registrationQuestionsJson?: YpStructuredQuestionData[] | null;
-};
+interface HomeScreen {
+  appHomeScreenIconImageId?: number | string;
+  appHomeScreenShortName?: string;
+}
+export type DomainConfiguration = HomeScreen &
+  Partial<YpDomainConfiguration> & {
+    ziggeoApplicationToken?: string;
+    preloadCssUrl?: string;
+    plausibleDataDomains?: string;
+    ga4Tag?: string;
+    forceSecureSamlEmployeeLogin?: boolean;
+    customSAMLErrorHTML?: string;
+    useNewVersion?: boolean;
+  };
+export type CommunityConfiguration = HomeScreen &
+  Omit<Partial<YpCommunityConfiguration>, "ssnLoginListDataId"> & {
+    ssnLoginListDataId?: number | null;
+    externalId?: string;
+    registrationQuestionsJson?: YpStructuredQuestionData[] | null;
+  };
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
 export type PostData = Omit<NonNullable<YpPostData["data"]>, "attachment"> &
   ModeratedData & {
