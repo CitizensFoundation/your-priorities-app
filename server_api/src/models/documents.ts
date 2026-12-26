@@ -13,13 +13,25 @@ export type CommunityConfiguration = Omit<
   registrationQuestionsJson?: YpStructuredQuestionData[] | null;
 };
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
-export type PostData = NonNullable<YpPostData["data"]> & ModeratedData;
+export type PostData = Omit<NonNullable<YpPostData["data"]>, "attachment"> &
+  ModeratedData & {
+    contact?: {
+      name?: string | null;
+      telephone?: string | null;
+      email?: string | null;
+      address?: string | null;
+    };
+    attachment?: { filename?: string | null; url?: string | null };
+    publicPrivateData?: unknown;
+  };
 type PostPublicFields = NonNullable<YpPostData["public_data"]>;
 export type PublicPostData = Omit<Partial<PostPublicFields>, "transcript"> & {
+  displayUserNameWithIdea?: boolean;
   transcript?: Partial<PostPublicFields["transcript"]> & {
     audioId?: number;
     videoId?: number;
     inProgressDate?: Date | string;
+    error?: string | null;
   };
 };
 export type PublicPointData = YpPointPublicData;

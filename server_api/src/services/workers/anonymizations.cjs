@@ -5,7 +5,7 @@ const log = require('../../utils/logger.cjs');
 const queue = require('./queue.cjs');
 const i18n = require('../utils/i18n.js').default;
 const toJson = require('../utils/to_json.js').default;
-const getAnonymousUser = require('../utils/get_anonymous_system_user.cjs');
+const getAnonymousUser = require('../utils/get_anonymous_system_user.js').default;
 const _ = require('lodash');
 
 let airbrake = null;

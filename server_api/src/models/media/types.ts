@@ -3,7 +3,15 @@ import type { YpRequest } from "../../httpTypes.js";
 import type { DbId, Done } from "../methods.js";
 import type { Video } from "../instances.js";
 
+export interface MediaTranscript {
+  inProgress?: boolean;
+  inProgressDate?: string | Date;
+  text?: string;
+  error?: string | null;
+  language?: string;
+}
 export interface MediaMeta extends Record<string, unknown> {
+  transcript?: MediaTranscript;
   fileKey: string;
   publicBucket?: string;
   bucketName?: string;

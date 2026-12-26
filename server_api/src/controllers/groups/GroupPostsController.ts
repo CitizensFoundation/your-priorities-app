@@ -1,3 +1,4 @@
+import { postOrderSql } from "../shared/postOrder.js";
 import type { FindAttributeOptions } from "sequelize";
 import seededShuffle from "knuth-shuffle-seeded";
 import models from "../../models/index.cjs";
@@ -7,21 +8,6 @@ import type { ApiHandler } from "../../httpTypes.js";
 import { sendGroupOrError } from "./responses.js";
 import { getPostsWithAllFromIds } from "./postDetails.js";
 
-function orderFor(filter: string) {
-  switch (filter) {
-    case "newest":
-    case "random":
-      return "created_at DESC";
-    case "most_debated":
-      return "counter_points DESC";
-    case "oldest":
-      return "created_at ASC";
-    case "alphabetical":
-      return "name ASC";
-    default:
-      return "(counter_endorsements_up-counter_endorsements_down) DESC";
-  }
-}
 function ratingScore(post: Post, dimensions: number) {
   const fields = post.dataValues as typeof post.dataValues & {
     RatingAverage?: string;
@@ -61,7 +47,7 @@ export class GroupPostsController {
         attributes: ["id", "configuration"],
       });
       if (!group) return res.sendStatus(404);
-      const order = orderFor(filter);
+      const order = postOrderSql(filter, '"Post"');
       const pageOffset = typeof offset === "string" ? parseInt(offset) || 0 : 0;
       const dimensions = group.configuration?.customRatings?.length ?? 0;
       const useRatings = filter === "top" && dimensions > 0;

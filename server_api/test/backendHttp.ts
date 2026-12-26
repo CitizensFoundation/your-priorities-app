@@ -14,6 +14,7 @@ import type {
 
 import { checkMedia } from "./http/media.js";
 import { checkGroups } from "./http/groups.js";
+import { checkContributions } from "./http/contributions.js";
 import { checkCollections } from "./http/collections.js";
 export interface HttpFixture {
   ctx: TestContext;
@@ -88,6 +89,8 @@ export async function checkHttp(
     (await import("../src/controllers/communities.js")).default,
   );
   app.use("/domains", (await import("../src/controllers/domains.js")).default);
+  app.use("/posts", (await import("../src/controllers/posts.js")).default);
+  app.use("/points", (await import("../src/controllers/points.js")).default);
   const server = app.listen(0, "127.0.0.1");
   try {
     await once(server, "listening");
@@ -127,6 +130,7 @@ export async function checkHttp(
     await checkMedia(fixture);
     await checkGroups(fixture);
     await checkCollections(fixture);
+    await checkContributions(fixture);
   } finally {
     server.close();
     await once(server, "close");

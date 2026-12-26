@@ -4,7 +4,7 @@ import type { Group } from "../../models/instances.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import { completed } from "../../utils/callback.js";
-import { hasAgentKey } from "../../authorization/access.js";
+import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
 import queue from "../../services/workers/queue.cjs";
 import { sendGroupOrError } from "./responses.js";
 import { updateGroupConfigParameters } from "./settings.js";
@@ -57,15 +57,8 @@ export async function finishGroupSave(req: YpRequest, group: Group) {
 
 export async function createGroup(req: YpRequest, res: Response) {
   try {
-    const { agentFabricUserId, agentFabricGroupId } = req.query;
-    if (
-      !req.user &&
-      typeof agentFabricUserId === "string" &&
-      hasAgentKey(req)
-    ) {
-      const user = await models.User.findByPk(agentFabricUserId);
-      if (user) Object.assign(req, { user });
-    }
+    const { agentFabricGroupId } = req.query;
+    await addAgentFabricUserToSessionIfNeeded(req);
     if (!req.user) return res.sendStatus(401);
     const group = models.Group.build({
       name: req.body.name,

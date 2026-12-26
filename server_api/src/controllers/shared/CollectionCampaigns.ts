@@ -4,7 +4,7 @@ import log from "../../utils/loggerTs.js";
 import type { CollectionType } from "../../utils/ai_image_generation_guard.js";
 
 export class CollectionCampaigns {
-  constructor(private readonly scope: CollectionType) {}
+  constructor(private readonly scope: CollectionType | "post") {}
   private target(req: YpRequest) {
     return { [this.scope + "_id"]: Number(req.params[this.scope + "Id"]) };
   }
