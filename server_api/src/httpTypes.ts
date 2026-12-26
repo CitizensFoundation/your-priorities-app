@@ -25,6 +25,10 @@ export type RequestCommunity =
 
 declare global {
   namespace Express {
+    interface User {
+      private_profile_data?:
+        import("./models/documents.js").PrivateProfile | null;
+    }
     interface Request {
       // Populated in the app middleware before mounting the API routers.
       ypDomain: RequestDomain;

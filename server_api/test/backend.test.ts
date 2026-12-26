@@ -236,7 +236,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 102, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 101, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -257,9 +257,9 @@ function request(actor: Actor, url: string) {
 
 async function allowed(action: string, req: Request) {
   return new Promise<boolean>((resolve, reject) => {
-    auth.can(action)(req, {} as Response, (error?: Error) => {
+    auth.can(action)(req, {} as Response, (error?: unknown) => {
       if (!error) resolve(true);
-      else if (error.name === "UnauthorizedError") resolve(false);
+      else if (error instanceof auth.UnauthorizedError) resolve(false);
       else reject(error);
     });
   });
@@ -474,5 +474,157 @@ test(
       ),
       "xy",
     );
+  },
+);
+
+// Exercise every registered action against the same synthetic relationships.
+// The fixture records allowed actions from the pre-port middleware.
+test(
+  "authorization decisions for all 36 API actions",
+  { timeout: 10000 },
+  async (ctx) => {
+    const paths: Record<string, string> = {
+      "edit domain": "domains/1",
+      "edit organization": "organizations/1",
+      "edit community": "communities/1",
+      "edit group": "groups/1",
+      "edit post": "posts/1",
+      "send status change": "posts/1",
+      "edit user": "users/1",
+      "edit category": "categories/1",
+      "edit point": "points/1",
+      "delete point": "points/1",
+      "edit bulkStatusUpdate": "bulk_status_updates/1",
+      "edit community marketing": "communities/1",
+      "edit group marketing": "groups/1",
+      "view organization": "organizations/1",
+      "view domain": "domains/1",
+      "view community": "communities/1",
+      "view group": "groups/1",
+      "add to group": "groups/1",
+      "view post": "posts/1",
+      "view category": "categories/1",
+      "view point": "points/1",
+      "add to point": "points/1",
+      "view image": "images/1",
+      "vote on post": "posts/1",
+      "vote on point": "points/1",
+      "rate post": "posts/1",
+      "add post user images": "posts/1",
+      "create domainOrganization": "organizations/1",
+      "create communityOrganization": "organizations/1",
+      "create community": "communities/1",
+      "create group": "groups/1",
+      "create post": "posts/1",
+      "create media": "posts/1",
+      "create category": "categories/1",
+      "create point": "points/1",
+      "create bulkStatusUpdate": "bulk_status_updates/1",
+    };
+    let access = 2;
+    let actor: Actor = "guest";
+    const member = async () => actor === "member";
+    const admin = async () => actor === "admin";
+    const record = () => ({ id: 1, user_id: 1, access, configuration: {} });
+    const community = () => ({
+      ...record(),
+      hasCommunityUsers: member,
+      hasCommunityAdmins: admin,
+      hasCommunityPromoters: async () => false,
+    });
+    const group = () => ({
+      ...record(),
+      Community: community(),
+      hasGroupUsers: member,
+      hasGroupAdmins: admin,
+      hasGroupPromoters: async () => false,
+    });
+    const post = () => ({ ...record(), Group: group() });
+    ctx.mock.method(models.User, "findOne", async () => record());
+    ctx.mock.method(models.Domain, "findOne", async () => ({
+      ...record(),
+      hasDomainUsers: member,
+      hasDomainAdmins: admin,
+    }));
+    ctx.mock.method(models.Organization, "findOne", async () => ({
+      ...record(),
+      hasOrganizationUsers: member,
+      hasOrganizationAdmins: admin,
+    }));
+    ctx.mock.method(models.Community, "findOne", async () => community());
+    ctx.mock.method(models.Group, "findOne", async () => group());
+    ctx.mock.method(models.Post, "findOne", async () => post());
+    ctx.mock.method(models.Point, "findOne", async () => ({
+      ...record(),
+      Post: post(),
+    }));
+    ctx.mock.method(models.Image, "findOne", async () => ({
+      ...record(),
+      PostUserImages: [post()],
+    }));
+    ctx.mock.method(models.Category, "findOne", async () => ({
+      ...record(),
+      Group: group(),
+    }));
+    const decisions: string[] = [];
+    for (const level of [0, 2]) {
+      access = level;
+      for (const identity of [
+        "guest",
+        "anonymous",
+        "outsider",
+        "member",
+        "admin",
+        "owner",
+      ] as const) {
+        actor = identity;
+        const granted: string[] = [];
+        for (const [action, path] of Object.entries(paths)) {
+          if (await allowed(action, request(actor, path))) granted.push(action);
+        }
+        decisions.push([level, identity, ...granted].join("|"));
+      }
+    }
+    checkFixture("authorization", decisions);
+  },
+);
+
+test(
+  "post creation respects provider restrictions and handles missing or failed lookups",
+  { timeout: 3000 },
+  async (ctx) => {
+    const group = {
+      access: 0,
+      user_id: 1,
+      configuration: {
+        forceSecureSamlLogin: true,
+        forceSecureSamlEmployeeLogin: true,
+      },
+      Community: { access: 0, configuration: {} },
+      hasGroupAdmins: async () => false,
+    };
+    ctx.mock.method(models.Group, "findOne", async () => group);
+    const samlRequest = () => {
+      const req = request("outsider", "posts/1");
+      req.user!.loginProvider = "saml";
+      return req;
+    };
+    assert.equal(
+      await allowed("create post", request("outsider", "posts/1")),
+      false,
+    );
+    assert.equal(await allowed("create post", samlRequest()), false);
+    const employee = samlRequest();
+    employee.user!.private_profile_data = { saml_agency: "test" };
+    assert.equal(await allowed("create post", employee), true);
+    group.hasGroupAdmins = async () => true;
+    assert.equal(
+      await allowed("create post", request("admin", "posts/1")),
+      true,
+    );
+    group.hasGroupAdmins = async () => {
+      throw new Error("lookup failed");
+    };
+    assert.equal(await allowed("create post", samlRequest()), false);
   },
 );
