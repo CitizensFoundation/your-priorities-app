@@ -8,7 +8,7 @@ import notification_news_feed from "./notification_news_feed.js";
 import bulk_status_update from "./bulk_status_update.js";
 import deletions from "./deletions.cjs";
 import delayedJobs from "./delayed_jobs.js";
-import anonymizations from "./anonymizations.cjs";
+import anonymizations from "./anonymizations.js";
 import moderation from "./moderation.cjs";
 import email from "./email.js";
 import queue from "./queue.cjs";

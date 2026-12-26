@@ -59,11 +59,11 @@ export async function processGeneralNotification(delivery: Delivery) {
   );
   const [posts, points] = await Promise.all([
     models.Post.findAll({
-      where: { id: { [Op.in]: ids(object.postIds) } },
+      where: { user_id: user.id, id: { [Op.in]: ids(object.postIds) } },
       attributes: ["id", "name"],
     }),
     models.Point.findAll({
-      where: { id: { [Op.in]: ids(object.pointIds) } },
+      where: { user_id: user.id, id: { [Op.in]: ids(object.pointIds) } },
       attributes: ["id", "content", "post_id", "group_id", "community_id"],
       include: [
         { model: models.Post, attributes: ["id", "name"], required: false },

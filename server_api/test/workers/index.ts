@@ -1,3 +1,4 @@
+import { checkAnonymization } from "./anonymization.js";
 import { checkCounts } from "./counts.js";
 import { checkSpeech } from "./speech.js";
 import { checkBulkStatus } from "./bulkStatus.js";
@@ -16,4 +17,5 @@ export async function checkWorkers(fixture: WorkerFixture) {
   await checkBulkStatus(fixture);
   await checkSpeech(fixture);
   await checkCounts(fixture);
+  await checkAnonymization(fixture);
 }
