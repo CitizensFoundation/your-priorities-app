@@ -2,7 +2,7 @@ const models = require("../../models/index.cjs");
 const async = require("async");
 const _ = require("lodash");
 const fs = require("fs");
-const request = require("../../utils/requestCompat.cjs");
+const request = require("../../utils/requestCompat.js").default;
 const farmhash = require("farmhash");
 const log = require('../../utils/logger.cjs');
 

@@ -11,7 +11,7 @@ var moment = require('moment');
 var getRecommendationFor = require('../engine/recommendations/events_manager.cjs').getRecommendationFor;
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 var OVERALL_LIMIT=7;

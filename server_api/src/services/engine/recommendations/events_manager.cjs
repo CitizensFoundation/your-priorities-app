@@ -2,12 +2,12 @@ const models = require('../../../models/index.cjs');
 const _ = require('lodash');
 const async = require('async');
 const log = require('../../../utils/logger.cjs');
-const request = require("../../../utils/requestCompat.cjs");
+const request = require("../../../utils/requestCompat.js").default;
 
 let airbrake = null;
 
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../../utils/airbrake.cjs');
+  airbrake = require('../../utils/airbrake.js').default;
 }
 
 const arePostActionEventsEnabled = () =>

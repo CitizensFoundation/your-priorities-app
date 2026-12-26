@@ -4,7 +4,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
-var toJson = require("../utils/to_json.cjs");
+var toJson = require("../utils/to_json.js").default;
 var async = require("async");
 var _ = require("lodash");
 var queue = require("../services/workers/queue.cjs");
@@ -14,10 +14,10 @@ const moment = require("moment");
 const {
   plausibleStatsProxy,
 } = require("../services/engine/analytics/plausible/manager.cjs");
-const { isValidDbId } = require("../utils/is_valid_db_id.cjs");
+const { isValidDbId } = require("../utils/is_valid_db_id.js");
 const {
   getFingerprintDataFromBody,
-} = require("../utils/fingerprint_data.cjs");
+} = require("../utils/fingerprint_data.js");
 
 var changePostCounter = function (req, postId, column, upDown, next) {
   models.Post.findOne({

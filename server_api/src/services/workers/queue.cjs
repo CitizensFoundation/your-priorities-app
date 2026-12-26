@@ -3,7 +3,7 @@ const url = require('url');
 
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 const { Queue, Worker } = require('bullmq');

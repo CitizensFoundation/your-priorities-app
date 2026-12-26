@@ -3,7 +3,7 @@ const moment = require("moment");
 const log = require("../../../../utils/logger.cjs");
 const {
   normalizeFingerprintValue,
-} = require("../../../../utils/fingerprint_data.cjs");
+} = require("../../../../utils/fingerprint_data.js");
 
 class FraudBase {
   constructor(workPackage) {

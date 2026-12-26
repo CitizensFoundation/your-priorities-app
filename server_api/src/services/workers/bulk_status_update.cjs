@@ -3,12 +3,12 @@ var async = require("async");
 var models = require("../../models/index.cjs");
 var log = require('../../utils/logger.cjs');
 var queue = require('./queue.cjs');
-var i18n = require('../utils/i18n.cjs');
-var toJson = require('../utils/to_json.cjs');
+var i18n = require('../utils/i18n.js').default;
+var toJson = require('../utils/to_json.js').default;
 
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 var _ = require('lodash');

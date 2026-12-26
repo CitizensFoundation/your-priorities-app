@@ -2,8 +2,8 @@
 
 const async = require("async");
 const log = require('../utils/logger.cjs');
-const toJson = require('../utils/to_json.cjs');
-const parseDomain = require('../utils/parse_domain.cjs');
+const toJson = require('../utils/to_json.js').default;
+const parseDomain = require('../utils/parse_domain.js').default;
 const queue = require('../services/workers/queue.cjs');
 const _ = require("lodash");
 

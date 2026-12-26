@@ -2,7 +2,7 @@ var auth = require("authorized");
 const { Op } = require("sequelize");
 var models = require("./models/index.cjs");
 var log = require("./utils/logger.cjs");
-var toJson = require("./utils/to_json.cjs");
+var toJson = require("./utils/to_json.js").default;
 
 var isAuthenticatedAndCorrectLoginProvider = function (req, group, done) {
   var isCorrectLoginProviderAndAgency = true;

@@ -9,7 +9,7 @@ const {
   getBucketRegion,
   getPresignedPutObjectUrl,
   getPresignedPutObjectUrlForBucket,
-} = require("../utils/awsS3Client.cjs");
+} = require("../utils/awsS3Client.js");
 
 const withAwsEnv = async (fn) => {
   const originalEnv = {

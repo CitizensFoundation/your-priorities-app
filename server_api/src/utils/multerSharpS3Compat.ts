@@ -1,17 +1,51 @@
-"use strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import sharp, { type FormatEnum, type ResizeOptions } from "sharp";
+import mime from "mime-types";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough, type Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import {
+  DeleteObjectCommand,
+  type PutObjectCommandInput,
+  type S3Client,
+} from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import type { Request } from "express";
+import type { StorageEngine } from "multer";
 
-const crypto = require("crypto");
-const fs = require("fs");
-const sharp = require("sharp");
-const mime = require("mime-types");
-const os = require("os");
-const path = require("path");
-const { PassThrough } = require("stream");
-const { pipeline } = require("stream/promises");
-const { DeleteObjectCommand } = require("@aws-sdk/client-s3");
-const { Upload } = require("@aws-sdk/lib-storage");
+type OutputFormat = keyof FormatEnum | "avif";
+type UploadFile = Express.Multer.File & { outputFormat?: OutputFormat };
+type ObjectKey = { Bucket: string; Key: string };
+type UploadParams = PutObjectCommandInput & ObjectKey;
 
-const buildVariantKey = (baseKey, size) => {
+export interface ImageVariant {
+  width?: number;
+  height?: number;
+  suffix?: string;
+  directory?: string;
+  options?: ResizeOptions;
+}
+
+interface StorageOptions extends Omit<PutObjectCommandInput, "Key" | "Body"> {
+  s3: S3Client;
+  multiple?: boolean;
+  resize?: ImageVariant | ImageVariant[];
+  toFormat?: OutputFormat;
+  Key:
+    | string
+    | ((
+        req: Request,
+        file: UploadFile,
+        cb: (error: Error | null, key?: string) => void,
+      ) => void);
+}
+
+const defaults = { sharp, mime, Upload };
+type Dependencies = typeof defaults;
+
+const buildVariantKey = (baseKey: string, size: ImageVariant) => {
   const suffix = size?.suffix || "";
   const directory = size?.directory;
   const dotIndex = baseKey.lastIndexOf(".");
@@ -19,7 +53,7 @@ const buildVariantKey = (baseKey, size) => {
   let variantKey;
   if (suffix && dotIndex > -1) {
     variantKey = `${baseKey.slice(0, dotIndex)}${suffix}${baseKey.slice(
-      dotIndex
+      dotIndex,
     )}`;
   } else if (suffix) {
     variantKey = `${baseKey}${suffix}`;
@@ -30,22 +64,31 @@ const buildVariantKey = (baseKey, size) => {
   return directory ? `${directory}/${variantKey}` : variantKey;
 };
 
-const createTempUploadPath = (originalName) => {
+const createTempUploadPath = (originalName: string) => {
   const extension = path.extname(originalName || "");
   const randomSuffix = crypto.randomBytes(6).toString("hex");
 
   return path.join(
     os.tmpdir(),
-    `multer-sharp-s3-${process.pid}-${Date.now()}-${randomSuffix}${extension}`
+    `multer-sharp-s3-${process.pid}-${Date.now()}-${randomSuffix}${extension}`,
   );
 };
 
-const getUploadedObjects = (file) => {
-  const uploads = [];
+const getUploadedObjects = (file: UploadFile) => {
+  const uploads: ObjectKey[] = [];
   const seen = new Set();
 
-  const addUpload = (value) => {
-    if (!value?.Bucket || !value?.Key) {
+  const addUpload = (value: unknown) => {
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("Bucket" in value) ||
+      typeof value.Bucket !== "string" ||
+      !value.Bucket ||
+      !("Key" in value) ||
+      typeof value.Key !== "string" ||
+      !value.Key
+    ) {
       return;
     }
 
@@ -62,8 +105,13 @@ const getUploadedObjects = (file) => {
   return uploads;
 };
 
-class MulterSharpS3Compat {
-  constructor(options) {
+class MulterSharpS3Compat implements StorageEngine {
+  private readonly opts: StorageOptions & { Bucket: string };
+
+  constructor(
+    options: StorageOptions,
+    private readonly dependencies: Dependencies,
+  ) {
     if (!options?.s3) {
       throw new Error("You have to specify s3 for AWS S3 to work.");
     }
@@ -73,13 +121,18 @@ class MulterSharpS3Compat {
     }
 
     this.opts = {
-      ACL: process.env.AWS_ACL || "public-read",
+      ACL: (process.env.AWS_ACL || "public-read") as StorageOptions["ACL"],
       multiple: false,
       ...options,
+      Bucket: options.Bucket,
     };
   }
 
-  _removeFile(req, file, cb) {
+  _removeFile(
+    _req: Request,
+    file: UploadFile,
+    cb: Parameters<StorageEngine["_removeFile"]>[2],
+  ) {
     const uploads = getUploadedObjects(file);
 
     if (!uploads.length) {
@@ -89,8 +142,8 @@ class MulterSharpS3Compat {
 
     Promise.allSettled(
       uploads.map(({ Bucket, Key }) =>
-        this.opts.s3.send(new DeleteObjectCommand({ Bucket, Key }))
-      )
+        this.opts.s3.send(new DeleteObjectCommand({ Bucket, Key })),
+      ),
     )
       .then((results) => {
         const failed = results.find((result) => result.status === "rejected");
@@ -99,7 +152,11 @@ class MulterSharpS3Compat {
       .catch(cb);
   }
 
-  _handleFile(req, file, cb) {
+  _handleFile(
+    req: Request,
+    file: UploadFile,
+    cb: Parameters<StorageEngine["_handleFile"]>[2],
+  ) {
     const baseParams = {
       Bucket: this.opts.Bucket,
       ACL: this.opts.ACL,
@@ -112,7 +169,7 @@ class MulterSharpS3Compat {
       SSEKMSKeyId: this.opts.SSEKMSKeyId,
     };
 
-    const finalize = async (key) => {
+    const finalize = async (key: string) => {
       try {
         const params = { ...baseParams, Key: key };
         const result = file.mimetype?.includes("image")
@@ -126,8 +183,8 @@ class MulterSharpS3Compat {
 
     if (typeof this.opts.Key === "function") {
       this.opts.Key(req, file, (error, key) => {
-        if (error) {
-          cb(error);
+        if (error || !key) {
+          cb(error ?? new Error("Missing S3 object key"));
         } else {
           finalize(key);
         }
@@ -137,22 +194,22 @@ class MulterSharpS3Compat {
     }
   }
 
-  async _deleteUploadedObjects(uploads) {
+  private async _deleteUploadedObjects(uploads: ObjectKey[]) {
     if (!uploads.length) {
       return;
     }
 
     await Promise.allSettled(
       uploads.map(({ Bucket, Key }) =>
-        this.opts.s3.send(new DeleteObjectCommand({ Bucket, Key }))
-      )
+        this.opts.s3.send(new DeleteObjectCommand({ Bucket, Key })),
+      ),
     );
   }
 
-  async _uploadStreamToS3(params, readable) {
+  private async _uploadStreamToS3(params: UploadParams, readable: Readable) {
     let uploadedSize = 0;
     const body = new PassThrough();
-    const upload = new Upload({
+    const upload = new this.dependencies.Upload({
       client: this.opts.s3,
       params: { ...params, Body: body },
     });
@@ -183,8 +240,16 @@ class MulterSharpS3Compat {
     return { uploadResult, size: uploadedSize };
   }
 
-  async _uploadImageVariant(tempFilePath, params, file, size) {
-    let transformer = sharp(tempFilePath, { animated: true, failOn: "none" });
+  private async _uploadImageVariant(
+    tempFilePath: string,
+    params: UploadParams,
+    file: UploadFile,
+    size: ImageVariant,
+  ) {
+    let transformer = this.dependencies.sharp(tempFilePath, {
+      animated: true,
+      failOn: "none",
+    });
     const outputFormat = file.outputFormat || this.opts.toFormat;
 
     if (size?.width || size?.height || size?.options) {
@@ -197,7 +262,7 @@ class MulterSharpS3Compat {
 
     const contentType =
       this.opts.ContentType ||
-      mime.contentType(outputFormat || file.mimetype) ||
+      this.dependencies.mime.contentType(outputFormat || file.mimetype) ||
       file.mimetype;
 
     const { uploadResult, size: uploadedSize } = await this._uploadStreamToS3(
@@ -205,22 +270,22 @@ class MulterSharpS3Compat {
         ...params,
         ContentType: contentType,
       },
-      transformer
+      transformer,
     );
 
     return { uploadResult, uploadedSize, contentType };
   }
 
-  async _uploadImageVariants(params, file) {
+  private async _uploadImageVariants(params: UploadParams, file: UploadFile) {
     const tempFilePath = createTempUploadPath(file.originalname || params.Key);
     const sizes =
       this.opts.multiple &&
       Array.isArray(this.opts.resize) &&
       this.opts.resize.length
         ? this.opts.resize
-        : [this.opts.resize || {}];
-    const uploads = {};
-    const uploadedObjects = [];
+        : [Array.isArray(this.opts.resize) ? {} : this.opts.resize || {}];
+    const uploads: Record<string, object | string> = {};
+    const uploadedObjects: ObjectKey[] = [];
 
     try {
       await pipeline(file.stream, fs.createWriteStream(tempFilePath));
@@ -232,7 +297,7 @@ class MulterSharpS3Compat {
             tempFilePath,
             { ...params, Key: variantKey },
             file,
-            size
+            size,
           );
 
         uploadedObjects.push({
@@ -256,7 +321,9 @@ class MulterSharpS3Compat {
 
       uploads.mimetype =
         this.opts.ContentType ||
-        mime.contentType(file.outputFormat || this.opts.toFormat || "png") ||
+        this.dependencies.mime.contentType(
+          file.outputFormat || this.opts.toFormat || "png",
+        ) ||
         file.mimetype;
 
       return uploads;
@@ -268,14 +335,14 @@ class MulterSharpS3Compat {
     }
   }
 
-  async _uploadNonImage(params, file) {
+  private async _uploadNonImage(params: UploadParams, file: UploadFile) {
     const contentType = params.ContentType || file.mimetype;
     const { uploadResult, size } = await this._uploadStreamToS3(
       {
         ...params,
         ContentType: contentType,
       },
-      file.stream
+      file.stream,
     );
 
     return {
@@ -292,6 +359,9 @@ class MulterSharpS3Compat {
   }
 }
 
-module.exports = function multerSharpS3Compat(options) {
-  return new MulterSharpS3Compat(options);
-};
+export default function multerSharpS3Compat(
+  options: StorageOptions,
+  dependencies = defaults,
+) {
+  return new MulterSharpS3Compat(options, dependencies);
+}

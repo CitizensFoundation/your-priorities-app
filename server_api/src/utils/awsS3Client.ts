@@ -1,16 +1,34 @@
-"use strict";
-
-const {
+import {
   GetObjectCommand,
   HeadBucketCommand,
   PutObjectCommand,
   S3Client,
-} = require("@aws-sdk/client-s3");
-const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
+  type S3ClientConfig,
+  type GetObjectCommandInput,
+  type PutObjectCommandInput,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-const bucketRegionCache = new Map();
+export interface BucketOptions {
+  region?: string;
+  defaultRegion?: string;
+  endpoint?: string | null;
+  forcePathStyle?: boolean;
+  useAccelerateEndpoint?: boolean;
+  requestChecksumCalculation?: S3ClientConfig["requestChecksumCalculation"];
+}
 
-const normalizeS3Endpoint = (endpoint) => {
+// The legacy signer uses Expires for a lifetime in seconds, not a cache expiry date.
+type SignParams<T> = Omit<T, "Expires"> & { Expires?: number };
+type Headers = Record<string, string | string[] | undefined>;
+interface BucketResult {
+  BucketRegion?: string;
+  $metadata?: { httpStatusCode?: number; httpHeaders?: Headers };
+  $response?: { headers?: Headers; httpResponse?: { headers?: Headers } };
+}
+const bucketRegionCache = new Map<string, string | Promise<string>>();
+
+const normalizeS3Endpoint = (endpoint?: string) => {
   if (!endpoint) {
     return undefined;
   }
@@ -18,7 +36,7 @@ const normalizeS3Endpoint = (endpoint) => {
   return /^https?:\/\//i.test(endpoint) ? endpoint : `https://${endpoint}`;
 };
 
-const getEndpointHost = (endpoint) => {
+const getEndpointHost = (endpoint?: string) => {
   const normalizedEndpoint = normalizeS3Endpoint(endpoint);
 
   if (!normalizedEndpoint) {
@@ -28,11 +46,11 @@ const getEndpointHost = (endpoint) => {
   try {
     return new URL(normalizedEndpoint).hostname;
   } catch {
-    return endpoint.replace(/^https?:\/\//i, "").split("/")[0];
+    return normalizedEndpoint.replace(/^https?:\/\//i, "").split("/")[0];
   }
 };
 
-const isAwsS3Endpoint = (endpoint) => {
+const isAwsS3Endpoint = (endpoint?: string) => {
   const host = getEndpointHost(endpoint);
 
   if (!host) {
@@ -47,7 +65,7 @@ const isAwsS3Endpoint = (endpoint) => {
   );
 };
 
-const getConfiguredEndpoint = (options = {}) => {
+const getConfiguredEndpoint = (options: BucketOptions = {}) => {
   if (options.useAccelerateEndpoint || options.endpoint === null) {
     return undefined;
   }
@@ -60,7 +78,11 @@ const getCredentials = () => {
     return undefined;
   }
 
-  const credentials = {
+  const credentials: {
+    accessKeyId: string;
+    secretAccessKey: string;
+    sessionToken?: string;
+  } = {
     accessKeyId: process.env.AWS_ACCESS_KEY_ID,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
   };
@@ -72,7 +94,7 @@ const getCredentials = () => {
   return credentials;
 };
 
-const createS3Client = (options = {}) => {
+const createS3Client = (options: BucketOptions = {}) => {
   const useAccelerateEndpoint =
     options.useAccelerateEndpoint === undefined
       ? undefined
@@ -82,15 +104,14 @@ const createS3Client = (options = {}) => {
     useAccelerateEndpoint,
   });
   const credentials = getCredentials();
-  const forcePathStyle =
-    useAccelerateEndpoint
-      ? undefined
-      : options.forcePathStyle ??
-        (process.env.S3_FORCE_PATH_STYLE || process.env.MINIO_ROOT_USER
-          ? true
-          : undefined);
+  const forcePathStyle = useAccelerateEndpoint
+    ? undefined
+    : (options.forcePathStyle ??
+      (process.env.S3_FORCE_PATH_STYLE || process.env.MINIO_ROOT_USER
+        ? true
+        : undefined));
 
-  const config = {
+  const config: S3ClientConfig = {
     region:
       options.region ||
       process.env.S3_REGION ||
@@ -120,14 +141,14 @@ const createS3Client = (options = {}) => {
   return new S3Client(config);
 };
 
-const getHeaderValue = (headers, name) => {
+const getHeaderValue = (headers: Headers | undefined, name: string) => {
   if (!headers) {
     return undefined;
   }
 
   const lowerName = name.toLowerCase();
   const headerEntry = Object.entries(headers).find(
-    ([key]) => key.toLowerCase() === lowerName
+    ([key]) => key.toLowerCase() === lowerName,
   );
 
   if (!headerEntry) {
@@ -138,7 +159,7 @@ const getHeaderValue = (headers, name) => {
   return Array.isArray(value) ? value[0] : value;
 };
 
-const normalizeBucketRegion = (region) => {
+const normalizeBucketRegion = (region?: string) => {
   if (!region) {
     return undefined;
   }
@@ -150,18 +171,21 @@ const normalizeBucketRegion = (region) => {
   return region;
 };
 
-const extractBucketRegion = (result) =>
+const extractBucketRegion = (result: BucketResult) =>
   normalizeBucketRegion(
     result?.BucketRegion ||
       getHeaderValue(result?.$metadata?.httpHeaders, "x-amz-bucket-region") ||
       getHeaderValue(result?.$response?.headers, "x-amz-bucket-region") ||
       getHeaderValue(
         result?.$response?.httpResponse?.headers,
-        "x-amz-bucket-region"
-      )
+        "x-amz-bucket-region",
+      ),
   );
 
-const shouldResolveBucketRegion = (bucket, options = {}) => {
+const shouldResolveBucketRegion = (
+  bucket: string | undefined,
+  options: BucketOptions = {},
+) => {
   if (!bucket || options.region || process.env.S3_REGION) {
     return false;
   }
@@ -174,7 +198,7 @@ const shouldResolveBucketRegion = (bucket, options = {}) => {
   return !endpoint || isAwsS3Endpoint(endpoint);
 };
 
-const lookupBucketRegion = async (bucket) => {
+const lookupBucketRegion = async (bucket: string) => {
   const lookupClient = createS3Client({
     endpoint: null,
     region: "us-east-1",
@@ -183,21 +207,26 @@ const lookupBucketRegion = async (bucket) => {
   });
 
   try {
-    const result = await lookupClient.send(new HeadBucketCommand({ Bucket: bucket }));
+    const result = await lookupClient.send(
+      new HeadBucketCommand({ Bucket: bucket }),
+    );
     return extractBucketRegion(result);
   } catch (error) {
-    return extractBucketRegion(error);
+    return extractBucketRegion(error as BucketResult);
   }
 };
 
-const getBucketRegion = async (bucket, options = {}) => {
+const getBucketRegion = async (
+  bucket: string | undefined,
+  options: BucketOptions = {},
+) => {
   if (options.region || process.env.S3_REGION) {
     return options.region || process.env.S3_REGION;
   }
 
   const fallbackRegion = options.defaultRegion || "us-east-1";
 
-  if (!shouldResolveBucketRegion(bucket, options)) {
+  if (!bucket || !shouldResolveBucketRegion(bucket, options)) {
     return fallbackRegion;
   }
 
@@ -225,50 +254,56 @@ const getBucketRegion = async (bucket, options = {}) => {
   return regionPromise;
 };
 
-const createS3ClientForBucket = async (bucket, options = {}) =>
+const createS3ClientForBucket = async (
+  bucket: string | undefined,
+  options: BucketOptions = {},
+) =>
   createS3Client({
     ...options,
     region: await getBucketRegion(bucket, options),
   });
 
-const stripExpires = (params) => {
-  const { Expires, ...commandParams } = params;
-  return { commandParams, expiresIn: Expires };
-};
-
-const getPresignedPutObjectUrl = (client, params, options = {}) => {
-  const { commandParams, expiresIn } = stripExpires(params);
+const getPresignedPutObjectUrl = (
+  client: S3Client,
+  params: SignParams<PutObjectCommandInput>,
+  options: { expiresIn?: number } = {},
+) => {
+  const { Expires: expiresIn, ...commandParams } = params;
   return getSignedUrl(client, new PutObjectCommand(commandParams), {
     expiresIn: options.expiresIn || expiresIn,
   });
 };
 
-const getPresignedGetObjectUrl = (client, params, options = {}) => {
-  const { commandParams, expiresIn } = stripExpires(params);
+const getPresignedGetObjectUrl = (
+  client: S3Client,
+  params: SignParams<GetObjectCommandInput>,
+  options: { expiresIn?: number } = {},
+) => {
+  const { Expires: expiresIn, ...commandParams } = params;
   return getSignedUrl(client, new GetObjectCommand(commandParams), {
     expiresIn: options.expiresIn || expiresIn,
   });
 };
 
 const getPresignedPutObjectUrlForBucket = async (
-  params,
-  clientOptions = {},
-  presignOptions = {}
+  params: SignParams<PutObjectCommandInput>,
+  clientOptions: BucketOptions = {},
+  presignOptions: { expiresIn?: number } = {},
 ) => {
   const client = await createS3ClientForBucket(params.Bucket, clientOptions);
   return getPresignedPutObjectUrl(client, params, presignOptions);
 };
 
 const getPresignedGetObjectUrlForBucket = async (
-  params,
-  clientOptions = {},
-  presignOptions = {}
+  params: SignParams<GetObjectCommandInput>,
+  clientOptions: BucketOptions = {},
+  presignOptions: { expiresIn?: number } = {},
 ) => {
   const client = await createS3ClientForBucket(params.Bucket, clientOptions);
   return getPresignedGetObjectUrl(client, params, presignOptions);
 };
 
-module.exports = {
+export {
   createS3ClientForBucket,
   createS3Client,
   getBucketRegion,

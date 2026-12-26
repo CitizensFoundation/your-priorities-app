@@ -2,8 +2,8 @@ const async = require("async");
 const models = require("../../models/index.cjs");
 const log = require('../../utils/logger.cjs');
 const queue = require('./queue.cjs');
-const i18n = require('../utils/i18n.cjs');
-const toJson = require('../utils/to_json.cjs');
+const i18n = require('../utils/i18n.js').default;
+const toJson = require('../utils/to_json.js').default;
 const _ = require('lodash');
 const getAnonymousUser = require('../utils/get_anonymous_system_user.cjs');
 const axios = require("axios");
@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require("path");
 const { pipeline } = require("stream/promises");
 const { GetObjectCommand } = require("@aws-sdk/client-s3");
-const { createS3ClientForBucket } = require("../../utils/awsS3Client.cjs");
+const { createS3ClientForBucket } = require("../../utils/awsS3Client.js");
 
 let speech, Storage;
 let GOOGLE_APPLICATION_CREDENTIALS;
@@ -28,7 +28,7 @@ if (process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON && process.env.GOOGLE_TRANSC
 
 let airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 /**

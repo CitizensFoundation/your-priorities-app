@@ -3,11 +3,11 @@ var kue = require('kue')
 var log = require('../../utils/logger.cjs');
 var email = require('./email.js');
 var activity = require('./activity.js');
-var toJson = require('../utils/to_json.cjs');
+var toJson = require('../utils/to_json.js').default;
 
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 // make sure we use the Heroku Redis To Go URL

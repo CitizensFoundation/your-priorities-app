@@ -2,13 +2,13 @@
 
 const models = require("../../models/index.cjs");
 const log = require('../../utils/logger.cjs');
-const toJson = require('../utils/to_json.cjs');
+const toJson = require('../utils/to_json.js').default;
 const async = require('async');
 
 let airbrake = null;
 
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 const generatePostNotification = require('../engine/notifications/generate_post_notifications.cjs');

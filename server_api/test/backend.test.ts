@@ -3,6 +3,12 @@ import { EventEmitter } from "node:events";
 import { globSync, readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 import { after, test } from "node:test";
+import toJson, { modelToJson } from "../src/utils/to_json.js";
+import { isValidDbId } from "../src/utils/is_valid_db_id.js";
+import parseDomain from "../src/utils/parse_domain.js";
+import truncate from "../src/services/utils/truncate_text.js";
+import { normalizeRedisUrl } from "../src/utils/redisUrl.js";
+import { getFingerprintDataFromBody } from "../src/utils/fingerprint_data.js";
 import { requireUser } from "../src/httpTypes.js";
 import { pathToFileURL } from "node:url";
 import { parse } from "@babel/parser";
@@ -145,7 +151,7 @@ test("the runtime JavaScript inventory cannot grow during the port", () => {
       "deleteUnwantedDeclerations.cjs",
     ],
   });
-  assert.ok(legacy.length <= 161, "Runtime JavaScript files: " + legacy.length);
+  assert.ok(legacy.length <= 146, "Runtime JavaScript files: " + legacy.length);
 });
 
 type Actor = "guest" | "anonymous" | "outsider" | "member" | "admin" | "owner";
@@ -275,8 +281,59 @@ test("unknown image profiles do not inherit object properties", () => {
 
 test("handlers that require a user reject a missing session before using its id", () => {
   const statuses: number[] = [];
-  const res = { sendStatus(code: number) { statuses.push(code); } } as Response;
+  const res = {
+    sendStatus(code: number) {
+      statuses.push(code);
+    },
+  } as Response;
   assert.equal(requireUser({} as Request, res), false);
   assert.equal(requireUser({ user: { id: 1 } } as Request, res), true);
   assert.deepEqual(statuses, [401]);
+});
+
+test("API and worker logs retain their respective serialization policies", () => {
+  const raw = { id: 42 };
+  const model = {
+    toJSON() {
+      return raw;
+    },
+  };
+  assert.equal(toJson(model), raw);
+  assert.equal(modelToJson(model), raw);
+  assert.equal(toJson(raw), raw);
+  assert.equal(modelToJson(raw), null);
+  assert.equal(toJson(undefined), null);
+  assert.equal(modelToJson(undefined), null);
+});
+
+test("link parsing, notification truncation and fingerprint fallbacks stay compatible", () => {
+  assert.deepEqual(parseDomain("one.two.example.org"), {
+    domain: "example",
+    tld: "org",
+    subdomain: "one.two",
+  });
+  assert.equal(isValidDbId("24-title"), true);
+  assert.equal(isValidDbId("24.2"), false);
+  assert.equal(isValidDbId("0"), false);
+  assert.equal(truncate("one two three", 5), "one...");
+  assert.equal(truncate("one two three", 5, true, "…"), "one t…");
+  assert.deepEqual(
+    getFingerprintDataFromBody(
+      { fpBaseId: "NULL", fpValCode: " ab ", fpConf: "x" },
+      "fp",
+    ),
+    {
+      browserId: "ab",
+      browserFingerprint: "ab",
+      browserFingerprintConfidence: 0,
+    },
+  );
+  assert.equal(
+    normalizeRedisUrl("redis://h:pass@localhost"),
+    "redis://:pass@localhost",
+  );
+  assert.equal(
+    normalizeRedisUrl("redis://alice:pass@localhost"),
+    "redis://alice:pass@localhost",
+  );
 });

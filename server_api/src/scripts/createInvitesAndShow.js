@@ -1,6 +1,6 @@
 const models = require('../models/index.cjs');
 const _ = require('lodash');
-const toJson = require('../utils/to_json.cjs');
+const toJson = require('../utils/to_json.js').default;
 var crypto = require("crypto");
 
 const communityId = process.argv[2];

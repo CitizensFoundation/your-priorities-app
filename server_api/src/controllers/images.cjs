@@ -5,11 +5,11 @@ var multer = require("multer");
 var multerMultipartResolver = multer({ dest: "uploads/" }).single("file");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
-var toJson = require("../utils/to_json.cjs");
-const s3Storage = require("../utils/multerSharpS3Compat.cjs");
+var toJson = require("../utils/to_json.js").default;
+const s3Storage = require("../utils/multerSharpS3Compat.js").default;
 const crypto = require("crypto");
 var queue = require("../services/workers/queue.cjs");
-const { createS3ClientForBucket } = require("../utils/awsS3Client.cjs");
+const { createS3ClientForBucket } = require("../utils/awsS3Client.js");
 
 var isAuthenticated = function (req, res, next) {
   // Check for regular authentication

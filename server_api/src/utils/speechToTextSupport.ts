@@ -4,7 +4,8 @@ const getSpeechToTextSupportConfig = () => {
 
   return {
     hasGoogleCredentials:
-      typeof googleCredentials === "string" && googleCredentials.trim().length > 0,
+      typeof googleCredentials === "string" &&
+      googleCredentials.trim().length > 0,
     hasTranscodingFlacBucket:
       typeof transcodingFlacBucket === "string" &&
       transcodingFlacBucket.trim().length > 0,
@@ -12,7 +13,9 @@ const getSpeechToTextSupportConfig = () => {
       typeof googleCredentials === "string" ? googleCredentials.length : 0,
     transcodingFlacBucket: transcodingFlacBucket || null,
     transcodingFlacBucketLength:
-      typeof transcodingFlacBucket === "string" ? transcodingFlacBucket.length : 0,
+      typeof transcodingFlacBucket === "string"
+        ? transcodingFlacBucket.length
+        : 0,
   };
 };
 
@@ -21,7 +24,4 @@ const hasSpeechToTextSupport = () => {
   return config.hasGoogleCredentials && config.hasTranscodingFlacBucket;
 };
 
-module.exports = {
-  getSpeechToTextSupportConfig,
-  hasSpeechToTextSupport,
-};
+export { getSpeechToTextSupportConfig, hasSpeechToTextSupport };

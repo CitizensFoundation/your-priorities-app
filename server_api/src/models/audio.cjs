@@ -4,7 +4,7 @@ const _ = require('lodash');
 const queue = require('../services/workers/queue.cjs');
 const {
   getPresignedPutObjectUrlForBucket,
-} = require("../utils/awsS3Client.cjs");
+} = require("../utils/awsS3Client.js");
 const { Queue } = require('bullmq');
 
 let redisUrl = process.env.REDIS_WORKER_URL ?? process.env.REDIS_URL ?? "redis://localhost:6379";

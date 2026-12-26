@@ -8,7 +8,7 @@ const audioModelPath = require.resolve("../models/audio.cjs");
 const videoModelPath = require.resolve("../models/video.cjs");
 const loggerPath = require.resolve("../utils/logger.cjs");
 const applicationQueuePath = require.resolve("../services/workers/queue.cjs");
-const awsS3ClientPath = require.resolve("../utils/awsS3Client.cjs");
+const awsS3ClientPath = require.resolve("../utils/awsS3Client.js");
 const bullmqPath = require.resolve("bullmq");
 
 const injectMockModule = (modulePath, moduleExports) => {

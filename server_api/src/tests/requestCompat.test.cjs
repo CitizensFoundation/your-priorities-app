@@ -2,47 +2,10 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const { once } = require("node:events");
 const { PassThrough } = require("node:stream");
 
-const axiosPath = require.resolve("axios");
-const requestCompatPath = require.resolve("../utils/requestCompat.cjs");
-
-const injectMockModule = (modulePath, moduleExports) => {
-  const mockModule = new Module(modulePath);
-  mockModule.filename = modulePath;
-  mockModule.loaded = true;
-  mockModule.exports = moduleExports;
-  require.cache[modulePath] = mockModule;
-};
-
-const loadRequestCompat = (mockAxios) => {
-  const originalAxiosModule = require.cache[axiosPath];
-  const originalRequestCompatModule = require.cache[requestCompatPath];
-
-  injectMockModule(axiosPath, mockAxios);
-  delete require.cache[requestCompatPath];
-
-  const request = require(requestCompatPath);
-
-  return {
-    request,
-    restore() {
-      delete require.cache[requestCompatPath];
-
-      if (originalAxiosModule) {
-        require.cache[axiosPath] = originalAxiosModule;
-      } else {
-        delete require.cache[axiosPath];
-      }
-
-      if (originalRequestCompatModule) {
-        require.cache[requestCompatPath] = originalRequestCompatModule;
-      }
-    },
-  };
-};
+const { createRequestClient } = require("../utils/requestCompat.js");
 
 const runCallbackRequest = (requestFn, options) => {
   return new Promise((resolve) => {
@@ -52,7 +15,7 @@ const runCallbackRequest = (requestFn, options) => {
   });
 };
 
-test("request.get maps query params and returns text bodies", async (t) => {
+test("request.get maps query params and returns text bodies", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -65,8 +28,7 @@ test("request.get maps query params and returns text bodies", async (t) => {
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.get, {
     url: "https://example.com/items",
@@ -84,7 +46,7 @@ test("request.get maps query params and returns text bodies", async (t) => {
   assert.equal(seenConfig.responseType, "text");
 });
 
-test("request.post sends json payloads and preserves parsed response objects", async (t) => {
+test("request.post sends json payloads and preserves parsed response objects", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -97,8 +59,7 @@ test("request.post sends json payloads and preserves parsed response objects", a
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.post, {
     url: "https://example.com/events",
@@ -113,7 +74,7 @@ test("request.post sends json payloads and preserves parsed response objects", a
   assert.equal(seenConfig.headers["Content-Type"], "application/json");
 });
 
-test("request(options, callback) respects explicit method overrides", async (t) => {
+test("request(options, callback) respects explicit method overrides", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -126,8 +87,7 @@ test("request(options, callback) respects explicit method overrides", async (t) 
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request, {
     url: "https://example.com/plausible",
@@ -144,7 +104,7 @@ test("request(options, callback) respects explicit method overrides", async (t) 
   assert.equal(typeof seenConfig.data.getHeaders, "function");
 });
 
-test("request.defaults can force binary responses", async (t) => {
+test("request.defaults can force binary responses", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -157,8 +117,7 @@ test("request.defaults can force binary responses", async (t) => {
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const binaryRequest = request.defaults({ encoding: null });
   const result = await runCallbackRequest(binaryRequest.get, {
@@ -171,7 +130,7 @@ test("request.defaults can force binary responses", async (t) => {
   assert.deepEqual([...result.body], [1, 2, 3, 4]);
 });
 
-test("request supports error-only callbacks used by fire-and-forget call sites", async (t) => {
+test("request supports error-only callbacks used by fire-and-forget call sites", async () => {
   const mockAxios = async () => {
     return {
       status: 204,
@@ -181,8 +140,7 @@ test("request supports error-only callbacks used by fire-and-forget call sites",
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const error = await new Promise((resolve) => {
     request.post(
@@ -197,7 +155,7 @@ test("request supports error-only callbacks used by fire-and-forget call sites",
   assert.equal(error, null);
 });
 
-test("request supports two-argument callbacks used by existing get callers", async (t) => {
+test("request supports two-argument callbacks used by existing get callers", async () => {
   const mockAxios = async () => {
     return {
       status: 200,
@@ -207,8 +165,7 @@ test("request supports two-argument callbacks used by existing get callers", asy
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await new Promise((resolve) => {
     request.get({ url: "https://example.com/goal" }, (first, second) => {
@@ -221,7 +178,7 @@ test("request supports two-argument callbacks used by existing get callers", asy
   assert.equal(result.second.body, "done");
 });
 
-test("request.put builds multipart form data payloads", async (t) => {
+test("request.put builds multipart form data payloads", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -234,8 +191,7 @@ test("request.put builds multipart form data payloads", async (t) => {
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.put, {
     url: "https://example.com/upload",
@@ -256,7 +212,7 @@ test("request.put builds multipart form data payloads", async (t) => {
   assert.match(seenConfig.headers["content-type"], /^multipart\/form-data; boundary=/);
 });
 
-test("request(url).pipe(...) streams response bodies", async (t) => {
+test("request(url).pipe(...) streams response bodies", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -272,8 +228,7 @@ test("request(url).pipe(...) streams response bodies", async (t) => {
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const output = request("https://example.com/report.txt");
   const chunks = [];
@@ -291,15 +246,14 @@ test("request(url).pipe(...) streams response bodies", async (t) => {
   assert.equal(Buffer.concat(chunks).toString("utf8"), "stream-ok");
 });
 
-test("request surfaces axios errors to callbacks", async (t) => {
+test("request surfaces axios errors to callbacks", async () => {
   const transportError = new Error("boom");
 
   const mockAxios = async () => {
     throw transportError;
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.head, {
     url: "https://example.com/head",
@@ -310,7 +264,7 @@ test("request surfaces axios errors to callbacks", async (t) => {
   assert.equal(result.body, undefined);
 });
 
-test("request.head supports string urls and returns response metadata", async (t) => {
+test("request.head supports string urls and returns response metadata", async () => {
   let seenConfig;
 
   const mockAxios = async (config) => {
@@ -323,8 +277,7 @@ test("request.head supports string urls and returns response metadata", async (t
     };
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.head, "https://example.com/head");
 
@@ -334,7 +287,7 @@ test("request.head supports string urls and returns response metadata", async (t
   assert.equal(result.response.headers.etag, "abc123");
 });
 
-test("request surfaces request-style errno on transport errors", async (t) => {
+test("request surfaces request-style errno on transport errors", async () => {
   const transportError = new Error("dns fail");
   transportError.code = "ENOTFOUND";
 
@@ -342,8 +295,7 @@ test("request surfaces request-style errno on transport errors", async (t) => {
     throw transportError;
   };
 
-  const { request, restore } = loadRequestCompat(mockAxios);
-  t.after(restore);
+  const request = createRequestClient({}, mockAxios);
 
   const result = await runCallbackRequest(request.get, {
     url: "https://example.com/unreachable",

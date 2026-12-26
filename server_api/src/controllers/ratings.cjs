@@ -3,14 +3,14 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 var auth = require('../authorization.cjs');
 var log = require('../utils/logger.cjs');
-var toJson = require('../utils/to_json.cjs');
+var toJson = require('../utils/to_json.js').default;
 var async = require('async');
 var _ = require('lodash');
 var queue = require('../services/workers/queue.cjs');
 const moment = require('moment');
 const {
   getFingerprintDataFromBody,
-} = require("../utils/fingerprint_data.cjs");
+} = require("../utils/fingerprint_data.js");
 
 router.post('/:post_id/:type_index', auth.can('rate post'), function(req, res) {
   var post;

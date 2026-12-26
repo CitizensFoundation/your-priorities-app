@@ -3,14 +3,14 @@ const { Op } = require("sequelize");
 const models = require("../../models/index.cjs");
 const log = require('../../utils/logger.cjs');
 const queue = require('./queue.cjs');
-const i18n = require('../utils/i18n.cjs');
-const toJson = require('../utils/to_json.cjs');
+const i18n = require('../utils/i18n.js').default;
+const toJson = require('../utils/to_json.js').default;
 const getAnonymousUser = require('../utils/get_anonymous_system_user.cjs');
 const _ = require('lodash');
 
 let airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../utils/airbrake.cjs');
+  airbrake = require('../utils/airbrake.js').default;
 }
 
 /**

@@ -1,6 +1,6 @@
 const _ = require("lodash");
 const models = require("../../../../models/index.cjs");
-const i18n = require('../../../utils/i18n.cjs');
+const i18n = require('../../../utils/i18n.js').default;
 const deepEqual = require('deep-equal');
 const log = require("../../../../utils/logger.cjs");
 

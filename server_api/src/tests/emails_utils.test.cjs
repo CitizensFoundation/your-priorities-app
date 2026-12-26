@@ -21,8 +21,8 @@ const loadEmailsUtils = ({ logger, redisConnection, queue, models }) => {
     switch (request) {
       case "../../../utils/logger.cjs":
         return logger;
-      case "../../utils/redisConnection.cjs":
-        return redisConnection;
+      case "../../utils/redisConnection.js":
+        return { default: redisConnection };
       case "../../workers/queue.cjs":
         return queue;
       case "../../../models/index.cjs":
@@ -39,12 +39,8 @@ const loadEmailsUtils = ({ logger, redisConnection, queue, models }) => {
             };
           },
         };
-      case "../../utils/i18n.cjs":
-        return {
-          t(value) {
-            return value;
-          },
-        };
+      case "../../utils/i18n.js":
+        return { default: { t: (value) => value } };
       default:
         return baseRequire(request);
     }

@@ -14,7 +14,7 @@ var getActivityDate = require('./news_feeds_utils.cjs').getActivityDate;
 
 var airbrake = null;
 if(process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require('../../utils/airbrake.cjs');
+  airbrake = require('../../utils/airbrake.js').default;
 }
 
 // Load current news feed generated from notifications by modified_at

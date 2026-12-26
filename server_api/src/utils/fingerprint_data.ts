@@ -1,8 +1,6 @@
-"use strict";
-
 const INVALID_FINGERPRINT_VALUES = new Set(["", "undefined", "null"]);
 
-const normalizeFingerprintValue = (value) => {
+const normalizeFingerprintValue = (value: unknown) => {
   if (value === undefined || value === null) {
     return undefined;
   }
@@ -16,18 +14,23 @@ const normalizeFingerprintValue = (value) => {
   return normalizedValue;
 };
 
-const normalizeFingerprintConfidence = (value) => {
+const normalizeFingerprintConfidence = (value: unknown) => {
   const normalizedValue = normalizeFingerprintValue(value);
   const parsedValue = Number(normalizedValue);
 
   return Number.isFinite(parsedValue) ? parsedValue : 0;
 };
 
-const getFingerprintDataFromBody = (body, prefix) => {
+const getFingerprintDataFromBody = (
+  body: Record<string, unknown> | null | undefined,
+  prefix: string,
+) => {
   const requestBody = body || {};
   const baseId = normalizeFingerprintValue(requestBody[`${prefix}BaseId`]);
   const valCode = normalizeFingerprintValue(requestBody[`${prefix}ValCode`]);
-  const confidence = normalizeFingerprintConfidence(requestBody[`${prefix}Conf`]);
+  const confidence = normalizeFingerprintConfidence(
+    requestBody[`${prefix}Conf`],
+  );
 
   return {
     browserId: baseId || valCode,
@@ -36,7 +39,4 @@ const getFingerprintDataFromBody = (body, prefix) => {
   };
 };
 
-module.exports = {
-  getFingerprintDataFromBody,
-  normalizeFingerprintValue,
-};
+export { getFingerprintDataFromBody, normalizeFingerprintValue };

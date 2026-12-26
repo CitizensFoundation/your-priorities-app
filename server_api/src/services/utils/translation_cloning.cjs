@@ -3,7 +3,7 @@ const { Op } = require("sequelize");
 const async = require('async');
 const _ = require('lodash');
 const fs = require('fs');
-const request = require("../../utils/requestCompat.cjs");
+const request = require("../../utils/requestCompat.js").default;
 const farmhash = require('farmhash');
 const fixTargetLocale = require('./translation_helpers.cjs').fixTargetLocale;
 

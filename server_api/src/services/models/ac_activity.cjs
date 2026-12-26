@@ -3,7 +3,7 @@ const { Op } = require("sequelize");
 
 const log = require('../../utils/logger.cjs');
 const queue = require('../workers/queue.cjs');
-const toJson = require('../utils/to_json.cjs');
+const toJson = require('../utils/to_json.js').default;
 const commonIndexForActivitiesAndNewsFeeds = require('../engine/news_feeds/activity_and_item_index_definitions.cjs').commonIndexForActivitiesAndNewsFeeds;
 const _ = require('lodash');
 

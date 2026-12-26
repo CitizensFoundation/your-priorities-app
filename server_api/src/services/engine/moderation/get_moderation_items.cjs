@@ -1,7 +1,7 @@
 const queue = require('../../workers/queue.cjs');
 const { Op } = require("sequelize");
 const models = require("../../../models/index.cjs");
-const i18n = require('../../utils/i18n.cjs');
+const i18n = require('../../utils/i18n.js').default;
 const async = require('async');
 const moment = require('moment');
 const log = require('../../../utils/logger.cjs');

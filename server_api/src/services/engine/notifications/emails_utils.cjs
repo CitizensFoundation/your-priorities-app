@@ -5,13 +5,13 @@ var async = require("async");
 var path = require("path");
 var nodemailer = require("nodemailer");
 var ejs = require("ejs");
-var i18n = require("../../utils/i18n.cjs");
+var i18n = require("../../utils/i18n.js").default;
 var airbrake = null;
 
-const redisConnection = require("../../utils/redisConnection.cjs");
+const redisConnection = require("../../utils/redisConnection.js").default;
 
 if (process.env.AIRBRAKE_PROJECT_ID) {
-  airbrake = require("../../utils/airbrake.cjs");
+  airbrake = require("../../utils/airbrake.js").default;
 }
 
 var fs = require("fs");

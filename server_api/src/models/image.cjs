@@ -1,10 +1,10 @@
 "use strict";
 
-const request = require("../utils/requestCompat.cjs").defaults({ encoding: null });
+const request = require("../utils/requestCompat.js").default.defaults({ encoding: null });
 const fs = require("fs");
 const randomstring = require("randomstring");
 const log = require("../utils/logger.cjs");
-const toJson = require("../utils/to_json.cjs");
+const toJson = require("../utils/to_json.js").default;
 
 module.exports = (sequelize, DataTypes) => {
   const Image = sequelize.define(

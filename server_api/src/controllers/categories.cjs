@@ -3,7 +3,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 var auth = require('../authorization.cjs');
 var log = require('../utils/logger.cjs');
-var toJson = require('../utils/to_json.cjs');
+var toJson = require('../utils/to_json.js').default;
 
 var sendCategoryOrError = function (res, category, context, user, error, errorStatus) {
   if (error || !category) {

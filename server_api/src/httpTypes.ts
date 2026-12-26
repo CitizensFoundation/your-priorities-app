@@ -46,7 +46,10 @@ declare module "express-session" {
 export type YpRequest = Request<Record<string, string>>;
 
 /** Narrow the session before using its id in controllers that permit guests elsewhere. */
-export function requireUser(req: Request, res: Response): req is Request & { user: Express.User } {
+export function requireUser(
+  req: Request,
+  res: Response,
+): req is Request & { user: Express.User } {
   if (req.user) return true;
   res.sendStatus(401);
   return false;

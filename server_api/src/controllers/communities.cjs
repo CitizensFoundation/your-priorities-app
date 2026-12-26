@@ -3,7 +3,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
-var toJson = require("../utils/to_json.cjs");
+var toJson = require("../utils/to_json.js").default;
 var _ = require("lodash");
 var async = require("async");
 var crypto = require("crypto");
@@ -33,7 +33,7 @@ const {
 const {
   countAllModeratedItemsByCommunity,
 } = require("../services/engine/moderation/get_moderation_items.cjs");
-const { isValidDbId } = require("../utils/is_valid_db_id.cjs");
+const { isValidDbId } = require("../utils/is_valid_db_id.js");
 const { copyGroup, copyCommunity } = require("../utils/copy_utils.cjs");
 const { recountCommunity } = require("../utils/recount_utils.cjs");
 const {

@@ -49,7 +49,7 @@ import legacyPages from "./controllers/legacyPages.cjs";
 import nonSPArouter from "./controllers/nonSpa.cjs";
 import generateSitemap from "./utils/sitemap_generator.cjs";
 import generateManifest from "./utils/manifest_generator.cjs";
-import toJson from "./utils/to_json.cjs";
+import toJson from "./utils/to_json.js";
 import { createUrlPreviewRateLimitOptions } from "./services/urlPreviewRateLimiter.js";
 import sso from "passport-sso";
 import cors from "cors";

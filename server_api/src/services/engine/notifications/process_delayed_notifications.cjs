@@ -4,7 +4,7 @@ var async = require('async');
 var log = require('../../../utils/logger.cjs');
 var _ = require('lodash');
 var moment = require('moment');
-var i18n = require('../../utils/i18n.cjs');
+var i18n = require('../../utils/i18n.js').default;
 var Backend = require('i18next-fs-backend');
 var sendOneEmail = require('./emails_utils.cjs').sendOneEmail;
 

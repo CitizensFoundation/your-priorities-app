@@ -7,7 +7,7 @@ const log = require('../utils/logger.cjs');
 const _ = require("lodash");
 const {
   getFingerprintDataFromBody,
-} = require("../utils/fingerprint_data.cjs");
+} = require("../utils/fingerprint_data.js");
 
 const findCommunityAndDomainForPointFromGroup = (sequelize, options, callback) => {
   sequelize.models.Group.findOne({

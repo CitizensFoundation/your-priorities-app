@@ -2,7 +2,7 @@
 
 const async = require("async");
 const log = require('../utils/logger.cjs');
-const toJson = require('../utils/to_json.cjs');
+const toJson = require('../utils/to_json.js').default;
 const _ = require('lodash');
 
 const bcrypt = require('bcrypt');

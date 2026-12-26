@@ -3,7 +3,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
-var toJson = require("../utils/to_json.cjs");
+var toJson = require("../utils/to_json.js").default;
 var _ = require("lodash");
 var async = require("async");
 var crypto = require("crypto");
@@ -13,7 +13,7 @@ var s3multer = require("multer-s3");
 const {
   createS3Client,
   getPresignedPutObjectUrlForBucket,
-} = require("../utils/awsS3Client.cjs");
+} = require("../utils/awsS3Client.js");
 var getExportFileDataForGroup =
   require("../utils/export_utils.cjs").getExportFileDataForGroup;
 const exportGroupToDocx = require("../utils/docx_utils.cjs").exportGroupToDocx;
@@ -27,7 +27,7 @@ const getAllModeratedItemsByGroup =
   require("../services/engine/moderation/get_moderation_items.cjs").getAllModeratedItemsByGroup;
 const performSingleModerationAction =
   require("../services/engine/moderation/process_moderation_items.cjs").performSingleModerationAction;
-const request = require("../utils/requestCompat.cjs");
+const request = require("../utils/requestCompat.js").default;
 const {
   updateAnswerTranslation,
 } = require("../services/utils/translation_helpers.cjs");
@@ -49,7 +49,7 @@ const {
 const {
   countAllModeratedItemsByGroup,
 } = require("../services/engine/moderation/get_moderation_items.cjs");
-const { isValidDbId } = require("../utils/is_valid_db_id.cjs");
+const { isValidDbId } = require("../utils/is_valid_db_id.js");
 const { Sequelize } = require("sequelize");
 
 const getFromAnalyticsApi =

@@ -2,33 +2,14 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const Module = require("node:module");
 const { PassThrough } = require("node:stream");
 
-const sharpPath = require.resolve("sharp");
-const mimeTypesPath = require.resolve("mime-types");
-const awsLibStoragePath = require.resolve("@aws-sdk/lib-storage");
-const awsClientS3Path = require.resolve("@aws-sdk/client-s3");
-const multerSharpS3CompatPath = require.resolve("../utils/multerSharpS3Compat.cjs");
-
-const injectMockModule = (modulePath, moduleExports) => {
-  const mockModule = new Module(modulePath);
-  mockModule.filename = modulePath;
-  mockModule.loaded = true;
-  mockModule.exports = moduleExports;
-  require.cache[modulePath] = mockModule;
-};
+const { default: createStorage } = require("../utils/multerSharpS3Compat.js");
 
 const loadMulterSharpS3Compat = ({ mockSharp, mockMimeTypes }) => {
-  const originalSharpModule = require.cache[sharpPath];
-  const originalMimeTypesModule = require.cache[mimeTypesPath];
-  const originalAwsLibStorageModule = require.cache[awsLibStoragePath];
-  const originalAwsClientS3Module = require.cache[awsClientS3Path];
-  const originalCompatModule = require.cache[multerSharpS3CompatPath];
-
-  injectMockModule(sharpPath, mockSharp);
-  injectMockModule(mimeTypesPath, mockMimeTypes);
-  injectMockModule(awsLibStoragePath, {
+  return (options) => createStorage(options, {
+    sharp: mockSharp,
+    mime: mockMimeTypes,
     Upload: class MockUpload {
       constructor({ client, params }) {
         this.client = client;
@@ -42,51 +23,6 @@ const loadMulterSharpS3Compat = ({ mockSharp, mockMimeTypes }) => {
       abort() {}
     },
   });
-  injectMockModule(awsClientS3Path, {
-    DeleteObjectCommand: class MockDeleteObjectCommand {
-      constructor(input) {
-        this.input = input;
-      }
-    },
-  });
-  delete require.cache[multerSharpS3CompatPath];
-
-  const multerSharpS3Compat = require(multerSharpS3CompatPath);
-
-  return {
-    multerSharpS3Compat,
-    restore() {
-      delete require.cache[multerSharpS3CompatPath];
-
-      if (originalSharpModule) {
-        require.cache[sharpPath] = originalSharpModule;
-      } else {
-        delete require.cache[sharpPath];
-      }
-
-      if (originalMimeTypesModule) {
-        require.cache[mimeTypesPath] = originalMimeTypesModule;
-      } else {
-        delete require.cache[mimeTypesPath];
-      }
-
-      if (originalAwsLibStorageModule) {
-        require.cache[awsLibStoragePath] = originalAwsLibStorageModule;
-      } else {
-        delete require.cache[awsLibStoragePath];
-      }
-
-      if (originalAwsClientS3Module) {
-        require.cache[awsClientS3Path] = originalAwsClientS3Module;
-      } else {
-        delete require.cache[awsClientS3Path];
-      }
-
-      if (originalCompatModule) {
-        require.cache[multerSharpS3CompatPath] = originalCompatModule;
-      }
-    },
-  };
 };
 
 const createMockSharp = (requestedFormats) => {
@@ -148,11 +84,11 @@ const createMockS3 = ({ failKeys = [] } = {}) => {
   };
 };
 
-test("multerSharpS3Compat honors file.outputFormat over the default format", async (t) => {
+test("multerSharpS3Compat honors file.outputFormat over the default format", async () => {
   const requestedFormats = [];
   const { s3, uploads } = createMockS3();
 
-  const { multerSharpS3Compat, restore } = loadMulterSharpS3Compat({
+  const multerSharpS3Compat = loadMulterSharpS3Compat({
     mockSharp: createMockSharp(requestedFormats),
     mockMimeTypes: {
       contentType(format) {
@@ -160,7 +96,6 @@ test("multerSharpS3Compat honors file.outputFormat over the default format", asy
       },
     },
   });
-  t.after(restore);
 
   const storage = multerSharpS3Compat({
     s3,
@@ -196,12 +131,12 @@ test("multerSharpS3Compat honors file.outputFormat over the default format", asy
   assert.equal(result.mimetype, "image/gif");
 });
 
-test("multerSharpS3Compat rolls back earlier variants when a later upload fails", async (t) => {
+test("multerSharpS3Compat rolls back earlier variants when a later upload fails", async () => {
   const requestedFormats = [];
   const failingKey = "up/animated-large-2.gif";
   const { s3, deletedObjects } = createMockS3({ failKeys: [failingKey] });
 
-  const { multerSharpS3Compat, restore } = loadMulterSharpS3Compat({
+  const multerSharpS3Compat = loadMulterSharpS3Compat({
     mockSharp: createMockSharp(requestedFormats),
     mockMimeTypes: {
       contentType(format) {
@@ -209,7 +144,6 @@ test("multerSharpS3Compat rolls back earlier variants when a later upload fails"
       },
     },
   });
-  t.after(restore);
 
   const storage = multerSharpS3Compat({
     s3,
@@ -249,10 +183,10 @@ test("multerSharpS3Compat rolls back earlier variants when a later upload fails"
   ]);
 });
 
-test("_removeFile deletes every uploaded variant in a multi-variant upload", async (t) => {
+test("_removeFile deletes every uploaded variant in a multi-variant upload", async () => {
   const { s3, deletedObjects } = createMockS3();
 
-  const { multerSharpS3Compat, restore } = loadMulterSharpS3Compat({
+  const multerSharpS3Compat = loadMulterSharpS3Compat({
     mockSharp: createMockSharp([]),
     mockMimeTypes: {
       contentType(format) {
@@ -260,7 +194,6 @@ test("_removeFile deletes every uploaded variant in a multi-variant upload", asy
       },
     },
   });
-  t.after(restore);
 
   const storage = multerSharpS3Compat({
     s3,

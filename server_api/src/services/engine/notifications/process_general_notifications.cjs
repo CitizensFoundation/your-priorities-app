@@ -1,10 +1,10 @@
 var queue = require('../../workers/queue.cjs');
 const { Op } = require("sequelize");
 var models = require("../../../models/index.cjs");
-var truncate = require('../../utils/truncate_text.cjs');
+var truncate = require('../../utils/truncate_text.js').default;
 const async = require('async');
 const _ = require('lodash');
-var i18n = require('../../utils/i18n.cjs');
+var i18n = require('../../utils/i18n.js').default;
 const log = require("../../../utils/logger.cjs");
 
 var linkTo = function (url) {

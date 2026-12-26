@@ -4,13 +4,13 @@ var _ = require('lodash');
 const moment = require('moment');
 const skipEmail = false;
 const log = require('../../../utils/logger.cjs');
-const request = require("../../../utils/requestCompat.cjs");
+const request = require("../../../utils/requestCompat.js").default;
 const fs = require('fs');
 const { Upload } = require('@aws-sdk/lib-storage');
 const {
   createS3ClientForBucket,
   getPresignedGetObjectUrl,
-} = require('../../../utils/awsS3Client.cjs');
+} = require('../../../utils/awsS3Client.js');
 
 const downloadImage = (uri, filename, callback) => {
   request.head(uri, (err, res, body) => {

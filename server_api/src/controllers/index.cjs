@@ -1,7 +1,7 @@
 let express = require("express");
 let router = express.Router();
 let log = require("../utils/logger.cjs");
-let toJson = require("../utils/to_json.cjs");
+let toJson = require("../utils/to_json.js").default;
 let path = require("path");
 let fs = require("fs");
 const {

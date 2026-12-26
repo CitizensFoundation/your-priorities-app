@@ -8,9 +8,8 @@ import models from "../../../models/index.cjs";
 import ExcelJS from "exceljs";
 import log from "../../../utils/loggerTs.js";
 import { Upload } from "@aws-sdk/lib-storage";
-import s3Utils from "../../../utils/awsS3Client.cjs";
+import { createS3ClientForBucket, getPresignedGetObjectUrl } from "../../../utils/awsS3Client.js";
 
-const { createS3ClientForBucket, getPresignedGetObjectUrl } = s3Utils;
 
 const dbModels: Models = models;
 const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;

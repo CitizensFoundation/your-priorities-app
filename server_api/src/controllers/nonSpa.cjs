@@ -5,11 +5,11 @@ var models = require("../models/index.cjs");
 var auth = require('../authorization.cjs');
 var log = require('../utils/logger.cjs');
 const async = require('async');
-var toJson = require('../utils/to_json.cjs');
+var toJson = require('../utils/to_json.js').default;
 var url = require('url');
 var _ = require('lodash');
 const {getSharingParameters, getFullUrl, getSplitUrl} = require("../utils/sharing_parameters.cjs");
-const {isValidDbId} = require("../utils/is_valid_db_id.cjs");
+const {isValidDbId} = require("../utils/is_valid_db_id.js");
 
 const ITEM_LIMIT = 1000;
 

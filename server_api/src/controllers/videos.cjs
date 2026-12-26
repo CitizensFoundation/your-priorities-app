@@ -5,13 +5,13 @@ var multer = require("multer");
 var multerMultipartResolver = multer({ dest: "uploads/" }).single("file");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
-var toJson = require("../utils/to_json.cjs");
+var toJson = require("../utils/to_json.js").default;
 var queue = require("../services/workers/queue.cjs");
 const _ = require("lodash");
 const {
   getSpeechToTextSupportConfig,
   hasSpeechToTextSupport,
-} = require("../utils/speechToTextSupport.cjs");
+} = require("../utils/speechToTextSupport.js");
 
 router.get("/hasVideoUploadSupport", (req, res) => {
   const speechToTextConfig = getSpeechToTextSupportConfig();
