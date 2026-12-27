@@ -135,7 +135,9 @@ export class YpCollectionItemsList extends YpBaseElement {
     }
   }
 
-  _selectedItemChanged(event: MouseEvent) {
+  // The virtualizer renders each row with itself as the Lit event host.
+  private _selectedItemChanged = (event: MouseEvent) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const card = event.currentTarget as YpCollectionItemCard;
     const item = card.item;
 
@@ -156,12 +158,12 @@ export class YpCollectionItemsList extends YpBaseElement {
         }
       } else if (this.collectionItemType === "group" && item) {
         const group = item as YpGroupData;
-        window.appGlobals.cache.backToCommunityGroupItems[group.community_id] =
-          group;
-        window.appGlobals.cache.groupItemsCache[group.id] = group;
+        // Retain the scroll target. A card can have stale participation
+        // settings, so leave loading the group itself to the detail page.
+        window.appGlobals.cache.backToCommunityGroupItems[group.community_id] = group;
       }
     }
-  }
+  };
 
   scrollToItem(item: YpDatabaseItem | undefined) {
     if (item && this.sortedCollectionItems) {

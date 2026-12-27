@@ -1031,6 +1031,35 @@ test("community folders open from the domain, a shared link and the Back button"
   assert.ok(folderRequests() >= beforeReload + 2);
 });
 
+test("Back keeps the selected community visible in a long folder", async t => {
+  const { state, page, go } = await fixture(t);
+  state.folderCommunities.unshift(...Array.from({ length: 31 }, (_, i) =>
+    ({ ...state.community, id: i + 4, name: "District " + i })));
+  const child = 'a[href="/community/2"]';
+  await go("/community/3", 'a[href="/community/4"]');
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await click(page, child);
+  await waitFor(page, 'a[href="/group/1"]');
+  await page.goBack();
+  await page.waitForFunction(css => {
+    const rect = window.findYP(css)[0]?.getBoundingClientRect();
+    return rect && rect.top < innerHeight && rect.bottom > 0 && scrollY > 0;
+  }, {}, child);
+  assert.equal(new URL(page.url()).pathname, "/community/3");
+});
+
+test("opening a group from a community applies the current participation settings", async t => {
+  const { state, page, go } = await fixture(t);
+  await go("/community/2", 'a[href="/group/1"]');
+  state.group.configuration.hideNewPost = true;
+  state.group.configuration.canVote = false;
+  await click(page, 'a[href="/group/1"]');
+  await waitFor(page, ".up-vote-icon");
+  assert.equal(await page.evaluate(() => window.findYP("yp-post-card-add").length), 0);
+  assert.equal(await page.evaluate(() =>
+    (window.findYP<YpGroup>("yp-group")[0].collection as YpGroupData).configuration.canVote), false);
+});
+
 test("project lists keep long titles and controls within tablet and desktop widths", async t => {
   const site = await fixture(t, 768, 960);
   const { page, state } = site;

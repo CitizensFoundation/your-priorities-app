@@ -231,6 +231,14 @@ export class YpCommunity extends YpCollection {
         (this.collection as YpCommunityData).Domain!
       );
     }
+    // Folders and children share one route. The list is rebuilt on Back,
+    // so wait for its virtualizer before restoring the selected child.
+    const folder = this.collection;
+    if (folder && this.isFolder && window.appGlobals.cache.backToFolderCommunityItems[folder.id]) {
+      requestAnimationFrame(() => {
+        if (folder === this.collection && this._isCurrentCollection(folder.id)) this.scrollToGroupItem();
+      });
+    }
   }
 
   _openHelpPageIfNeededOnce() {

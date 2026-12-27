@@ -52,6 +52,7 @@ export async function startFixture() {
     votes: new Map<number, { id: number; post_id: number; value: number; user_id: number; Post: { group_id: number } }>(),
     searchDelays: new Map<string, number>(),
     pageSize: 100,
+    folderCommunities: [community],
     requestedAssets: [] as string[],
     requests: [] as { method: string; url: string; body: string }[],
     uploads: [] as { kind: string; contentType?: string; bytes: Buffer }[],
@@ -102,7 +103,8 @@ export async function startFixture() {
       if (path === "/api/domains/1") return json(res, { ...domain, Communities: [folder] });
       if (path === "/api/communities/3") return json(res, folder);
       if (path === "/api/communities/3/communityFolders") return json(res, {
-        ...folder, Communities: [{ ...community, Domain: undefined, in_community_folder_id: 3 }],
+        ...folder, Communities: state.folderCommunities.map(child =>
+          ({ ...child, Domain: undefined, in_community_folder_id: 3 })),
       });
       if (path === "/api/communities/2") return json(res, {
         ...community, CommunityFolder: folder, Groups: [group],
