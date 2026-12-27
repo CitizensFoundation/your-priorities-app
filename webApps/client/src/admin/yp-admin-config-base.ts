@@ -8,7 +8,7 @@ import {
   TemplateResult,
   PropertyValueMap,
 } from "lit";
-import { property, customElement, query } from "lit/decorators.js";
+import { property, customElement, query, state } from "lit/decorators.js";
 import "@material/web/button/filled-button.js";
 import "@material/web/progress/circular-progress.js";
 import "@material/web/tabs/tabs.js";
@@ -28,7 +28,6 @@ import { YpForm } from "../common/yp-form.js";
 import "../common/yp-form.js";
 //import { YpEmojiSelector } from './@yrpri/common/yp-emoji-selector.js';
 import { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
-import { MdCircularProgress } from "@material/web/progress/circular-progress.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
 import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
@@ -62,6 +61,8 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
 
   @property({ type: Boolean })
   configChanged = false;
+
+  @state() private saving = false;
 
   @property({ type: String })
   method = "POST";
@@ -387,8 +388,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         <md-filled-button
           raised
           class="saveButton"
-          ?disabled="${!this.configChanged ||
-          this.disableSaveButtonForCollection}"
+          ?disabled="${this.saving || !this.configChanged || this.disableSaveButtonForCollection}"
           @click="${this._save}"
           >${this.saveText || ""}</md-filled-button
         >
@@ -396,7 +396,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       <div>
         <md-circular-progress
           id="spinner"
-          hidden
+          ?hidden="${!this.saving}"
           indeterminate
           closed="${!this.configChanged}"
         ></md-circular-progress>
@@ -1293,20 +1293,25 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   async _save(event: CustomEvent) {
     event.preventDefault();
     event.stopPropagation();
+    if (this.saving) return;
     this.beforeSave();
-    console.error("Saving collection", this.collection);
     const form = this.$$("#form") as YpForm;
+    if (!form.validate()) {
+      this.fire("yp-form-invalid");
+      this._showErrorDialog(this.t("form.invalid"));
+      return;
+    }
 
-    if (form.validate()) {
-      (this.$$("#spinner") as MdCircularProgress).hidden = false;
-      await form.submit();
-      (this.$$("#spinner") as MdCircularProgress).hidden = true;
+    this.saving = true;
+    try {
+      if (!await form.submit()) {
+        this._showErrorDialog(this.t(navigator.onLine ? "submissionFailed" : "youAreOfflineCantSend"));
+        return;
+      }
       this.sendUpdateCollectionEvents();
       this.afterSave();
-    } else {
-      this.fire("yp-form-invalid");
-      const error = this.t("form.invalid");
-      this._showErrorDialog(error);
+    } finally {
+      this.saving = false;
     }
   }
 

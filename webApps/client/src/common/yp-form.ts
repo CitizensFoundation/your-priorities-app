@@ -207,34 +207,17 @@ export class YpForm extends YpBaseElement {
     return valid;
   }
 
-  /**
-   * Submits the form.
-   *
-   * @param {Event=} event
-   * @return {void}
-   */
-  async submit(event: CustomEvent | undefined = undefined) {
-    // We are not using this form for submission, so always cancel its event.
-    if (event) {
-      event.preventDefault();
-    }
-
-    // If you've called this before distribution happened, bail out.
-    if (!this._form) {
-      return;
-    }
-
+  /** Resolve true only when this attempt emits yp-form-response. */
+  async submit(event?: CustomEvent): Promise<boolean> {
+    event?.preventDefault();
+    if (this.submitting || !this._form) return false;
     if (!this.validate()) {
       this.fire('yp-form-invalid');
-      return;
+      return false;
     }
 
-    // Remove any existing children in the submission form (from a previous
-    // submit).
     this.$$('#helper')!.textContent = '';
-
-    const json = this.serializeForm();
-    await this._makeAjaxRequest(json);
+    return this._makeAjaxRequest(this.serializeForm());
   }
 
   /**
@@ -300,8 +283,8 @@ export class YpForm extends YpBaseElement {
     return json;
   }
 
-  async _makeAjaxRequest(json: Record<string, string>) {
-    if (this.submitting || !this._form) return;
+  async _makeAjaxRequest(json: Record<string, string>): Promise<boolean> {
+    if (this.submitting || !this._form) return false;
     const url = this._form.getAttribute('action');
     const method = this._form.getAttribute('method')?.toUpperCase() || 'GET';
     const headers = { ...this.headers, 'content-type': 'application/x-www-form-urlencoded' };
@@ -314,22 +297,24 @@ export class YpForm extends YpBaseElement {
     try {
       if (!url) {
         this.fire('yp-form-error');
-        return;
+        return false;
       }
       const creatingPost = method === 'POST' && /^\/posts\/\d+$/.test(url);
       if (!navigator.onLine) {
         // Only the post editor may save a draft. Never broadcast credentials.
         this.fire('yp-form-error', creatingPost ? { offline: true, url, body } : { offline: true });
-        return;
+        return false;
       }
       const result = await window.serverApi.submitForm(url, method, headers, body);
-      if (!result || result.error || (creatingPost && !result.id)) {
+      if (!result || result.error || result.isError || (creatingPost && !result.id)) {
         this.fire('yp-form-error');
-      } else {
-        this.fire('yp-form-response', result);
+        return false;
       }
+      this.fire('yp-form-response', result);
+      return true;
     } catch {
       this.fire('yp-form-error');
+      return false;
     } finally {
       this.submitting = false;
     }
