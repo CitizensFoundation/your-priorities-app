@@ -159,7 +159,10 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   noMorePoints = false;
 
   private pointRequestSerial = 0;
-  private addedWhileLoading?: YpPointData[];
+  private changesWhileLoading?: {
+    added: YpPointData[];
+    replacements: Map<number, YpPointData>;
+  };
 
   get textValueUp() {
     if (this.$$("#up_point"))
@@ -732,6 +735,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   private readonly pointLayout = flow();
+  private readonly pointKey = (point: YpPointData) => point.id;
 
   renderPointList(
     type: PointComposer,
@@ -857,7 +861,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
             ? html`
                 <lit-virtualizer
                   id="list${type}"
-                  ${virtualList(points, this.renderPointItem.bind(this))}
+                  ${virtualList(points, this.renderPointItem.bind(this), this.pointKey)}
                   .layout=${this.pointLayout}
                   @rangeChanged=${this.scrollEvent}
                 ></lit-virtualizer>
@@ -1372,7 +1376,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
     const requestSerial = ++this.pointRequestSerial;
     const additions: YpPointData[] = [];
-    this.addedWhileLoading = additions;
+    const replacements = new Map<number, YpPointData>();
+    this.changesWhileLoading = { added: additions, replacements };
     this.fetchActive = true;
     let pointsWithCount: YpGetPointsResponse | void;
 
@@ -1382,7 +1387,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       )) as YpGetPointsResponse;
     } finally {
       if (requestSerial === this.pointRequestSerial) {
-        this.addedWhileLoading = undefined;
+        this.changesWhileLoading = undefined;
         this.fetchActive = false;
       }
     }
@@ -1394,7 +1399,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
     this.loadedPointIds = {};
     this.latestPointCreatedAt = undefined;
-    this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points]);
+    // A transcript completed after this request began is newer than its snapshot.
+    this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points])
+      .map(point => replacements.get(point.id) ?? point);
     // A ranked page can omit the confirmed point even when its count includes it.
     this.totalCount = missing.length
       ? Math.max(pointsWithCount.count, this.storedPoints.length, this.totalCount ?? 0)
@@ -1415,7 +1422,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   _postChanged() {
     this.pointRequestSerial += 1;
-    this.addedWhileLoading = undefined;
+    this.changesWhileLoading = undefined;
     this.fetchActive = false;
 
     // Remove any manually inserted points when the list is updated
@@ -1533,26 +1540,15 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this._clearScrollTrigger();
   }
 
-  _updatePointInLists(event: CustomEvent) {
-    const changedPoint = event.detail as YpPointData;
-    this.upPoints?.forEach((point, index) => {
-      if (point.id === changedPoint.id) {
-        this.upPoints![index] = changedPoint;
-      }
-    });
-
-    this.downPoints?.forEach((point, index) => {
-      if (point.id === changedPoint.id) {
-        this.downPoints![index] = changedPoint;
-      }
-    });
-
-    if (this.points && this.points.length > 0) {
-      this.points.forEach((point, index) => {
-        if (point.id === changedPoint.id) {
-          this.points![index] = changedPoint;
-        }
-      });
+  _updatePointInLists({ detail: point }: CustomEvent<YpPointData>) {
+    if (!this.loadedPointIds[point.id]) return;
+    this.changesWhileLoading?.replacements.set(point.id, point);
+    // The child has already updated its editor. Swap the backing records in
+    // place so the virtualizer can keep that editor mounted.
+    for (const list of [this.storedPoints, this.upPoints, this.downPoints, this.points]) {
+      if (!list) continue;
+      const index = list.findIndex(item => item.id === point.id);
+      if (index !== -1) list[index] = point;
     }
   }
 
@@ -1706,7 +1702,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (this.loadedPointIds[point.id]) return;
     this._preProcessPoints([point]);
     this.loadedPointIds[point.id] = true;
-    this.addedWhileLoading?.unshift(point);
+    this.changesWhileLoading?.added.unshift(point);
     this.storedPoints = [point, ...(this.storedPoints ?? [])];
     if (point.value > 0) this.storedUpPointsCount++;
     else this.storedDownPointsCount++;

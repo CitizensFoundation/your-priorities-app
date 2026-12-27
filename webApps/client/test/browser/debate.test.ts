@@ -2,6 +2,7 @@ import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testi
 import { YpTestHelpers } from "../../src/common/test/setup-app.js";
 import { YpOffline } from "../../src/yp-app/YpOffline.js";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
+import type { YpPoint } from "../../src/yp-point/yp-point.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import "../../src/yp-post/yp-post-actions.js";
 import type { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
@@ -366,6 +367,54 @@ describe("reviewing a queued argument on the open post", () => {
     expect(el.storedUpPointsCount).to.equal(100);
     expect(incremental).to.equal(0);
     expect(draft.value).to.equal("Still typing");
+  });
+
+  for (const wide of [true, false]) {
+    it(`keeps the completed transcript and its open editor after a new ${wide ? "desktop" : "mobile"} argument`, async () => {
+      window.serverApi.getPoints = async () => ({ points: [newPoint()], count: 1 });
+      const el = await debate(wide);
+      el._processStoredPoints();
+      await el.updateComplete;
+      const updated = newPoint();
+      updated.PointRevisions![0].content = "Completed transcript";
+      window.fetch = async (url, options) => String(url).endsWith("/15/audioTranscriptStatus")
+        ? Response.json({ point: updated }) : original(url, options);
+      el.$$(wide ? "#listDown" : "#listMobile")!.scrollIntoView();
+      await waitUntil(() => !!el.$$("#point15 yp-point"));
+      const editor = el.$$("#point15 yp-point") as YpPoint;
+      await editor._checkTranscriptStatus();
+      await editor.updateComplete;
+      expect(editor.isEditing).to.equal(true);
+      const field = editor.$$("#pointContentEditor") as HTMLInputElement;
+      expect(field.value).to.equal("Completed transcript");
+      field.value = "Author correction";
+      document.dispatchEvent(new CustomEvent("yp-update-points-for-post", {
+        detail: { postId: 1, point: newPoint(16) },
+      }));
+      await waitUntil(() => !!el.$$("#point16 yp-point"));
+      expect(el.storedPoints?.find(p => p.id === 15)?.latestContent).to.equal("Completed transcript");
+      expect((wide ? el.downPoints : el.points)?.find(p => p.id === 15)?.latestContent)
+        .to.equal("Completed transcript");
+      expect(el.$$("#point15 yp-point") === editor).to.equal(true);
+      expect(editor.isEditing).to.equal(true);
+      expect((editor.$$("#pointContentEditor") as HTMLInputElement).value).to.equal("Author correction");
+      expect(el.post.counter_points).to.equal(2);
+    });
+  }
+
+  it("preserves a transcript completed while a ranked snapshot is in flight", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint()], count: 101 });
+    const el = await debate();
+    let finish!: (reply: YpGetPointsResponse) => void;
+    window.serverApi.getPoints = () => new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
+    const refreshing = el._getNewPoints();
+    const updated = newPoint();
+    updated.PointRevisions![0].content = updated.latestContent = "Completed transcript";
+    el.dispatchEvent(new CustomEvent("yp-update-point-in-list", { detail: updated }));
+    finish({ points: [newPoint(16), newPoint()], count: 102 });
+    await refreshing;
+    expect(el.storedPoints?.find(p => p.id === 15)?.latestContent).to.equal("Completed transcript");
+    expect(el.post.counter_points).to.equal(102);
   });
 
   it("only counts new debate arguments from an incremental notification", async () => {
