@@ -1,8 +1,26 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
+const inputTypes = new Set([
+  "textfield", "textfieldlong", "textarea", "textarealong", "textareajson", "numberfield",
+]);
+const answerTypes = new Set([...inputTypes, "checkbox", "checkboxes", "radios", "dropdown"]);
+
 export class YpSurveyHelpers {
+  // Existing JSON forms use different casing for the same control.
+  static questionType(question: YpStructuredQuestionData) {
+    return question.type?.toLowerCase() || "textarea";
+  }
+
+  static isInputField(question: YpStructuredQuestionData) {
+    return inputTypes.has(this.questionType(question));
+  }
+
+  static isAnswerQuestion(question: YpStructuredQuestionData) {
+    return !!question?.type && answerTypes.has(this.questionType(question));
+  }
+
   private static options(question: YpStructuredQuestionData) {
-    switch (question.type) {
+    switch (this.questionType(question)) {
       case "radios": return question.radioButtons;
       case "checkboxes": return question.checkboxes;
       case "dropdown": return question.dropdownOptions;
@@ -26,7 +44,7 @@ export class YpSurveyHelpers {
     });
     return questions.map(question => {
       const copy = translated(question);
-      switch (question.type) {
+      switch (this.questionType(question)) {
         case "radios": copy.radioButtons = question.radioButtons?.map(translated); break;
         case "checkboxes": copy.checkboxes = question.checkboxes?.map(translated); break;
         case "dropdown": copy.dropdownOptions = question.dropdownOptions?.map(translated); break;

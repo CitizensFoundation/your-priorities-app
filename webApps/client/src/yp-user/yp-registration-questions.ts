@@ -11,7 +11,7 @@ import "@material/web/radio/radio.js";
 import "../yp-survey/yp-structured-question-edit.js";
 
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
-import { QuestionTranslations } from "../yp-survey/YpSurveyHelpers.js";
+import { QuestionTranslations, YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 @customElement("yp-registration-questions")
 export class YpRegistrationQuestions extends YpBaseElement {
@@ -247,7 +247,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
         if (
           !this.segments ||
           (this.selectedSegment &&
-            question.type !== "segment" &&
+            YpSurveyHelpers.questionType(question) !== "segment" &&
             question.segmentName === this.selectedSegment)
         ) {
           filteredQuestions.push(question);
@@ -321,18 +321,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
       const liveUniqueIdsAll: Array<any> = [];
       const uniqueIdsToElementIndexes: Record<string, number> = {};
       this.filteredQuestions.forEach((question, index) => {
-        if (
-          (question && question.type!.toLowerCase() === "textfield") ||
-          question.type!.toLowerCase() === "textfieldlong" ||
-          question.type!.toLowerCase() === "textarea" ||
-          question.type!.toLowerCase() === "textarealong" ||
-          question.type!.toLowerCase() === "numberfield" ||
-          question.type!.toLowerCase() === "checkbox" ||
-          question.type!.toLowerCase() === "textareajson" ||
-          question.type!.toLowerCase() === "checkboxes" ||
-          question.type!.toLowerCase() === "radios" ||
-          question.type!.toLowerCase() === "dropdown"
-        ) {
+        if (YpSurveyHelpers.isAnswerQuestion(question)) {
           if (
             !this.segments ||
             (this.selectedSegment &&
@@ -359,7 +348,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
     if (this.structuredQuestions) {
       const segments: Array<YpStructuredQuestionData> = [];
       this.structuredQuestions.forEach((question, index) => {
-        if (question.type!.toLowerCase() === "segment") {
+        if (YpSurveyHelpers.questionType(question) === "segment") {
           segments.push(question);
         }
       });

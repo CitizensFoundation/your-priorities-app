@@ -200,6 +200,51 @@ describe("Structured idea responses", () => {
     }
   });
 
+  for (const [type, value, choices] of [
+    ["Radios", "West", { radioButtons: [{ text: "West" }] }],
+    ["checkBox", true, {}],
+    ["CHECKBOXES", "East", { checkboxes: [{ text: "East" }, { text: "North" }], maxLength: 1 }],
+    ["dropDown", "South", { dropdownOptions: [{ text: "South" }] }],
+    ["NumberFIELD", 0, {}],
+  ] as const) {
+    it(`reads and restores required ${type} answers without changing the supplied schema`, async () => {
+      const question = { type, uniqueId: "answer", text: "Required", required: true, ...choices };
+      const editor = await fixture<YpStructuredQuestionEdit>(html`
+        <yp-structured-question-edit .index=${0} .question=${question}
+          .structuredAnswers=${[{ uniqueId: "answer", value }]}>
+        </yp-structured-question-edit>`);
+      expect(editor.checkValidity()).to.equal(true);
+      expect(editor.getAnswer()).to.deep.equal({ uniqueId: "answer", value });
+      if (type === "CHECKBOXES") {
+        const [first, second] = editor.shadowRoot!.querySelectorAll<HTMLInputElement>("md-checkbox");
+        expect(second.disabled).to.equal(true);
+        first.checked = false;
+        first.dispatchEvent(new Event("change"));
+        expect(editor.checkValidity()).to.equal(false);
+        expect(second.disabled).to.equal(false);
+        second.checked = true;
+        second.dispatchEvent(new Event("change"));
+        expect(editor.getAnswer()?.value).to.equal("North");
+      }
+      expect(question.type).to.equal(type);
+    });
+  }
+
+  it("keeps the original value when translating mixed-case options", async () => {
+    const question = { type: "Radios", uniqueId: "choice", text: "Choice", radioButtons: [{ text: "Yes" }] };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${question}></yp-structured-question-edit>`);
+    const radio = editor.$$("#structuredQuestionRadioGroup_0_0") as HTMLInputElement;
+    radio.checked = true;
+    radio.dispatchEvent(new Event("change"));
+    expect(editor.getAnswer()?.value).to.equal("Yes");
+    const translated = YpSurveyHelpers.translatedQuestions([editor.question], ["Val", "Já"])!;
+    expect(translated[0].radioButtons?.[0].text).to.equal("Já");
+    editor.question = { ...translated[0], type: "radios" };
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal("Yes");
+  });
+
   it("restores a required dropdown and retains the original choice when labels change", async () => {
     const question: YpStructuredQuestionData = {
       type: "dropdown", uniqueId: "area", text: "Area", required: true,

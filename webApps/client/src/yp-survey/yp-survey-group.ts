@@ -7,11 +7,7 @@ import "../yp-magic-text/yp-magic-text.js";
 import type { YpStructuredQuestionEdit } from "./yp-structured-question-edit.js";
 import "./yp-structured-question-edit.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
-
-const answerTypes = new Set([
-  "textfield", "textfieldlong", "textarea", "textarealong", "numberfield",
-  "checkbox", "textareajson", "checkboxes", "radios", "dropdown",
-]);
+import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
 
 @customElement("yp-survey-group")
 export class YpSurveyGroup extends YpBaseElement {
@@ -167,7 +163,7 @@ export class YpSurveyGroup extends YpBaseElement {
     let until = 0;
     editors.forEach((editor, index) => {
       editor.hidden = index < until;
-      if (editor.hidden || editor.question.type !== "radios") return;
+      if (editor.hidden || editor.questionType !== "radios") return;
       const target = editor.selectedSkipTarget?.replace(/]/g, "");
       if (!target) return;
       const to = editors.findIndex(({ question }, i) => i > index &&
@@ -242,7 +238,7 @@ export class YpSurveyGroup extends YpBaseElement {
     this.dirty = true;
     this.submitHidden = false;
     const editor = event.composedPath()[0] as YpStructuredQuestionEdit;
-    if (editor.question?.type === "radios") this.updateBranches();
+    if (editor.questionType === "radios") this.updateBranches();
     if (this.surveySubmitError === "form.invalid") {
       this.surveySubmitError = undefined;
       editor.classList.remove("error");
@@ -326,7 +322,7 @@ export class YpSurveyGroup extends YpBaseElement {
       this.uniqueIdsToElementIndexes = Object.create(null);
       questions.forEach((question, index) => {
         const { uniqueId } = question;
-        if (!uniqueId || !answerTypes.has(question.type?.toLowerCase())) return;
+        if (!uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return;
         this.liveQuestionIds.push(index);
         this.uniqueIdsToElementIndexes[uniqueId] = index;
         this.liveUniqueIds.push(uniqueId);

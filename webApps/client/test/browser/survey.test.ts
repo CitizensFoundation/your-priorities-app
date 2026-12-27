@@ -97,6 +97,36 @@ describe("Standalone surveys", () => {
     expect(requests).to.have.length(3);
   });
 
+  it("uses mixed-case radio branches for restored and changed answers", async () => {
+    const get = window.serverApi.getSurveyGroup;
+    const group = surveyGroup(721);
+    const fields = group.configuration.structuredQuestionsJson!;
+    Object.assign(fields[0], { type: "Radios" });
+    Object.assign(fields[3], { type: "checkBox" });
+    window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+    try {
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      const form = await loadSurvey();
+      expect(field(form, 1).hidden).to.equal(true);
+      field(form, 1).setAnswer("Old branch");
+      form._serializeAnswers();
+      expect(form.structuredAnswers).to.deep.equal(saved);
+      const select = (index: number) => {
+        const radio = field(form, 0).$$("#structuredQuestionRadioGroup_0_" + index) as HTMLInputElement;
+        radio.checked = true;
+        radio.dispatchEvent(new Event("change"));
+      };
+      select(1);
+      expect(field(form, 1).hidden).to.equal(false);
+      select(0);
+      expect(field(form, 1).hidden).to.equal(true);
+      form._serializeAnswers();
+      expect(form.structuredAnswers).to.deep.equal(saved);
+    } finally {
+      window.serverApi.getSurveyGroup = get;
+    }
+  });
+
   it("restores branching from a draft, reopens it and isolates the account on login", async () => {
     sessionStorage.setItem(key, JSON.stringify([...saved, null, { uniqueId: "obsolete", value: "old" }]));
     const form = await loadSurvey();

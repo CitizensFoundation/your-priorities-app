@@ -18,6 +18,7 @@ import { unsafeHTML } from "lit/directives/unsafe-html.js";
 
 import "./yp-simple-html-editor.js";
 
+import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
 import { YpSimpleHtmlEditor } from "./yp-simple-html-editor.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -77,8 +78,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     super.willUpdate(changes);
     const previous = changes.get("question") as YpStructuredQuestionData | undefined;
     if (changes.has("structuredAnswers") ||
-        (changes.has("question") && (previous?.uniqueId !== this.question.uniqueId ||
-          previous?.type !== this.question.type))) {
+        (changes.has("question") && (!previous || previous.uniqueId !== this.question.uniqueId ||
+          YpSurveyHelpers.questionType(previous) !== this.questionType))) {
       clearTimeout(this.debunceChangeEventTimer);
       this.draft = this.structuredAnswers?.find(answer =>
         answer?.uniqueId === this.question.uniqueId)?.value ?? this.question.value;
@@ -90,7 +91,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     if ((changes.has("question") || changes.has("structuredAnswers")) && this.draft != null) {
       this.setAnswer(this.draft);
     }
-    if (this.question.type === "checkboxes" && changes.has("disabled")) this.adjustCheckboxLimit();
+    if (this.questionType === "checkboxes" && changes.has("disabled")) this.adjustCheckboxLimit();
   }
 
   static override get styles() {
@@ -631,7 +632,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   override render(): TemplateResult | undefined | {} {
     let question: TemplateResult | undefined | {};
 
-    switch (this.question.type?.toLowerCase() || "textarea") {
+    switch (this.questionType) {
       case "textareajson":
       case "textarea":
         question = this.renderTextArea();
@@ -682,8 +683,12 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     this.longFocus = true;
   }
 
+  get questionType() {
+    return YpSurveyHelpers.questionType(this.question);
+  }
+
   get isNumberSubType() {
-    return this.question.subType === "number" || this.question.type === "numberField";
+    return this.question.subType === "number" || this.questionType === "numberfield";
   }
 
   _keyPressed(event: KeyboardEvent) {
@@ -817,15 +822,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   get isInputField() {
-    return (
-      this.question.type &&
-      (this.question.type.toLowerCase() === "textfield" ||
-        this.question.type.toLowerCase() === "textfieldlong" ||
-        this.question.type.toLowerCase() === "textarea" ||
-        this.question.type.toLowerCase() === "textarealong" ||
-        this.question.type.toLowerCase() === "textareajson" ||
-        this.question.type.toLowerCase() === "numberfield")
-    );
+    return YpSurveyHelpers.isInputField(this.question);
   }
 
   override focus() {
@@ -896,7 +893,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   private readValue(suppressNotFoundError: boolean) {
-    const { type } = this.question;
+    const type = this.questionType;
     const item = this.$$("#structuredQuestion_" + this.index);
     if (!item) {
       if (!suppressNotFoundError) console.warn("Missing question input", this.index);
@@ -928,7 +925,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     if (!item || value == null) return;
     this.draft = value;
     const text = String(value);
-    const { type } = this.question;
+    const type = this.questionType;
     if (this.isInputField) {
       if (this.question.richTextAllowed) (item as YpSimpleHtmlEditor).setRichValue(text);
       else (item as HTMLInputElement).value = text;
@@ -993,7 +990,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   _checkboxChanged(event: Event) {
     event.stopPropagation();
-    if (this.question.type === "checkboxes") {
+    if (this.questionType === "checkboxes") {
       const box = event.currentTarget as Checkbox;
       const detail = this.detailField(Number(box.id.split("_")[2]), false);
       if (detail) {

@@ -28,7 +28,7 @@ import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
 
 import "../yp-survey/yp-structured-question-edit.js";
-import { QuestionTranslations } from "../yp-survey/YpSurveyHelpers.js";
+import { QuestionTranslations, YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 import "../yp-edit-dialog/yp-edit-dialog.js";
 
@@ -2466,18 +2466,7 @@ export class YpPostEdit extends YpEditBase {
 
             group.configuration.structuredQuestionsJson!.forEach(
               (question, index) => {
-                if (
-                  question.type.toLowerCase() === "textfield" ||
-                  question.type.toLowerCase() === "textfieldlong" ||
-                  question.type.toLowerCase() === "textarea" ||
-                  question.type.toLowerCase() === "textarealong" ||
-                  question.type.toLowerCase() === "numberfield" ||
-                  question.type.toLowerCase() === "checkbox" ||
-                  question.type.toLowerCase() === "textareajson" ||
-                  question.type.toLowerCase() === "checkboxes" ||
-                  question.type.toLowerCase() === "radios" ||
-                  question.type.toLowerCase() === "dropdown"
-                ) {
+                if (YpSurveyHelpers.isAnswerQuestion(question)) {
                   this.liveQuestionIds.push(index);
                   this.uniqueIdsToElementIndexes[question.uniqueId!] = index;
                   this.liveUniqueIds.push(question.uniqueId!);
