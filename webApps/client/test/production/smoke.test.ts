@@ -262,6 +262,41 @@ test("deep links load the editor, emoji picker and post details on demand", asyn
   await checkScreen(page, "direct-post");
 });
 
+function featurePath(feature: string) {
+  const report: { chunks: { name: string; modules: string[] }[] } =
+    JSON.parse(readFileSync("test-results/production/size.json", "utf8"));
+  const chunk = report.chunks.find(chunk => chunk.modules.some(file => file.endsWith("/" + feature + ".js")));
+  assert.ok(chunk, "No chunk for " + feature);
+  return "/" + chunk.name;
+}
+
+for (const [route, tag] of [
+  ["/user/reset_password/", "yp-reset-password"],
+  ["/user/accept/invite/", "yp-accept-invite"],
+]) {
+  test(tag + " opens when the anonymous session check finishes during its download", async t => {
+    const { page, state, go } = await fixture(t);
+    const login = Promise.withResolvers<void>();
+    const dialog = Promise.withResolvers<void>();
+    state.holdResponses.set("/api/users/loggedInUser/isloggedin", login.promise);
+    state.holdResponses.set(featurePath(tag), dialog.promise);
+    try {
+      await go(route + "fixture-token");
+      await page.waitForFunction(() => window.appDialogs?.loadingDialogOpen);
+      assert.equal(await page.evaluate(() => window.appUser.hasCompletedInitialLoginCheck), false);
+      login.resolve();
+      await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    } finally {
+      login.resolve();
+      dialog.resolve();
+    }
+    await page.waitForFunction(name => window.findYP(name)[0]?.shadowRoot?.querySelector("md-dialog[open]") != null, {}, tag);
+    assert.equal(await page.evaluate(name => (window.findYP(name)[0] as HTMLElement & { token: string }).token, tag),
+      "fixture-token");
+    assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
+  });
+}
+
 test("login and ratings dialogs load when requested and release the loading status", async t => {
   const site = await fixture(t);
   const { page, state } = site;
@@ -806,11 +841,7 @@ for (const feature of ["yp-post", "yp-post-edit", "yp-dialog-ratings"]) {
   test("retries a failed " + feature + " download without reloading", async t => {
     const site = await fixture(t);
     const { page, state } = site;
-    const report: { chunks: { name: string; modules: string[] }[] } =
-      JSON.parse(readFileSync("test-results/production/size.json", "utf8"));
-    const chunk = report.chunks.find(chunk => chunk.modules.some(file => file.endsWith("/" + feature + ".js")));
-    assert.ok(chunk, "No chunk for " + feature);
-    const path = "/" + chunk.name;
+    const path = featurePath(feature);
     state.failAssets.add(path);
     state.userId = 7;
     if (feature === "yp-dialog-ratings") {

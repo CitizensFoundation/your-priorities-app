@@ -55,10 +55,13 @@ export async function startFixture() {
     requests: [] as { method: string; url: string; body: string }[],
     uploads: [] as { kind: string; contentType?: string; bytes: Buffer }[],
     failAssets: new Set<string>(),
+    holdResponses: new Map<string, Promise<void>>(),
   };
   async function serve(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url!, "http://localhost");
     const path = url.pathname;
+    const hold = state.holdResponses.get(path);
+    if (hold) await hold;
     if (path.startsWith("/api/") || path.startsWith("/upload/")) {
       const buffers: Buffer[] = [];
       for await (const item of req) buffers.push(item);

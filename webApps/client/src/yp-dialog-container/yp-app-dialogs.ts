@@ -292,13 +292,18 @@ export class YpAppDialogs extends YpBaseElement {
 
   override connectedCallback() {
     super.connectedCallback();
-    this.addGlobalListener("yp-logged-in", (event: CustomEvent) => {
-      if (!event.detail) {
+    let userId = window.appUser?.user?.id;
+    this.addGlobalListener("yp-logged-in", (event: CustomEvent<YpUserData | null>) => {
+      // A public link can start loading before the first anonymous login check.
+      // Only cancel a request when we actually leave a signed-in session.
+      const nextId = event.detail?.id;
+      if (userId != null && userId !== nextId) {
         this.hasLoggedInUser = false;
         this.retryLoad = undefined;
         this.loadingDialogOpen = false;
         this.dialogRequest++;
       }
+      userId = nextId;
     });
     this.fireGlobal('yp-app-dialogs-ready', this);
   }
