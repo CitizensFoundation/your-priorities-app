@@ -29,6 +29,9 @@ import { MdOutlinedTextField } from "@material/web/textfield/outlined-text-field
 
 //import { YpAutoTranslateDialog } from '../yp-dialog-container/yp-autotranslate-dialog.js';
 
+const pointComposers = ["Up", "Down", "Mobile"] as const;
+type PointComposer = typeof pointComposers[number];
+
 @customElement("yp-post-points")
 export class YpPostPoints extends YpBaseElementWithLogin {
   @property({ type: Boolean })
@@ -190,31 +193,16 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     else return "";
   }
 
-  _clearTextValueUp() {
-    if (this.$$("#up_point"))
-      (this.$$("#up_point") as MdOutlinedTextField).value = "";
-  }
-
   get textValueDown() {
     if (this.$$("#down_point"))
       return (this.$$("#down_point") as MdOutlinedTextField).value;
     else return "";
   }
 
-  _clearTextValueDown() {
-    if (this.$$("#down_point"))
-      (this.$$("#down_point") as MdOutlinedTextField).value = "";
-  }
-
   get textValueMobileUpOrDown() {
     if (this.$$("#mobile_point"))
       return (this.$$("#mobile_point") as MdOutlinedTextField).value;
     else return "";
-  }
-
-  _clearTextValueMobileUpOrDown() {
-    if (this.$$("#mobile_point"))
-      (this.$$("#mobile_point") as MdOutlinedTextField).value = "";
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>) {
@@ -596,7 +584,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   renderAudioUpload(
-    type: string,
+    type: PointComposer,
     hideAudio: boolean,
     hasCurrentAudio: string | undefined,
     uploadAudioPointHeader: string,
@@ -624,7 +612,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 buttonIcon="keyboard_voice"
                 .buttonText="${uploadAudioPointHeader}"
                 method="POST"
-                @success="${this._audioUpUploaded}"
+                @success="${this[`_audio${type}Uploaded`]}"
                 @file-upload-starting="${audioUploadStartingFunc}"
               >
               </yp-file-upload-icon>
@@ -644,7 +632,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   renderVideoUpload(
-    type: string,
+    type: PointComposer,
     hideVideo: boolean,
     hasCurrentVideo: string | undefined,
     uploadVideoHeader: string,
@@ -676,7 +664,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 buttonIcon="videocam"
                 .buttonText="${uploadVideoHeader}"
                 @success="${videoUploadedFunc}"
-                @error="${this._videoUploadError}"
+                @error="${(event: CustomEvent) => this._videoUploadError(event, type)}"
                 @file-upload-starting="${videoUploadStartingFunc}"
               >
               </yp-file-upload-icon>
@@ -800,7 +788,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   private readonly pointLayout = flow();
 
   renderPointList(
-    type: string,
+    type: PointComposer,
     header: string,
     alternativeHeader: string | undefined,
     headerTextType: string,
@@ -1190,12 +1178,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.audioUploadStartedMobile = true;
   }
 
-  _videoUploadError(event: CustomEvent) {
+  _videoUploadError(event: CustomEvent, type: PointComposer) {
     console.error("Video upload failed", event.detail);
-    // Reset video upload started flags so audio upload becomes available again
-    this.videoUploadStartedUp = false;
-    this.videoUploadStartedDown = false;
-    this.videoUploadStartedMobile = false;
+    this[`videoUploadStarted${type}`] = false;
     if (window.appDialogs && window.appDialogs.getDialogAsync) {
       window.appDialogs.getDialogAsync("masterToast", (toast: any) => {
         toast.labelText = this.t("errorUploading");
@@ -1448,54 +1433,30 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _clearVideo() {
-    this.uploadedVideoUpId = undefined;
-    this.uploadedVideoDownId = undefined;
-    this.uploadedVideoMobileId = undefined;
-    this.currentVideoId = undefined;
-    this.hideUpVideo = false;
-    this.hideDownVideo = false;
-    this.hideMobileVideo = false;
-    this.hideUpText = false;
-    this.hideDownText = false;
-    this.hideMobileText = false;
-    this.hideUpAudio = false;
-    this.hideDownAudio = false;
-    this.hideMobileAudio = false;
-    this.videoUploadStartedUp = false;
-    this.videoUploadStartedDown = false;
-    this.videoUploadStartedMobile = false;
-    if (this.$$("#videoFileUploadUp"))
-      (this.$$("#videoFileUploadUp") as YpFileUpload).clear();
-    if (this.$$("#videoFileUploadDown"))
-      (this.$$("#videoFileUploadDown") as YpFileUpload).clear();
-    if (this.$$("#videoFileUploadMobile"))
-      (this.$$("#videoFileUploadMobile") as YpFileUpload).clear();
+  private clearComposerMedia(type: PointComposer) {
+    this[`uploadedVideo${type}Id`] = undefined;
+    this[`uploadedAudio${type}Id`] = undefined;
+    this[`videoUploadStarted${type}`] = false;
+    this[`audioUploadStarted${type}`] = false;
+    this[`hasCurrent${type}Video`] = undefined;
+    this[`hasCurrent${type}Audio`] = undefined;
+    this[`hide${type}Video`] = false;
+    this[`hide${type}Audio`] = false;
+    this[`hide${type}Text`] = false;
+    for (const kind of ["video", "audio"]) {
+      const upload = this.$$(`#${kind}FileUpload${type}`) as YpFileUpload | null;
+      upload?.clear(true);
+    }
   }
 
-  _clearAudio() {
-    this.uploadedAudioUpId = undefined;
-    this.uploadedAudioDownId = undefined;
-    this.uploadedAudioMobileId = undefined;
-    this.currentAudioId = undefined;
-    this.hideUpAudio = false;
-    this.hideDownAudio = false;
-    this.hideMobileAudio = false;
-    this.hideUpText = false;
-    this.hideDownText = false;
-    this.hideMobileText = false;
-    this.hideUpVideo = false;
-    this.hideDownVideo = false;
-    this.hideMobileVideo = false;
-    this.audioUploadStartedUp = false;
-    this.audioUploadStartedDown = false;
-    this.audioUploadStartedMobile = false;
-    if (this.$$("#audioFileUploadUp"))
-      (this.$$("#audioFileUploadUp") as YpFileUpload).clear();
-    if (this.$$("#audioFileUploadDown"))
-      (this.$$("#audioFileUploadDown") as YpFileUpload).clear();
-    if (this.$$("#audioFileUploadMobile"))
-      (this.$$("#audioFileUploadMobile") as YpFileUpload).clear();
+  private clearSubmittedDraft(type: PointComposer, content: string, videoId?: number, audioId?: number) {
+    const field = this.$$(`#${type.toLowerCase()}_point`) as MdOutlinedTextField | null;
+    if (field?.value === content) field.value = "";
+    // Leave a new upload alone if the selection changed while saving.
+    if ((videoId || audioId) && this[`uploadedVideo${type}Id`] === videoId &&
+        this[`uploadedAudio${type}Id`] === audioId) {
+      this.clearComposerMedia(type);
+    }
   }
 
   _isAdminChanged() {
@@ -1589,8 +1550,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.downPoints = undefined;
     this.latestPointCreatedAt = undefined;
     this.storedPoints = undefined;
-    this._clearVideo();
-    this._clearAudio();
+    this.currentVideoId = this.currentAudioId = undefined;
+    for (const type of pointComposers) this.clearComposerMedia(type);
     this.loadedPointIds = {};
     this.loadMoreInProgress = false;
     this.noMorePoints = false;
@@ -1963,15 +1924,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         this.t("point.forAdded") +
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
-      this._clearTextValueUp();
     } else {
       this.newPointTextCombined =
         this.t("point.againstAdded") +
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
-      this._clearTextValueDown();
     }
-    this._clearTextValueMobileUpOrDown();
     this._insertNewPoint(point);
     this.post.counter_points = this.post.counter_points + 1;
     //TODO: Get working with a global dialog with  this.newPointTextCombined
@@ -1982,8 +1940,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     } else {
       window.appGlobals.activity("completed", "newPointAgainst");
     }
-    this._clearVideo();
-    this._clearAudio();
   }
 
   addPointUp() {
@@ -2042,6 +1998,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
     const owner = user.user.id;
     const post = this.post;
+    const composer = this.wide ? (value > 0 ? "Up" : "Down") : "Mobile";
     const current = () => this.isConnected && post === this.post && owner === user.user?.id;
     const error = (key: string) => this.fireGlobal("yp-open-toast", { text: this.t(key) });
     this.addPointDisabled = true;
@@ -2063,11 +2020,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           error("pendingSaveFailed");
           return;
         }
-        if (value > 0 && this.textValueUp === content) this._clearTextValueUp();
-        if (value < 0 && this.textValueDown === content) this._clearTextValueDown();
-        if (this.textValueMobileUpOrDown === content) this._clearTextValueMobileUpOrDown();
-        this._clearVideo();
-        this._clearAudio();
+        this.clearSubmittedDraft(composer, content, videoId, audioId);
         this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
         return;
       }
@@ -2079,10 +2032,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       }
       if (videoId || audioId) window.appGlobals.showSpeechToTextInfoIfNeeded();
       this._completeNewPointResponse(point);
+      this.clearSubmittedDraft(composer, content, videoId, audioId);
       this.requestUpdate();
     } catch {
       if (current()) error("submissionFailed");
     } finally {
+      this.currentVideoId = this.currentAudioId = undefined;
       this.addPointDisabled = false;
     }
   }
