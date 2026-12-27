@@ -15,6 +15,12 @@ import { YpAnalytics } from "./YpAnalytics.js";
 import { YpThemeManager } from "./YpThemeManager.js";
 import { YpSnackbar } from "./yp-snackbar.js";
 
+// Dropping a tracking event must not interrupt navigation or queue a write
+// for later delivery. User submissions handle their own failures separately.
+function trackInBackground(request: Promise<unknown>) {
+  void request.catch(() => undefined);
+}
+
 export class YpAppGlobals extends YpCodeBase {
   seenWelcome = false;
 
@@ -192,12 +198,12 @@ export class YpAppGlobals extends YpCodeBase {
   }
 
   sendVideoView(videoId: number | string) {
-    this.serverApi.sendVideoView({ videoId: videoId });
+    trackInBackground(this.serverApi.sendVideoView({ videoId: videoId }));
     this.activity("view", "video", videoId);
   }
 
   sendLongVideoView(videoId: number | string) {
-    this.serverApi.sendVideoView({ videoId: videoId, longPlaytime: true });
+    trackInBackground(this.serverApi.sendVideoView({ videoId: videoId, longPlaytime: true }));
     this.activity("view", "videoLong", videoId);
   }
 
@@ -211,12 +217,12 @@ export class YpAppGlobals extends YpCodeBase {
   }
 
   sendAudioListen(audioId: number | string) {
-    this.serverApi.sendAudioView({ audioId: audioId });
+    trackInBackground(this.serverApi.sendAudioView({ audioId: audioId }));
     this.activity("view", "audio", audioId);
   }
 
   sendLongAudioListen(audioId: number | string) {
-    this.serverApi.sendAudioView({ audioId: audioId, longPlaytime: true });
+    trackInBackground(this.serverApi.sendAudioView({ audioId: audioId, longPlaytime: true }));
     this.activity("view", "audioLong", audioId);
   }
 
@@ -596,10 +602,10 @@ export class YpAppGlobals extends YpCodeBase {
 
   postLoadGroupProcessing(group: YpGroupData) {
     if (this.originalQueryParameters["yu"]) {
-      this.serverApi.marketingTrackingOpen(
+      trackInBackground(this.serverApi.marketingTrackingOpen(
         group.id,
         this.originalQueryParameters
-      );
+      ));
       this.externalGoalTriggerGroupId = group.id;
       this.goalTriggerEvents = ["newPost", "newPointFor", "newPointAgainst"];
       this.originalQueryParameters["goalThreshold"] = 1;
@@ -617,10 +623,10 @@ export class YpAppGlobals extends YpCodeBase {
       if (
         this.externalGoalCounter == this.originalQueryParameters.goalThreshold
       ) {
-        this.serverApi.triggerTrackingGoal(
+        trackInBackground(this.serverApi.triggerTrackingGoal(
           this.externalGoalTriggerGroupId,
           this.originalQueryParameters
-        );
+        ));
       }
     }
   }
@@ -664,7 +670,7 @@ export class YpAppGlobals extends YpCodeBase {
       );
     }
 
-    this.serverApi.createActivityFromApp({
+    trackInBackground(this.serverApi.createActivityFromApp({
       actor: actor,
       type: type,
       object: object,
@@ -680,7 +686,7 @@ export class YpAppGlobals extends YpCodeBase {
       event_time: new Date().toISOString(),
       session_id: this.getSessionFromCookie(),
       user_agent: navigator.userAgent,
-    });
+    }));
 
     if (type === "completed" || type === "clicked") {
       this.checkExternalGoalTrigger(object as string);

@@ -79,11 +79,12 @@ export class YpResetPassword extends YpBaseElement {
     if (passwordField && passwordField.checkValidity() && passwordField.value) {
       const response = await window.serverApi.resetPassword(this.token, {
         password: passwordField.value,
-      });
+      }).catch(() => null);
 
-      //TODO Figure out the error here and test if it works
-      if (!response || (response.error && response.error == "not_found")) {
+      if (response?.error === "not_found") {
         this.fire("yp-error", this.t("errorResetTokenNotFoundOrUsed"));
+      } else if (!response?.id || response.error || response.isError) {
+        this.reportWriteFailure();
       } else {
         this.close();
         window.appGlobals.notifyUserViaToast(

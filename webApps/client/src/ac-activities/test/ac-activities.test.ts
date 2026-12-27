@@ -67,6 +67,36 @@ describe('AcActivities', () => {
     await element.updateComplete;
   });
 
+  it('keeps a failed deletion in the feed until the requested ID is confirmed', async () => {
+    const fetch = window.fetch;
+    const messages: string[] = [];
+    const toast = (event: Event) => messages.push((event as CustomEvent).detail.text);
+    document.addEventListener('yp-open-toast', toast);
+    element.activityIdToDelete = 2;
+    try {
+      const failed = [
+        async () => { throw new TypeError('connection lost'); },
+        async () => new Response(null, { status: 503 }),
+        async () => Response.json({ activityId: 1 }),
+        async () => Response.json({ activityId: 2, error: true }),
+      ];
+      for (const reply of failed) {
+        window.fetch = reply;
+        await element._reallyDelete();
+        expect(element.activities?.map(item => item.id)).to.deep.equal([1, 2, 3]);
+        expect(element.activityIdToDelete).to.equal(2);
+      }
+      expect(messages).to.have.length(failed.length);
+      window.fetch = async () => Response.json({ activityId: 2 });
+      await element._reallyDelete();
+      expect(element.activities?.map(item => item.id)).to.deep.equal([1, 3]);
+      expect(element.activityIdToDelete).to.equal(undefined);
+    } finally {
+      window.fetch = fetch;
+      document.removeEventListener('yp-open-toast', toast);
+    }
+  });
+
   it('passes the a11y audit', async () => {
     await expect(element).shadowDom.to.be.accessible();
   });

@@ -89,9 +89,12 @@ export class YpAcceptInvite extends YpBaseElement {
   }
 
   _inviteError(event: CustomEvent) {
-    if (event.detail.errorId && event.detail.errorId == 'acceptInvite') {
+    if (event.detail.errorId !== 'acceptInvite') return;
+    if (event.detail.response?.status === 404) {
       this.fire('yp-error', this.t('inviteNotFoundOrAlreadyUsed'));
       this.close();
+    } else {
+      this.reportWriteFailure();
     }
   }
 
@@ -135,9 +138,13 @@ export class YpAcceptInvite extends YpBaseElement {
 
   async _reallyAcceptInvite() {
     if (this.token) {
-      const response = (await window.serverApi.acceptInvite(
+      const response: YpAcceptInviteResponse | null = await window.serverApi.acceptInvite(
         this.token
-      )) as YpAcceptInviteResponse;
+      ).catch(() => {
+        // Offline requests never reach the global network-error handler.
+        if (!navigator.onLine) this.reportWriteFailure();
+        return null;
+      });
 
       if (!response?.redirectTo) return;
       window.appGlobals.notifyUserViaToast(

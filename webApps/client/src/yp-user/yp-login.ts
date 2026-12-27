@@ -1393,20 +1393,17 @@ export class YpLogin extends YpBaseElement {
 
       this._startSpinner();
 
-      const user = (await window.serverApi.registerAnonymously({
+      const user = await this.requestLogin(window.serverApi.registerAnonymously({
         groupId: window.appGlobals.currentAnonymousGroup.id,
         trackingParameters: window.appGlobals.originalQueryParameters,
         oneTimeLoginName: this.hasOneTimeLoginWithName
           ? this.oneTimeLoginName
           : null,
         registration_answers: registrationAnswers,
-      })) as YpUserData;
-
-      this._cancel();
-
-      this.isSending = false;
+      }));
 
       if (user) {
+        this._cancel();
         window.appGlobals.analytics.sendLoginAndSignup(
           user.id,
           "Signup Success",
@@ -1417,10 +1414,8 @@ export class YpLogin extends YpBaseElement {
           (this.$$("#dialogOneTimeWithName") as Dialog).close();
         }
         return true;
-      } else {
-        console.error("No user in anonymousLogin");
-        return false;
       }
+      return false;
     } else {
       console.error("No anon group in config");
       return false;
@@ -1660,6 +1655,7 @@ export class YpLogin extends YpBaseElement {
   //TODO: Test and make sure this works as expected
   _networkError(event: CustomEvent) {
     const response = event.detail.response;
+    if (!response?.url) return;
 
     if (response.url.indexOf("/api/users/register") > -1) {
       this.isSending = false;
@@ -1826,39 +1822,36 @@ export class YpLogin extends YpBaseElement {
       return (this.$$("#fullname") as HTMLInputElement).value.trim();
   }
 
-  async _registerUser() {
-    const user = (await window.serverApi.registerUser(
-      this.credentials!
-    )) as YpUserData;
-    this.isSending = false;
-    if (user) {
-      window.appGlobals.analytics.sendLoginAndSignup(
-        user.id,
-        "Signup Success",
-        "Email"
-      );
-      this._loginCompleted(user);
-      console.debug(
-        "Got register response for: " + user ? user.email : "unknown"
-      );
-      (this.$$("#createUserDialog") as Dialog).close();
-    } else {
-      this.fire("yp-error", this.t("user.alreadyRegisterred"));
-      console.error("No user in registerUser");
+  private async requestLogin(request: Promise<YpUserData | null>, errorKey?: string) {
+    try {
+      const user = await request;
+      if (user?.id) return user;
+      if (errorKey) this.fire("yp-error", this.t(errorKey));
+      else this.reportWriteFailure();
+    } catch {
+      this.reportWriteFailure();
+    } finally {
+      this.isSending = false;
+      this.userSpinner = false;
     }
+    return undefined;
+  }
+
+  async _registerUser() {
+    const user = await this.requestLogin(
+      window.serverApi.registerUser(this.credentials!), "user.alreadyRegisterred"
+    );
+    if (!user) return;
+    window.appGlobals.analytics.sendLoginAndSignup(user.id, "Signup Success", "Email");
+    this._loginCompleted(user);
+    (this.$$("#createUserDialog") as Dialog).close();
   }
 
   async _loginUser() {
-    const user = (await window.serverApi.loginUser(
-      this.credentials!
-    )) as YpUserData;
-    this.isSending = false;
-    if (user) {
-      this._loginCompleted(user);
-    } else {
-      this.fire("yp-error", this.t("user.loginNotAuthorized"));
-      console.error("No user in loginUser");
-    }
+    const user = await this.requestLogin(
+      window.serverApi.loginUser(this.credentials!), "user.loginNotAuthorized"
+    );
+    if (user) this._loginCompleted(user);
   }
 
   _validateAndSend(registerMode: boolean) {

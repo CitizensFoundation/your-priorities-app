@@ -461,15 +461,7 @@ export class AcActivities extends YpBaseElementWithLogin {
   }
 
   _removeActivityId(activityId: number) {
-    if (this.activities) {
-      for (let i = 0; i < this.activities.length; i++) {
-        if (this.activities[i].id == activityId) {
-          this.activities.splice(i, 1);
-        }
-      }
-    }
-    //TODO: See if this needed
-    //this.$$("#activitiesList").fire("iron-resize");
+    this.activities = this.activities?.filter(item => item.id !== activityId);
   }
 
   _deleteActivity(event: CustomEvent) {
@@ -504,15 +496,18 @@ export class AcActivities extends YpBaseElementWithLogin {
       collectionId = this.postId;
     }
 
-    if (type && collectionId && this.activityIdToDelete) {
-      await window.serverApi.deleteActivity(
-        type,
-        collectionId,
-        this.activityIdToDelete
-      );
-      this._removeActivityId(this.activityIdToDelete);
-      this.activityIdToDelete = undefined;
-      this.requestUpdate();
+    const activityId = this.activityIdToDelete;
+    if (type && collectionId && activityId) {
+      const generation = this.feedGeneration;
+      const result = await window.serverApi.deleteActivity(type, collectionId, activityId)
+        .catch(() => null);
+      if (generation !== this.feedGeneration) return;
+      if (!result || result.error || result.isError || result.activityId !== activityId) {
+        this.reportWriteFailure();
+        return;
+      }
+      this._removeActivityId(activityId);
+      if (this.activityIdToDelete === activityId) this.activityIdToDelete = undefined;
     } else {
       console.error("No activity found to delete");
     }

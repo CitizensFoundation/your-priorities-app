@@ -130,16 +130,17 @@ export class YpForgotPassword extends YpBaseElement {
 
         const response = await window.serverApi.forgotPassword({
           email: email.value,
-        });
+        }).catch(() => null);
 
         this.isSending = false;
-
-        if (response) {
-          window.appGlobals.notifyUserViaToast(
-            this.t("user.forgotPasswordEmailHasBeenSent")
-          );
-          this.emailHasBeenSent = true;
+        if (response !== true) {
+          this.reportWriteFailure();
+          return false;
         }
+        window.appGlobals.notifyUserViaToast(
+          this.t("user.forgotPasswordEmailHasBeenSent")
+        );
+        this.emailHasBeenSent = true;
       }
       return true;
     } else {

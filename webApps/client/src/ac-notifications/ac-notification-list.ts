@@ -383,7 +383,13 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   }
 
   async _reallyMarkAllAsViewed() {
-    await window.serverApi.setNotificationsAllAsViewed();
+    const userId = window.appUser?.user?.id;
+    const saved = await window.serverApi.setNotificationsAllAsViewed().catch(() => null);
+    if (window.appUser?.user?.id !== userId) return;
+    if (saved !== true) {
+      this.reportWriteFailure();
+      return;
+    }
     this._handleUnViewedCount(0);
     this._setAllLocalCurrentAsViewed();
   }
@@ -414,11 +420,14 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   }
 
   async _setAsViewed(body: { viewedIds: Array<number> }) {
-    const setAsViewResponse = (await window.serverApi.setNotificationsAsViewed(
-      body
-    )) as AcNotificationsSetAsViewedResponse;
-    this._handleUnViewedCount(setAsViewResponse.unViewedCount);
-    const viewedIds = setAsViewResponse.viewedIds;
+    const userId = window.appUser?.user?.id;
+    const result: AcNotificationsSetAsViewedResponse | null =
+      await window.serverApi.setNotificationsAsViewed(body).catch(() => null);
+    // This runs automatically as items become visible. Keep unread state on failure.
+    if (window.appUser?.user?.id !== userId || !Array.isArray(result?.viewedIds) ||
+        !Number.isInteger(result.unViewedCount)) return;
+    this._handleUnViewedCount(result.unViewedCount);
+    const viewedIds = result.viewedIds;
     if (this.notifications) {
       this.notifications.forEach((notification, index, theArray) => {
         if (viewedIds.indexOf(notification.id) > -1) {

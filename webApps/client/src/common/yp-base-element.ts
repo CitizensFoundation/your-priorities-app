@@ -301,6 +301,12 @@ export class YpBaseElement extends LitElement {
     this.fire(eventName, data, document);
   }
 
+  protected reportWriteFailure() {
+    this.fireGlobal("yp-open-toast", {
+      text: this.t(navigator.onLine ? "submissionFailed" : "youAreOfflineCantSend"),
+    });
+  }
+
   addListener(
     name: string,
     callback: Function,

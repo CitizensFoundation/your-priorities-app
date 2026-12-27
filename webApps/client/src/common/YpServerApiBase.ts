@@ -44,12 +44,10 @@ export class YpServerApiBase extends YpCodeBase {
     }
     // A generic write could contain credentials or have non-repeatable effects.
     // Only the originating editor knows if a draft can be offered for review.
-    if (!navigator.onLine && ["POST", "PATCH", "PUT", "DELETE"].includes(
-      options.method?.toUpperCase() ?? ""
-    )) {
+    const isWrite = ["POST", "PATCH", "PUT", "DELETE"].includes(options.method?.toUpperCase() ?? "");
+    if (isWrite && !navigator.onLine) {
       if (showUserError) this.showToast(this.t("youAreOfflineCantSend"));
-      if (throwError) throw new Error("offline");
-      return null;
+      throw new Error("offline");
     }
     let response: Response;
     try {
@@ -57,6 +55,8 @@ export class YpServerApiBase extends YpCodeBase {
     } catch (error) {
       if (options.signal?.aborted || throwError) throw error;
       this.fireGlobal("yp-network-error", { showUserError, errorId });
+      // A caller may treat a resolved write as permission to discard its draft.
+      if (isWrite) throw error;
       return null;
     }
     options.signal?.throwIfAborted();

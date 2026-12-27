@@ -2198,17 +2198,20 @@ export class YpPostEdit extends YpEditBase {
       return;
     }
 
+    const postId = this.post.id;
     this.deletingHeaderImage = true;
     try {
-      await window.serverApi.apiAction(
-        `/api/images/${this.post.id}/${headerImageId}/deleteImageFromPost`,
+      const result = await window.serverApi.apiAction(
+        `/api/images/${postId}/${headerImageId}/deleteImageFromPost`,
         "DELETE",
         {}
-      );
+      ).catch(() => null);
+      if (this.post?.id !== postId || this._currentHeaderImageId !== headerImageId) return;
+      if (!result || result.error || result.isError) {
+        this.reportWriteFailure();
+        return;
+      }
       this._clearPersistedHeaderImage();
-    } catch (error) {
-      console.error("Failed to delete header image", error);
-      window.appGlobals.showToast(this.t("error"));
     } finally {
       this.deletingHeaderImage = false;
     }

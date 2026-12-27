@@ -535,7 +535,10 @@ export class YpAppUser extends YpCodeBase {
   }
 
   async setLocale(locale: string) {
-    await this.serverApi.setLocale({ locale: locale });
+    const saved = await this.serverApi.setLocale({ locale }).catch(() => null);
+    if (saved !== true) {
+      this.showToast(this.t(navigator.onLine ? "submissionFailed" : "youAreOfflineCantSend"));
+    }
   }
 
   cancelLoginPolling() {

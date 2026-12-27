@@ -1,5 +1,7 @@
 import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testing/pure";
 import { YpBaseElement } from "../../src/common/yp-base-element.js";
+import { AcNotificationList } from "../../src/ac-notifications/ac-notification-list.js";
+import { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
 import { YpOffline } from "../../src/yp-app/YpOffline.js";
@@ -69,6 +71,77 @@ afterEach(() => {
   window.fetch = realFetch;
   Reflect.deleteProperty(navigator, "onLine");
   clearPending();
+});
+
+describe("failed writes", () => {
+  it("keeps a persisted idea cover on failed deletion", async () => {
+    const editor = new YpPostEdit();
+    editor.post = { ...idea(), cover_media_type: "image", PostHeaderImages: [{ id: 20 }] } as YpPostData;
+    window.fetch = async () => new Response(null, { status: 503 });
+    await editor._deleteCoverImage();
+    expect(editor._currentHeaderImageId).to.equal(20);
+    expect(editor.deletingHeaderImage).to.equal(false);
+    window.fetch = async () => { throw new TypeError("connection lost"); };
+    await editor._deleteCoverImage();
+    expect(editor._currentHeaderImageId).to.equal(20);
+    window.fetch = async () => Response.json({ message: "Image removed from collection" });
+    await editor._deleteCoverImage();
+    expect(editor._currentHeaderImageId).to.equal(undefined);
+  });
+
+  it("keeps unread counts on failure and applies only confirmed notification IDs", async () => {
+    const list = new AcNotificationList();
+    list.notifications = [1, 2].map(id => ({ id, viewed: false } as AcNotificationData));
+    list.unViewedCount = 2;
+    const selected = { viewedIds: [1] };
+    window.fetch = async () => new Response(null, { status: 503 });
+    await list._reallyMarkAllAsViewed();
+    expect(list.unViewedCount).to.equal(2);
+    window.fetch = async () => { throw new TypeError("connection lost"); };
+    await list._setAsViewed(selected);
+    await list._reallyMarkAllAsViewed();
+    expect(list.notifications.map(item => item.viewed)).to.eql([false, false]);
+    expect(list.unViewedCount).to.equal(2);
+    window.fetch = async () => Response.json({ ...selected, unViewedCount: 1 });
+    await list._setAsViewed(selected);
+    expect(list.notifications.map(item => item.viewed)).to.eql([true, false]);
+    expect(list.unViewedCount).to.equal(1);
+    window.fetch = async () => new Response("OK");
+    await list._reallyMarkAllAsViewed();
+    expect(list.unViewedCount).to.equal(0);
+    expect(list.notifications.every(item => item.viewed)).to.equal(true);
+  });
+
+  it("reports a failed language preference write without undoing the local choice", async () => {
+    const notices: string[] = [];
+    window.appUser.serverApi = window.serverApi;
+    window.appUser.showToast = text => { notices.push(text); };
+    window.appGlobals.locale = "fr";
+    window.fetch = async () => { throw new TypeError("connection lost"); };
+    await window.appUser.setLocale("fr");
+    expect(window.appGlobals.locale).to.equal("fr");
+    expect(notices).to.have.length(1);
+    window.fetch = async () => new Response("OK");
+    await window.appUser.setLocale("fr");
+    expect(notices).to.have.length(1);
+  });
+
+  it("rejects offline and failed transports even for silent writes, without queuing them", async () => {
+    const failed = new TypeError("connection lost");
+    let requests = 0;
+    window.fetch = async () => { requests++; throw failed; };
+    for (const method of ["POST", "patch", "PUT", "DELETE"]) {
+      const send = () => window.serverApi.submitForm("/private", method, {}, "sensitive");
+      setOnline(false);
+      const before = requests;
+      expect(await send().catch(error => error.message)).to.equal("offline");
+      expect(requests).to.equal(before);
+      setOnline(true);
+      expect(await send().catch(error => error)).to.equal(failed);
+    }
+    expect(offline.pending()).to.be.empty;
+    expect(await window.serverApi.isloggedin()).to.equal(null);
+  });
 });
 
 describe("confirmed votes", () => {
@@ -324,7 +397,8 @@ describe("offline review", () => {
     localStorage.setItem("yp-pending-v2-321-corrupt", "{");
     expect(offline.pending()).to.have.length(0);
     setOnline(false);
-    await window.serverApi.submitForm("/users/login", "POST", {}, "password=test");
+    expect(await window.serverApi.submitForm("/users/login", "POST", {}, "password=test")
+      .catch(error => error.message)).to.equal("offline");
     expect(offline.pending()).to.have.length(0);
     expect(offline.save({ ...pending, targetId: -1 }, account)).to.be.false;
     expect(offline.save(pending, account)).to.be.true;

@@ -934,13 +934,16 @@ export class YpPoint extends YpBaseElement {
   async _saveEdit() {
     const editor = this.$$("#pointContentEditor") as HTMLInputElement;
     const content = editor ? editor.value : this.editText;
-    const point = (await window.serverApi.updatePoint(this.point.id, {
-      content,
-    })) as YpPointData;
-    if (point) {
-      this._setLatestContentFromPointRevisions(point);
-      this.point = point;
+    const pointId = this.point.id;
+    const point = await window.serverApi.updatePoint(pointId, { content }).catch(() => null);
+    if (this.point.id !== pointId || !this.isEditing) return;
+    if (!point || point.error || point.isError || point.id !== pointId) {
+      this.reportWriteFailure();
+      return;
     }
+    if (editor && editor.value !== content) return;
+    this._setLatestContentFromPointRevisions(point);
+    this.point = point;
     this.isEditing = false;
   }
 
@@ -950,24 +953,22 @@ export class YpPoint extends YpBaseElement {
   }
 
   async _saveAdminCommentEdit() {
+    const pointId = this.point.id;
+    const content = this.editAdminCommentText ?? "";
     const response = await window.serverApi.updatePointAdminComment(
-      this.group.id,
-      this.point.id,
-      {
-        content: this.editAdminCommentText,
-      }
-    );
-
-    if (response) {
-      if (!this.point.public_data) this.point.public_data = {};
-      this.point.public_data.admin_comment = {
-        text: response.content,
-      };
-      this.point = JSON.parse(JSON.stringify(this.point));
-      this.isAdminCommentEditing = false;
-      this.hasAdminComments = true;
+      this.group.id, pointId, { content }
+    ).catch(() => null);
+    if (this.point.id !== pointId || !this.isAdminCommentEditing) return;
+    if (!response || response.error || response.isError || response.content !== content) {
+      this.reportWriteFailure();
+      return;
     }
+    if ((this.editAdminCommentText ?? "") !== content) return;
+    if (!this.point.public_data) this.point.public_data = {};
+    this.point.public_data.admin_comment = { text: response.content };
+    this.point = { ...this.point };
     this.isAdminCommentEditing = false;
+    this.hasAdminComments = true;
   }
 
   _deletePoint() {
@@ -983,11 +984,14 @@ export class YpPoint extends YpBaseElement {
   }
 
   async _reallyDeletePoint() {
-    await window.serverApi.deletePoint(this.point.id);
-
-    this.fire("yp-point-deleted", { pointId: this.point.id });
-    //TODO: Check if we need this
-    //this.point = undefined;
+    const pointId = this.point.id;
+    const deleted = await window.serverApi.deletePoint(pointId).catch(() => null);
+    if (this.point.id !== pointId) return;
+    if (deleted !== true) {
+      this.reportWriteFailure();
+      return;
+    }
+    this.fire("yp-point-deleted", { pointId });
   }
 
   _reportPoint() {
