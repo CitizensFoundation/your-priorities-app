@@ -324,7 +324,7 @@ interface YpGroupConfiguration extends YpCollectionConfiguration {
   defaultLocationLongLat?: string;
   customTitleQuestionText?: string;
   hideSharing?: boolean;
-  maxNumberOfGroupVotes?: number;
+  maxNumberOfGroupVotes?: number | string | null;
   allowAdminsToDebate?: boolean;
   hideGroupLevelTabs?: boolean;
   dataForVisualizationJson?: YpGroupDataVizData;

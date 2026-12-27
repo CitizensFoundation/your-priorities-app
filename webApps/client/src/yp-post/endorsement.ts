@@ -33,9 +33,18 @@ export function registerAuthorEndorsement(post: YpPostData, savedGroupId?: numbe
   window.appUser.updateEndorsementForPost(post.id, { ...vote, group_id: groupId });
 }
 
+// The admin form stores numeric settings as text. Zero and absent values
+// mean unlimited. Keep malformed limits distinct so replay can fail safely.
+export function groupVoteLimit(raw: unknown) {
+  if (raw == null) return 0;
+  if (typeof raw !== "string" && typeof raw !== "number") return undefined;
+  const limit = Number(raw);
+  return Number.isSafeInteger(limit) && limit >= 0 ? limit : undefined;
+}
+
 export function voteBlockedByLimit(current: number, requested: number, used?: number, limit?: number) {
   // At the limit, allow undo in either direction and switching a positive vote.
-  return current <= 0 && current !== requested && !!limit && (used ?? 0) >= limit;
+  return current <= 0 && current !== requested && limit != null && limit > 0 && (used ?? 0) >= limit;
 }
 
 export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) {

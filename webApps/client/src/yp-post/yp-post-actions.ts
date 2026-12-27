@@ -1,5 +1,5 @@
 import { html, css, PropertyValues } from "lit";
-import { ConfirmedVote, claimVote, confirmVote, countVote, isConfirmedVote, voteBlockedByLimit } from "./endorsement.js";
+import { ConfirmedVote, claimVote, confirmVote, countVote, groupVoteLimit, isConfirmedVote, voteBlockedByLimit } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
@@ -138,7 +138,7 @@ export class YpPostActions extends YpBaseElement {
       this.voteMessage = undefined;
       this.endorsementButtons = config?.endorsementButtons ?? "hearts";
       this.smallerIcons = !["hearts", "hats"].includes(this.endorsementButtons);
-      this.maxNumberOfGroupVotes = config?.maxNumberOfGroupVotes;
+      this.maxNumberOfGroupVotes = groupVoteLimit(config?.maxNumberOfGroupVotes);
       this.syncVote();
     }
   }
@@ -587,7 +587,7 @@ export class YpPostActions extends YpBaseElement {
       if (!navigator.onLine) {
         const saved = offline?.save({
           kind: "vote", targetId: post.id, groupId: post.group_id, method,
-          groupVoteLimit: Number(this.maxNumberOfGroupVotes) || undefined,
+          groupVoteLimit: this.maxNumberOfGroupVotes || undefined,
           body: JSON.stringify(body), summary: post.name,
         }, ownerId);
         this.voteMessage = saved ? "pendingSaved" : "pendingSaveFailed";

@@ -1,4 +1,4 @@
-import { countPositiveVotes } from "../yp-post/endorsement.js";
+import { countPositiveVotes, groupVoteLimit } from "../yp-post/endorsement.js";
 import { YpServerApi } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
@@ -702,7 +702,7 @@ export class YpAppUser extends YpCodeBase {
     this._updateEndorsementPostsIndex(this.user);
     this.endorsementChecks?.forEach(changed => changed.add(postId));
 
-    if (group?.configuration?.maxNumberOfGroupVotes) {
+    if (group && groupVoteLimit(group.configuration?.maxNumberOfGroupVotes)) {
       this.calculateVotesLeftForGroup(group);
     } else {
       if (groupId) this.groupCurrentVoteCountIndex[groupId] = this.countVotesForGroup(groupId);
@@ -720,8 +720,9 @@ export class YpAppUser extends YpCodeBase {
     const count = this.countVotesForGroup(group.id);
     this.groupCurrentVoteCountIndex[group.id] = count;
 
-    if (lastVoteCount !== count) {
-      const text = `${this.t("youHaveUsed")} ${count} ${this.t("ofNumber")} ${group.configuration.maxNumberOfGroupVotes} ${this.t("votesForGroup")}`;
+    const limit = groupVoteLimit(group.configuration?.maxNumberOfGroupVotes);
+    if (limit && lastVoteCount !== count) {
+      const text = `${this.t("youHaveUsed")} ${count} ${this.t("ofNumber")} ${limit} ${this.t("votesForGroup")}`;
       window.appDialogs?.getDialogAsync("masterToast", (toast: YpSnackbar) => {
         toast.labelText = text;
         toast.open = true;

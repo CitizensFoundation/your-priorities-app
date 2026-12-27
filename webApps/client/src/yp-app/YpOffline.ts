@@ -1,5 +1,5 @@
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
-import { claimVote, confirmVote, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
+import { claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
 
 type SendResult = "sent" | "account" | "failed" | "changed" | "limit" | "closed" | "recorded";
 
@@ -53,11 +53,8 @@ function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknow
       ("error" in settings && settings.error) || ("isError" in settings && settings.isError)) return "failed";
   if ("canVote" in settings && settings.canVote === false) return "closed";
   if (item.method === "DELETE") return;
-  const raw = "maxNumberOfGroupVotes" in settings ? settings.maxNumberOfGroupVotes : undefined;
-  if (raw == null) return;
-  const limit = Number(raw);
-  if ((typeof raw !== "number" && typeof raw !== "string") ||
-      !Number.isSafeInteger(limit) || limit < 0) return "failed";
+  const limit = groupVoteLimit("maxNumberOfGroupVotes" in settings ? settings.maxNumberOfGroupVotes : undefined);
+  if (limit === undefined) return "failed";
   const used = window.appUser.groupCurrentVoteCountIndex[item.groupId];
   if (voteBlockedByLimit(existing?.value ?? 0, value, used, limit)) return "limit";
   return undefined;

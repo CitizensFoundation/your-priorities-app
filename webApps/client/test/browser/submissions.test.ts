@@ -197,6 +197,30 @@ describe("confirmed votes", () => {
     expect(window.appUser.endorsementPostsIndex[43].value).to.equal(1);
   });
 
+  it("treats a text zero as unlimited and still enforces a positive text limit", async () => {
+    const first = idea(), second = idea(44);
+    first.Group.configuration.maxNumberOfGroupVotes = "0";
+    second.Group.configuration.maxNumberOfGroupVotes = "0";
+    const original = window.appDialogs;
+    const messages: string[] = [];
+    window.appDialogs = { getDialogAsync: (name: string) => messages.push(name) } as unknown as typeof original;
+    try {
+      const a = await actions(first), b = await actions(second);
+      window.fetch = async (_, init) => Response.json(vote(JSON.parse(String(init?.body)).post_id));
+      expect(a.votingStateDisabled).to.equal(false);
+      await Promise.all([a.generateEndorsement(1), b.generateEndorsement(1)]);
+      expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(2);
+      window.appUser.calculateVotesLeftForGroup(first.Group);
+      expect(messages).to.be.empty;
+      const third = idea(45);
+      third.Group.configuration.maxNumberOfGroupVotes = "2";
+      const limited = await actions(third);
+      expect(limited.votingStateDisabled).to.equal(true);
+    } finally {
+      window.appDialogs = original;
+    }
+  });
+
   it("serializes a limited group's last vote and synchronizes duplicate views and cached records", async () => {
     const one = idea();
     const two = idea(44);
