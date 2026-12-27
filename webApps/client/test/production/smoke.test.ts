@@ -970,6 +970,41 @@ test("the worker caches versioned assets only and serves the offline page only o
   await capture(page, "offline");
 });
 
+test("authors can record after posting text and switch media after cancelling an upload", async t => {
+  const { state, page, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  Object.assign(state.group.configuration, { allowPointAudioUploads: true, allowPointVideoUploads: true });
+  await go("/post/41", "#up_point");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  const visible = () => page.evaluate(() => ["audio", "video"].map(kind =>
+    window.findYP("#" + kind + "FileUploadUp")[0].shadowRoot!.querySelector("#button")!.checkVisibility()));
+  assert.deepEqual(await visible(), [true, true]);
+  await page.evaluate(() => window.findYP("#up_point")[0].shadowRoot!.querySelector("textarea")!.focus());
+  await page.keyboard.type("Safer crossings");
+  await page.waitForFunction(() => window.findYP(".submitButton[is-up]")[0].checkVisibility());
+  assert.deepEqual(await visible(), [false, false]);
+  await click(page, ".submitButton[is-up]", "yp-post-points");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 1);
+  assert.deepEqual(await visible(), [true, true]);
+  for (const kind of ["audio", "video"]) {
+    const host = "#" + kind + "FileUploadUp";
+    const upload = Promise.withResolvers<void>();
+    state.holdResponses.set("/api/" + kind + "s/1/createAndGetPreSignedUploadUrl", upload.promise);
+    try {
+      await page.evaluate((selector, kind) => {
+        const control = window.findYP<YpFileUpload>(selector)[0];
+        control._dataFromMediaRecorder(new File(["recording"], "clip.mp4", { type: kind + "/mp4" }));
+      }, host, kind);
+      await click(page, ".statusRow > md-icon-button", host);
+      assert.deepEqual(await visible(), [true, true]);
+    } finally {
+      upload.resolve();
+    }
+  }
+  assert.equal(state.uploads.length, 0);
+});
+
 test("a group recording limit stored as a string stops the argument camera automatically", async t => {
   const { state, page, go } = await fixture(t, 1280, 920);
   state.userId = 7;

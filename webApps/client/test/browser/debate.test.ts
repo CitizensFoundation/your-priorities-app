@@ -129,6 +129,32 @@ describe("independent argument composers", () => {
     });
   }
 
+  for (const side of ["Up", "Down", "Mobile"] as const) {
+    it(`can switch recording types after cancelling an active ${side} upload`, async () => {
+      const el = await debate(side !== "Mobile");
+      if (side !== "Mobile") attach(el, side === "Up" ? "Down" : "Up", "audio", 35);
+      for (const kind of ["audio", "video"] as const) {
+        let finish!: (response: Response) => void;
+        window.fetch = async (url, options) => String(url).includes("/createAndGetPreSignedUploadUrl")
+          ? new Promise(resolve => { finish = resolve; }) : original(url, options);
+        const control = el.$$("#" + kind + "FileUpload" + side) as YpFileUpload;
+        const file = new File(["recording"], "clip.mp4", { type: kind + "/mp4" }) as YpUploadFileData;
+        control._fileChange({ target: { files: [file] } });
+        await control.updateComplete;
+        await el.updateComplete;
+        expect(el[`${kind}UploadStarted${side}`]).to.equal(true);
+        expect(mediaHidden(el, side)).to.eql([kind === "video", kind === "audio"]);
+        control.shadowRoot!.querySelector<HTMLElement>(".statusRow > md-icon-button")!.click();
+        finish(Response.json({ presignedUrl: "/unused", [kind + "Id"]: 12 }));
+        await el.updateComplete;
+        expect(el[`${kind}UploadStarted${side}`]).to.equal(false);
+        expect(control.files).to.be.empty;
+        expect(mediaHidden(el, side)).to.eql([false, false]);
+        if (side !== "Mobile") expect(side === "Up" ? el.uploadedAudioDownId : el.uploadedAudioUpId).to.equal(35);
+      }
+    });
+  }
+
   it("only releases submitted media, including on mobile", async () => {
     const el = await debate();
     attach(el, "Up", "audio", 20);

@@ -538,14 +538,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     type: PointComposer,
     hideAudio: boolean,
     hasCurrentAudio: string | undefined,
-    uploadAudioPointHeader: string,
-    uploadedVideoId: number | undefined,
-    videoUploadStarted: boolean,
-    audioUploadStartingFunc: Function
+    uploadAudioPointHeader: string
   ) {
     return this.post.Group.configuration?.allowPointAudioUploads
       ? html`
-          <div ?hidden="${hideAudio || uploadedVideoId != undefined || videoUploadStarted}" class="uploadSection">
+          <div ?hidden="${hideAudio}" class="uploadSection">
             <div
               class="layout vertical center-center"
               ?hidden="${!this.isLoggedIn}"
@@ -563,8 +560,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 buttonIcon="keyboard_voice"
                 .buttonText="${uploadAudioPointHeader}"
                 method="POST"
-                @success="${this[`_audio${type}Uploaded`]}"
-                @file-upload-starting="${audioUploadStartingFunc}"
+                @success=${(event: CustomEvent) => this.setComposerUpload(type, "audio", event.detail.audioId)}
+                @file-upload-starting=${() => { this[`audioUploadStarted${type}`] = true; }}
+                @file-upload-complete=${() => { this[`audioUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
             </div>
@@ -587,15 +585,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     hideVideo: boolean,
     hasCurrentVideo: string | undefined,
     uploadVideoHeader: string,
-    videoUploadedFunc: Function,
-    uploadedVideoId: number | undefined,
-    uploadedAudioId: number | undefined,
-    audioUploadStarted: boolean,
-    videoUploadStartingFunc: Function
+    uploadedVideoId: number | undefined
   ) {
     return this.post.Group.configuration?.allowPointVideoUploads
       ? html`
-          <div ?hidden="${hideVideo || uploadedAudioId != undefined || audioUploadStarted}" class="uploadSection">
+          <div ?hidden="${hideVideo}" class="uploadSection">
             <div
               class="layout vertical center-center self-start"
               ?hidden="${!this.isLoggedIn}"
@@ -614,9 +608,10 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 method="POST"
                 buttonIcon="videocam"
                 .buttonText="${uploadVideoHeader}"
-                @success="${videoUploadedFunc}"
+                @success=${(event: CustomEvent) => this.setComposerUpload(type, "video", event.detail.videoId)}
                 @error="${(event: CustomEvent) => this._videoUploadError(event, type)}"
-                @file-upload-starting="${videoUploadStartingFunc}"
+                @file-upload-starting=${() => { this[`videoUploadStarted${type}`] = true; }}
+                @file-upload-complete=${() => { this[`videoUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
             </div>
@@ -746,17 +741,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     label: string | undefined,
     textValue: string,
     hasCurrentVideo: string | undefined,
-    videoUploadedFunc: Function,
     uploadVideoHeader: string,
     uploadedVideoId: number | undefined,
     pointFocusFunction: Function,
     hasCurrentAudio: string | undefined,
     uploadAudioPointHeader: string,
     uploadedAudioId: number | undefined,
-    videoUploadStarted: boolean,
-    audioUploadStarted: boolean,
-    videoUploadStartingFunc: Function,
-    audioUploadStartingFunc: Function,
     addPointFunc: Function,
     points: Array<YpPointData> | undefined,
     mobile = false
@@ -767,8 +757,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const hasVideo = uploadedVideoId != null || !!hasCurrentVideo;
     const hasAudio = uploadedAudioId != null || !!hasCurrentAudio;
     const hideText = hasVideo || hasAudio;
-    const hideVideo = hasAudio || hasText;
-    const hideAudio = hasVideo || hasText;
+    const hideVideo = hasAudio || hasText || this[`audioUploadStarted${type}`];
+    const hideAudio = hasVideo || hasText || this[`videoUploadStarted${type}`];
     const canSubmit = hasText || uploadedVideoId != null || uploadedAudioId != null;
     const missingMobilePointDirection = mobile && !this.hasMobilePointDirectionSelected;
 
@@ -825,20 +815,13 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                     hideVideo,
                     hasCurrentVideo,
                     uploadVideoHeader,
-                    videoUploadedFunc,
-                    uploadedVideoId,
-                    uploadedAudioId,
-                    audioUploadStarted,
-                    videoUploadStartingFunc
+                    uploadedVideoId
                   )}
                   ${this.renderAudioUpload(
                     type,
                     hideAudio,
                     hasCurrentAudio,
-                    uploadAudioPointHeader,
-                    uploadedVideoId,
-                    videoUploadStarted,
-                    audioUploadStartingFunc
+                    uploadAudioPointHeader
                   )}
                 </div>
               </md-filled-text-field>
@@ -978,17 +961,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.labelUp,
                       this.textValueUp,
                       this.hasCurrentUpVideo,
-                      this._videoUpUploaded,
                       this.t("uploadVideoPointFor"),
                       this.uploadedVideoUpId,
                       this.focusUpPoint,
                       this.hasCurrentUpAudio,
                       this.t("uploadAudioPointFor"),
                       this.uploadedAudioUpId,
-                      this.videoUploadStartedUp,
-                      this.audioUploadStartedUp,
-                      this._videoUpUploadStarting,
-                      this._audioUpUploadStarting,
                       this.addPointUp,
                       this.upPoints
                     )
@@ -1003,17 +981,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.labelDown,
                       this.textValueDown,
                       this.hasCurrentDownVideo,
-                      this._videoDownUploaded,
                       this.t("uploadVideoPointAgainst"),
                       this.uploadedVideoDownId,
                       this.focusDownPoint,
                       this.hasCurrentDownAudio,
                       this.t("uploadAudioPointAgainst"),
                       this.uploadedAudioDownId,
-                      this.videoUploadStartedDown,
-                      this.audioUploadStartedDown,
-                      this._videoDownUploadStarting,
-                      this._audioDownUploadStarting,
                       this.addPointDown,
                       this.downPoints
                     )
@@ -1033,17 +1006,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 this.labelMobileUpOrDown,
                 this.textValueMobileUpOrDown,
                 this.hasCurrentMobileVideo,
-                this._videoMobileUploaded,
                 this.t("uploadVideoPointAgainst"),
                 this.uploadedVideoMobileId,
                 this.focusMobilePoint,
                 this.hasCurrentMobileAudio,
                 this.t("uploadAudioPointAgainst"),
                 this.uploadedAudioMobileId,
-                this.videoUploadStartedMobile,
-                this.audioUploadStartedMobile,
-                this._videoMobileUploadStarting,
-                this._audioMobileUploadStarting,
                 this.addMobilePointUpOrDown,
                 this.points,
                 true
@@ -1087,40 +1055,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.fire("yp-open-login");
   }
 
-  _videoUpUploaded(event: CustomEvent) {
-    this.uploadedVideoUpId = event.detail.videoId;
-  }
-
-  _videoDownUploaded(event: CustomEvent) {
-    this.uploadedVideoDownId = event.detail.videoId;
-  }
-
-  _videoMobileUploaded(event: CustomEvent) {
-    this.uploadedVideoMobileId = event.detail.videoId;
-  }
-
-  _videoUpUploadStarting() {
-    this.videoUploadStartedUp = true;
-  }
-
-  _videoDownUploadStarting() {
-    this.videoUploadStartedDown = true;
-  }
-
-  _videoMobileUploadStarting() {
-    this.videoUploadStartedMobile = true;
-  }
-
-  _audioUpUploadStarting() {
-    this.audioUploadStartedUp = true;
-  }
-
-  _audioDownUploadStarting() {
-    this.audioUploadStartedDown = true;
-  }
-
-  _audioMobileUploadStarting() {
-    this.audioUploadStartedMobile = true;
+  private setComposerUpload(type: PointComposer, kind: "audio" | "video", id: number | null) {
+    if (kind === "audio") this[`uploadedAudio${type}Id`] = id ?? undefined;
+    else this[`uploadedVideo${type}Id`] = id ?? undefined;
+    // Clearing an uploader can also emit a null ID without an active request.
+    if (id == null) this[`${kind}UploadStarted${type}`] = false;
   }
 
   _videoUploadError(event: CustomEvent, type: PointComposer) {
@@ -1134,18 +1073,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     } else {
       this.fire("yp-error", { message: this.t("errorUploading") });
     }
-  }
-
-  _audioUpUploaded(event: CustomEvent) {
-    this.uploadedAudioUpId = event.detail.audioId;
-  }
-
-  _audioDownUploaded(event: CustomEvent) {
-    this.uploadedAudioDownId = event.detail.audioId;
-  }
-
-  _audioMobileUploaded(event: CustomEvent) {
-    this.uploadedAudioMobileId = event.detail.audioId;
   }
 
   get mobileScrollOffset() {

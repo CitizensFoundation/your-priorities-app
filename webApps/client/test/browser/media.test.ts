@@ -45,8 +45,8 @@ it("passes the group's audio and video point limits through the upload controls"
   };
   points.post = { Group: { configuration } } as unknown as YpPostData;
   const controls = await fixture(html`<div>
-    ${points.renderAudioUpload("Up", false, undefined, "Audio", undefined, false, () => {})}
-    ${points.renderVideoUpload("Up", false, undefined, "Video", () => {}, undefined, undefined, false, () => {})}
+    ${points.renderAudioUpload("Up", false, undefined, "Audio")}
+    ${points.renderVideoUpload("Up", false, undefined, "Video", undefined)}
   </div>`);
   const recorder = await fixture<YpMediaRecorder>(html`<yp-media-recorder></yp-media-recorder>`);
   const dialogs = window.appDialogs;
