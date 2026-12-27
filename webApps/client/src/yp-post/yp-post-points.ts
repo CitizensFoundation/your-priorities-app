@@ -89,15 +89,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   @property({ type: Number })
   currentVideoId: number | undefined;
 
-  @property({ type: Boolean })
-  hideUpVideo = false;
-
-  @property({ type: Boolean })
-  hideDownVideo = false;
-
-  @property({ type: Boolean })
-  hideMobileVideo = false;
-
   @property({ type: Number })
   uploadedAudioUpId: number | undefined;
 
@@ -109,15 +100,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   @property({ type: Number })
   currentAudioId: number | undefined;
-
-  @property({ type: Boolean })
-  hideUpAudio = false;
-
-  @property({ type: Boolean })
-  hideDownAudio = false;
-
-  @property({ type: Boolean })
-  hideMobileAudio = false;
 
   @property({ type: Boolean })
   videoUploadStartedUp = false;
@@ -136,15 +118,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   @property({ type: Boolean })
   audioUploadStartedMobile = false;
-
-  @property({ type: Boolean })
-  hideUpText = false;
-
-  @property({ type: Boolean })
-  hideDownText = false;
-
-  @property({ type: Boolean })
-  hideMobileText = false;
 
   @property({ type: Boolean })
   selectedPointForMobile = false;
@@ -229,29 +202,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       changedProperties.has("post")
     ) {
       this._pointUpOrDownSelectedChanged();
-    }
-
-    if (changedProperties.has("hasCurrentUpVideo")) {
-      this._hasCurrentUpVideo();
-    }
-
-    if (changedProperties.has("hasCurrentDownVideo")) {
-      this._hasCurrentDownVideo();
-    }
-
-    if (changedProperties.has("hasCurrentMobileVideo")) {
-      this._hasCurrentMobileVideo();
-    }
-    if (changedProperties.has("hasCurrentUpAudio")) {
-      this._hasCurrentUpAudio();
-    }
-
-    if (changedProperties.has("hasCurrentDownAudio")) {
-      this._hasCurrentDownAudio();
-    }
-
-    if (changedProperties.has("hasCurrentMobileAudio")) {
-      this._hasCurrentMobileAudio();
     }
   }
 
@@ -794,14 +744,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     alternativeHeader: string | undefined,
     headerTextType: string,
     label: string | undefined,
-    hideVideo: boolean,
-    hideText: boolean,
+    textValue: string,
     hasCurrentVideo: string | undefined,
     videoUploadedFunc: Function,
     uploadVideoHeader: string,
     uploadedVideoId: number | undefined,
     pointFocusFunction: Function,
-    hideAudio: boolean,
     hasCurrentAudio: string | undefined,
     uploadAudioPointHeader: string,
     uploadedAudioId: number | undefined,
@@ -809,13 +757,20 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     audioUploadStarted: boolean,
     videoUploadStartingFunc: Function,
     audioUploadStartingFunc: Function,
-    ifLengthIsRight: boolean,
     addPointFunc: Function,
     points: Array<YpPointData> | undefined,
     mobile = false
   ) {
-    const missingMobilePointDirection =
-        mobile && !this.hasMobilePointDirectionSelected;
+    // Derive visibility from this draft on every render. Clearing the field
+    // restores both recorders without resetting a replacement upload.
+    const hasText = !!textValue?.trim();
+    const hasVideo = uploadedVideoId != null || !!hasCurrentVideo;
+    const hasAudio = uploadedAudioId != null || !!hasCurrentAudio;
+    const hideText = hasVideo || hasAudio;
+    const hideVideo = hasAudio || hasText;
+    const hideAudio = hasVideo || hasText;
+    const canSubmit = hasText || uploadedVideoId != null || uploadedAudioId != null;
+    const missingMobilePointDirection = mobile && !this.hasMobilePointDirectionSelected;
 
       return html`
         <div class="point">
@@ -854,9 +809,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 hasTrailingIcon
                 type="textarea"
                 rows="6"
-                @keyup="${() => {
-                  this.requestUpdate();
-                }}"
+                @input="${() => this.requestUpdate()}"
                 ?hidden="${hideText}"
                 maxrows="6"
                 .maxLength="${this.pointMaxLength}"
@@ -907,9 +860,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="submitButton"
                 ?is-up="${type == "Up"}"
                 ?is-down="${type == "Down"}"
-                ?hidden="${!ifLengthIsRight}"
+                ?hidden="${!canSubmit}"
                 ?disabled="${this.addPointDisabled ||
-                !ifLengthIsRight ||
+                !canSubmit ||
                 missingMobilePointDirection}"
                 @click="${addPointFunc}"
                 >${this.t("postPoint")}</md-filled-button
@@ -1023,14 +976,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.post.Group.configuration?.alternativePointForHeader,
                       "alternativePointForHeader",
                       this.labelUp,
-                      this.hideUpVideo,
-                      this.hideUpText,
+                      this.textValueUp,
                       this.hasCurrentUpVideo,
                       this._videoUpUploaded,
                       this.t("uploadVideoPointFor"),
                       this.uploadedVideoUpId,
                       this.focusUpPoint,
-                      this.hideUpAudio,
                       this.hasCurrentUpAudio,
                       this.t("uploadAudioPointFor"),
                       this.uploadedAudioUpId,
@@ -1038,7 +989,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.audioUploadStartedUp,
                       this._videoUpUploadStarting,
                       this._audioUpUploadStarting,
-                      this.ifLengthUpIsRight,
                       this.addPointUp,
                       this.upPoints
                     )
@@ -1051,14 +1001,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                         ?.alternativePointAgainstHeader,
                       "alternativePointAgainstHeader",
                       this.labelDown,
-                      this.hideDownVideo,
-                      this.hideDownText,
+                      this.textValueDown,
                       this.hasCurrentDownVideo,
                       this._videoDownUploaded,
                       this.t("uploadVideoPointAgainst"),
                       this.uploadedVideoDownId,
                       this.focusDownPoint,
-                      this.hideDownAudio,
                       this.hasCurrentDownAudio,
                       this.t("uploadAudioPointAgainst"),
                       this.uploadedAudioDownId,
@@ -1066,7 +1014,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.audioUploadStartedDown,
                       this._videoDownUploadStarting,
                       this._audioDownUploadStarting,
-                      this.ifLengthDownIsRight,
                       this.addPointDown,
                       this.downPoints
                     )
@@ -1084,14 +1031,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 this.post.Group.configuration?.alternativePointAgainstHeader,
                 "alternativePointAgainstHeader",
                 this.labelMobileUpOrDown,
-                this.hideMobileVideo,
-                this.hideMobileText,
+                this.textValueMobileUpOrDown,
                 this.hasCurrentMobileVideo,
                 this._videoMobileUploaded,
                 this.t("uploadVideoPointAgainst"),
                 this.uploadedVideoMobileId,
                 this.focusMobilePoint,
-                this.hideMobileAudio,
                 this.hasCurrentMobileAudio,
                 this.t("uploadAudioPointAgainst"),
                 this.uploadedAudioMobileId,
@@ -1099,7 +1044,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 this.audioUploadStartedMobile,
                 this._videoMobileUploadStarting,
                 this._audioMobileUploadStarting,
-                this.ifLengthMobileIsRight,
                 this.addMobilePointUpOrDown,
                 this.points,
                 true
@@ -1440,9 +1384,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this[`audioUploadStarted${type}`] = false;
     this[`hasCurrent${type}Video`] = undefined;
     this[`hasCurrent${type}Audio`] = undefined;
-    this[`hide${type}Video`] = false;
-    this[`hide${type}Audio`] = false;
-    this[`hide${type}Text`] = false;
     for (const kind of ["video", "audio"]) {
       const upload = this.$$(`#${kind}FileUpload${type}`) as YpFileUpload | null;
       upload?.clear(true);
@@ -2037,181 +1978,5 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   blurOutlinedTextField(event: CustomEvent) {
     //TODO: Get working again
     //event.currentTarget.parentElement.elevation = 1;
-  }
-
-  _hasCurrentUpVideo() {
-    if (this.hasCurrentUpVideo) {
-      this.hideUpAudio = true;
-      this.hideUpText = true;
-    } else {
-      this.hideUpAudio = false;
-      this.hideUpText = false;
-    }
-  }
-
-  _hasCurrentDownVideo() {
-    if (this.hasCurrentDownVideo) {
-      this.hideDownAudio = true;
-      this.hideDownText = true;
-    } else {
-      this.hideDownAudio = false;
-      this.hideDownText = false;
-    }
-  }
-
-  _hasCurrentUpAudio() {
-    if (this.hasCurrentUpAudio) {
-      this.hideUpVideo = true;
-      this.hideUpText = true;
-    } else {
-      this.hideUpVideo = false;
-      this.hideUpText = false;
-    }
-  }
-
-  _hasCurrentDownAudio() {
-    if (this.hasCurrentDownAudio) {
-      this.hideDownVideo = true;
-      this.hideDownText = true;
-    } else {
-      this.hideDownVideo = false;
-      this.hideDownText = false;
-    }
-  }
-
-  _hasCurrentMobileVideo() {
-    if (this.hasCurrentMobileVideo) {
-      this.hideMobileAudio = true;
-      this.hideMobileText = true;
-    } else {
-      this.hideMobileAudio = false;
-      this.hideMobileText = false;
-    }
-  }
-
-  _hasCurrentMobileAudio() {
-    if (this.hasCurrentMobileAudio) {
-      this.hideMobileVideo = true;
-      this.hideMobileText = true;
-    } else {
-      this.hideMobileVideo = false;
-      this.hideMobileText = false;
-    }
-  }
-
-  get ifLengthUpIsRight() {
-    return this.ifLengthIsRight(
-      "up",
-      this.textValueUp,
-      this.uploadedVideoUpId,
-      this.uploadedAudioUpId
-    );
-  }
-
-  get ifLengthDownIsRight() {
-    return this.ifLengthIsRight(
-      "down",
-      this.textValueDown,
-      this.uploadedVideoDownId,
-      this.uploadedAudioDownId
-    );
-  }
-
-  get ifLengthMobileIsRight() {
-    return this.ifLengthIsRight(
-      "mobile",
-      this.textValueMobileUpOrDown,
-      this.uploadedVideoMobileId,
-      this.uploadedAudioMobileId
-    );
-  }
-
-  ifLengthIsRight(
-    type: string,
-    textValue: string | undefined,
-    hasVideoId: number | undefined,
-    hasAudioId: number | undefined
-  ) {
-    if (hasVideoId != undefined) {
-      if (type === "up") {
-        this.hideUpVideo = false;
-        this.hideUpAudio = true;
-        this.hideUpText = true;
-      }
-      if (type === "down") {
-        this.hideDownVideo = false;
-        this.hideDownAudio = true;
-        this.hideDownText = true;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = false;
-        this.hideMobileAudio = true;
-        this.hideMobileText = true;
-      }
-      return true;
-    } else if (hasAudioId != undefined) {
-      if (type === "up") {
-        this.hideUpAudio = false;
-        this.hideUpVideo = true;
-        this.hideUpText = true;
-      }
-      if (type === "down") {
-        this.hideDownAudio = false;
-        this.hideDownVideo = true;
-        this.hideDownText = true;
-      }
-      if (type === "mobile") {
-        this.hideMobileAudio = false;
-        this.hideMobileVideo = true;
-        this.hideMobileText = true;
-      }
-      return true;
-    } else if (textValue && textValue.length === 0) {
-      if (type === "up") {
-        this.hideUpVideo = false;
-        this.hideUpAudio = false;
-        this.hideUpText = false;
-      }
-      if (type === "down") {
-        this.hideDownVideo = false;
-        this.hideDownAudio = false;
-        this.hideDownText = false;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = false;
-        this.hideMobileAudio = false;
-        this.hideMobileText = false;
-      }
-      return false;
-    } else if (
-      textValue != null &&
-      textValue.length > 0 &&
-      textValue.trim().length > 0
-    ) {
-      if (type === "up") {
-        this.hideUpVideo = true;
-        this.hideUpAudio = true;
-        this.hideUpText = false;
-      }
-      if (type === "down") {
-        this.hideDownVideo = true;
-        this.hideDownAudio = true;
-        this.hideDownText = false;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = true;
-        this.hideMobileAudio = true;
-        this.hideMobileText = false;
-      }
-      return true;
-    } else if (
-      textValue != null &&
-      textValue.length > 1 &&
-      textValue.trim().length > 0
-    ) {
-      return true;
-    } else {
-      return false;
-    }
   }
 }

@@ -55,7 +55,56 @@ function attach(el: YpPostPoints, type: "Up" | "Down" | "Mobile", kind: "audio" 
   return control;
 }
 
+function mediaHidden(el: YpPostPoints, side: string) {
+  return ["audio", "video"].map(kind =>
+    el.$$("#" + kind + "FileUpload" + side)!.closest<HTMLElement>(".uploadSection")!.hidden);
+}
+
 describe("independent argument composers", () => {
+  for (const side of ["Up", "Down", "Mobile"] as const) {
+    it(`restores both recording controls after clearing or submitting ${side} text`, async () => {
+      const el = await debate(side !== "Mobile");
+      const draft = el.$$("#" + side.toLowerCase() + "_point") as HTMLInputElement;
+      const setText = async (text: string) => {
+        draft.value = text;
+        draft.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        await el.updateComplete;
+      };
+      const direction = side === "Down" ? -1 : 1;
+      window.serverApi.addPoint = async () => newPoint(30, direction);
+      await setText("A");
+      await setText("A safer crossing");
+      expect(mediaHidden(el, side)).to.eql([true, true]);
+      await setText("");
+      expect(mediaHidden(el, side)).to.eql([false, false]);
+      for (const connected of [true, false]) {
+        online(connected);
+        await setText("Another idea");
+        await el.addPoint(draft.value, direction, undefined, undefined);
+        await el.updateComplete;
+        expect(draft.value).to.equal("");
+        expect(mediaHidden(el, side)).to.eql([false, false]);
+      }
+    });
+  }
+
+  it("keeps the recording controls hidden for replacement text typed during a save", async () => {
+    const el = await debate();
+    const draft = el.$$("#up_point") as HTMLInputElement;
+    draft.value = "Earlier text";
+    let confirm!: (point: YpPointData) => void;
+    window.serverApi.addPoint = async () => new Promise<YpPointData>(resolve => { confirm = resolve; });
+    const saving = el.addPoint(draft.value, 1, undefined, undefined);
+    await waitUntil(() => !!confirm);
+    draft.value = "Keep this text";
+    draft.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    confirm(newPoint(31, 1));
+    await saving;
+    await el.updateComplete;
+    expect(draft.value).to.equal("Keep this text");
+    expect(mediaHidden(el, "Up")).to.eql([true, true]);
+  });
+
   for (const side of ["Up", "Down"] as const) {
     it(`keeps the opposite audio and text when saving a text-only ${side} argument offline`, async () => {
       const el = await debate();

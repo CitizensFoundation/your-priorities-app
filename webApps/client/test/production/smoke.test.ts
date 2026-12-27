@@ -606,7 +606,7 @@ test("a queued argument appears on the open post as soon as its author sends it"
   await page.evaluate(() => {
     const input = window.findYP<HTMLInputElement>("#down_point")[0];
     input.value = "Please consider another location for the crossing.";
-    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
   });
   await click(page, ".submitButton[is-down]", "yp-post-points");
   await page.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
