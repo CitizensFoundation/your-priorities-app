@@ -4,6 +4,7 @@ import type { MdDialog } from "@material/web/dialog/dialog.js";
 import type { MdOutlinedTextField } from "@material/web/textfield/outlined-text-field.js";
 import type { YpCampaignManager } from "../../src/analytics-and-promotion/yp-promotion/yp-campaign-manager.js";
 import type { YpNewCampaign } from "../../src/analytics-and-promotion/yp-promotion/yp-new-campaign.js";
+import type { YpFileUploadIcon } from "../../src/yp-file-upload/yp-file-upload-icon.js";
 import type { YpCampaign } from "../../src/analytics-and-promotion/yp-promotion/yp-campaign.js";
 import "../../src/analytics-and-promotion/yp-promotion/yp-campaign-manager.js";
 
@@ -89,6 +90,103 @@ it("registers campaign controls directly, saves pasted text and retains a failed
   expect(editor.getMediums()).to.eql([]);
   expect(editor.campaignName).to.be.undefined;
 });
+
+// Exercise the uploader's real cancellation path while controlling the order
+// in which image transfers finish.
+class HeldImage extends XMLHttpRequest {
+  aborted = false;
+  override open() {}
+  override send() {}
+  override abort() {
+    this.aborted = true;
+    this.dispatchEvent(new Event("abort"));
+  }
+  finish(url: string) {
+    Object.defineProperties(this, {
+      status: { value: 200 },
+      response: { value: JSON.stringify({ formats: JSON.stringify([url]) }) },
+    });
+    this.dispatchEvent(new Event("load"));
+  }
+}
+
+function startImage(editor: YpNewCampaign) {
+  const upload = editor.$$("yp-file-upload-icon") as YpFileUploadIcon;
+  const original = window.XMLHttpRequest;
+  window.XMLHttpRequest = HeldImage;
+  try {
+    const file = new File(["image"], "campaign.png", { type: "image/png" }) as YpUploadFileData;
+    upload._fileChange({ target: { files: [file] } });
+    return { upload, file, request: file.xhr as HeldImage };
+  } finally {
+    window.XMLHttpRequest = original;
+  }
+}
+
+it("blocks campaign creation until the current image settles and submits only the confirmed image", async () => {
+  window.fetch = async () => Response.json([]);
+  const { el, editor, dialog, root, field } = await manager();
+  el.newCampaign();
+  await waitUntil(() => dialog.open);
+  field("#campaignName", "West gate");
+  field("#campaignDescription", "Vote today");
+  const medium = root.querySelector<MdCheckbox>("md-checkbox")!;
+  medium.checked = true;
+  medium.dispatchEvent(new Event("change"));
+  const submitted: YpNewCampaignData[] = [];
+  editor.addEventListener("save", event => submitted.push((event as CustomEvent).detail));
+  const save = dialog.querySelector<HTMLButtonElement>(".okButton")!;
+  const initial = startImage(editor);
+  await editor.updateComplete;
+  expect(save.disabled).to.equal(true);
+  editor.save();
+  expect(submitted).to.be.empty;
+  initial.upload.cancel(initial.file);
+  await editor.updateComplete;
+  expect(save.disabled).to.equal(false);
+  const retry = startImage(editor);
+  retry.request.dispatchEvent(new Event("error"));
+  await waitUntil(() => retry.file.error && !save.disabled);
+  expect(retry.upload.shadowRoot!.textContent).to.include("errorUploading");
+  const selected = startImage(editor);
+  await editor.updateComplete;
+  expect(save.disabled).to.equal(true);
+  selected.request.finish("/images/current.png");
+  await waitUntil(() => !save.disabled);
+  editor.save();
+  expect(submitted.map(data => data.shareImageUrl)).to.eql(["/images/current.png"]);
+});
+
+for (const switching of [false, true]) {
+  it(`cancels a campaign image on ${switching ? "collection change" : "discard"} and ignores its late response`, async () => {
+    window.fetch = async () => Response.json([]);
+    const { el, editor, dialog } = await manager();
+    el.newCampaign();
+    await waitUntil(() => dialog.open);
+    const old = startImage(editor);
+    if (switching) {
+      el.collectionId = 6;
+      el.collection = { ...collection, id: 6, name: "Next collection" };
+      await el.updateComplete;
+    } else {
+      editor.cancel();
+      const confirmation = editor.$$("#confirmationDialog") as MdDialog;
+      await waitUntil(() => confirmation.open);
+      editor.discard();
+    }
+    expect(old.request.aborted).to.equal(true);
+    expect(old.upload.files).to.be.empty;
+    const next = startImage(editor);
+    old.request.finish("/images/discarded.png");
+    await editor.updateComplete;
+    expect(editor.uploadedImageUrl).to.equal(undefined);
+    next.request.finish("/images/next.png");
+    await waitUntil(() => editor.uploadedImageUrl === "/images/next.png");
+    editor.discard();
+    expect(next.upload.files).to.be.empty;
+    expect(editor.uploadedImageUrl).to.equal(undefined);
+  });
+}
 
 it("lets people cancel or confirm discarding unfinished input", async () => {
   window.fetch = async () => Response.json([]);

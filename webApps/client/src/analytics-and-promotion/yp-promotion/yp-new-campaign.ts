@@ -1,10 +1,11 @@
 import { css, html, nothing } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { YpBaseElementWithLogin } from "../../common/yp-base-element-with-login.js";
 import { YpCollectionHelpers } from "../../common/YpCollectionHelpers.js";
 import { YpFormattingHelpers } from "../../common/YpFormattingHelpers.js";
 import "../../common/yp-image.js";
 import "../../yp-file-upload/yp-file-upload-icon.js";
+import type { YpFileUploadIcon } from "../../yp-file-upload/yp-file-upload-icon.js";
 import "@material/web/dialog/dialog.js";
 import "@material/web/button/filled-tonal-button.js";
 import "@material/web/button/text-button.js";
@@ -45,6 +46,7 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
 
   @property({ type: Boolean }) saving = false;
   @property({ type: Boolean }) saveFailed = false;
+  @state() private uploadingImage = false;
 
   static override get styles() {
     return [super.styles, css`
@@ -89,8 +91,12 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
     this.previewEnabled = !!(this.getMediums().length && this.campaignName.trim() && this.promotionText.trim());
   }
 
+  private get canSave() {
+    return this.previewEnabled && !this.saving && !this.uploadingImage;
+  }
+
   save() {
-    if (this.saving || !this.previewEnabled) return;
+    if (!this.canSave) return;
     this.fire("save", {
       targetAudience: this.targetAudience,
       promotionText: this.promotionText,
@@ -103,8 +109,9 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
   }
 
   discard() {
-    if (!this.$$("#newCampaignDialog")) return;
-    (this.$$("#confirmationDialog") as MdDialog).close();
+    (this.$$("yp-file-upload-icon") as YpFileUploadIcon | null)?.clear(true);
+    this.uploadingImage = false;
+    (this.$$("#confirmationDialog") as MdDialog | null)?.close();
     this.close();
     this.campaignName = this.promotionText = this.uploadedImageUrl = undefined;
     this.previewEnabled = this.saveFailed = false;
@@ -113,12 +120,12 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
   }
 
   close() {
-    (this.$$("#newCampaignDialog") as MdDialog).close();
+    (this.$$("#newCampaignDialog") as MdDialog | null)?.close();
   }
 
   cancel() {
     if (this.saving) return;
-    if (this.campaignName || this.promotionText || this.uploadedImageUrl || this.getMediums().length) {
+    if (this.campaignName || this.promotionText || this.uploadingImage || this.uploadedImageUrl || this.getMediums().length) {
       (this.$$("#confirmationDialog") as MdDialog).show();
     } else {
       this.close();
@@ -169,9 +176,18 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
   }
 
   imageUploadCompleted(event: CustomEvent) {
-    const file = JSON.parse(event.detail.xhr.response);
-    const formats = JSON.parse(file.formats);
-    this.uploadedImageUrl = formats[0];
+    const upload = event.currentTarget as YpFileUploadIcon;
+    const xhr = event.detail?.xhr;
+    if (!this.uploadingImage || !xhr || upload.files[0]?.xhr !== xhr) return;
+    try {
+      const formats = JSON.parse(JSON.parse(xhr.response).formats);
+      if (!Array.isArray(formats) || typeof formats[0] !== "string" || !formats[0]) {
+        throw new Error("Missing campaign image");
+      }
+      this.uploadedImageUrl = formats[0];
+    } catch {
+      this.saveFailed = true;
+    }
   }
 
   get collectionImageUrl() {
@@ -191,6 +207,11 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
             <yp-file-upload-icon
               target="/api/images?itemType=group-logo"
               method="POST"
+              replaceFilesOnSelect
+              ?inert=${this.saving}
+              @file-upload-starting=${() => { this.uploadingImage = true; }}
+              @file-upload-complete=${() => { this.uploadingImage = false; }}
+              @error=${(event: Event) => event.stopPropagation()}
               @success="${this.imageUploadCompleted}"
             ></yp-file-upload-icon>
             ${this.collectionImageUrl ? html`<yp-image
@@ -252,7 +273,7 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
           slot="actions"
         >${this.t("cancel")}</md-text-button>
         <md-filled-tonal-button
-          .disabled=${this.saving || !this.previewEnabled}
+          .disabled=${!this.canSave}
           class="button okButton"
           @click="${this.save}"
           slot="actions"
