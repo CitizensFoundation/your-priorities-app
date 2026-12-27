@@ -67,3 +67,23 @@ export function sanitizeContent(source: string, options: FormatOptions = {}): st
     ALLOW_DATA_ATTR: false,
   });
 }
+
+// Keep block and line breaks as word boundaries. Read the inert fragment
+// directly so entities are decoded once and markup never reaches the preview.
+export function textFromFormattedContent(source: string): string {
+  if (!source || !/[<&]/.test(source)) return source || "";
+  const fragment = cleaner.sanitize(source, {
+    ALLOWED_TAGS: [
+      "p", "br", "div", "li", "pre", "blockquote", "hr", "dt", "dd",
+      "h1", "h2", "h3", "h4", "h5", "h6", "th", "td",
+    ],
+    ALLOWED_ATTR: [],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  if (!fragment) return "";
+  for (const block of fragment.querySelectorAll("*")) {
+    block.before(" ");
+    block.after(" ");
+  }
+  return (fragment.textContent ?? "").replace(/\s+/g, " ").trim();
+}

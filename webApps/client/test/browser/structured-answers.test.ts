@@ -124,6 +124,33 @@ describe("Structured idea responses", () => {
     }
   });
 
+  it("extracts readable rich previews before truncation and keeps ordinary answers literal", async () => {
+    const post = idea(67);
+    const rich = '<div><strong title="' + "x".repeat(300) + '">Trees &amp; seats</strong><br>Near the school</div>' +
+      '<p>Next block</p><script>hidden script</script>';
+    const plain = "<b>literal</b> &amp; 2 < 3";
+    post.Group.configuration.structuredQuestionsJson = [
+      { uniqueId: "what", type: "textArea", text: "<em>Health &amp; safety</em>", richTextAllowed: true },
+      { uniqueId: "why", type: "textField", text: "Why", richTextAllowed: false },
+    ];
+    post.public_data!.structuredAnswersJson = [
+      { uniqueId: "what", value: rich }, { uniqueId: "why", value: plain },
+    ];
+    const expected = "Health & safety: Trees & seats Near the school Next block Why: " + plain;
+    for (const view of [
+      await fixture<YpPostListItem>(html`<yp-post-list-item .post=${post}></yp-post-list-item>`),
+      await fixture<YpPostCard>(html`<yp-post-card .post=${post}></yp-post-card>`),
+    ]) {
+      const description = view.shadowRoot!.querySelector<YpMagicText>("#description")!;
+      await description.updateComplete;
+      expect(view.structuredAnswerSummary).to.equal(expected);
+      expect(description.shadowRoot!.textContent).to.include(expected);
+      expect(description.shadowRoot!.querySelector("b, strong, script")).to.equal(null);
+      expect(view.structuredAnswersFormatted).to.include(rich);
+      expect(view.structuredAnswersFormatted).to.include("&lt;b&gt;literal&lt;/b&gt;");
+    }
+  });
+
   it("keeps answers with the right idea and resets them on partial translations", async () => {
     const requests: { resolve: (data: unknown) => void; signal?: AbortSignal }[] = [];
     const original = window.serverApi.getSurveyTranslations;
