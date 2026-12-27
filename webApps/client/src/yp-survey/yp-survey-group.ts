@@ -66,7 +66,7 @@ export class YpSurveyGroup extends YpBaseElement {
 
   override disconnectedCallback() {
     this.request?.abort();
-    if (this.dirty) this._saveState();
+    if (this.dirty) this.persistDraft();
     super.disconnectedCallback();
   }
 
@@ -254,7 +254,12 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   _saveState() {
-    if (!this.current || this.sending || this.surveyCompleted) return;
+    if (this.current) return this.persistDraft();
+    return undefined;
+  }
+
+  private persistDraft() {
+    if (!this.surveyGroup || this.sending || this.surveyCompleted) return;
     this._serializeAnswers();
     this.dirty = false;
     try {
@@ -296,6 +301,9 @@ export class YpSurveyGroup extends YpBaseElement {
 
   async _getSurveyGroup() {
     const id = this.surveyGroupId;
+    // The route or user may already have changed. The mounted fields,
+    // surveyGroup and owner still belong to the outgoing draft.
+    if (this.dirty) this.persistDraft();
     this.request?.abort();
     this.surveyGroup = this.structuredQuestions = this.structuredAnswers = this.initiallyLoadedAnswers = undefined;
     this.surveySubmitError = undefined;

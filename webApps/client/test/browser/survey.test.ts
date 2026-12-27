@@ -181,6 +181,54 @@ describe("Standalone surveys", () => {
     }
   });
 
+  for (const signedIn of [true, false]) {
+    it(`flushes the outgoing ${signedIn ? "account" : "anonymous"} draft before a group change`, async () => {
+      const previous = window.appUser.user;
+      const get = window.serverApi.getSurveyGroup;
+      const account = { id: 42 } as YpUserData;
+      const storage = signedIn ? localStorage : sessionStorage;
+      const originalKey = signedIn ? "yp-survey-v2-42-721" : key;
+      const incomingKey = "yp-survey-v2-42-722";
+      const incoming = JSON.stringify([{ uniqueId: "location", value: "Next survey" }]);
+      window.serverApi.getSurveyGroup = async id => {
+        const group = surveyGroup(id);
+        group.configuration.structuredQuestionsJson!.push({
+          uniqueId: "private", type: "textField", subType: "password", text: "Secret",
+        });
+        return { surveyGroup: group };
+      };
+      try {
+        localStorage.setItem(incomingKey, incoming);
+        window.appUser.user = signedIn ? account : undefined;
+        const form = await loadSurvey();
+        for (const [index, value] of [[1, "West gate"], [4, "sensitive"]] as const) {
+          const control = field(form, index).$$("#structuredQuestion_" + index) as HTMLInputElement;
+          control.value = value;
+          control.dispatchEvent(new InputEvent("input"));
+        }
+        expect(storage.getItem(originalKey)).to.equal(null);
+        window.appUser.user = account;
+        form.surveyGroupId = 722;
+        await waitUntil(() => form.surveyGroup?.id === 722 && !!field(form, 1));
+        expect(field(form, 1).getAnswer()?.value).to.equal("Next survey");
+        expect(localStorage.getItem(incomingKey)).to.equal(incoming);
+        const entries = JSON.parse(storage.getItem(originalKey) ?? "[]");
+        expect(entries).to.deep.include({ uniqueId: "location", value: "West gate" });
+        expect(JSON.stringify(entries)).not.to.include("sensitive");
+        if (!signedIn) expect(localStorage.getItem("yp-survey-v2-42-721")).to.equal(null);
+        window.appUser.user = signedIn ? account : undefined;
+        form.surveyGroupId = 721;
+        await waitUntil(() => form.surveyGroup?.id === 721 && !!field(form, 1));
+        expect(field(form, 1).getAnswer()?.value).to.equal("West gate");
+        expect(field(form, 4).getAnswer()?.value).to.equal("");
+      } finally {
+        window.serverApi.getSurveyGroup = get;
+        window.appUser.user = previous;
+        localStorage.removeItem(incomingKey);
+      }
+    });
+  }
+
   it("ignores superseded requests and offers a retry when a group is missing", async () => {
     const originalGet = window.serverApi.getSurveyGroup;
     const gets: { resolve: (result: unknown) => void; signal?: AbortSignal }[] = [];
