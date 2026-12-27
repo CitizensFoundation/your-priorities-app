@@ -6,6 +6,7 @@ import { YpCommunity } from "../yp-community.js";
 import { YpGroup, GroupTabTypes } from "../yp-group.js";
 import { YpCache } from "../../yp-app/YpCache.js";
 import { YpPost } from "../../yp-post/yp-post.js";
+import { YpPostRatingsInfo } from "../../yp-rating/yp-post-ratings-info.js";
 
 // Real loaders, connection lifecycle and route handlers; no collection UI or
 // background services. Tests explicitly start loads to control response order.
@@ -316,6 +317,49 @@ describe("collection navigation and lifecycle", () => {
     expect(cache.currentPostListForGroup[20]).to.equal(posts);
     expect(posts[0]).to.equal(refreshed);
     expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
+  });
+
+  it("applies only the latest rating aggregates and keeps the same debate post", async () => {
+    const element = await mount("post") as PostNavigationProbe;
+    const original = { ...data(101), counter_points: 9, public_data: { tags: "keep" } } as unknown as YpPostData;
+    element.post = original;
+    const ratings = new YpPostRatingsInfo();
+    ratings.post = original;
+    const pending = deferRequests();
+    let loading!: Promise<void>;
+    ratings.addEventListener("refresh", event => { loading = element._getPost(event); });
+    const refresh = () => {
+      ratings.fire("refresh", { id: 101 });
+      return loading;
+    };
+    const first = refresh();
+    const second = refresh();
+    expect(element.post).to.equal(original);
+    const aggregate = { count: 3, averageRating: 4 };
+    pending[1].resolve({ ...data(101), counter_points: 1, public_data: { ratings: [aggregate] } });
+    await second;
+    pending[0].resolve(data(101));
+    await first;
+    expect(element.post).to.equal(original);
+    expect(element.post.counter_points).to.equal(9);
+    expect(element.post.public_data).to.deep.equal({ tags: "keep", ratings: [aggregate] });
+    expect(window.appGlobals.cache.getPostFromCache(101).public_data?.ratings).to.deep.equal([aggregate]);
+    expect(element.refreshed).to.deep.equal([]);
+
+    const failed = refresh();
+    pending[2].resolve({ error: true });
+    await failed;
+    expect(element.post).to.equal(original);
+    const stale = refresh();
+    element.collectionId = 202;
+    const next = data(202) as unknown as YpPostData;
+    window.appGlobals.cache.cachedPostItem = next;
+    element.collectionIdChanged();
+    pending[3].resolve(data(101));
+    await stale;
+    expect(element.post).to.equal(next);
+    expect(window.appGlobals.cache.getPostFromCache(101).public_data?.ratings).to.deep.equal([aggregate]);
+    expect(element.refreshed).to.deep.equal([202]);
   });
 
   it("invalidates an in-flight post request when using a cached post", async () => {

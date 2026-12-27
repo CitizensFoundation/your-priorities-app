@@ -21,6 +21,7 @@ import { YpBaseElement } from "../common/yp-base-element.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpPostCard } from "./yp-post-card.js";
+import { YpPostRatingsInfo } from "../yp-rating/yp-post-ratings-info.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
 import "./yp-post-header.js";
 import "./yp-post-list-gallery-item.js";
@@ -924,17 +925,32 @@ export class YpPost extends YpCollection {
     console.warn("Trying to get collection in post");
   }
 
-  async _getPost() {
+  async _getPost(event?: Event) {
     if (!this.isConnected) return;
     if (this.collectionId) {
+      const source = event?.composedPath()[0];
+      const ratingsOnly = source instanceof YpPostRatingsInfo;
+      const current = this.post;
+      if (ratingsOnly && (source.post !== current || current?.id !== this.collectionId)) return;
       const request = this._beginCollectionRequest();
-      this.post = undefined;
+      if (!ratingsOnly) this.post = undefined;
       try {
         const post = (await window.serverApi.getCollection(
           request.type,
           request.id
         )) as YpPostData | undefined;
         if (!this._isCurrentCollectionRequest(request) || post?.id !== request.id) return;
+        if (ratingsOnly && current) {
+          if (this.post !== current) return;
+          // Replacing the post resets both debate composers. Only the ratings
+          // summary and cached cards need to render the new aggregates.
+          current.public_data = current.public_data
+            ? { ...current.public_data, ratings: post.public_data?.ratings }
+            : post.public_data;
+          window.appGlobals.cache.updatePostInCache({ ...current });
+          source.requestUpdate();
+          return;
+        }
         this.post = post;
         window.appGlobals.cache.updatePostInCache(post);
         this._collectionAccessChanged = false;

@@ -346,6 +346,41 @@ test("login and ratings dialogs load when requested and release the loading stat
     ["POST", "POST", "DELETE", "DELETE"]);
 });
 
+test("rating an idea keeps both debate drafts through adding and removing the score", async t => {
+  const { state, page, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+  state.group.configuration.allowPointAudioUploads = true;
+  await go("/post/41", "#up_point");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  await page.evaluate(() => window.findYP("#up_point")[0].shadowRoot!.querySelector("textarea")!.focus());
+  await page.keyboard.type("Keep the crossing");
+  await page.evaluate(() => {
+    window.findYP("#audioFileUploadDown")[0].dispatchEvent(new CustomEvent("success", { detail: { audioId: 9 } }));
+  });
+  const drafts = () => page.evaluate(() => [
+    window.findYP("#up_point")[0]?.shadowRoot?.querySelector("textarea")?.value,
+    window.findYP<YpPostPoints>("yp-post-points")[0]?.uploadedAudioDownId,
+  ]);
+  const expected = ["Keep the crossing", 9];
+  assert.deepEqual(await drafts(), expected);
+  const pointLoads = () => state.requests.filter(item => item.url.startsWith("/api/posts/41/points")).length;
+  const initialLoads = pointLoads();
+  for (const adding of [true, false]) {
+    await click(page, "button", "yp-post-ratings-info");
+    await waitFor(page, "#ratingsDialog[open]");
+    const score = ".choices button:nth-child(4)";
+    await click(page, score);
+    await waitFor(page, score + `[aria-pressed="${adding}"]`);
+    await click(page, ".closeButton", "yp-dialog-ratings");
+    await page.waitForFunction(show => !!window.findYP("yp-post-ratings-info").length &&
+      Boolean(window.findYP(".summary yp-rating").length) === show, {}, adding);
+    assert.deepEqual(await drafts(), expected);
+    assert.equal(pointLoads(), initialLoads);
+  }
+});
+
 test("a rating saved on an idea survives next, previous and returning to the group", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;
