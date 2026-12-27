@@ -151,10 +151,18 @@ it("blocks campaign creation until the current image settles and submits only th
   const selected = startImage(editor);
   await editor.updateComplete;
   expect(save.disabled).to.equal(true);
-  selected.request.finish("/images/current.png");
+  const image = "/images/manifest_yp/icon-48x48.png";
+  selected.request.finish(image);
   await waitUntil(() => !save.disabled);
+  let finishSave!: (response: Response) => void;
+  window.fetch = () => new Promise(resolve => { finishSave = resolve; });
   editor.save();
-  expect(submitted.map(data => data.shareImageUrl)).to.eql(["/images/current.png"]);
+  expect(submitted.map(data => data.shareImageUrl)).to.eql([image]);
+  await editor.updateComplete;
+  expect(selected.upload.inert).to.equal(true);
+  finishSave(new Response(null, { status: 503 }));
+  await waitUntil(() => !editor.saving && !selected.upload.inert);
+  expect(editor.uploadedImageUrl).to.equal(image);
 });
 
 for (const switching of [false, true]) {
@@ -180,8 +188,9 @@ for (const switching of [false, true]) {
     old.request.finish("/images/discarded.png");
     await editor.updateComplete;
     expect(editor.uploadedImageUrl).to.equal(undefined);
-    next.request.finish("/images/next.png");
-    await waitUntil(() => editor.uploadedImageUrl === "/images/next.png");
+    const image = "/images/manifest_yp/icon-72x72.png";
+    next.request.finish(image);
+    await waitUntil(() => editor.uploadedImageUrl === image);
     editor.discard();
     expect(next.upload.files).to.be.empty;
     expect(editor.uploadedImageUrl).to.equal(undefined);

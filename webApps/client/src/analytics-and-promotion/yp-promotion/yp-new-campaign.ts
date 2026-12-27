@@ -208,7 +208,7 @@ export class YpNewCampaign extends YpBaseElementWithLogin {
               target="/api/images?itemType=group-logo"
               method="POST"
               replaceFilesOnSelect
-              ?inert=${this.saving}
+              .inert=${this.saving}
               @file-upload-starting=${() => { this.uploadingImage = true; }}
               @file-upload-complete=${() => { this.uploadingImage = false; }}
               @error=${(event: Event) => event.stopPropagation()}
