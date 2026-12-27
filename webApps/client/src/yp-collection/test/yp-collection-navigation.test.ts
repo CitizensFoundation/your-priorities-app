@@ -343,7 +343,7 @@ describe("collection navigation and lifecycle", () => {
     expect(element.post).to.equal(original);
     expect(element.post.counter_points).to.equal(9);
     expect(element.post.public_data).to.deep.equal({ tags: "keep", ratings: [aggregate] });
-    expect(window.appGlobals.cache.getPostFromCache(101).public_data?.ratings).to.deep.equal([aggregate]);
+    expect(window.appGlobals.cache.getPostFromCache(101)).to.equal(original);
     expect(element.refreshed).to.deep.equal([]);
 
     const failed = refresh();

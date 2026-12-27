@@ -351,8 +351,11 @@ test("rating an idea keeps both debate drafts through adding and removing the sc
   state.userId = 7;
   state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
   state.group.configuration.allowPointAudioUploads = true;
-  await go("/post/41", "#up_point");
+  state.posts[0].counter_points = 0;
+  await go("/group/1", "yp-post-ratings-info");
   await signedIn(page);
+  await click(page, "#mainArea");
+  await waitFor(page, "#up_point");
   await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
   await page.evaluate(() => window.findYP("#up_point")[0].shadowRoot!.querySelector("textarea")!.focus());
   await page.keyboard.type("Keep the crossing");
@@ -374,11 +377,20 @@ test("rating an idea keeps both debate drafts through adding and removing the sc
     await click(page, score);
     await waitFor(page, score + `[aria-pressed="${adding}"]`);
     await click(page, ".closeButton", "yp-dialog-ratings");
-    await page.waitForFunction(show => !!window.findYP("yp-post-ratings-info").length &&
+    await page.waitForFunction(show =>
+      !window.findYP("#ratingsDialog")[0]?.shadowRoot?.querySelector("dialog[open]") &&
+      !!window.findYP("yp-post-ratings-info").length &&
       Boolean(window.findYP(".summary yp-rating").length) === show, {}, adding);
     assert.deepEqual(await drafts(), expected);
     assert.equal(pointLoads(), initialLoads);
   }
+  await click(page, ".submitButton[is-up]", "yp-post-points");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 1);
+  assert.deepEqual(await drafts(), ["", 9]);
+  assert.deepEqual(await page.evaluate(() => {
+    const cache = window.appGlobals.cache;
+    return [cache.getPostFromCache(41).counter_points, cache.currentPostListForGroup[1][0].counter_points];
+  }), [1, 1]);
 });
 
 test("a rating saved on an idea survives next, previous and returning to the group", async t => {

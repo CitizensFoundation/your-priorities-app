@@ -12,6 +12,12 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
   @property({ type: Boolean }) allDisabled = false;
   @property({ type: Boolean }) cardMode = false;
 
+  override connectedCallback() {
+    super.connectedCallback();
+    // The details view can update the shared post while this card is detached.
+    if (this.hasUpdated) this.requestUpdate();
+  }
+
   private get disabled() {
     return this.allDisabled || this.votingDisabled || this.post?.Group?.configuration?.canVote === false;
   }

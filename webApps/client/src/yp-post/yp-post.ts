@@ -947,7 +947,7 @@ export class YpPost extends YpCollection {
           current.public_data = current.public_data
             ? { ...current.public_data, ratings: post.public_data?.ratings }
             : post.public_data;
-          window.appGlobals.cache.updatePostInCache({ ...current });
+          window.appGlobals.cache.updatePostInCache(current);
           source.requestUpdate();
           return;
         }
