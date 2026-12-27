@@ -1,5 +1,5 @@
 import { html, css, PropertyValues } from "lit";
-import { ConfirmedVote, claimVote, confirmVote, countVote, isConfirmedVote } from "./endorsement.js";
+import { ConfirmedVote, claimVote, confirmVote, countVote, isConfirmedVote, voteBlockedByLimit } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
@@ -443,9 +443,7 @@ export class YpPostActions extends YpBaseElement {
   private voteDisabled(value: number) {
     if (this.pending || this.allDisabled || this.votingDisabled ||
         this.post?.Group?.configuration?.canVote === false) return true;
-    // Even at the limit, the selected control must remain available for undo.
-    return !this.isEndorsed && this.endorseValue !== value &&
-      !!this.maxNumberOfGroupVotes && (this.numberOfGroupVotes ?? 0) >= this.maxNumberOfGroupVotes;
+    return voteBlockedByLimit(this.endorseValue, value, this.numberOfGroupVotes, this.maxNumberOfGroupVotes);
   }
 
   get onlyUpVoteShowing() {

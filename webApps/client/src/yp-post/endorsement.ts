@@ -12,11 +12,30 @@ export function isConfirmedVote(
 ): result is YpEndorseResponse {
   if (!result || typeof result !== "object" || ("error" in result && result.error) ||
       ("isError" in result && result.isError)) return false;
-  const vote = result.endorsement;
-  return !!vote && Number(vote.post_id) === postId && vote.value === expected &&
-    (!vote.Post || vote.Post.id == null || Number(vote.Post.id) === postId) &&
-    (!("user_id" in vote) || Number(vote.user_id) === userId) &&
+  return matchesEndorsement(result.endorsement, postId, expected, userId) &&
     (result.oldEndorsementValue == null || [-1, 0, 1].includes(result.oldEndorsementValue));
+}
+
+function matchesEndorsement(vote: YpEndorsement, postId: number, expected: number, userId: number) {
+  return !!vote && Number(vote.post_id) === postId && vote.value === expected &&
+    (vote.Post?.id == null || Number(vote.Post.id) === postId) &&
+    (!("user_id" in vote) || Number(vote.user_id) === userId);
+}
+
+// Creation already includes the author's vote in the post totals. Only update
+// the signed-in user's selection and allowance, without counting the vote twice.
+export function registerAuthorEndorsement(post: YpPostData, savedGroupId?: number) {
+  const vote = post.newEndorsement;
+  const userId = window.appUser?.user?.id;
+  if (!vote || !userId || (post.user_id != null && Number(post.user_id) !== userId) ||
+      !matchesEndorsement(vote, post.id, 1, userId)) return;
+  const groupId = post.group_id ?? savedGroupId ?? post.Group?.id;
+  window.appUser.updateEndorsementForPost(post.id, { ...vote, group_id: groupId });
+}
+
+export function voteBlockedByLimit(current: number, requested: number, used?: number, limit?: number) {
+  // At the limit, allow undo in either direction and switching a positive vote.
+  return current <= 0 && current !== requested && !!limit && (used ?? 0) >= limit;
 }
 
 export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) {

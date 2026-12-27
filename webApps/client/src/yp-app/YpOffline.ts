@@ -1,5 +1,5 @@
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
-import { claimVote, confirmVote, countPositiveVotes, isConfirmedVote } from "../yp-post/endorsement.js";
+import { claimVote, confirmVote, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
 
 type SendResult = "sent" | "account" | "failed" | "changed" | "limit" | "closed" | "recorded";
 
@@ -50,7 +50,7 @@ function checkVote(item: YpPendingSubmission, user: YpUserData): SendResult | un
   const settings = voteSettings(item);
   if (settings?.canVote === false) return "closed";
   const value = JSON.parse(item.body).value;
-  const existing = user.Endorsements?.find(vote => Number(vote.post_id) === item.targetId);
+  const existing = window.appUser.endorsementPostsIndex[item.targetId];
   if (item.method === "DELETE") {
     if (user.Endorsements && !existing?.value) return "recorded";
     if (existing && existing.value !== value) return "changed";
@@ -58,14 +58,8 @@ function checkVote(item: YpPendingSubmission, user: YpUserData): SendResult | un
   }
   if (existing?.value === value) return "recorded";
   const limit = settings?.maxNumberOfGroupVotes ?? item.groupVoteLimit;
-  if (value > 0 && limit && item.groupId) {
-    // The session response includes votes from other tabs. Some clients only
-    // return the user ID, in which case we still know this tab's confirmed count.
-    const count = user.Endorsements
-      ? countPositiveVotes(user.Endorsements, item.groupId)
-      : window.appUser.groupCurrentVoteCountIndex[item.groupId] ?? 0;
-    if (count >= limit) return "limit";
-  }
+  const used = item.groupId ? window.appUser.groupCurrentVoteCountIndex[item.groupId] : undefined;
+  if (voteBlockedByLimit(existing?.value ?? 0, value, used, limit)) return "limit";
   return undefined;
 }
 
@@ -180,8 +174,11 @@ export class YpOffline extends YpCodeBase {
     if (user?.id !== item.ownerId || owner() !== item.ownerId) return "account";
     if (!this.isCurrent(item)) return "changed";
     if (item.kind === "vote") {
+      window.appUser.reconcileEndorsements(user, item.targetId, item.groupId);
       const reason = checkVote(item, user);
       if (reason) return reason;
+    } else if (item.kind === "post") {
+      window.appUser.reconcileEndorsements(user);
     }
 
     // A lost response (or closed tab) can leave the outcome unknown. Never
@@ -211,6 +208,7 @@ export class YpOffline extends YpCodeBase {
     }
     if (owner() === item.ownerId) {
       if (vote) confirmVote(result, undefined, item.groupId);
+      if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);
       window.appGlobals.groupNeedsRefresh = true;
       if (!vote && window.appGlobals.currentGroup?.id === item.targetId) {
         this.fireGlobal("yp-refresh-group");

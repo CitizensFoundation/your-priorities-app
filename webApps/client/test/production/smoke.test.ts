@@ -5,6 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Browser, Page } from "puppeteer-core";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
 import type { YpMediaRecorder } from "../../src/yp-media-recorder/yp-media-recorder.js";
+import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import type { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
 import type { YpGroup } from "../../src/yp-collection/yp-group.js";
@@ -510,6 +511,48 @@ test("rejected votes can be retried, with hidden totals revealed only on confirm
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
+test("an offline legacy idea keeps its answers and credits the author once on manual send", async t => {
+  const { state, page, go } = await fixture(t);
+  state.userId = 7;
+  Object.assign(state.group.configuration, {
+    structuredQuestions: "Where?,80,Why,120", hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: 2,
+  });
+  await go("/group/1/new_post", "#structuredQuestion_1");
+  await signedIn(page);
+  // The pending banner uses a heavier font than the editor. Load it before
+  // disconnecting so the offline transition only tests submission behavior.
+  await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
+  await page.setOfflineMode(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await page.evaluate(async () => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    for (const [selector, value] of [
+      ["#name", "Crossing"], ["#structuredQuestion_0", "School"], ["#structuredQuestion_1", "Light & shade"],
+    ]) {
+      const field = window.findYP<HTMLInputElement>(selector, editor.shadowRoot!)[0];
+      field.value = value;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    await editor.customSubmit();
+  });
+  await page.waitForFunction(() => location.pathname === "/group/1" && window.appGlobals.offline.pending().length === 1);
+  await page.setOfflineMode(false);
+  await page.waitForFunction(() => navigator.onLine);
+  const creations = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  assert.equal(creations().length, 0);
+  state.votes.set(42, { id: 8, post_id: 42, value: 1, user_id: 7, Post: { group_id: 1 } });
+  await click(page, "button.review");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
+  assert.equal(creations().length, 1);
+  const fields = new URLSearchParams(creations()[0].body);
+  assert.equal(fields.get("structuredAnswers"), "School%!#xLight & shade");
+  assert.equal(fields.get("description"), "Where?\nSchool\n\nWhy:\nLight & shade");
+  assert.deepEqual(await page.evaluate(() => [
+    window.appUser.endorsementPostsIndex[44]?.value, window.appUser.groupCurrentVoteCountIndex[1],
+  ]), [1, 2]);
+});
+
 test("pending work survives failed sign-out and is private to the signed-in account", async t => {
   const site = await fixture(t);
   const { page, state } = site;
@@ -592,6 +635,45 @@ test("two tabs reviewing the same uncertain vote make only one request per revie
     await tab.waitForFunction(() => !window.findYP("button.review").length, { polling: 50 });
     assert.deepEqual(await tab.evaluate(() => window.appGlobals.offline.pending()), []);
   }
+});
+
+test("pending votes reconcile the other tab's selection and disable both directions at the limit", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.group.configuration.maxNumberOfGroupVotes = 2;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  await click(other, ".up-vote-icon");
+  await other.waitForFunction(() => window.appUser.endorsementPostsIndex[41]?.value === 1);
+  await page.bringToFront();
+  const results = await page.evaluate(async () => {
+    const offline = window.appGlobals.offline;
+    for (const [id, value] of [[42, 1], [43, -1]]) {
+      offline.save({
+        kind: "vote", groupId: 1, targetId: id, groupVoteLimit: 2, method: "POST",
+        body: JSON.stringify({ post_id: id, value }), summary: "Idea " + id,
+      }, 7);
+    }
+    const send = (id: number) => offline.send(offline.pending().find(item => item.targetId === id)!);
+    const up = await send(42);
+    const used = window.appUser.groupCurrentVoteCountIndex[1];
+    const down = await send(43);
+    return { up, used, down, pending: offline.pending().map(item => item.targetId) };
+  });
+  assert.deepEqual(results, { up: "sent", used: 2, down: "limit", pending: [43] });
+  const buttons = await page.evaluate(() => window.findYP<YpPostActions>("yp-post-actions")
+    .filter(el => !el.onlyShowDebate)
+    .map(el => [
+      el.post.id, el.endorseValue,
+      el.shadowRoot!.querySelector(".up-vote-icon")!.hasAttribute("disabled"),
+      el.shadowRoot!.querySelector(".down-vote-icon")!.hasAttribute("disabled"),
+    ]));
+  assert.deepEqual(buttons, [[41, 1, false, false], [42, 1, false, false], [43, 0, true, true]]);
+  assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
 test("two tabs cannot spend the last group vote twice while reviewing offline work", async t => {

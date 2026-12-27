@@ -121,6 +121,22 @@ export async function startFixture() {
         const result = posts.filter(item => item.name.toLowerCase().includes(term));
         return json(res, { posts: result, totalPostsCount: result.length });
       }
+      if (path === "/api/posts/1" && req.method === "POST" && state.userId) {
+        const fields = new URLSearchParams(body.toString());
+        const id = Math.max(...posts.map(p => p.id)) + 1;
+        const user_id = state.userId;
+        const created = {
+          ...posts[0], id, user_id, User: { id: user_id, name: "Alex" },
+          name: fields.get("name")!, description: fields.get("description")!,
+          public_data: { structuredAnswers: fields.get("structuredAnswers") },
+          counter_endorsements_up: 1, counter_endorsements_down: 0, counter_points: 0,
+        };
+        posts.unshift(created);
+        group.counter_posts = posts.length;
+        const newEndorsement = { id: 9, post_id: id, value: 1, user_id };
+        state.votes.set(id, { ...newEndorsement, Post: { group_id: group.id } });
+        return json(res, { ...created, newEndorsement });
+      }
       const post = path.match(/^\/api\/posts?\/(\d+)$/);
       if (post) return json(res, posts.find(row => row.id === Number(post[1])));
       if (path.endsWith("/navigation")) return json(res, {

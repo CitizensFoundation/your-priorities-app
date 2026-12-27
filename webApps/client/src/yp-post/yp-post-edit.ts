@@ -18,6 +18,7 @@ import "../common/yp-image.js";
 import { LazyViews } from "../common/LazyViews.js";
 import "../common/yp-emoji-selector.js";
 
+import { registerAuthorEndorsement } from "./endorsement.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
@@ -2314,13 +2315,7 @@ export class YpPostEdit extends YpEditBase {
 
   override customRedirect(post: YpPostData) {
     if (post) {
-      if (
-        post.newEndorsement &&
-        window.appUser &&
-        window.appUser.endorsementPostsIndex
-      ) {
-        window.appUser.endorsementPostsIndex[post.id] = post.newEndorsement;
-      }
+      registerAuthorEndorsement(post, this.group?.id);
 
       if (this.saveSurveyAnswers && this.structuredAnswersJson) {
         this.saveSurveyAnswersToLocalStorage();

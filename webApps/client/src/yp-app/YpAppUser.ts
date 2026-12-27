@@ -724,15 +724,37 @@ export class YpAppUser extends YpCodeBase {
   }
 
   _updateEndorsementPostsIndex(user: YpUserData) {
-    if (user && user.Endorsements && user.Endorsements.length > 0) {
-      this.endorsementPostsIndex = {};
-      for (let i = 0; i < user.Endorsements.length; i++) {
-        this.endorsementPostsIndex[user.Endorsements[i].post_id] =
-          user.Endorsements[i];
-      }
-    } else {
-      this.endorsementPostsIndex = {};
+    this.endorsementPostsIndex = {};
+    for (const vote of user.Endorsements ?? []) {
+      this.endorsementPostsIndex[vote.post_id] = vote;
     }
+  }
+
+  private resetVoteIndexes(user: YpUserData) {
+    this._updateEndorsementPostsIndex(user);
+    this.groupCurrentVoteCountIndex = {};
+    for (const vote of user.Endorsements ?? []) {
+      const groupId = vote.Post?.group_id ?? vote.group_id;
+      if (groupId && vote.value > 0) {
+        this.groupCurrentVoteCountIndex[groupId] = (this.groupCurrentVoteCountIndex[groupId] ?? 0) + 1;
+      }
+    }
+  }
+
+  reconcileEndorsements(session: YpUserData, postId?: number, groupId?: number) {
+    // An ID-only login check carries no vote information. An empty array
+    // explicitly confirms the user has no votes, including after an undo.
+    if (!this.user || session.id !== this.user.id || !Array.isArray(session.Endorsements)) return;
+    this.user.Endorsements = session.Endorsements.map(vote => {
+      if (vote.Post?.group_id || vote.group_id) return vote;
+      // Retain group information when the session only supplies post IDs.
+      const known = this.endorsementPostsIndex[vote.post_id];
+      const saved = Number(vote.post_id) === postId ? groupId : undefined;
+      return { ...vote, group_id: saved ?? known?.Post?.group_id ?? known?.group_id ??
+        window.appGlobals.cache?.postItemsCache?.[vote.post_id]?.group_id };
+    });
+    this.resetVoteIndexes(this.user);
+    this.fireGlobal("yp-got-endorsements-and-qualities", null);
   }
 
   _updateRatingPostsIndex(user: YpUserData) {
@@ -809,19 +831,12 @@ export class YpAppUser extends YpCodeBase {
 
   _onUserChanged(event: CustomEvent) {
     const user = event.detail;
-    this.groupCurrentVoteCountIndex = {};
     if (user) {
-      this._updateEndorsementPostsIndex(user);
+      this.resetVoteIndexes(user);
       this._updatePointQualitiesIndex(user);
       this._updateRatingPostsIndex(user);
-      for (const endorsement of user.Endorsements ?? []) {
-        const groupId = endorsement.Post?.group_id ?? endorsement.group_id;
-        if (groupId && endorsement.value > 0) {
-          this.groupCurrentVoteCountIndex[groupId] =
-            (this.groupCurrentVoteCountIndex[groupId] ?? 0) + 1;
-        }
-      }
     } else {
+      this.groupCurrentVoteCountIndex = {};
       this.endorsementPostsIndex = {};
       this.pointQualitiesIndex = {};
       this.ratingPostsIndex = {};
