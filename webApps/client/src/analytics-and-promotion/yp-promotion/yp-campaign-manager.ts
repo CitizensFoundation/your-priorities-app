@@ -32,7 +32,8 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
 
   campaignToDelete: number | undefined;
 
-  @state() private deleting = false;
+  @state() private deleting?: { id: number; collectionType: string; collectionId: number };
+  @state() private deleteError?: string;
   @state() private error = false;
   private request = 0;
 
@@ -123,38 +124,58 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
     }
   }
 
-  async getCampaigns() {
+  async getCampaigns(): Promise<YpCampaignData[] | undefined> {
     const request = ++this.request;
+    const { collectionType, collectionId } = this;
     this.error = false;
-    const campaigns = await this.campaignApi.getCampaigns(this.collectionType, this.collectionId);
-    if (this.isConnected && request === this.request) {
-      if (Array.isArray(campaigns)) {
-        this.campaigns = campaigns.map(campaign => this.withTrackingUrls(campaign));
-      } else this.error = true;
+    const campaigns = await this.campaignApi.getCampaigns(collectionType, collectionId).catch(() => undefined);
+    if (!this.isConnected || request !== this.request ||
+        collectionType !== this.collectionType || collectionId !== this.collectionId) return;
+    if (!Array.isArray(campaigns)) {
+      this.error = true;
+      return;
     }
+    this.campaigns = campaigns.map(campaign => this.withTrackingUrls(campaign));
+    return this.campaigns;
   }
 
   async reallyDeleteCampaign() {
-    if (!this.campaignToDelete || this.deleting) return;
-    this.deleting = true;
     const id = this.campaignToDelete;
+    if (!id || this.deleting) return;
+    const { collectionType, collectionId } = this;
+    const operation = { id, collectionType, collectionId };
+    this.deleting = operation;
+    const current = () => this.isConnected && this.deleting === operation &&
+      this.campaignToDelete === operation.id &&
+      this.collectionType === operation.collectionType && this.collectionId === operation.collectionId;
+    this.deleteError = undefined;
     try {
-      const deleted = await this.campaignApi.deleteCampaign(this.collectionType, this.collectionId, id);
-      if (this.campaignToDelete !== id) return;
-      this.cancelDeleteCampaign();
-      if (deleted === true) await this.getCampaigns();
-      else this.error = true;
+      // A lost response can follow a successful deletion. Recheck the list
+      // before inviting the user to retry the same write.
+      const deleted = await this.campaignApi.deleteCampaign(collectionType, collectionId, id).catch(() => false);
+      if (!current()) return;
+      const campaigns = navigator.onLine ? await this.getCampaigns() : undefined;
+      if (!current()) return;
+      if (campaigns ? !campaigns.some(campaign => campaign.id === id) : deleted === true) {
+        this.cancelDeleteCampaign();
+      } else {
+        this.deleteError = navigator.onLine ? 'generalError' : 'youAreOfflineCantSend';
+      }
     } finally {
-      this.deleting = false;
+      if (this.deleting === operation) this.deleting = undefined;
     }
   }
 
   deleteCampaign(event: CustomEvent<number>) {
+    if (this.deleting) return;
+    this.deleteError = undefined;
     this.campaignToDelete = event.detail;
     (this.$$('#deleteConfirmationDialog') as MdDialog).show();
   }
 
   cancelDeleteCampaign() {
+    this.deleting = undefined;
+    this.deleteError = undefined;
     this.campaignToDelete = undefined;
     (this.$$('#deleteConfirmationDialog') as MdDialog | null)?.close();
   }
@@ -197,19 +218,20 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
     return html`
       <md-dialog id="deleteConfirmationDialog" @cancel=${(event: Event) => {
         if (this.deleting) event.preventDefault();
-        else this.campaignToDelete = undefined;
+        else this.cancelDeleteCampaign();
       }}>
         <div slot="headline">${this.t('reallyDeletePromotion')}</div>
-        <md-text-button .disabled=${this.deleting}
+        ${this.deleteError ? html`<div slot="content" role="alert">${this.t(this.deleteError)}</div>` : nothing}
+        <md-text-button .disabled=${!!this.deleting}
           class="button"
           @click="${this.cancelDeleteCampaign}"
           slot="actions"
         >${this.t('cancel')}</md-text-button>
-        <md-filled-tonal-button .disabled=${this.deleting}
+        <md-filled-tonal-button .disabled=${!!this.deleting}
           class="button okButton"
           @click="${this.reallyDeleteCampaign}"
           slot="actions"
-        >${this.t('delete')}</md-filled-tonal-button>
+        >${this.t(this.deleteError ? 'retryAction' : 'delete')}</md-filled-tonal-button>
       </md-dialog>
     `;
   }

@@ -207,6 +207,86 @@ it("lets people cancel or confirm discarding unfinished input", async () => {
   expect(editor.campaignName).to.be.undefined;
 });
 
+const promotion = { id: 17, configuration: { utm_campaign: "Crossing", promotionText: "Vote", mediums: [] } };
+
+it("keeps the campaign and offers a retry for offline, rejected and unsuccessful deletions", async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  const online = (value: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value });
+  let attempts = 0;
+  let rows = [promotion];
+  window.fetch = async (url, init) => {
+    if (String(url).endsWith("/get_campaigns")) return Response.json(rows);
+    expect(init?.method).to.equal("DELETE");
+    expect(url).to.equal("/api/groups/5/17/delete_campaign");
+    if (++attempts === 1) throw new TypeError("No connection");
+    if (attempts === 2) return new Response(null, { status: 503 });
+    rows = [];
+    return new Response("OK");
+  };
+  try {
+    const { el } = await manager();
+    await waitUntil(() => !!el.campaigns?.length);
+    const dialog = el.$$("#deleteConfirmationDialog") as MdDialog;
+    el.deleteCampaign(new CustomEvent("deleteCampaign", { detail: 17 }));
+    await waitUntil(() => dialog.open);
+    const button = dialog.querySelector<HTMLButtonElement>(".okButton")!;
+    for (const connected of [false, true, true]) {
+      online(connected);
+      await el.reallyDeleteCampaign();
+      await el.updateComplete;
+      expect(dialog.open).to.equal(true);
+      expect(el.campaignToDelete).to.equal(17);
+      expect(el.campaigns?.map(row => row.id)).to.eql([17]);
+      expect(dialog.querySelector('[role="alert"]')?.textContent).to.include(connected ? "generalError" : "youAreOfflineCantSend");
+      expect(button.disabled).to.equal(false);
+      expect(button.textContent?.trim()).to.equal("retryAction");
+    }
+    button.click();
+    button.click();
+    await waitUntil(() => !dialog.open && !el.campaigns?.length);
+    expect(attempts).to.equal(3);
+    expect(el.campaignToDelete).to.equal(undefined);
+    expect(el.shadowRoot!.querySelector('[role="alert"]')).to.equal(null);
+  } finally {
+    if (original) Object.defineProperty(navigator, "onLine", original);
+    else Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it("reconciles a missing delete response and ignores failures from a previous collection", async () => {
+  let rows = [promotion];
+  window.fetch = async () => Response.json(rows);
+  const { el } = await manager();
+  await waitUntil(() => !!el.campaigns?.length);
+  const open = () => el.deleteCampaign(new CustomEvent("deleteCampaign", { detail: 17 }));
+  const dialog = el.$$("#deleteConfirmationDialog") as MdDialog;
+  open();
+  await waitUntil(() => dialog.open);
+  el.campaignApi.deleteCampaign = async () => { rows = []; throw new Error("Response lost"); };
+  await el.reallyDeleteCampaign();
+  await waitUntil(() => !dialog.open);
+  expect(el.campaigns).to.eql([]);
+  expect(el.shadowRoot!.querySelector('[role="alert"]')).to.equal(null);
+
+  rows = [promotion];
+  await el.getCampaigns();
+  open();
+  let reject!: (error: Error) => void;
+  el.campaignApi.deleteCampaign = () => new Promise((_, fail) => { reject = fail; });
+  const earlier = el.reallyDeleteCampaign();
+  el.collectionId = 6;
+  el.collection = { ...collection, id: 6 };
+  await el.updateComplete;
+  await waitUntil(() => !!el.campaigns?.length);
+  open();
+  reject(new Error("Previous collection"));
+  await earlier;
+  await el.updateComplete;
+  expect(el.campaignToDelete).to.equal(17);
+  expect(el.shadowRoot!.querySelector('[role="alert"]')).to.equal(null);
+  expect(dialog.querySelector<HTMLButtonElement>(".okButton")!.disabled).to.equal(false);
+});
+
 it("does not claim clipboard success or enable activation if copying fails", async () => {
   const medium = { utm_medium: "email", active: false, finaUrl: "https://example.test/?utm_content=17" };
   const campaign = { id: 17, configuration: { promotionText: "Vote", utm_campaign: "Crossing", mediums: [medium] } };
