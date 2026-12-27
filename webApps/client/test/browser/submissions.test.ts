@@ -74,6 +74,26 @@ afterEach(() => {
 });
 
 describe("failed writes", () => {
+  it("requires the rating endpoint's direct plain-text acknowledgement before confirming deletion", async () => {
+    const redirected = new Response("OK");
+    Object.defineProperty(redirected, "redirected", { value: true });
+    const sent: RequestInit[] = [];
+    const invalid = [
+      new Response("<html>Sign in</html>"), redirected, Response.json(true), new Response(null, { status: 204 }),
+      new Response("OK", { status: 503 }), new Response("OK", { headers: { "Content-Type": "text/html" } }),
+    ];
+    for (const reply of invalid) {
+      window.fetch = async (_, init) => { sent.push(init!); return reply; };
+      expect(await window.serverApi.deleteRating(43, 0)).to.equal(false);
+    }
+    window.fetch = async (_, init) => { sent.push(init!); return new Response("OK"); };
+    expect(await window.serverApi.deleteRating(43, 0)).to.equal(true);
+    expect(sent.every(init => init.method === "DELETE" && init.redirect === "error")).to.equal(true);
+    setOnline(false);
+    expect(await window.serverApi.deleteRating(43, 0)).to.equal(false);
+    expect(sent).to.have.length(invalid.length + 1);
+  });
+
   it("keeps a persisted idea cover on failed deletion", async () => {
     const editor = new YpPostEdit();
     editor.post = { ...idea(), cover_media_type: "image", PostHeaderImages: [{ id: 20 }] } as YpPostData;

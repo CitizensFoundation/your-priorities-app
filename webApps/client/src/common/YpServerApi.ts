@@ -569,17 +569,25 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public async postSurvey(surveyGroupId: number, body: Record<string, unknown>) {
+  public postSurvey(surveyGroupId: number, body: Record<string, unknown>) {
+    return this.writeWithAcknowledgement(`/groups/${surveyGroupId}/survey`, "POST", body);
+  }
+
+  // These endpoints use Express sendStatus(200). A login or proxy page
+  // cannot confirm a write, even if its final HTTP status is successful.
+  private async writeWithAcknowledgement(
+    path: string, method: "POST" | "DELETE", body: Record<string, unknown>
+  ) {
     if (!navigator.onLine) return false;
-    // This action creates a new response on every call. Only the endpoint's
-    // explicit acknowledgement can clear a draft, never a login or proxy page.
-    const response = await fetch(this.baseUrlPath + `/groups/${surveyGroupId}/survey`, {
-      method: "POST",
+    const response = await fetch(this.baseUrlPath + path, {
+      method,
       headers: { "Content-Type": "application/json" },
       redirect: "error",
       body: JSON.stringify(body),
     });
-    return response.status === 200 && !response.redirected && (await response.text()).trim() === "OK";
+    const type = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
+    return response.status === 200 && !response.redirected && type === "text/plain" &&
+      (await response.text()).trim() === "OK";
   }
 
   public deleteActivity(
@@ -846,13 +854,6 @@ export class YpServerApi extends YpServerApiBase {
   }
 
   public deleteRating(postId: number, ratingIndex: number) {
-    return this.fetchWrapper(
-      this.baseUrlPath + `/ratings/${postId}/${ratingIndex}`,
-      {
-        method: 'DELETE',
-        body: JSON.stringify({}),
-      },
-      false
-    );
+    return this.writeWithAcknowledgement(`/ratings/${postId}/${ratingIndex}`, "DELETE", {});
   }
 }

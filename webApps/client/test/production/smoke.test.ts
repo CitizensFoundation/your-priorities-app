@@ -331,12 +331,19 @@ test("login and ratings dialogs load when requested and release the loading stat
   await click(page, score);
   await waitFor(page, score + '[aria-pressed="true"]');
   assert.equal(await page.evaluate(() => window.appUser.ratingPostsIndex[41][0].value), 4);
+  state.redirectRatingDelete = true;
+  await click(page, score);
+  await page.waitForFunction(css => window.findYP('.error[role="status"]').length ||
+    window.findYP(css + '[aria-pressed="false"]').length, {}, score);
+  assert.equal(await page.evaluate(() => window.appUser.ratingPostsIndex[41]?.[0]?.value), 4);
+  assert.equal(await page.evaluate(css => window.findYP(css)[0].getAttribute("aria-pressed"), score), "true");
+  state.redirectRatingDelete = false;
   await click(page, score);
   await waitFor(page, score + '[aria-pressed="false"]');
   await click(page, ".closeButton", "yp-dialog-ratings");
   assert.equal(await page.evaluate(() => window.appDialogs.loadingDialogOpen), false);
   assert.deepEqual(state.requests.filter(r => r.url === "/api/ratings/41/0").map(r => r.method),
-    ["POST", "POST", "DELETE"]);
+    ["POST", "POST", "DELETE", "DELETE"]);
 });
 
 test("a rating saved on an idea survives next, previous and returning to the group", async t => {

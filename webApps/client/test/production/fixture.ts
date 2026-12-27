@@ -48,7 +48,7 @@ export async function startFixture() {
   const points: YpPointData[] = [];
   const state = {
     domain, community, group, posts, userId: 0, rejectVotes: false, workerRevision: 1,
-    rejectRatings: false, rejectLogout: false,
+    rejectRatings: false, redirectRatingDelete: false, rejectLogout: false,
     votes: new Map<number, { id: number; post_id: number; value: number; user_id: number; Post: { group_id: number } }>(),
     searchDelays: new Map<string, number>(),
     pageSize: 100,
@@ -169,6 +169,11 @@ export async function startFixture() {
         if (state.rejectRatings) return json(res, {}, 503);
         const post = posts.find(row => row.id === Number(rating[1]))!;
         if (req.method === "DELETE") {
+          if (state.redirectRatingDelete) {
+            res.writeHead(302, { Location: "/login" });
+            res.end();
+            return;
+          }
           post.public_data.ratings = [];
           res.writeHead(200, { "Content-Type": "text/plain" });
           res.end("OK");
