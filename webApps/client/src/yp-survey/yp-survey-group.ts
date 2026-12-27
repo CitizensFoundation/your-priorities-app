@@ -349,36 +349,18 @@ export class YpSurveyGroup extends YpBaseElement {
         this.surveyGroup.Community?.google_analytics_code
       );
 
-      if (
-        this.surveyGroup.configuration.theme != null ||
-        (this.surveyGroup.configuration &&
-          this.surveyGroup.configuration.themeOverrideColorPrimary != null)
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.theme_id,
-          this.surveyGroup.configuration
-        );
-      } else if (
-        this.surveyGroup.Community &&
-        (this.surveyGroup.Community.configuration.theme != null ||
-          (this.surveyGroup.Community.configuration &&
-            this.surveyGroup.Community.configuration.themeOverrideColorPrimary))
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.Community.theme_id,
-          this.surveyGroup.Community.configuration
-        );
-      } else if (
-        this.surveyGroup.Community &&
-        this.surveyGroup.Community.Domain &&
-        this.surveyGroup.Community.Domain.configuration.theme != null
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.Community.Domain.theme_id,
-          this.surveyGroup.Community.Domain.configuration
-        );
+      const { configuration, theme_id, Community: community } = this.surveyGroup;
+      const domain = community?.Domain;
+      const theme = window.appGlobals.theme;
+      if (configuration.theme != null || configuration.themeOverrideColorPrimary != null) {
+        theme.setTheme(theme_id, configuration);
+      } else if (community?.configuration?.theme != null || community?.configuration?.themeOverrideColorPrimary) {
+        theme.setTheme(community.theme_id, community.configuration);
+      } else if (domain?.configuration?.theme != null) {
+        theme.setTheme(domain.theme_id, domain.configuration);
       } else {
-        window.appGlobals.theme.setTheme(1);
+        // The survey endpoint supplies only the domain's ID, theme ID and name.
+        theme.setTheme(1, {});
       }
 
       window.appGlobals.setAnonymousGroupStatus(this.surveyGroup);

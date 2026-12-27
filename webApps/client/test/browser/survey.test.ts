@@ -49,6 +49,34 @@ describe("Standalone surveys", () => {
     localStorage.removeItem("yp-survey-v2-42-721");
   });
 
+  it("completes a survey when the endpoint supplies only a domain ID, name and theme ID", async () => {
+    const survey = surveyGroup(721);
+    const response = { surveyGroup: {
+      id: survey.id, name: survey.name, configuration: survey.configuration, objectives: survey.objectives,
+      Community: { id: 8, name: "City", configuration: {}, Domain: { id: 1, name: "Home", theme_id: 5 } },
+    } };
+    const theme = window.appGlobals.theme;
+    const setTheme = theme.setTheme;
+    const selected: unknown[] = [];
+    theme.setTheme = (id, configuration) => { selected.push([id, configuration]); };
+    window.fetch = async (url, options) => {
+      if (String(url) !== "/api/groups/721/survey") return original(url, options);
+      return options?.method === "POST" ? new Response("OK") : Response.json(response);
+    };
+    try {
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${721}></yp-survey-group>`);
+      await waitUntil(() => !!form.$$("#submitButton, [role=alert]"));
+      expect(form.$$("[role=alert]")?.textContent ?? "").to.equal("");
+      expect(selected).to.deep.include([1, {}]);
+      expect(field(form, 2).getAnswer()?.value).to.equal(0);
+      await form._submit();
+      expect(form.surveyCompleted).to.equal(true);
+    } finally {
+      theme.setTheme = setTheme;
+    }
+  });
+
   it("requires visible fields, blocks repeated sends and clears only after an explicit acknowledgement", async () => {
     sessionStorage.setItem(key, "{bad JSON");
     const form = await loadSurvey();
