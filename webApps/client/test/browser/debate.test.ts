@@ -341,6 +341,33 @@ describe("reviewing a queued argument on the open post", () => {
     expect(el.post.counter_points).to.equal(121);
   });
 
+  it("refreshes the ranked page when newer points include an already-counted argument", async () => {
+    const ranked = Array.from({ length: 100 }, (_, index) => ({
+      ...newPoint(index + 1, 1), created_at: new Date(1000 + index),
+    }));
+    const lowerRanked = { ...newPoint(101, 1), created_at: new Date(2000) };
+    const latest = { ...newPoint(102, 1), created_at: new Date(3000) };
+    window.serverApi.getPoints = async () => ({ points: ranked, count: 101 });
+    const el = await debate();
+    const draft = el.$$("#up_point") as HTMLInputElement;
+    draft.value = "Still typing";
+    expect(el.storedPoints).to.have.length(100);
+    expect(el.totalCount).to.equal(101);
+    let incremental = 0;
+    window.serverApi.getNewPoints = async () => {
+      incremental++;
+      return [lowerRanked, latest];
+    };
+    window.serverApi.getPoints = async () => ({ points: [latest, ...ranked.slice(0, 99)], count: 102 });
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1 } }));
+    await waitUntil(() => el.upPoints?.[0]?.id === 102);
+    expect(el.totalCount).to.equal(102);
+    expect(el.post.counter_points).to.equal(102);
+    expect(el.storedUpPointsCount).to.equal(100);
+    expect(incremental).to.equal(0);
+    expect(draft.value).to.equal("Still typing");
+  });
+
   it("only counts new debate arguments from an incremental notification", async () => {
     window.serverApi.getPoints = async () => ({ points: [newPoint()], count: 1 });
     const el = await debate();

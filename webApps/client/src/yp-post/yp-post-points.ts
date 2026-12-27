@@ -1144,10 +1144,10 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (point?.id && (point.value === 1 || point.value === -1) &&
         (point.content || point.PointRevisions?.length || point.PointVideos?.length || point.PointAudios?.length)) {
       void this._insertNewPoint(point, false);
-    } else if (!point && this.latestPointCreatedAt) {
+    } else if (!point) {
       void this._getNewPoints();
     } else {
-      // An ID-only confirmation or a first notification needs a full read.
+      // An ID-only confirmation needs a full read.
       void this._getPoints();
     }
   };
@@ -1222,7 +1222,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   async _getNewPoints() {
-    if (!this.latestPointCreatedAt) return;
+    // The ranked page counts every argument, including lower-ranked entries
+    // newer than the last one loaded. Only a complete list can use a timestamp.
+    if (!this.latestPointCreatedAt || this.storedPoints?.length !== this.totalCount) {
+      return this._getPoints();
+    }
     const post = this.post;
     const serial = this.pointRequestSerial;
     const points = await window.serverApi.getNewPoints(post.id, this.latestPointCreatedAt);
