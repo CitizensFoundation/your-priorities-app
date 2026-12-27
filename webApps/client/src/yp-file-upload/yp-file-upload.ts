@@ -735,10 +735,15 @@ export class YpFileUpload extends YpBaseElement {
       });
       if (signal.aborted) return;
       const detail = await window.serverApi.getTranscodingJobStatus(media, id, job);
-      if (!detail?.status || detail.error || ["Error", "Failed", "Canceled"].includes(detail.status)) {
-        throw new Error("Unable to prepare uploaded media");
+      if (signal.aborted) return;
+      if (detail && !detail.error && !detail.isError) {
+        // Both encoder queues omit status until a worker picks up the job.
+        if (detail.status === undefined && detail.statusDetail === "") continue;
+        if (detail.status === "Complete") return detail;
+        const status = typeof detail.status === "string" ? detail.status.trim() : "";
+        if (status && !/^(error|failed|cancell?ed)$/i.test(status)) continue;
       }
-      if (detail.status === "Complete") return detail;
+      throw new Error("Unable to prepare uploaded media");
     }
     return undefined;
   }

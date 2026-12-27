@@ -195,7 +195,10 @@ export async function startFixture() {
         });
       }
       if (path.endsWith("/startTranscodingLoggedIn")) return json(res, { transcodingJobId: "fixture-job" });
-      if (path.endsWith("/getTranscodingJobStatus")) return json(res, { status: "Complete" });
+      if (path.endsWith("/getTranscodingJobStatus")) {
+        const firstPoll = state.requests.filter(request => request.url === path).length === 1;
+        return json(res, firstPoll ? { statusDetail: "" } : { status: "Complete" });
+      }
       return json(res, {});
     }
     if (path === "/manifest.json") return json(res, { name: "Your Priorities" });

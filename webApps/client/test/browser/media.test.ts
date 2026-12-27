@@ -24,6 +24,37 @@ afterEach(() => {
   MediaRecorder.isTypeSupported = supports;
 });
 
+it("waits for queued encoders, rejects invalid replies and stops on cancellation", async () => {
+  const upload = await fixture<YpFileUpload>(html`<yp-file-upload></yp-file-upload>`);
+  const cancel = new AbortController();
+  const invalid = [null, true, {}, { status: null, statusDetail: "" }, { status: "" },
+    { statusDetail: "unexpected" }, { status: "Error" }, { status: "Failed" }, { status: "Canceled" },
+    { error: true, statusDetail: "" }, { isError: true, status: "Complete" }];
+  const counts = new Map<string, number>();
+  window.serverApi.getTranscodingJobStatus = async (_, __, job) => {
+    const poll = (counts.get(job) ?? 0) + 1;
+    counts.set(job, poll);
+    if (job === "cancel") cancel.abort();
+    if (job === "queued" || job === "cancel") {
+      return [{ statusDetail: "" }, { status: "Processing" }, { status: "Complete" }][poll - 1];
+    }
+    return poll === 1 ? invalid[Number(job)] : { status: "Complete" };
+  };
+  const poll = (job: string) => upload["waitForTranscoding"]("videos", 9, job,
+    job === "cancel" ? cancel.signal : new AbortController().signal);
+  const [queued, cancelled, ...failed] = await Promise.allSettled([
+    poll("queued"), poll("cancel"), ...invalid.map((_, i) => poll(String(i))),
+  ]);
+  expect(queued).to.deep.equal({ status: "fulfilled", value: { status: "Complete" } });
+  expect(counts.get("queued")).to.equal(3);
+  expect(cancelled).to.deep.equal({ status: "fulfilled", value: undefined });
+  expect(counts.get("cancel")).to.equal(1);
+  failed.forEach((result, index) => {
+    expect(result.status, JSON.stringify(invalid[index])).to.equal("rejected");
+    expect(counts.get(String(index))).to.equal(1);
+  });
+});
+
 it("uses numeric and string recording limits for both the dialog and countdown", async () => {
   const recorder = await fixture<YpMediaRecorder>(html`<yp-media-recorder></yp-media-recorder>`);
   for (const [maxLength, seconds] of [

@@ -1096,6 +1096,7 @@ for (const kind of ["audio", "video"] as const) {
     await click(page, "#send", recorder);
     await page.waitForFunction(() =>
       (document.getElementById("captureUpload") as YpFileUpload).transcodingComplete);
+    assert.equal(state.requests.filter(r => r.url.endsWith("/getTranscodingJobStatus")).length, 2);
     assert.equal(state.uploads.length, 1);
     const [upload] = state.uploads;
     assert.equal(upload.kind, kind);
