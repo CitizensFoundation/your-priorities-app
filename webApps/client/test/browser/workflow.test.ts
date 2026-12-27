@@ -43,6 +43,7 @@ function run(status: YpWorkflowStatus = "awaiting_approval"): YpWorkflowRun {
     id: "run-1", mode: "bulk", status, revision: 1, createdAt: "2026-10-01T10:00:00Z",
     inputCount: 11, spentMicros: 135, budgetMicros: 1_000_000, assetIds: ["items"],
     graph: { nodes: [{ id: "node", label: "Review" }], edges: [] }, nodeIds: ["node"],
+    nodeStates: {}, reservedMicros: 0,
     estimate: { upperMicros: 1_000_001, expectedMicros: 800_000, notes: [] },
   } as unknown as YpWorkflowRun;
 }
@@ -225,6 +226,68 @@ it("sends one approval per decision, preserves rejected requests and ignores sta
   stream.message(4, {}, "operator.changed");
   stale.click();
   expect(posts()).to.have.length(2);
+});
+
+it("shows each slow snapshot while workflow events keep arriving and batches the next refresh", async () => {
+  const element = await workflow();
+  const root = element.shadowRoot!;
+  const runs = () => root.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")!;
+  const update = () => root.querySelector("yp-live-workflow-assistant-settings")!
+    .dispatchEvent(new CustomEvent("workflow-updated"));
+  const replies: Array<(response: Response) => void> = [];
+  respond = () => new Promise(resolve => { replies.push(resolve); });
+  const finish = async (index: number, status: YpWorkflowStatus) => {
+    const current = snapshot();
+    current.workspace.revision = index + 2;
+    current.workspace.activeRunId = "run-1";
+    current.runs = [run(status)];
+    replies[index](json(current));
+    await new Promise(done => setTimeout(done, 0));
+    await element.updateComplete;
+    expect(runs().run?.status).to.equal(status);
+  };
+
+  update();
+  streams[0].message(1, {}, "run.updated");
+  // Hold the snapshot beyond the stream refresh interval.
+  await new Promise(done => setTimeout(done, 800));
+  update();
+  update();
+  await finish(0, "running");
+  expect(replies).to.have.length(2);
+  update();
+  update();
+  await finish(1, "paused");
+  expect(replies).to.have.length(3);
+  await finish(2, "running");
+  expect(replies).to.have.length(3);
+});
+
+it("invalidates the previous operator's snapshot and drops queued work on a workspace change", async () => {
+  const element = await workflow();
+  const root = element.shadowRoot!;
+  const runs = () => root.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")!;
+  const update = () => root.querySelector("yp-live-workflow-assistant-settings")!
+    .dispatchEvent(new CustomEvent("workflow-updated"));
+  const replies: Array<(response: Response) => void> = [];
+  respond = path => path === group ? new Promise(resolve => { replies.push(resolve); }) : json(snapshot(5));
+  update();
+  streams[0].message(1, {}, "operator.changed");
+  update();
+  const stale = snapshot();
+  stale.workspace.revision = 99;
+  replies[0](json(stale));
+  await waitUntil(() => replies.length === 2);
+  expect(runs().operator).to.equal(false);
+  expect(runs().workspace.revision).to.equal(1);
+  update();
+  element.groupId = 5;
+  await waitUntil(() => runs()?.workspace.groupId === 5);
+  replies[1](json(stale));
+  await new Promise(done => setTimeout(done, 0));
+  expect(runs().workspace.groupId).to.equal(5);
+  expect(requests.filter(req => req.path === group)).to.have.length(3);
+  expect(requests.filter(req => req.path.endsWith("/5"))).to.have.length(1);
 });
 
 it("clears data and closes the stream on group, account and connection changes", async () => {

@@ -70,6 +70,8 @@ export class YpLiveWorkflow extends WorkflowElement {
   @state() private checkingOperator = false;
   private scope = new AbortController();
   private refreshNumber = 0;
+  private activeRefresh?: Promise<void>;
+  private queuedRefresh?: Promise<void>;
   @state() private preview?: {
     assetId: string;
     name: string;
@@ -411,6 +413,8 @@ export class YpLiveWorkflow extends WorkflowElement {
 
   private stopWorkspace() {
     this.scope.abort();
+    this.activeRefresh = undefined;
+    this.queuedRefresh = undefined;
     this.refreshNumber++;
     this.stream?.close();
     this.stream = undefined;
@@ -468,7 +472,27 @@ export class YpLiveWorkflow extends WorkflowElement {
     super.disconnectedCallback();
   }
 
-  private async refresh() {
+  private refresh(): Promise<void> {
+    const { signal } = this.scope;
+    if (signal.aborted) return Promise.resolve();
+    // A continuous event stream must not invalidate every slow snapshot.
+    // Callers arriving mid-request share one follow-up and can await it.
+    if (this.queuedRefresh) return this.queuedRefresh;
+    if (this.activeRefresh) {
+      this.queuedRefresh = this.activeRefresh.then(() => {
+        if (signal.aborted) return;
+        this.queuedRefresh = undefined;
+        return this.refresh();
+      });
+      return this.queuedRefresh;
+    }
+    this.activeRefresh = this.loadSnapshot().finally(() => {
+      if (!signal.aborted) this.activeRefresh = undefined;
+    });
+    return this.activeRefresh;
+  }
+
+  private async loadSnapshot() {
     const groupId = this.groupId;
     const number = ++this.refreshNumber;
     const current = () => this.isConnected && this.groupId === groupId && this.refreshNumber === number;
