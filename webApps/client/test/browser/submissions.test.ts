@@ -471,6 +471,60 @@ describe("offline review", () => {
     });
   }
 
+  it("keeps a live vote confirmed while a queued idea waits for its session check", async () => {
+    const appUser = window.appUser;
+    appUser.updateEndorsementForPost(46, { ...vote(46).endorsement, group_id: 8 });
+    const voting = await actions(idea(44));
+    const other = idea(47);
+    other.Group.configuration.maxNumberOfGroupVotes = 3;
+    const controls = await actions(other);
+    expect(offline.save({ kind: "post", method: "POST", targetId: 8,
+      body: "name=New", summary: "New" }, account)).to.equal(true);
+    let reply!: (response: Response) => void;
+    window.fetch = async url => {
+      if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
+      if (String(url).endsWith("/44/endorse")) return Response.json(vote(44));
+      return Response.json({ id: 45, group_id: 8, user_id: account, newEndorsement: vote(45).endorsement });
+    };
+    const sending = offline.send(offline.pending()[0]);
+    await waitUntil(() => !!reply);
+    await voting.generateEndorsement(1);
+    expect(voting.isEndorsed).to.equal(true);
+    // Another tab removed 46 and added 43 before the still-pending response.
+    reply(Response.json({ id: account, Endorsements: [{ ...vote(43).endorsement, group_id: 8 }] }));
+    expect(await sending).to.equal("sent");
+    expect(voting.isEndorsed).to.equal(true);
+    expect(appUser.user!.Endorsements!.map(v => v.post_id).sort()).to.eql([43, 44, 45]);
+    expect(appUser.groupCurrentVoteCountIndex[8]).to.equal(3);
+    expect(controls.votingStateDisabled).to.equal(true);
+  });
+
+  for (const value of [0, -1]) {
+    it(`keeps an online ${value ? "switch" : "undo"} when a pending vote in another group receives an older session`, async () => {
+      const appUser = window.appUser;
+      const previous = { ...vote(44).endorsement, group_id: 8 };
+      appUser.updateEndorsementForPost(44, previous);
+      const voting = await actions(idea(44));
+      expect(offline.save({ ...pending, groupId: 9 }, account)).to.equal(true);
+      let reply!: (response: Response) => void;
+      window.fetch = async url => {
+        if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
+        return Response.json(String(url).endsWith("/44/endorse")
+          ? { ...vote(44, value), oldEndorsementValue: 1 } : vote());
+      };
+      const sending = offline.send(offline.pending()[0]);
+      await waitUntil(() => !!reply);
+      await voting.generateEndorsement(value || 1);
+      expect(voting.endorseValue).to.equal(value);
+      reply(Response.json({ id: account, Endorsements: [previous] }));
+      expect(await sending).to.equal("sent");
+      expect(voting.endorseValue).to.equal(value);
+      expect(appUser.endorsementPostsIndex[44]?.value ?? 0).to.equal(value);
+      expect(appUser.groupCurrentVoteCountIndex[8] ?? 0).to.equal(0);
+      expect(appUser.groupCurrentVoteCountIndex[9]).to.equal(1);
+    });
+  }
+
   it("reconciles already removed votes without using a different account's session", async () => {
     const el = await actions();
     window.appUser.updateEndorsementForPost(43, { ...vote().endorsement, group_id: 8 });

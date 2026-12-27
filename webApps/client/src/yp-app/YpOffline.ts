@@ -170,15 +170,23 @@ export class YpOffline extends YpCodeBase {
   private async sendReviewed(item: YpPendingSubmission): Promise<SendResult> {
     const request = requestFor(item);
     if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
-    const user = await window.serverApi.isloggedin();
-    if (user?.id !== item.ownerId || owner() !== item.ownerId) return "account";
-    if (!this.isCurrent(item)) return "changed";
-    if (item.kind === "vote") {
-      window.appUser.reconcileEndorsements(user, item.targetId, item.groupId);
-      const reason = checkVote(item, user);
-      if (reason) return reason;
-    } else if (item.kind === "post") {
-      window.appUser.reconcileEndorsements(user);
+    const appUser = window.appUser;
+    const account = appUser.user;
+    const check = item.kind === "point" ? undefined : appUser.trackEndorsementChanges();
+    try {
+      const user = await window.serverApi.isloggedin();
+      if (user?.id !== item.ownerId || owner() !== item.ownerId || appUser.user !== account) return "account";
+      if (!this.isCurrent(item)) return "changed";
+      if (check) {
+        const postId = item.kind === "vote" ? item.targetId : undefined;
+        appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
+      }
+      if (item.kind === "vote") {
+        const reason = checkVote(item, user);
+        if (reason) return reason;
+      }
+    } finally {
+      check?.stop();
     }
 
     // A lost response (or closed tab) can leave the outcome unknown. Never

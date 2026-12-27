@@ -64,6 +64,7 @@ export class YpAppUser extends YpCodeBase {
   user: YpUserData | null | undefined;
 
   endorsementPostsIndex: Record<number, YpEndorsement> = {};
+  private endorsementChecks?: Set<Set<number>>;
 
   groupCurrentVoteCountIndex: Record<number, number> = {};
 
@@ -676,6 +677,15 @@ export class YpAppUser extends YpCodeBase {
       this.fireGlobal("yp-got-promoter-rights", false);
     }
   }
+
+  // Only retain changes for the lifetime of each outstanding session request.
+  trackEndorsementChanges() {
+    const checks = this.endorsementChecks ??= new Set<Set<number>>();
+    const changed = new Set<number>();
+    checks.add(changed);
+    return { changed, stop: () => checks.delete(changed) };
+  }
+
   updateEndorsementForPost(
     postId: number,
     newEndorsement: YpEndorsement,
@@ -690,6 +700,7 @@ export class YpAppUser extends YpCodeBase {
     if (index !== -1) votes.splice(index, 1);
     if (newEndorsement.value) votes.push({ ...newEndorsement, group_id: groupId });
     this._updateEndorsementPostsIndex(this.user);
+    this.endorsementChecks?.forEach(changed => changed.add(postId));
 
     if (group?.configuration?.maxNumberOfGroupVotes) {
       this.calculateVotesLeftForGroup(group);
@@ -741,11 +752,19 @@ export class YpAppUser extends YpCodeBase {
     }
   }
 
-  reconcileEndorsements(session: YpUserData, postId?: number, groupId?: number) {
+  reconcileEndorsements(
+    session: YpUserData,
+    postId?: number,
+    groupId?: number,
+    changed?: ReadonlySet<number>
+  ) {
     // An ID-only login check carries no vote information. An empty array
     // explicitly confirms the user has no votes, including after an undo.
     if (!this.user || session.id !== this.user.id || !Array.isArray(session.Endorsements)) return;
-    this.user.Endorsements = session.Endorsements.map(vote => {
+    // A local confirmation after the request started supersedes only that post.
+    // An undo has no remaining local record, so omit its old server entry too.
+    const fresh = session.Endorsements.filter(vote => !changed?.has(Number(vote.post_id)));
+    const reconciled = fresh.map(vote => {
       if (vote.Post?.group_id || vote.group_id) return vote;
       // Retain group information when the session only supplies post IDs.
       const known = this.endorsementPostsIndex[vote.post_id];
@@ -753,6 +772,11 @@ export class YpAppUser extends YpCodeBase {
       return { ...vote, group_id: saved ?? known?.Post?.group_id ?? known?.group_id ??
         window.appGlobals.cache?.postItemsCache?.[vote.post_id]?.group_id };
     });
+    for (const id of changed ?? []) {
+      const current = this.endorsementPostsIndex[id];
+      if (current) reconciled.push(current);
+    }
+    this.user.Endorsements = reconciled;
     this.resetVoteIndexes(this.user);
     this.fireGlobal("yp-got-endorsements-and-qualities", null);
   }
