@@ -44,6 +44,7 @@ export class YpPointCommentList extends YpBaseElement {
   commentType: 'points' | 'images' | undefined;
 
   @state() private loadFailed = false;
+  private resumeLoad = false;
   private readonly commentsRegionId: string;
 
   constructor() {
@@ -61,7 +62,10 @@ export class YpPointCommentList extends YpBaseElement {
       this.commentType = this.point ? 'points' : this.image ? 'images' : undefined;
       this.loadFailed = false;
     }
-    if (changedItem || (changedProperties.has('open') && this.open)) void this.refresh();
+    if (changedItem || (changedProperties.has('open') && this.open) ||
+        (this.resumeLoad && this.isConnected)) {
+      void this.refresh();
+    }
   }
 
   static override get styles() {
@@ -216,11 +220,18 @@ export class YpPointCommentList extends YpBaseElement {
   override connectedCallback() {
     super.connectedCallback();
     this.addListener('yp-point-deleted', this.refresh);
+    // Let updated() coalesce a resumed request with any change of thread.
+    if (this.resumeLoad) this.requestUpdate();
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.removeListener('yp-point-deleted', this.refresh);
+    if (this.loadingList) {
+      ++this.requestId;
+      this.resumeLoad = true;
+      this.loadingList = false;
+    }
   }
 
   setOpen() {
@@ -243,7 +254,11 @@ export class YpPointCommentList extends YpBaseElement {
     const type = this.commentType;
     const item = this.point ?? this.image;
     const requestId = ++this.requestId;
-    if (!item || !type) return;
+    this.resumeLoad = !!item && !!type && !this.isConnected;
+    if (!item || !type || !this.isConnected) {
+      this.loadingList = false;
+      return;
+    }
     const isCurrent = () => this.isConnected && requestId === this.requestId &&
       item === (this.point ?? this.image) && type === this.commentType;
     this.loadFailed = false;
