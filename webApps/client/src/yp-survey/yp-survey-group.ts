@@ -258,6 +258,16 @@ export class YpSurveyGroup extends YpBaseElement {
     return undefined;
   }
 
+  private isPasswordAnswer(id: string) {
+    const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[id]];
+    // A detail field is embedded in one answer with all sibling choices.
+    // The legacy string has no safe way to remove just the password.
+    const passwordDetail = (option: YpCheckboxData) =>
+      option.isSpecify && option.subType?.toLowerCase() === "password";
+    return question?.subType?.toLowerCase() === "password" ||
+      question?.checkboxes?.some(passwordDetail) || question?.radioButtons?.some(passwordDetail);
+  }
+
   private persistDraft() {
     if (!this.surveyGroup || this.sending || this.surveyCompleted) return;
     this._serializeAnswers();
@@ -265,10 +275,7 @@ export class YpSurveyGroup extends YpBaseElement {
     try {
       const storage = this.draftStorage;
       const key = this.draftKey;
-      const value = JSON.stringify(this.structuredAnswers!.filter(answer => {
-        const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[answer.uniqueId]];
-        return question?.subType !== "password";
-      }));
+      const value = JSON.stringify(this.structuredAnswers!.filter(answer => !this.isPasswordAnswer(answer.uniqueId)));
       storage.setItem(key, value);
       return { storage, key, value };
     } catch {
@@ -287,13 +294,20 @@ export class YpSurveyGroup extends YpBaseElement {
 
   _checkAndLoadState() {
     try {
-      const answers: unknown = JSON.parse(this.draftStorage.getItem(this.draftKey) ?? "null");
+      const storage = this.draftStorage;
+      const key = this.draftKey;
+      const raw = storage.getItem(key);
+      const answers: unknown = JSON.parse(raw ?? "null");
       if (!Array.isArray(answers)) return;
-      this.initiallyLoadedAnswers = this.structuredAnswers = answers.filter(answer =>
+      const safe = answers.filter(answer => !this.isPasswordAnswer(answer?.uniqueId));
+      this.initiallyLoadedAnswers = this.structuredAnswers = safe.filter(answer =>
         typeof answer?.uniqueId === "string" && this.liveUniqueIds.includes(answer.uniqueId) &&
-        ["string", "number", "boolean"].includes(typeof answer.value) &&
-        this.structuredQuestions?.[this.uniqueIdsToElementIndexes[answer.uniqueId]].subType !== "password"
+        ["string", "number", "boolean"].includes(typeof answer.value)
       );
+      // Clean older copies without replacing edits made in another tab.
+      if (safe.length !== answers.length && storage.getItem(key) === raw) {
+        storage.setItem(key, JSON.stringify(safe));
+      }
     } catch {
       // Invalid or unavailable browser storage should not prevent a fresh survey.
     }

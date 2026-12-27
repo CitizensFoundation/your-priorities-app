@@ -181,6 +181,52 @@ describe("Standalone surveys", () => {
     }
   });
 
+  for (const signedIn of [false, true]) {
+    it(`excludes password details from ${signedIn ? "local" : "session"} storage without removing them from submission`, async () => {
+      const { getSurveyGroup, postSurvey } = window.serverApi;
+      const previous = window.appUser.user;
+      const storage = signedIn ? localStorage : sessionStorage;
+      const draftKey = signedIn ? "yp-survey-v2-42-721" : key;
+      const group = surveyGroup(721);
+      group.configuration.structuredQuestionsJson!.push({
+        uniqueId: "access", text: "Access", type: "checkboxes",
+        checkboxes: [{ text: "Enter code", isSpecify: true, subType: "password" }],
+      });
+      const submitted: unknown[] = [];
+      window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+      window.serverApi.postSurvey = async (_, body) => { submitted.push(body.structuredAnswers); return false; };
+      try {
+        window.appUser.user = signedIn ? { id: 42 } as YpUserData : undefined;
+        storage.setItem(draftKey, JSON.stringify([...saved, { uniqueId: "access", value: "Enter code:old-secret" }]));
+        const form = await loadSurvey();
+        const editor = field(form, 4);
+        const box = editor.$$("md-checkbox") as HTMLInputElement;
+        const detail = editor.$$(".specifyInput") as HTMLInputElement;
+        expect(detail.type).to.equal("password");
+        expect(detail.value).to.equal("");
+        expect(box.checked).to.equal(false);
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql(saved);
+        box.checked = true;
+        box.dispatchEvent(new Event("change"));
+        detail.value = "new-secret";
+        detail.dispatchEvent(new InputEvent("input"));
+        form._saveState();
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql(saved);
+        await form._submit();
+        expect(submitted).to.eql([[...saved, { uniqueId: "access", value: "Enter code:new-secret" }]]);
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql(saved);
+        form.remove();
+        const reopened = await loadSurvey();
+        expect(field(reopened, 4).getAnswer()).to.equal(undefined);
+        expect(reopened.structuredAnswers).to.eql(saved);
+      } finally {
+        window.appUser.user = previous;
+        window.serverApi.getSurveyGroup = getSurveyGroup;
+        window.serverApi.postSurvey = postSurvey;
+      }
+    });
+  }
+
   for (const signedIn of [true, false]) {
     it(`flushes the outgoing ${signedIn ? "account" : "anonymous"} draft before a group change`, async () => {
       const previous = window.appUser.user;
