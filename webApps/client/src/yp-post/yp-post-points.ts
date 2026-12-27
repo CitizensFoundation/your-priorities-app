@@ -615,8 +615,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 simple
                 id="audioFileUpload${type}"
                 current-file="${ifDefined(hasCurrentAudio)}"
-                container-type="points"
-                .uploadlimitSeconds="${this.post.Group.configuration
+                containerType="points"
+                .uploadLimitSeconds="${this.post.Group.configuration
                   .audioPointUploadLimitSec}"
                 .group="${this.post.Group}"
                 raised

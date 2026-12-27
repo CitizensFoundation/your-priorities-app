@@ -40,7 +40,7 @@ export class YpFileUpload extends YpBaseElement {
   target = "";
 
   @property({ type: Number })
-  uploadLimitSeconds: number | undefined;
+  uploadLimitSeconds: number | string | undefined;
 
   /**
    * `progressHidden` indicates whether or not the progress bar should be hidden.

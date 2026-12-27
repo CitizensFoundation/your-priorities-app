@@ -32,8 +32,8 @@ export class YpMediaRecorder extends YpBaseElement {
   get isRecording() { return this.phase === "recording" || this.phase === "paused"; }
   get mediaStream() { return this.session?.stream; }
   get maxLength() {
-    const seconds = this.options?.maxLength;
-    return seconds && Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 600;
+    const seconds = Number(this.options?.maxLength);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 600;
   }
   private get dialog() { return this.shadowRoot?.querySelector("dialog"); }
 

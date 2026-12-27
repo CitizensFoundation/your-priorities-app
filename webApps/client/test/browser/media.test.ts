@@ -1,6 +1,7 @@
 import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testing/pure";
 import type { YpMediaRecorder } from "../../src/yp-media-recorder/yp-media-recorder.js";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
+import { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import "../../src/yp-media-recorder/yp-media-recorder.js";
 import "../../src/yp-file-upload/yp-file-upload.js";
@@ -21,6 +22,48 @@ afterEach(() => {
   fixtureCleanup();
   navigator.mediaDevices.getUserMedia = capture;
   MediaRecorder.isTypeSupported = supports;
+});
+
+it("uses numeric and string recording limits for both the dialog and countdown", async () => {
+  const recorder = await fixture<YpMediaRecorder>(html`<yp-media-recorder></yp-media-recorder>`);
+  for (const [maxLength, seconds] of [
+    ["60", 60], ["30", 30], [" 45 ", 45], [72, 72], ["2.5", 3],
+    ["", 600], ["0", 600], [-2, 600], ["bad", 600], ["Infinity", 600],
+  ] as const) {
+    await recorder.open({ ...options, videoRecording: true, audioRecording: false, maxLength });
+    expect(recorder.maxLength).to.equal(seconds);
+    expect(recorder.recordSecondsLeft).to.equal(seconds);
+    expect(recorder.shadowRoot!.textContent).to.contain("recordingLimit " + seconds);
+  }
+});
+
+it("passes the group's audio and video point limits through the upload controls", async () => {
+  const points = new YpPostPoints();
+  const configuration = {
+    allowPointAudioUploads: true, allowPointVideoUploads: true,
+    audioPointUploadLimitSec: "37", videoPointUploadLimitSec: "30",
+  };
+  points.post = { Group: { configuration } } as unknown as YpPostData;
+  const controls = await fixture(html`<div>
+    ${points.renderAudioUpload("Up", false, undefined, "Audio", undefined, false, () => {})}
+    ${points.renderVideoUpload("Up", false, undefined, "Video", () => {}, undefined, undefined, false, () => {})}
+  </div>`);
+  const recorder = await fixture<YpMediaRecorder>(html`<yp-media-recorder></yp-media-recorder>`);
+  const dialogs = window.appDialogs;
+  try {
+    window.appDialogs = {
+      getMediaRecorderAsync(callback: (dialog: YpMediaRecorder) => void) { callback(recorder); },
+    } as unknown as typeof dialogs;
+    for (const [kind, seconds] of [["audio", 37], ["video", 30]] as const) {
+      const upload = controls.querySelector<YpFileUpload>("#" + kind + "FileUploadUp")!;
+      expect(upload.containerType).to.equal("points");
+      upload._openMediaRecorder();
+      await recorder.updateComplete;
+      expect(recorder.maxLength).to.equal(seconds);
+    }
+  } finally {
+    window.appDialogs = dialogs;
+  }
 });
 
 it("asks only after a deliberate action and keeps a file fallback on permission denial", async () => {

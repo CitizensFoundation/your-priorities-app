@@ -3,7 +3,7 @@ export type RecordingAspect = "portrait" | "landscape";
 export interface RecordingOptions {
   audioRecording: boolean;
   videoRecording: boolean;
-  maxLength: number;
+  maxLength: number | string;
   callbackFunction?: (file: File, aspect: RecordingAspect) => void;
   uploadFileFunction?: (aspect: RecordingAspect) => void;
 }

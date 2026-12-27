@@ -844,6 +844,33 @@ test("the worker caches versioned assets only and serves the offline page only o
   await capture(page, "offline");
 });
 
+test("a group recording limit stored as a string stops the argument camera automatically", async t => {
+  const { state, page, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  Object.assign(state.group.configuration, { allowPointVideoUploads: true, videoPointUploadLimitSec: "1" });
+  await go("/post/41", "#videoFileUploadUp");
+  await signedIn(page);
+  await click(page, "#button", "#videoFileUploadUp");
+  const recorder = "yp-media-recorder";
+  await page.waitForFunction(() => window.findYP("yp-media-recorder").some(el =>
+    el.shadowRoot?.querySelector("dialog")?.open));
+  assert.equal(await page.evaluate(() =>
+    window.findYP<YpMediaRecorder>("yp-media-recorder")[0].recordSecondsLeft), 1);
+  if (firefox && !(await page.evaluate(() => window.MediaRecorder?.isTypeSupported("video/mp4")))) {
+    await click(page, "#cancel", recorder);
+    t.diagnostic("Checked the configured duration in the file fallback");
+    return;
+  }
+  await click(page, "#enable", recorder);
+  await click(page, "#record", recorder);
+  await page.waitForFunction(() => {
+    const dialog = window.findYP<YpMediaRecorder>("yp-media-recorder")[0];
+    return dialog.recordSecondsLeft === 0 && !dialog.isRecording && !!dialog.recordedData?.size;
+  });
+  assert.equal(state.uploads.length, 0);
+  await click(page, "#cancel", recorder);
+});
+
 for (const kind of ["audio", "video"] as const) {
   test(kind + " recorder supports MP4 preview and upload or offers a file when unavailable", async t => {
     const site = await fixture(t);
