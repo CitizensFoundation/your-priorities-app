@@ -1958,14 +1958,6 @@ export class YpPostEdit extends YpEditBase {
 
     cache.cachedPostItem = post;
     cache.updatePostInCache(post);
-
-    const groupPosts = cache.currentPostListForGroup[post.group_id];
-    if (groupPosts) {
-      const index = groupPosts.findIndex((item) => item.id === post.id);
-      if (index !== -1) {
-        groupPosts[index] = post;
-      }
-    }
   }
 
   private bindEmojiTargets() {

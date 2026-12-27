@@ -118,6 +118,33 @@ it("replaces a stale group and filter, and never hides controls after an empty r
   expect(requests.at(-1)!.url).to.equal("/api/groups/8/posts/top/4/open?offset=0");
 });
 
+it("keeps refreshed ratings through detail pagination and returning to the list", async () => {
+  const el = await list();
+  requests[0].reply(page([1, 2], 4));
+  await waitUntil(() => el.moreToLoad);
+  const cache = window.appGlobals.cache;
+  const request = cache.getCurrentPostListRequestForGroup(1)!;
+  const posts = cache.currentPostListForGroup[1];
+  const rating = { id: 9, type_index: 0, post_id: 1, value: 4, count: 1, averageRating: 4 };
+  const rated = { ...posts[0], group_id: 1, public_data: { ...posts[0].public_data!, ratings: [rating] } };
+  window.serverApi.getPost = async () => rated;
+  await el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
+  expect(el.posts?.[0]).to.equal(rated);
+  expect(cache.getPostFromCache(1)).to.equal(rated);
+  expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
+  expect(request.nextOffset).to.equal(2);
+  const parent = el.parentElement!;
+  el.remove();
+  // The detail view guards both references while fetching the next page.
+  expect(cache.currentPostListForGroup[1]).to.equal(posts);
+  cache.setCurrentPostListForGroup(1, [...posts, ...page([3, 4]).posts], { ...request, nextOffset: 4 });
+  parent.append(el);
+  await el.updateComplete;
+  expect(el.posts).to.have.length(4);
+  expect(el.posts?.[0].public_data?.ratings?.[0].averageRating).to.equal(4);
+  expect(el.moreToLoad).to.equal(false);
+});
+
 it("preserves the page offset on failure, retries once and handles duplicate boundary rows", async () => {
   const el = await list();
   requests[0].reply(page([1, 2], 5));
