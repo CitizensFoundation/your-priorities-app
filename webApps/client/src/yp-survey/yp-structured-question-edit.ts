@@ -529,6 +529,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
                       <md-outlined-text-field
                         class="specifyInput"
                         hidden
+                        @input="${this._debounceChangeEvent}"
                         @change="${this._debounceChangeEvent}"
                         .label=${radioButton.text}
                         ?disabled=${this.disabled}
@@ -594,6 +595,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
                       <md-outlined-text-field
                         class="specifyInput specifyCheckBox"
                         hidden
+                        @input="${this._debounceChangeEvent}"
                         @change="${this._debounceChangeEvent}"
                         .label=${checkbox.text}
                         ?disabled=${this.disabled}
@@ -742,7 +744,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   _debounceChangeEvent(event: Event) {
     event.stopPropagation();
-    this.answerChanged();
+    const value = this.getAnswer(true)?.value ?? "";
+    if (value !== this.draft) this.answerChanged(value);
   }
 
   _onInput(event: Event) {
@@ -947,7 +950,11 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         const detail = this.detailField(index, radio);
         if (detail) {
           detail.hidden = !control.checked;
-          detail.value = match?.includes(":") ? match.slice(match.indexOf(":") + 1) : "";
+          // The stored answer strips separators. Keep the raw text and caret
+          // when a label change restores the same selection and explanation.
+          if (!match || match !== this.withDetail(this.choiceValue(option), index, radio)) {
+            detail.value = match?.includes(":") ? match.slice(match.indexOf(":") + 1) : "";
+          }
         }
       });
       if (!radio) this.adjustCheckboxLimit();

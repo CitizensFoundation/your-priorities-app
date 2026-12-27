@@ -336,6 +336,38 @@ describe("Structured idea responses", () => {
     expect(question.value).to.equal(undefined);
   });
 
+  for (const type of ["radios", "checkboxes"] as const) {
+    it(`keeps uncommitted ${type} detail text when the labels are translated`, async () => {
+      const choices = [{ text: "Walk" }, { text: "Other", isSpecify: true }];
+      const radio = type === "radios";
+      const question: YpStructuredQuestionData = {
+        type, uniqueId: "travel", text: "Travel",
+        ...(radio ? { radioButtons: choices } : { checkboxes: choices }),
+      };
+      const editor = await fixture<YpStructuredQuestionEdit>(html`
+        <yp-structured-question-edit .index=${0} .question=${question}></yp-structured-question-edit>`);
+      const controls = editor.shadowRoot!.querySelectorAll<HTMLInputElement>(radio ? "md-radio" : "md-checkbox");
+      for (const control of radio ? [controls[1]] : controls) {
+        control.checked = true;
+        control.dispatchEvent(new Event("change"));
+      }
+      const field = editor.$$(".specifyInput") as HTMLInputElement;
+      for (const value of ["Bus, after 7:30", ""]) {
+        field.value = value;
+        field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        editor.question = YpSurveyHelpers.translatedQuestions([question], ["Viaje", "Caminar", "Otro"])![0];
+        await editor.updateComplete;
+        expect(editor.$$(".specifyInput")).to.equal(field);
+        expect(field.hidden).to.equal(false);
+        expect(field.value).to.equal(value);
+        expect(editor.getAnswer()?.value).to.equal((radio ? "" : "Walk,") + (value ? "Other:Bus after 730" : "Other"));
+      }
+      editor.structuredAnswers = [{ uniqueId: "travel", value: "Other:Train" }];
+      await editor.updateComplete;
+      expect(field.value).to.equal("Train");
+    });
+  }
+
   it("round-trips saved choices and enforces the maximum on the actual checkbox controls", async () => {
     const question: YpStructuredQuestionData = {
       type: "checkboxes", uniqueId: "travel", text: "How do you get here?", maxLength: 2,
