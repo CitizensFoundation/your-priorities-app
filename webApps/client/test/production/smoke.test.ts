@@ -299,6 +299,25 @@ for (const [route, tag] of [
   });
 }
 
+test("a notification still downloading at sign-out never shows the previous account's message", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/domain/1", "yp-domain");
+  await signedIn(page);
+  assert.equal(await page.evaluate(() => !!customElements.get("ac-notification-toast")), false);
+  state.userId = 0;
+  const delivered = await page.evaluate(async () => {
+    let shown = false;
+    const loading = window.appDialogs.getDialogAsync("notificationToast", () => { shown = true; });
+    window.appUser.removeUserSession();
+    await loading;
+    return shown;
+  });
+  assert.ok(state.requestedAssets.includes(featurePath("ac-notification-toast")));
+  assert.equal(delivered, false);
+  assert.equal(await page.evaluate(() => window.findYP("ac-notification-toast").length), 0);
+});
+
 test("login and ratings dialogs load when requested and release the loading status", async t => {
   const site = await fixture(t);
   const { page, state } = site;

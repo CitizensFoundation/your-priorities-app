@@ -69,6 +69,7 @@ export class YpAppDialogs extends YpBaseElement {
   hasLoggedInUser = false;
 
   private dialogRequest = 0;
+  private notificationSession = 0;
   @state() private retryLoad?: () => void;
 
   facebookPixelTrackingId: string | undefined;
@@ -297,8 +298,11 @@ export class YpAppDialogs extends YpBaseElement {
       // A public link can start loading before the first anonymous login check.
       // Only cancel a request when we actually leave a signed-in session.
       const nextId = event.detail?.id;
-      if (userId != null && userId !== nextId) {
+      if (userId !== nextId) {
+        this.notificationSession++;
         this.hasLoggedInUser = false;
+      }
+      if (userId != null && userId !== nextId) {
         this.retryLoad = undefined;
         this.loadingDialogOpen = false;
         this.dialogRequest++;
@@ -310,6 +314,8 @@ export class YpAppDialogs extends YpBaseElement {
 
   override disconnectedCallback() {
     this.dialogRequest++;
+    this.notificationSession++;
+    this.hasLoggedInUser = false;
     this.loadingDialogOpen = false;
     this.retryLoad = undefined;
     super.disconnectedCallback();
@@ -405,7 +411,11 @@ export class YpAppDialogs extends YpBaseElement {
   async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown) {
     const toast = idName === 'notificationToast' || idName === 'masterToast';
     const request = toast ? undefined : ++this.dialogRequest;
-    const active = () => this.isConnected && (toast || request === this.dialogRequest);
+    // Notifications can coexist with dialogs but cannot outlive their session,
+    // even if the same user signs in again before the import completes.
+    const session = this.notificationSession;
+    const active = () => this.isConnected && (toast || request === this.dialogRequest) &&
+      (idName !== 'notificationToast' || session === this.notificationSession);
     if (!toast) {
       this.retryLoad = undefined;
       this.loadingDialogOpen = false;
