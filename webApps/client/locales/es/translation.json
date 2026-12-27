@@ -3,6 +3,7 @@
   "nextPost": "Ir a la idea siguiente",
   "surveySending": "Enviando…",
   "clipboardFailed": "No se pudo copiar. Revisa los permisos del navegador y vuelve a intentarlo.",
+  "pendingRestricted": "Este grupo ya no permite esta acción. Tu borrador sigue aquí.",
   "pendingLimit": "Ya has usado todos tus votos en este grupo. Retira un voto antes de enviar este.",
   "pendingRecorded": "Tu voto ya coincide con esta solicitud. Puedes eliminar la copia guardada.",
   "returnHome": "Volver a la página de inicio",

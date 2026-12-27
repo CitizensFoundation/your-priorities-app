@@ -353,7 +353,7 @@ describe("offline review", () => {
     it(`requires a fresh review before sending a ${kind} for a moved post`, async () => {
       window.serverApi = new YpServerApi();
       const action: YpPendingAction = kind === "vote" ? { ...pending, groupId: 8, groupVoteLimit: 3 } : {
-        kind, targetId: 8, method: "POST", body: JSON.stringify({ postId: 43, content: "My point" }), summary: "My point",
+        kind, targetId: 8, method: "POST", body: JSON.stringify({ postId: 43, value: 1, content: "My point" }), summary: "My point",
       };
       expect(offline.save(action, account)).to.equal(true);
       const [original] = offline.pending();
@@ -370,7 +370,7 @@ describe("offline review", () => {
         }
         if (String(url).endsWith("/configuration")) {
           settings.push(String(url));
-          return Response.json({ maxNumberOfGroupVotes: limit });
+          return Response.json({ maxNumberOfGroupVotes: limit, disableDebate: limit === 1 });
         }
         writes.push(String(url));
         expect(init?.body).to.equal(action.body);
@@ -385,17 +385,72 @@ describe("offline review", () => {
       expect(await offline.send(original)).to.equal("changed");
       expect(settings).to.be.empty;
       expect(writes).to.be.empty;
-      if (kind === "vote") {
-        expect(await offline.send(updated)).to.equal("limit");
-        expect(writes).to.be.empty;
-        limit = 2;
-      }
+      expect(await offline.send(updated)).to.equal(kind === "vote" ? "limit" : "closed");
+      expect(writes).to.be.empty;
+      expect(offline.pending()).to.eql([updated]);
+      limit = 2;
       expect(await offline.send(updated)).to.equal("sent");
       expect(writes).to.eql([kind === "vote" ? "/api/posts/43/endorse" : "/api/points/9"]);
-      expect(settings).to.eql(kind === "vote" ? Array(2).fill("/api/groups/9/configuration") : []);
+      expect(settings).to.eql(Array(2).fill("/api/groups/9/configuration"));
       expect(offline.pending()).to.be.empty;
     });
   }
+
+  it("checks current debate and side restrictions before sending a saved argument", async () => {
+    const writes: string[] = [];
+    let configuration: unknown;
+    let checks = 0;
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith("/isloggedin")) return Response.json(user());
+      if (url === "/api/groups/8/configuration") {
+        checks++;
+        expect(init?.cache).to.equal("no-store");
+        return Response.json(configuration);
+      }
+      writes.push(String(url));
+      return Response.json({ id: 27, group_id: 8, post_id: 43 });
+    };
+    for (const value of [1, -1]) {
+      expect(offline.save({
+        kind: "point", targetId: 8, method: "POST", body: JSON.stringify({ postId: 43, content: "My point", value }),
+        summary: "My point",
+      }, account)).to.equal(true);
+      const [saved] = offline.pending();
+      for (configuration of [null, { error: true }, []]) {
+        expect(await offline.send(saved)).to.equal("failed");
+      }
+      for (configuration of [{ hideDebate: true }, { disableDebate: true },
+        { disableDebate: true, allowAdminsToDebate: true },
+        value === 1 ? { hidePointFor: true } : { hidePointAgainst: true }]) {
+        expect(await offline.send(saved)).to.equal("closed");
+        expect(offline.pending()).to.eql([saved]);
+      }
+      expect(writes).to.have.length(value === 1 ? 0 : 1);
+      configuration = value === 1 ? { hidePointAgainst: true } : { hidePointFor: true };
+      expect(await offline.send(saved)).to.equal("sent");
+    }
+    expect(checks).to.equal(16);
+    expect(writes).to.eql(["/api/points/8", "/api/points/8"]);
+  });
+
+  it("keeps a hidden downvote pending and rechecks after the group enables it again", async () => {
+    let hidden = true;
+    window.serverApi.getGroupConfiguration = async () => ({ hideDownVoteForPost: hidden, canVote: true });
+    let writes = 0;
+    window.fetch = async url => {
+      if (String(url).endsWith("/isloggedin")) return Response.json(user());
+      writes++;
+      return Response.json(vote(43, -1));
+    };
+    expect(offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    const [saved] = offline.pending();
+    expect(await offline.send(saved)).to.equal("closed");
+    expect(writes).to.equal(0);
+    expect(offline.pending()).to.eql([saved]);
+    hidden = false;
+    expect(await offline.send(saved)).to.equal("sent");
+    expect(writes).to.equal(1);
+  });
 
   it("does not write or replace the draft if membership cannot be verified or the account changes", async () => {
     window.serverApi = new YpServerApi();
@@ -850,8 +905,9 @@ describe("offline review", () => {
   });
 
   it("retains unconfirmed attempts and rejects stale retries and mismatched replies", async () => {
+    window.serverApi.getGroupConfiguration = async () => ({});
     const point: YpPendingAction = { kind: "point", targetId: 8, method: "POST",
-      body: JSON.stringify({ postId: 43, content: "My point" }), summary: "My point" };
+      body: JSON.stringify({ postId: 43, value: 1, content: "My point" }), summary: "My point" };
     expect(offline.save(point, account)).to.be.true;
     const replies = [{ id: 45, group_id: 9 }, { id: 45, post_id: 44 }, { id: 45, user_id: 322 },
       { id: 45, group_id: 8, post_id: 43, user_id: account }];
@@ -868,6 +924,7 @@ describe("offline review", () => {
   });
 
   it("preserves points and URL-encoded ideas after unconfirmed or rejected replies", async () => {
+    window.serverApi.getGroupConfiguration = async () => ({});
     const body = "name=100%25%20trees&description=green%20%26%20blue";
     const point = JSON.stringify({ postId: 43, content: "Helpful & safe", value: 1 });
     for (const [kind, content] of [["post", body], ["point", point]] as const) {

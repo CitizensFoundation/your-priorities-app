@@ -804,10 +804,17 @@ test("a moved idea shows the new group for review before sending a saved argumen
   const writes = () => state.requests.filter(item => item.url.startsWith("/api/points/") && item.method === "POST");
   assert.equal(writes().length, 0);
   assert.equal(await page.evaluate(saved => window.appGlobals.offline.send(saved), original), "changed");
+  state.group.configuration.disableDebate = true;
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => window.findYP("dialog[open] [role=status]")
+    .some(node => node.textContent.includes("no longer allows this action")));
+  assert.equal(writes().length, 0);
+  assert.equal(await page.evaluate(() => window.appGlobals.offline.pending()[0].status), "pending");
+  state.group.configuration.disableDebate = false;
   await click(page, "li button", "yp-pending-submissions");
   await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
   assert.deepEqual(writes(), [{ method: "POST", url: "/api/points/1", body: original.body }]);
-  assert.equal(state.requests.filter(item => item.url === "/api/posts/41").length, 2);
+  assert.equal(state.requests.filter(item => item.url === "/api/posts/41").length, 3);
 });
 
 test("reviewing a saved vote on another page respects lowered and removed limits", async t => {

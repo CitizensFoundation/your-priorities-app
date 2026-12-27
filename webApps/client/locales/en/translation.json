@@ -1,6 +1,7 @@
 {
   "surveySending": "Submitting…",
   "clipboardFailed": "Couldn’t copy to the clipboard. Check your browser permissions and try again.",
+  "pendingRestricted": "This group no longer allows this action. Your draft is still here.",
   "pendingLimit": "You’ve used all your votes in this group. Remove a vote before sending this one.",
   "pendingRecorded": "Your vote already matches this request. You can discard the saved copy.",
   "returnHome": "Return to the home page",

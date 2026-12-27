@@ -39,6 +39,20 @@ function owner() {
   return window.appUser?.loggedIn() ? window.appUser.user?.id : undefined;
 }
 
+function validSettings(settings: unknown): settings is YpGroupConfiguration {
+  return !!settings && typeof settings === "object" && !Array.isArray(settings) &&
+    !("error" in settings && settings.error) && !("isError" in settings && settings.isError);
+}
+
+function checkPoint(item: YpPendingSubmission, settings: unknown): SendResult | undefined {
+  if (!validSettings(settings)) return "failed";
+  const { value } = JSON.parse(item.body);
+  if (value !== 1 && value !== -1) return "failed";
+  if (settings.hideDebate || settings.disableDebate ||
+      (value === 1 ? settings.hidePointFor : settings.hidePointAgainst)) return "closed";
+  return undefined;
+}
+
 function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknown): SendResult | undefined {
   const value = JSON.parse(item.body).value;
   const existing = window.appUser.endorsementPostsIndex[item.targetId];
@@ -49,11 +63,11 @@ function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknow
 
   // Only a verified configuration can authorize a write. A missing or null
   // limit in that configuration means the group is now unlimited.
-  if (!item.groupId || !settings || typeof settings !== "object" || Array.isArray(settings) ||
-      ("error" in settings && settings.error) || ("isError" in settings && settings.isError)) return "failed";
-  if ("canVote" in settings && settings.canVote === false) return "closed";
+  if (!item.groupId || !validSettings(settings)) return "failed";
+  if (settings.canVote === false) return "closed";
   if (item.method === "DELETE") return;
-  const limit = groupVoteLimit("maxNumberOfGroupVotes" in settings ? settings.maxNumberOfGroupVotes : undefined);
+  if (value === -1 && settings.hideDownVoteForPost) return "closed";
+  const limit = groupVoteLimit(settings.maxNumberOfGroupVotes);
   if (limit === undefined) return "failed";
   const used = window.appUser.groupCurrentVoteCountIndex[item.groupId];
   if (voteBlockedByLimit(existing?.value ?? 0, value, used, limit)) return "limit";
@@ -197,17 +211,17 @@ export class YpOffline extends YpCodeBase {
           return "changed";
         }
       }
-      const settings = item.kind === "vote" && item.groupId
-        ? await window.serverApi.getGroupConfiguration(item.groupId, true) : undefined;
+      const groupId = item.kind === "point" ? item.targetId : item.kind === "vote" ? item.groupId : undefined;
+      const settings = groupId ? await window.serverApi.getGroupConfiguration(groupId, true) : undefined;
       const reason = stale();
       if (reason) return reason;
       if (check) {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
       }
-      if (item.kind === "vote") {
-        const reason = checkVote(item, user, settings);
-        if (reason) return reason;
+      if (item.kind === "point" || item.kind === "vote") {
+        const restriction = item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
+        if (restriction) return restriction;
       }
     } finally {
       check?.stop();

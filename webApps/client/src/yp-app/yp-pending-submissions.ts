@@ -60,7 +60,7 @@ export class YpPendingSubmissions extends YpBaseElement {
       } else {
         this.message = {
           account: "pendingAccount", changed: "pendingChanged", failed: "pendingFailure",
-          limit: "pendingLimit", closed: "votingDisabled", recorded: "pendingRecorded",
+          limit: "pendingLimit", closed: "pendingRestricted", recorded: "pendingRecorded",
         }[result];
       }
     } finally {
