@@ -22,7 +22,7 @@ import { registerAuthorEndorsement } from "./endorsement.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
-import { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
+import "../yp-file-upload/yp-file-upload.js";
 import { YpEditDialog } from "../yp-edit-dialog/yp-edit-dialog.js";
 import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
@@ -38,7 +38,6 @@ import "@material/web/progress/circular-progress.js";
 import "../common/yp-form.js";
 import type { YpForm } from "../common/yp-form.js";
 import { TextField } from "@material/web/textfield/internal/text-field.js";
-import { Radio } from "@material/web/radio/internal/radio.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
 import { cache } from "lit/directives/cache.js";
 import { YpGenerateAiImage } from "../common/yp-generate-ai-image.js";
@@ -150,6 +149,13 @@ export class YpPostEdit extends YpEditBase {
 
   @property({ type: Boolean })
   submitDisabled = false;
+
+  @state() private uploadingAudio = false;
+  @state() private uploadingVideo = false;
+
+  private get mediaUploading() {
+    return this.uploadingVideo || this.uploadingAudio;
+  }
 
   @property({ type: String })
   validationErrorMessage: string | undefined;
@@ -1124,6 +1130,9 @@ export class YpPostEdit extends YpEditBase {
                       buttonIcon="videocam"
                       .buttonText="${this.t("uploadVideo")}"
                       method="POST"
+                      .inert=${this.submitDisabled}
+                      @file-upload-starting=${() => { this.uploadingVideo = true; }}
+                      @file-upload-complete=${() => { this.uploadingVideo = false; }}
                       @success="${this._videoUploaded}"
                     >
                     </yp-file-upload>
@@ -1154,6 +1163,9 @@ export class YpPostEdit extends YpEditBase {
                       method="POST"
                       buttonIcon="keyboard_voice"
                       .buttonText="${this.t("uploadAudio")}"
+                      .inert=${this.submitDisabled}
+                      @file-upload-starting=${() => { this.uploadingAudio = true; }}
+                      @file-upload-complete=${() => { this.uploadingAudio = false; }}
                       @success="${this._audioUploaded}"
                     >
                     </yp-file-upload>
@@ -1275,6 +1287,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   async submit(validate = true) {
+    if (this.mediaUploading) return;
     const id = this.new ? this.group?.id : this.post?.id;
     if (!id) {
       this._showErrorDialog(this.t("submissionFailed"));
@@ -1290,7 +1303,7 @@ export class YpPostEdit extends YpEditBase {
       await this._populateFraudDetectionInputs();
       await this.updateComplete;
       const form = this.$$("#form") as YpForm;
-      if (!this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
+      if (this.mediaUploading || !this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
           id !== (this.new ? this.group?.id : this.post?.id)) {
         this.submitDisabled = false;
         return;
@@ -1313,7 +1326,7 @@ export class YpPostEdit extends YpEditBase {
       <md-filled-button
         type="button"
         @click="${this.customSubmit}"
-        .disabled="${this.submitDisabled}"
+        .disabled="${this.submitDisabled || this.mediaUploading}"
         tabindex="${ifDefined(tabIndexValue)}"
         aria-hidden="${ifDefined(ariaHidden)}"
         >${this.saveText || this.t("save")}</md-filled-button
@@ -1799,7 +1812,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   async customSubmit() {
-    if (this.submitDisabled) {
+    if (this.submitDisabled || this.mediaUploading) {
       return;
     }
     this.submitDisabled = true;
@@ -1899,17 +1912,19 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _videoUploaded(event: CustomEvent) {
-    this.uploadedVideoId = event.detail.videoId;
-    this.uploadedVideoUrl = event.detail.videoUrl;
-    (this.$$("#mediaVideo") as Radio).checked = true;
+    this.uploadedVideoId = event.detail.videoId ?? undefined;
+    this.uploadedVideoUrl = event.detail.videoUrl ?? event.detail.detail?.videoUrl;
+    if (this.uploadedVideoId) this.selectedCoverMediaType = "video";
+    else if (this.selectedCoverMediaType === "video" && !this.currentVideoId) this.selectedCoverMediaType = "none";
     setTimeout(() => {
       this.fire("iron-resize");
     }, 50);
   }
 
   _audioUploaded(event: CustomEvent) {
-    this.uploadedAudioId = event.detail.audioId;
-    this.selectedCoverMediaType = "audio";
+    this.uploadedAudioId = event.detail.audioId ?? undefined;
+    if (this.uploadedAudioId) this.selectedCoverMediaType = "audio";
+    else if (this.selectedCoverMediaType === "audio" && !this.currentAudioId) this.selectedCoverMediaType = "none";
     setTimeout(() => {
       this.fire("iron-resize");
     });

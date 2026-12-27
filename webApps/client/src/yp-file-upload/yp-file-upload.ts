@@ -591,7 +591,12 @@ export class YpFileUpload extends YpBaseElement {
       return files;
     }
 
-    this.clear(true);
+    if (!files.length) return [];
+    // A completed recording has already given the editor a media ID.
+    // Invalidate it before starting the replacement, just as on Cancel.
+    const replacingRecording = (this.audioUpload || this.videoUpload) &&
+      this.files.some(file => file.complete && !file.error);
+    this.clear(!replacingRecording);
     return files.slice(0, 1);
   }
 
