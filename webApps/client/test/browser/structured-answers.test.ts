@@ -339,6 +339,22 @@ describe("Structured idea responses", () => {
     });
   }
 
+  it("keeps saved checkbox labels that need an incoming translation to resolve", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "checkboxes", uniqueId: "travel", text: "Mode",
+      checkboxes: [{ text: "Car" }, { text: "Auto" }, { text: "Train" }],
+    };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${question}
+        .structuredAnswers=${[{ uniqueId: "travel", value: "Auto,Bahn" }]}></yp-structured-question-edit>`);
+    editor.question = YpSurveyHelpers.translatedQuestions([question], ["Verkehr", "Auto", "Wagen", "Bahn"])![0];
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal("Auto,Train");
+    editor.question = YpSurveyHelpers.translatedQuestions([question], ["Transporte", "Coche", "Auto", "Tren"])![0];
+    await editor.updateComplete;
+    expect(editor.getAnswer()?.value).to.equal("Auto,Train");
+  });
+
   it("attaches a saved explanation to one canonical choice even when a translated label collides", async () => {
     const question: YpStructuredQuestionData = {
       type: "checkboxes", uniqueId: "travel", text: "Mode",

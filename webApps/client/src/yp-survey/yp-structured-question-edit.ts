@@ -957,10 +957,15 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       const selected = radio ? [text] : text.split(",");
       const options = (radio ? this.question.radioButtons : this.question.checkboxes) ?? [];
       const matches = new Map<Choice, string>();
-      for (const entry of selected) {
+      // Keep each unresolved entry until its translation arrives. Re-reading
+      // the visible controls here would lose part of a mixed-language draft.
+      this.draft = selected.map(entry => {
         const match = this.resolveChoice(options, entry);
-        if (match) matches.set(match.option, match.detail);
-      }
+        if (!match) return entry;
+        matches.set(match.option, match.detail);
+        const label = this.choiceValue(match.option);
+        return match.detail ? label + ":" + match.detail : label;
+      }).join(",");
       options.forEach((option, index) => {
         const control = radio ? this.radio(index) : this.checkbox(index);
         if (!control) return;
@@ -974,7 +979,6 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           if (!detail.value || this.cleanValue(detail.value) !== restored) detail.value = restored ?? "";
         }
       });
-      if (matches.size) this.draft = this.readValue(true) ?? value;
       if (!radio) this.adjustCheckboxLimit();
     }
   }
