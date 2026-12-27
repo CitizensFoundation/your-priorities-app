@@ -26,6 +26,8 @@ import { TextField } from "@material/web/textfield/internal/text-field.js";
 import { Checkbox } from "@material/web/checkbox/internal/checkbox.js";
 import { Radio } from "@material/web/radio/internal/radio.js";
 
+type Choice = Pick<YpRadioButtonData, "text" | "originalText" | "isSpecify">;
+
 @customElement("yp-structured-question-edit")
 export class YpStructuredQuestionEdit extends YpBaseElement {
   @property({ type: Object })
@@ -862,8 +864,20 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return valid;
   }
 
-  private choiceValue(choice: { text: string; originalText?: string }) {
+  private choiceValue(choice: Choice) {
     return choice.originalText ?? choice.text;
+  }
+
+  private resolveChoice(options: Choice[], entry: string) {
+    // Search all original labels first. A translation can be the original
+    // label of a different option, and one entry must select only one choice.
+    for (const translated of [false, true]) {
+      const label = (option: Choice) => translated ? option.text : this.choiceValue(option);
+      const option = options.find(o => entry === label(o)) ??
+        options.find(o => o.isSpecify && entry.startsWith(label(o) + ":"));
+      if (option) return { option, detail: entry.slice(label(option).length + 1) };
+    }
+    return undefined;
   }
 
   private detailField(index: number, radio: boolean): TextField | null {
@@ -933,30 +947,34 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       if (this.question.richTextAllowed) (item as YpSimpleHtmlEditor).setRichValue(text);
       else (item as HTMLInputElement).value = text;
     } else if (type === "dropdown") {
-      const option = this.question.dropdownOptions?.find(o => this.choiceValue(o) === text || o.text === text);
-      (item as HTMLSelectElement).value = option ? this.choiceValue(option) : "";
+      const match = this.resolveChoice(this.question.dropdownOptions ?? [], text);
+      if (match) this.draft = this.choiceValue(match.option);
+      (item as HTMLSelectElement).value = match ? this.choiceValue(match.option) : "";
     } else if (type === "checkbox") {
       (item as Checkbox).checked = value === true || text === "true" || text === "1";
     } else if (type === "radios" || type === "checkboxes") {
       const radio = type === "radios";
       const selected = radio ? [text] : text.split(",");
-      const options = radio ? this.question.radioButtons : this.question.checkboxes;
-      options?.forEach((option, index) => {
+      const options = (radio ? this.question.radioButtons : this.question.checkboxes) ?? [];
+      const matches = new Map<Choice, string>();
+      for (const entry of selected) {
+        const match = this.resolveChoice(options, entry);
+        if (match) matches.set(match.option, match.detail);
+      }
+      options.forEach((option, index) => {
         const control = radio ? this.radio(index) : this.checkbox(index);
         if (!control) return;
-        const match = selected.find(entry => [this.choiceValue(option), option.text].some(label =>
-          entry === label || (option.isSpecify && entry.startsWith(label + ":"))));
-        control.checked = match !== undefined;
+        const restored = matches.get(option);
+        control.checked = restored !== undefined;
         const detail = this.detailField(index, radio);
         if (detail) {
           detail.hidden = !control.checked;
           // The stored answer strips separators. Keep the raw text and caret
           // when a label change restores the same selection and explanation.
-          if (!match || match !== this.withDetail(this.choiceValue(option), index, radio)) {
-            detail.value = match?.includes(":") ? match.slice(match.indexOf(":") + 1) : "";
-          }
+          if (!detail.value || this.cleanValue(detail.value) !== restored) detail.value = restored ?? "";
         }
       });
+      if (matches.size) this.draft = this.readValue(true) ?? value;
       if (!radio) this.adjustCheckboxLimit();
     }
   }

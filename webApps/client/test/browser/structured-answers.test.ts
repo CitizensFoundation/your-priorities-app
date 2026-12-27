@@ -313,6 +313,46 @@ describe("Structured idea responses", () => {
     expect(editor.getAnswer()?.value).to.equal("Yes");
   });
 
+  for (const type of ["radios", "checkboxes", "dropdown"] as const) {
+    it(`restores each ${type} choice by its original value before trying translated labels`, async () => {
+      const key = type === "radios" ? "radioButtons" : type === "checkboxes" ? "checkboxes" : "dropdownOptions";
+      const question: YpStructuredQuestionData = {
+        type, uniqueId: "travel", text: "Mode",
+        [key]: [{ text: "Car" }, { text: "Auto" }, { text: "Train" }],
+      };
+      const saved = type === "checkboxes" ? "Auto,Train" : "Auto";
+      const editor = await fixture<YpStructuredQuestionEdit>(html`
+        <yp-structured-question-edit .index=${0} .question=${question}
+          .structuredAnswers=${[{ uniqueId: "travel", value: saved }]}></yp-structured-question-edit>`);
+      editor.question = YpSurveyHelpers.translatedQuestions([question], ["Verkehr", "Auto", "Wagen", "Bahn"])![0];
+      await editor.updateComplete;
+      expect(editor.getAnswer()?.value).to.equal(saved);
+      const controls = editor.shadowRoot!.querySelectorAll<HTMLInputElement>("md-radio,md-checkbox");
+      if (type !== "dropdown") expect([...controls].map(input => input.checked)).to.eql([false, true, type === "checkboxes"]);
+      // Older drafts can contain only a translated label. Canonicalize it
+      // now so a second translation cannot lose that selection.
+      editor.setAnswer("Bahn");
+      expect(editor.getAnswer()?.value).to.equal("Train");
+      editor.question = YpSurveyHelpers.translatedQuestions([question], ["Transporte", "Coche", "Auto", "Tren"])![0];
+      await editor.updateComplete;
+      expect(editor.getAnswer()?.value).to.equal("Train");
+    });
+  }
+
+  it("attaches a saved explanation to one canonical choice even when a translated label collides", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "checkboxes", uniqueId: "travel", text: "Mode",
+      checkboxes: [{ text: "Auto", isSpecify: true }, { text: "Car", isSpecify: true }],
+    };
+    const translated = YpSurveyHelpers.translatedQuestions([question], ["Verkehr", "Wagen", "Auto"])![0];
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${translated}
+        .structuredAnswers=${[{ uniqueId: "travel", value: "Auto:Taxi" }]}></yp-structured-question-edit>`);
+    expect(editor.getAnswer()?.value).to.equal("Auto:Taxi");
+    const details = editor.shadowRoot!.querySelectorAll<HTMLInputElement>(".specifyInput");
+    expect([...details].map(input => [input.hidden, input.value])).to.eql([[false, "Taxi"], [true, ""]]);
+  });
+
   it("restores a required dropdown and retains the original choice when labels change", async () => {
     const question: YpStructuredQuestionData = {
       type: "dropdown", uniqueId: "area", text: "Area", required: true,
