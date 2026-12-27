@@ -183,6 +183,47 @@ describe("Structured idea responses", () => {
     }
   });
 
+  it("maps server labels for mixed-case types without consuming the next question as a choice", () => {
+    const questions = [
+      { type: "Radios", text: "One", radioButtons: [{ text: "A" }] },
+      { type: "checkboxes", text: "Two", checkboxes: [{ text: "B" }] },
+      { type: "dropDown", text: "Three", dropdownOptions: [{ text: "C" }] },
+      { type: "CHECKBOXES", text: "Four", checkboxes: [{ text: "D" }] },
+      { type: "textField", text: "Five" },
+    ] as YpStructuredQuestionData[];
+    // Both group translation routes append choices only for exact lowercase types.
+    const labels = ["Uno", "Dos", "Opción B", "Tres", "Cuatro", "Cinco"];
+    expect(YpSurveyHelpers.getQuestionLengthWithSubOptions(questions)).to.equal(labels.length);
+    const result = YpSurveyHelpers.translatedQuestions(questions, labels)!;
+    expect(result.map(q => q.text)).to.deep.equal(["Uno", "Dos", "Tres", "Cuatro", "Cinco"]);
+    expect(result[0].radioButtons?.[0].text).to.equal("A");
+    expect(result[1].checkboxes?.[0]).to.deep.include({ text: "Opción B", originalText: "B" });
+    expect(result[2].dropdownOptions?.[0].text).to.equal("C");
+    expect(result[3].checkboxes?.[0].text).to.equal("D");
+    expect(YpSurveyHelpers.translatedQuestions(questions, labels.slice(1))).to.equal(undefined);
+    expect(YpSurveyHelpers.translatedQuestions(questions, [...labels, "extra"])).to.equal(undefined);
+  });
+
+  it("shows translated post answers when a mixed-case radio has no translated choices", async () => {
+    const post = idea(66);
+    Object.assign(post.Group.configuration.structuredQuestionsJson![1], { type: "Radios" });
+    const original = window.serverApi.getSurveyTranslations;
+    window.serverApi.getSurveyTranslations = async () => [
+      ["Hidden", "Where", "Number", "Agree"], ["Private", "City centre", "0", "false"],
+    ];
+    try {
+      const view = await fixture<YpPostListItem>(html`<yp-post-list-item .post=${post}></yp-post-list-item>`);
+      view.autoTranslate = true;
+      await view.updateComplete;
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(view.structuredAnswerSummary).to.include("Where: City centre");
+      expect(view.structuredAnswerSummary).to.include("Number: 0");
+      expect(view.structuredAnswerSummary).not.to.include("Private");
+    } finally {
+      window.serverApi.getSurveyTranslations = original;
+    }
+  });
+
   it("maps all types of choice without modifying the form or shifting later questions", () => {
     const questions: YpStructuredQuestionData[] = [
       { type: "radios", text: "One", radioButtons: [{ text: "a" }] },

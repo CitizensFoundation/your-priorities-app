@@ -19,36 +19,38 @@ export class YpSurveyHelpers {
     return !!question?.type && answerTypes.has(this.questionType(question));
   }
 
-  private static options(question: YpStructuredQuestionData) {
-    switch (this.questionType(question)) {
-      case "radios": return question.radioButtons;
-      case "checkboxes": return question.checkboxes;
-      case "dropdown": return question.dropdownOptions;
-      default: return;
-    }
+  // The current API emits options only for exact lowercase types. When a
+  // question has several option arrays, it uses the first nonempty one.
+  private static choiceKey(question: YpStructuredQuestionData, normalized: boolean) {
+    const type = normalized ? this.questionType(question) : question.type;
+    if (type !== "radios" && type !== "checkboxes" && type !== "dropdown") return;
+    if (question.radioButtons?.length) return "radioButtons";
+    if (question.checkboxes?.length) return "checkboxes";
+    if (question.dropdownOptions?.length) return "dropdownOptions";
+    return;
   }
 
-  static getQuestionLengthWithSubOptions(questions: YpStructuredQuestionData[]) {
-    return questions.reduce((length, question) =>
-      length + 1 + (this.options(question)?.length ?? 0), 0);
+  static getQuestionLengthWithSubOptions(questions: YpStructuredQuestionData[], normalized = false) {
+    return questions.reduce((length, question) => {
+      const key = this.choiceKey(question, normalized);
+      return length + 1 + (key ? question[key]!.length : 0);
+    }, 0);
   }
 
-  // The API flattens each question followed by its choices. Require the
-  // complete list so that a missing choice never shifts later labels.
   static translatedQuestions(questions: YpStructuredQuestionData[], labels: unknown) {
-    if (!Array.isArray(labels) || labels.length !== this.getQuestionLengthWithSubOptions(questions) ||
-        !labels.every(text => typeof text === "string")) return;
+    if (!Array.isArray(labels) || !labels.every(text => typeof text === "string")) return;
+    // Accept responses with translated mixed-case choices too, but only
+    // when they cover every choice so later labels cannot shift.
+    const normalized = labels.length !== this.getQuestionLengthWithSubOptions(questions);
+    if (normalized && labels.length !== this.getQuestionLengthWithSubOptions(questions, true)) return;
     let index = 0;
     const translated = <T extends { text: string }>(item: T) => ({
       ...item, originalText: item.text, text: labels[index++] || item.text,
     });
     return questions.map(question => {
       const copy = translated(question);
-      switch (this.questionType(question)) {
-        case "radios": copy.radioButtons = question.radioButtons?.map(translated); break;
-        case "checkboxes": copy.checkboxes = question.checkboxes?.map(translated); break;
-        case "dropdown": copy.dropdownOptions = question.dropdownOptions?.map(translated); break;
-      }
+      const key = this.choiceKey(question, normalized);
+      if (key) copy[key] = question[key]!.map(translated);
       return copy;
     });
   }
