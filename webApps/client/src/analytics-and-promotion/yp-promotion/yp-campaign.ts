@@ -207,11 +207,17 @@ export class YpCampaign extends YpBaseElementWithLogin {
   }
 
   reallyActivate() {
-    if (this.mediumToActivate && this.haveCopied && this.confirmedActive) {
-      this.mediumToActivate.active = true;
+    const selected = this.mediumToActivate;
+    if (selected && this.haveCopied && this.confirmedActive) {
+      if (!this.configuration.mediums.includes(selected)) return this.cancelActivation();
       this.fire("configurationUpdated", {
         campaignId: this.campaign.id,
-        configuration: this.configuration,
+        medium: selected.utm_medium,
+        configuration: {
+          ...this.configuration,
+          mediums: this.configuration.mediums.map(medium =>
+            medium === selected ? { ...medium, active: true } : medium),
+        },
       });
       this.mediumToActivate = undefined;
     } else {

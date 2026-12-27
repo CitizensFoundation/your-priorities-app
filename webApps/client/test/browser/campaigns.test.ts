@@ -218,6 +218,85 @@ it("lets people cancel or confirm discarding unfinished input", async () => {
 
 const promotion = { id: 17, configuration: { utm_campaign: "Crossing", promotionText: "Vote", mediums: [] } };
 
+function activationCampaign(active = false) {
+  return { id: 17, configuration: { ...promotion.configuration, utm_source: "School",
+    mediums: [{ utm_medium: "email", active }, { utm_medium: "print", active: false }],
+  } };
+}
+
+function activateEmail(card: YpCampaign) {
+  card.mediumToActivate = card.campaign.configuration.mediums[0];
+  card.confirmedActive = card.haveCopied = true;
+  card.reallyActivate();
+}
+
+it("only marks a campaign active on confirmation and keeps failed activations retryable", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, "onLine");
+  const online = (value: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value });
+  const attempts: YpCampaignConfigurationData[] = [];
+  let confirm!: (response: Response) => void;
+  window.fetch = async (url, init) => {
+    if (String(url).endsWith("/get_campaigns")) return Response.json([activationCampaign()]);
+    expect(url).to.equal("/api/groups/5/17/update_campaign");
+    expect(init?.method).to.equal("PUT");
+    attempts.push(JSON.parse(String(init?.body)).configuration);
+    if (attempts.length === 1) throw new TypeError("Connection lost");
+    if (attempts.length === 2) return Response.json({ id: 17, isError: true });
+    return new Promise(resolve => { confirm = resolve; });
+  };
+  try {
+    const { el } = await manager();
+    const alert = () => el.shadowRoot!.querySelector('[role="alert"]');
+    const card = () => el.$$("yp-campaign") as YpCampaign;
+    await waitUntil(() => !!card());
+    for (const connected of [false, true, true]) {
+      online(connected);
+      activateEmail(card());
+      await el.updateComplete;
+      await waitUntil(() => !!alert());
+      expect(card().configuration.mediums[0].active).to.equal(false);
+      expect(card().inert).to.equal(false);
+    }
+    activateEmail(card());
+    await waitUntil(() => attempts.length === 3 && card().inert);
+    expect(card().configuration.mediums[0].active).to.equal(false);
+    expect(attempts.every(c => c.mediums[0].active && !c.mediums[1].active)).to.equal(true);
+    confirm(Response.json(activationCampaign(true)));
+    await waitUntil(() => card().configuration.mediums[0].active && !card().inert);
+    expect(alert()).to.be.null;
+    expect(card().configuration.mediums[1].active).to.equal(false);
+  } finally {
+    if (descriptor) Object.defineProperty(navigator, "onLine", descriptor);
+    else Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it("reconciles a lost campaign activation reply and ignores rejections after a collection switch", async () => {
+  let active = false;
+  window.fetch = async () => Response.json([activationCampaign(active)]);
+  const { el } = await manager();
+  const card = () => el.$$("yp-campaign") as YpCampaign;
+  await waitUntil(() => !!card());
+  el.campaignApi.updateCampaign = async () => { active = true; throw new Error("Lost confirmation"); };
+  activateEmail(card());
+  await waitUntil(() => card().configuration.mediums[0].active && !card().inert);
+  expect(el.shadowRoot!.querySelector('[role="alert"]')).to.be.null;
+  active = false;
+  await el.getCampaigns();
+  await el.updateComplete;
+  let reject!: (error: Error) => void;
+  el.campaignApi.updateCampaign = () => new Promise((_, fail) => { reject = fail; });
+  activateEmail(card());
+  el.collectionId = 6;
+  el.collection = { ...collection, id: 6 };
+  await waitUntil(() => card()?.collectionId === 6);
+  reject(new Error("Old collection"));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  expect(card().configuration.mediums[0].active).to.equal(false);
+  expect(card().inert).to.equal(false);
+  expect(el.shadowRoot!.querySelector('[role="alert"]')).to.be.null;
+});
+
 it("keeps the campaign and offers a retry for offline, rejected and unsuccessful deletions", async () => {
   const original = Object.getOwnPropertyDescriptor(navigator, "onLine");
   const online = (value: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value });

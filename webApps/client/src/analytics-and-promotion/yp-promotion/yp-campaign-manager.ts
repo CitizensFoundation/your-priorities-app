@@ -36,6 +36,7 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
   @state() private deleteError?: string;
   @state() private error = false;
   private request = 0;
+  private readonly activating = new Set<YpCampaignData>();
 
   override updated(changed: PropertyValues<this>) {
     super.updated(changed);
@@ -113,14 +114,37 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
     }
   }
 
-  async campaignConfigurationUpdated(event: CustomEvent) {
-    const updated = await this.campaignApi.updateCampaign(
-      this.collectionType, this.collectionId, event.detail.campaignId,
-      { configuration: event.detail.configuration }
-    );
-    if (updated?.id !== event.detail.campaignId) {
-      await this.getCampaigns();
-      this.error = true;
+  async campaignConfigurationUpdated(event: CustomEvent<{
+    campaignId: number; medium: string; configuration: YpCampaignConfigurationData;
+  }>) {
+    const { campaignId, medium, configuration } = event.detail;
+    const campaign = this.campaigns?.find(item => item.id === campaignId);
+    if (!campaign || this.activating.has(campaign)) return;
+    const { collectionType, collectionId } = this;
+    const confirmed = (item?: YpCampaignData) => item?.id === campaignId &&
+      Array.isArray(item.configuration?.mediums) &&
+      item.configuration.mediums.some(entry => entry?.utm_medium === medium && entry.active === true);
+    this.error = false;
+    this.activating.add(campaign);
+    this.requestUpdate();
+    try {
+      const updated = await this.campaignApi.updateCampaign(
+        collectionType, collectionId, campaignId, { configuration }
+      ).catch(() => undefined);
+      if (!this.isConnected || this.collectionType !== collectionType ||
+          this.collectionId !== collectionId || !this.campaigns?.includes(campaign)) return;
+      if (!updated?.error && !updated?.isError && confirmed(updated)) {
+        this.campaigns = this.campaigns.map(item => item === campaign ? { ...item, configuration } : item);
+      } else if (navigator.onLine) {
+        // The write may have succeeded before the connection failed.
+        const campaigns = await this.getCampaigns();
+        if (campaigns && !campaigns.some(confirmed)) this.error = true;
+      } else {
+        this.error = true;
+      }
+    } finally {
+      this.activating.delete(campaign);
+      this.requestUpdate();
     }
   }
 
@@ -238,6 +262,8 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
 
   renderCampaign(campaign: YpCampaignData) {
     return html`<yp-campaign
+      .inert=${this.activating.has(campaign)}
+      aria-busy=${this.activating.has(campaign) ? 'true' : 'false'}
       @configurationUpdated="${this.campaignConfigurationUpdated}"
       .campaignApi="${this.campaignApi}"
       @deleteCampaign="${this.deleteCampaign}"
