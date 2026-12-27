@@ -323,12 +323,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   get value() {
-    const answer = this.getAnswer(true);
-    if (answer) {
-      return answer.value;
-    } else {
-      return null;
-    }
+    // Legacy idea forms collect text by position, without a question ID.
+    return this.readValue(true) ?? null;
   }
 
   set value(value: any) {
@@ -402,6 +398,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       return html` <yp-simple-html-editor
         id="structuredQuestion_${this.index}"
         .question="${this.question}"
+        @change=${this._onInput}
         @focus="${this.setLongFocus}"
         @blur="${this.setLongUnFocus}"
       >
@@ -892,10 +889,17 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   getAnswer(suppressNotFoundError = false): YpStructuredAnswer | undefined {
-    const { uniqueId, type } = this.question;
+    const { uniqueId } = this.question;
+    if (!uniqueId) return;
+    const value = this.readValue(suppressNotFoundError);
+    return value == null ? undefined : { uniqueId, value };
+  }
+
+  private readValue(suppressNotFoundError: boolean) {
+    const { type } = this.question;
     const item = this.$$("#structuredQuestion_" + this.index);
-    if (!item || !uniqueId) {
-      if (!item && !suppressNotFoundError) console.warn("Missing question input", this.index);
+    if (!item) {
+      if (!suppressNotFoundError) console.warn("Missing question input", this.index);
       return;
     }
 
@@ -916,7 +920,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     } else if (type === "checkbox") {
       value = (item as Checkbox).checked;
     }
-    return value == null ? undefined : { uniqueId, value };
+    return value;
   }
 
   setAnswer(value: YpStructuredAnswer["value"]) {

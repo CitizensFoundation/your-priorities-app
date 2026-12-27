@@ -1780,30 +1780,21 @@ export class YpPostEdit extends YpEditBase {
   }
 
   async _submitWithStructuredQuestionsString() {
-    let description = "";
-    let answers = "";
-
-    for (let i = 0; i < this.structuredQuestions!.length; i += 1) {
-      description += this.structuredQuestions![i].text;
-      if (
-        this.structuredQuestions![i].text &&
-        this.structuredQuestions![i].text[
-          this.structuredQuestions![i].text.length - 1
-        ] !== "?"
-      )
-        description += ":";
-      description += "\n";
-      description += this.structuredQuestions![i].value;
-      answers += this.structuredQuestions![i].value;
-      if (i !== this.structuredQuestions!.length - 1) {
-        answers += "%!#x";
-        description += "\n\n";
-      }
+    const questions = this.structuredQuestions!;
+    const answers = questions.map((question, index) => {
+      const editor = this.$$("#structuredQuestionContainer_" + index) as YpStructuredQuestionEdit | null;
+      return editor?.value ?? question.value ?? "";
+    });
+    if (this.post) {
+      this.post.description = questions.map(({ text }, index) => {
+        const label = text && !text.endsWith("?") ? text + ":" : text;
+        return label + "\n" + answers[index];
+      }).join("\n\n");
     }
-    if (this.post) this.post.description = description;
-    this.structuredAnswersString = answers;
+    this.structuredAnswersString = answers.join("%!#x");
+    this.requestUpdate();
     await this.updateComplete;
-    this.submit();
+    await this.submit();
   }
 
   async customSubmit() {

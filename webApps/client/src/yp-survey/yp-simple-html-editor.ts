@@ -327,6 +327,7 @@ export class YpSimpleHtmlEditor extends YpBaseElement {
         spellcheck="false"
         @keydown="${this._keydown}"
         @paste="${this._paste}"
+        @input="${this._changed}"
         @click="${this._changed}"
         @keyup="${this._changed}"
         @changed="${this._changed}"

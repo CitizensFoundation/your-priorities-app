@@ -1,4 +1,7 @@
 import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
+import type { YpSimpleHtmlEditor } from "../../src/yp-survey/yp-simple-html-editor.js";
+import "../../src/yp-post/yp-post-edit.js";
 import { YpTestHelpers } from "../../src/common/test/setup-app.js";
 import type { YpStructuredQuestionEdit } from "../../src/yp-survey/yp-structured-question-edit.js";
 import type { YpMagicText } from "../../src/yp-magic-text/yp-magic-text.js";
@@ -44,6 +47,62 @@ describe("Structured idea responses", () => {
   before(async () => {
     YpTestHelpers.getFetchMock();
     await YpTestHelpers.setupApp();
+  });
+
+  for (const creating of [true, false]) {
+    it(`serializes live legacy text fields when ${creating ? "creating" : "editing"} an idea`, async () => {
+      const post = idea(31);
+      const group = post.Group;
+      delete group.configuration.structuredQuestionsJson;
+      group.configuration.structuredQuestions = "Where?,80,Why,120,Details,75";
+      post.public_data!.structuredAnswers = creating ? "" : "Old park%!#xOld reason%!#xKeep this";
+      const form = await fixture<YpPostEdit>(html`
+        <yp-post-edit .group=${group} .post=${post} .new=${creating} .newPost=${creating}
+          .postDescriptionLimit=${9999}></yp-post-edit>`);
+      await form.updateComplete;
+      const fields = form.shadowRoot!.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit");
+      expect(fields).to.have.length(3);
+      const answers = ["Harbour, west", creating ? "More trees & benches" : "", creating ? "" : "Keep this"];
+      for (const index of [0, 1]) {
+        const field = fields[index];
+        await field.updateComplete;
+        const input = field.$$("#structuredQuestion_" + index) as HTMLInputElement;
+        expect(input.value).to.equal(creating ? "" : ["Old park", "Old reason"][index]);
+        input.value = answers[index];
+        input.dispatchEvent(new Event("input"));
+      }
+      let submitted: object | undefined;
+      form.submit = async () => { submitted = form.formElement!.serializeForm(); };
+      await form.customSubmit();
+      expect(submitted).to.deep.include({
+        structuredAnswers: answers.join("%!#x"),
+        description: `Where?\n${answers[0]}\n\nWhy:\n${answers[1]}\n\nDetails:\n${answers[2]}`,
+      });
+    });
+  }
+
+  it("keeps HTML edits and clears when a translated question replaces the original", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "textArea", uniqueId: "why", text: "Why?", richTextAllowed: true,
+    };
+    const saved = [{ uniqueId: "why", value: "<p>Original</p>" }];
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .question=${question} .index=${0} .structuredAnswers=${saved}>
+      </yp-structured-question-edit>`);
+    const rich = editor.$$("#structuredQuestion_0") as YpSimpleHtmlEditor;
+    await rich.updateComplete;
+    const content = rich.$$("#htmlEditor")!;
+    expect(content.innerHTML).to.equal(saved[0].value);
+    for (const [value, label] of [["<p><b>More</b> shade</p>", "Warum?"], ["", "Af hverju?"]]) {
+      content.innerHTML = value;
+      content.dispatchEvent(value ? new KeyboardEvent("keyup") : new InputEvent("input"));
+      editor.question = YpSurveyHelpers.translatedQuestions([question], [label])![0];
+      await editor.updateComplete;
+      await rich.updateComplete;
+      expect(editor.getAnswer()?.value).to.equal(value);
+      expect(content.innerHTML).to.equal(value);
+    }
+    expect(saved[0].value).to.equal("<p>Original</p>");
   });
 
   it("omits hidden answers and preserves zero and No on all three surfaces", async () => {
