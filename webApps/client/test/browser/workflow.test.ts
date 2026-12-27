@@ -256,6 +256,54 @@ it("sends one approval per decision, preserves rejected requests and ignores sta
   expect(posts()).to.have.length(2);
 });
 
+for (const snapshotBehind of [false, true]) {
+  it(`keeps the new session's approval when operator reconciliation ${snapshotBehind ? "lags" : "includes"} the request`, async () => {
+    const current = snapshot();
+    current.workspace.sessionId = "old";
+    respond = path => path.endsWith("/session/approval") ? json({ ok: true }) : json(current);
+    const element = await workflow();
+    const root = element.shadowRoot!;
+    const update = () => root.querySelector("yp-live-workflow-assistant-settings")!
+      .dispatchEvent(new CustomEvent("workflow-updated"));
+    const approvals = () => root.querySelectorAll<YpLiveWorkflowApproval>("yp-live-workflow-approval");
+    const request = (sessionId: string) => ({
+      sessionId, eventType: "approval.requested", payload: { requestId: 1, params: { action: sessionId } },
+    });
+    const stream = streams[0];
+    stream.message(1, request("old"));
+    await element.updateComplete;
+    const stale = approvals()[0].shadowRoot!.querySelector("button")!;
+    stream.message(2, { userId: 7 }, "operator.changed");
+    current.workspace.operator = { userId: 7, generation: 2 };
+    current.workspace.nextEvent = 2;
+    current.workspace.sessionId = null;
+    if (snapshotBehind) update();
+    stream.message(3, request("new"));
+    stale.click();
+    const posts = () => requests.filter(item => item.method === "POST");
+    expect(posts()).to.have.length(0);
+    if (snapshotBehind) {
+      await waitUntil(() => root.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")!
+        .workspace.operator?.generation === 2);
+      expect([...approvals()].every(item => item.disabled)).to.equal(true);
+    }
+    current.workspace.sessionId = "new";
+    current.workspace.nextEvent = 3;
+    update();
+    await waitUntil(() => root.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")!
+      .workspace.sessionId === "new");
+    expect(approvals()).to.have.length(1);
+    stream.message(4, request("new"));
+    stream.message(5, { sessionId: "old", eventType: "approval.resolved", payload: { requestId: 1 } });
+    await element.updateComplete;
+    expect(approvals()).to.have.length(1);
+    expect(approvals()[0].approval?.params.action).to.equal("new");
+    approvals()[0].shadowRoot!.querySelector("button")!.click();
+    await waitUntil(() => !approvals().length);
+    expect(posts().map(item => item.body)).to.deep.equal([{ requestId: 1, result: { decision: "accept" } }]);
+  });
+}
+
 it("shows each slow snapshot while workflow events keep arriving and batches the next refresh", async () => {
   const element = await workflow();
   const root = element.shadowRoot!;

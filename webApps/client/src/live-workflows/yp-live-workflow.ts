@@ -22,6 +22,8 @@ import "./yp-live-workflow-message.js";
 import { assistantSettingsLabel } from "./yp-live-workflow-assistant-settings.js";
 import { summarizeFirecrawlUsage } from "./firecrawlUsage.js";
 
+type PendingApproval = Approval & { sessionId?: string; seq: number };
+
 type ChatItem = {
   id: string;
   role: "user" | "assistant" | "activity";
@@ -55,7 +57,7 @@ export class YpLiveWorkflow extends WorkflowElement {
   @state() private viewedRunId = "";
   @state() private chat: ChatItem[] = [];
   @state() private loggedInUser?: YpUserData;
-  @state() private approvals: Approval[] = [];
+  @state() private approvals: PendingApproval[] = [];
   @state() private auth?: { verificationUrl: string; userCode: string };
   @state() private uploadProgress = 0;
   @state() private draft?: YpWorkflowRun;
@@ -119,6 +121,9 @@ export class YpLiveWorkflow extends WorkflowElement {
       !this.checkingOperator && !!this.snapshot?.permissions.operate &&
       this.workspace?.operator?.userId === this.snapshot.permissions.userId
     );
+  }
+  private get currentApprovals(): Approval[] {
+    return this.approvals.filter(a => !a.sessionId || a.sessionId === this.workspace?.sessionId);
   }
   private get run() {
     return this.snapshot?.runs.find(
@@ -503,10 +508,13 @@ export class YpLiveWorkflow extends WorkflowElement {
         this.firecrawlBalances = {};
       const previous = this.workspace?.operator;
       const operator = snapshot.workspace.operator;
-      if (previous?.generation !== operator?.generation || previous?.userId !== operator?.userId) {
-        this.approvals = [];
-        this.draft = undefined;
-      }
+      const operatorChanged = previous?.generation !== operator?.generation || previous?.userId !== operator?.userId;
+      if (operatorChanged) this.draft = undefined;
+      // Only the event stream carries approvals. Keep requests newer than
+      // this snapshot until it can confirm which session owns them.
+      this.approvals = this.approvals.filter(a => a.sessionId
+        ? a.sessionId === snapshot.workspace.sessionId || a.seq > snapshot.workspace.nextEvent
+        : !operatorChanged || this.checkingOperator);
       if (this.draft) {
         const saved = snapshot.runs.find(run => run.id === this.draft?.id);
         if (saved && saved.status !== "awaiting_approval") this.draft = undefined;
@@ -616,6 +624,7 @@ export class YpLiveWorkflow extends WorkflowElement {
       const type = String(event.data.eventType),
         payload = this.record(event.data.payload),
         item = this.record(payload.item);
+      const sessionId = typeof event.data.sessionId === "string" ? event.data.sessionId : undefined;
       const id = `${event.data.sessionId}:${event.data.itemId ?? payload.itemId ?? event.data.turnId}`;
       if (type === "message.delta" || type === "message.completed") {
         const text = String(
@@ -654,11 +663,13 @@ export class YpLiveWorkflow extends WorkflowElement {
         const requestId = payload.requestId as string | number;
         if (
           (typeof requestId === "string" || typeof requestId === "number") &&
-          !this.approvals.some((a) => a.requestId === requestId)
+          !this.approvals.some(a => a.sessionId === sessionId && a.requestId === requestId)
         )
           this.approvals = [
             ...this.approvals,
             {
+              sessionId,
+              seq: event.seq,
               requestId,
               method: String(payload.method ?? "approval"),
               params: this.record(payload.params ?? payload),
@@ -666,7 +677,7 @@ export class YpLiveWorkflow extends WorkflowElement {
           ];
       } else if (type === "approval.resolved")
         this.approvals = this.approvals.filter(
-          (a) => a.requestId !== payload.requestId,
+          a => a.sessionId !== sessionId || a.requestId !== payload.requestId,
         );
       else if (
         [
@@ -767,7 +778,7 @@ export class YpLiveWorkflow extends WorkflowElement {
   }
   private async decide(event: CustomEvent<ApprovalDecision>) {
     const { approval, response } = event.detail;
-    if (!this.operator || !this.approvals.includes(approval)) return;
+    if (!this.operator || !this.currentApprovals.includes(approval)) return;
     await this.action(async () => {
       await this.api.request("/session/approval", "POST", {
         requestId: approval.requestId,
@@ -1217,7 +1228,7 @@ export class YpLiveWorkflow extends WorkflowElement {
                   diagram.
                 </p>`}
           </div>
-          ${repeat(this.approvals, approval => approval.requestId, approval => html`
+          ${repeat(this.currentApprovals, approval => approval, approval => html`
             <yp-live-workflow-approval
               .approval=${approval}
               .assistantName=${this.assistantName}
