@@ -4,6 +4,7 @@ import { MdTabs } from "@material/web/tabs/tabs.js";
 import { YpCollection, CollectionTabTypes } from "../yp-collection.js";
 import { YpCommunity } from "../yp-community.js";
 import { YpGroup, GroupTabTypes } from "../yp-group.js";
+import { YpCache } from "../../yp-app/YpCache.js";
 import { YpPost } from "../../yp-post/yp-post.js";
 
 // Real loaders, connection lifecycle and route handlers; no collection UI or
@@ -145,7 +146,7 @@ describe("collection navigation and lifecycle", () => {
     }) as typeof document.addEventListener;
     window.appGlobals = {
       originalQueryParameters: {},
-      cache: { groupItemsCache: {}, getPostFromCache: () => undefined },
+      cache: new YpCache(),
       theme: { hasStaticTheme: false },
       activity() {},
       setCurrentDomain(domain: YpDomainData) { domains.push(domain.id); },
@@ -291,6 +292,30 @@ describe("collection navigation and lifecycle", () => {
     expect(contentId(element)).to.equal(202);
     expect(element.collectionItems).to.be.undefined;
     expect(domains).to.deep.equal([202]);
+  });
+
+  it("updates all cached copies only for the current detail response", async () => {
+    const element = await mount("post") as PostNavigationProbe;
+    const cache = window.appGlobals.cache;
+    const original = data(101) as unknown as YpPostData;
+    const posts = [original];
+    const request = { urlWithoutOffset: "/api/groups/20/posts", nextOffset: 1 };
+    cache.addPostsToCache(posts);
+    cache.setCurrentPostListForGroup(20, posts, request);
+    cache.cachedPostItem = original;
+    const pending = deferRequests();
+    const stale = element._getPost();
+    const current = element._getPost();
+    const refreshed = { ...original, public_data: { ratings: [{ averageRating: 4, count: 2 }] } };
+    pending[1].resolve(refreshed);
+    await current;
+    pending[0].resolve(original);
+    await stale;
+    expect(cache.getPostFromCache(101)).to.equal(refreshed);
+    expect(cache.cachedPostItem).to.equal(refreshed);
+    expect(cache.currentPostListForGroup[20]).to.equal(posts);
+    expect(posts[0]).to.equal(refreshed);
+    expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
   });
 
   it("invalidates an in-flight post request when using a cached post", async () => {

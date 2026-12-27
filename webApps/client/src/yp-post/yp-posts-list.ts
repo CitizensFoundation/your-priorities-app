@@ -401,10 +401,11 @@ export class YpPostsList extends YpBaseElement {
     if (this.posts) {
       const cache = window.appGlobals.cache;
       const request = cache.getCurrentPostListRequestForGroup(this.group.id);
+      const cached = cache.currentPostListForGroup[this.group.id];
       if (request && request.urlWithoutOffset === this.listRequest.urlWithoutOffset &&
-          request.randomSeed === this.listRequest.randomSeed &&
-          cache.currentPostListForGroup[this.group.id]?.length > this.posts.length) {
-        this.posts = cache.currentPostListForGroup[this.group.id];
+          request.randomSeed === this.listRequest.randomSeed && cached?.length >= this.posts.length) {
+        // Detail refreshes can replace one row without changing the page length.
+        this.posts = [...cached];
         this.postsCount = cache.getPostCountsForGroup(this.group.id);
         this.nextOffset = request.nextOffset ?? this.posts.length;
         this.moreToLoad = this.nextOffset < this.postsCount;

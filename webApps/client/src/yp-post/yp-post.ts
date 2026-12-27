@@ -934,17 +934,16 @@ export class YpPost extends YpCollection {
           request.type,
           request.id
         )) as YpPostData | undefined;
-        if (!this._isCurrentCollectionRequest(request)) return;
+        if (!this._isCurrentCollectionRequest(request) || post?.id !== request.id) return;
         this.post = post;
-        if (post) {
-          this._collectionAccessChanged = false;
-          this.setupTheme();
-          this._processIncomingPost();
-          this._getHelpPages("group", post.group_id);
+        window.appGlobals.cache.updatePostInCache(post);
+        this._collectionAccessChanged = false;
+        this.setupTheme();
+        this._processIncomingPost();
+        this._getHelpPages("group", post.group_id);
 
-          if (this._isCurrentCollectionRequest(request) && post.Group.Community?.Domain) {
-            window.appGlobals.setCurrentDomain(post.Group.Community.Domain);
-          }
+        if (this._isCurrentCollectionRequest(request) && post.Group.Community?.Domain) {
+          window.appGlobals.setCurrentDomain(post.Group.Community.Domain);
         }
       } finally {
         this._finishCollectionRequest(request);
@@ -961,11 +960,12 @@ export class YpPost extends YpCollection {
       const cachedItem = this._collectionAccessChanged ? undefined : window.appGlobals.cache.cachedPostItem;
       if (cachedItem && cachedItem.id == this.collectionId) {
         this.post = cachedItem;
+        window.appGlobals.cache.addPostsToCacheLater([cachedItem]);
         this._processIncomingPost();
         console.debug("Got post from single item cache");
       } else if (!this._collectionAccessChanged && window.appGlobals.cache.getPostFromCache(this.collectionId)) {
         this.post = window.appGlobals.cache.getPostFromCache(this.collectionId);
-        this._processIncomingPost(true);
+        this._processIncomingPost();
         console.debug(
           "Got post from post multi cache possibly from recommendations"
         );
@@ -977,12 +977,10 @@ export class YpPost extends YpCollection {
     }
   }
 
-  _processIncomingPost(fromCache = false) {
+  _processIncomingPost() {
     if (this.post) {
       this.debateCount = YpFormattingHelpers.number(this.post.counter_points);
       this.refresh();
-
-      if (!fromCache) window.appGlobals.cache.addPostsToCacheLater([this.post]);
 
       // Check if the posts list for the group is already in the cache
       const postsList =

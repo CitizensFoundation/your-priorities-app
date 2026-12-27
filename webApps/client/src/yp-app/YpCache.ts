@@ -138,6 +138,7 @@ export class YpCache extends YpCodeBase {
 
   updatePostInCache(post: YpPostData) {
     this.postItemsCache[post.id] = post;
+    if (this.cachedPostItem?.id === post.id) this.cachedPostItem = post;
     // Detail pagination checks the list and request identities before merging.
     const groupId = post.group_id ?? post.Group?.id;
     const index = this.getPostPositionInTheGroupList(groupId, post.id);

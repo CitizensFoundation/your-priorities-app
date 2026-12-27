@@ -118,6 +118,27 @@ it("replaces a stale group and filter, and never hides controls after an empty r
   expect(requests.at(-1)!.url).to.equal("/api/groups/8/posts/top/4/open?offset=0");
 });
 
+it("adopts updated rating data from an equally long list when the group reconnects", async () => {
+  const el = await list();
+  requests[0].reply(page([1, 2], 4));
+  await waitUntil(() => el.moreToLoad);
+  const cache = window.appGlobals.cache;
+  const request = cache.getCurrentPostListRequestForGroup(1)!;
+  const posts = cache.currentPostListForGroup[1];
+  const parent = el.parentElement!;
+  // The first refresh in the list already gave it a separate array.
+  el.posts = [...posts];
+  el.remove();
+  const updated = { ...posts[0], name: "Refreshed", group_id: 1 };
+  cache.updatePostInCache(updated);
+  parent.append(el);
+  await el.updateComplete;
+  expect(el.posts?.[0]).to.equal(updated);
+  expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
+  expect(request.nextOffset).to.equal(2);
+  expect(el.moreToLoad).to.equal(true);
+});
+
 it("keeps refreshed ratings through detail pagination and returning to the list", async () => {
   const el = await list();
   requests[0].reply(page([1, 2], 4));

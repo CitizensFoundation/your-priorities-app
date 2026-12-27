@@ -339,6 +339,43 @@ test("login and ratings dialogs load when requested and release the loading stat
     ["POST", "POST", "DELETE"]);
 });
 
+test("a rating saved on an idea survives next, previous and returning to the group", async t => {
+  const { state, page, go } = await fixture(t);
+  state.userId = 7;
+  state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+  await go("/group/1", "yp-post-ratings-info");
+  await signedIn(page);
+  await click(page, "#mainArea");
+  await waitFor(page, "yp-post-header");
+  await click(page, "button", "yp-post-ratings-info");
+  await waitFor(page, "#ratingsDialog[open]");
+  const score = ".choices button:nth-child(4)";
+  await click(page, score);
+  await waitFor(page, score + '[aria-pressed="true"]');
+  await click(page, ".closeButton", "yp-dialog-ratings");
+  const summary = () => page.evaluate(() => window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
+    .find(view => view.post.id === 41 && view.checkVisibility())?.post.public_data?.ratings?.[0]);
+  await waitFor(page, ".summary yp-rating");
+  assert.deepEqual(await summary(), { count: 1, averageRating: 4 });
+  await click(page, ".rightArrowNavigationButton");
+  await page.waitForFunction(() => location.pathname.startsWith("/post/42"));
+  await click(page, ".leftArrowNavigationButton");
+  await page.waitForFunction(() => location.pathname.startsWith("/post/41") &&
+    window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info").some(view => view.post.id === 41));
+  const expected = { count: 1, averageRating: 4 };
+  assert.deepEqual(await summary(), expected);
+  assert.deepEqual(await page.evaluate(() => {
+    const cache = window.appGlobals.cache;
+    // Copy the shared aggregate so both entries survive browser serialization.
+    return [cache.getPostFromCache(41), cache.currentPostListForGroup[1][0]]
+      .map(post => ({ ...post.public_data?.ratings?.[0] }));
+  }), [expected, expected]);
+  for (let i = 0; i < 3 && new URL(page.url()).pathname.startsWith("/post/"); i++) await page.goBack();
+  await waitFor(page, "yp-posts-list");
+  await waitFor(page, ".summary yp-rating");
+  assert.deepEqual(await summary(), expected);
+});
+
 test("sharing uses the selected idea and reports only completed actions", async t => {
   const { page, go, origin } = await fixture(t);
   await page.evaluateOnNewDocument(() => {
