@@ -918,13 +918,14 @@ test("two tabs cannot spend the last group vote twice while reviewing offline wo
 test("community folders open from the domain, a shared link and the Back button", async t => {
   const site = await fixture(t);
   const { page } = site;
-  const folder = 'a[href="/community_folder/3"]';
+  const folder = 'a[href="/community/3"]';
   const community = 'a[href="/community/2"]';
-  await site.go("/domain/1", folder);
+  await site.go("/domain/1", 'a[href$="/3"]');
+  assert.ok(await page.evaluate(css => window.findYP(css).length > 0, folder), "Folder URL must work on the server");
   await checkScreen(page, "domain");
   await click(page, folder);
   await waitFor(page, community);
-  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
+  assert.equal(new URL(page.url()).pathname, "/community/3");
   assert.equal(await page.evaluate(() => window.findYP(".createFab").length), 0);
   await checkScreen(page, "folder");
   await click(page, community);
@@ -932,11 +933,20 @@ test("community folders open from the domain, a shared link and the Back button"
   await checkScreen(page, "community");
   await page.goBack();
   await waitFor(page, community);
-  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
-  await site.go("/community/3", community);
-  assert.equal(new URL(page.url()).pathname, "/community_folder/3");
-  await site.go("/community_folder/3", community);
-  assert.ok(site.state.requests.some(r => r.url === "/api/communities/3/communityFolders"));
+  assert.equal(new URL(page.url()).pathname, "/community/3");
+  const sharedUrl = page.url();
+  const folderRequests = () => site.state.requests.filter(r => r.url === "/api/communities/3/communityFolders").length;
+  const beforeReload = folderRequests();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await waitFor(page, community);
+  assert.ok(folderRequests() > beforeReload);
+  const tab = await site.newPage();
+  assert.equal((await fetch(sharedUrl)).status, 200);
+  await tab.goto(sharedUrl + "?source=share", { waitUntil: "domcontentloaded" });
+  await waitFor(tab, community);
+  assert.equal(new URL(tab.url()).pathname, "/community/3");
+  assert.equal(new URL(tab.url()).search, "?source=share");
+  assert.ok(folderRequests() >= beforeReload + 2);
 });
 
 test("project lists keep long titles and controls within tablet and desktop widths", async t => {

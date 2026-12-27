@@ -213,6 +213,8 @@ export async function startFixture() {
       res.end();
       return;
     }
+    // The server mounts /community but has no /community_folder route.
+    if (path.startsWith("/community_folder/")) return json(res, {}, 404);
     // The tenant server supplies its own web manifest icon directory.
     // A Firefox service worker can forward a navigation without Sec-Fetch-Mode.
     // Just like the SPA host, serve the entry for extensionless client routes.

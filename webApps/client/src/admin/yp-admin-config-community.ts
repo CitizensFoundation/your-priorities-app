@@ -751,11 +751,7 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
     if (this.collectionId == "new") {
       window.appUser.recheckAdminRights();
     }
-    if (community.is_community_folder) {
-      YpNavHelpers.redirectTo("/community_folder/" + community.id);
-    } else {
-      YpNavHelpers.redirectTo("/community/" + community.id);
-    }
+    YpNavHelpers.redirectTo("/community/" + community.id);
     window.appGlobals.activity("completed", "editCommunity");
   }
 

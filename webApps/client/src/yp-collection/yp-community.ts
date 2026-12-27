@@ -11,8 +11,15 @@ import { YpNavHelpers } from "../common/YpNavHelpers.js";
 export class YpCommunity extends YpCollection {
   @property({ type: Boolean }) folder = false;
 
-  protected override fetchCollection(type: string, id: number) {
-    return this.folder ? window.serverApi.getCommunityFolder(id) : super.fetchCollection(type, id);
+  private get isFolder() {
+    return this.folder || !!(this.collection as YpCommunityData | undefined)?.is_community_folder;
+  }
+
+  protected override async fetchCollection(type: string, id: number) {
+    // Retain the old in-app route, but publish the server's /community URL.
+    if (this.folder) return window.serverApi.getCommunityFolder(id);
+    const community = await super.fetchCollection(type, id);
+    return community?.is_community_folder ? window.serverApi.getCommunityFolder(id) : community;
   }
 
   constructor() {
@@ -44,20 +51,14 @@ export class YpCommunity extends YpCollection {
     if (!this.collection) return;
 
     const community = this.collection as YpCommunityData;
-    if (community.is_community_folder && !this.folder && location.pathname.startsWith("/community/")) {
-      // Old shared links use the regular community path even for folders.
-      history.replaceState(history.state, "", location.href.replace("/community/", "/community_folder/"));
-      window.dispatchEvent(new CustomEvent("location-changed"));
-      return;
-    }
     super.refresh();
     const isAdmin = YpAccessHelpers.checkCommunityAccess(community);
     const redirect = community.configuration?.redirectToGroupId;
-    if (!this.folder && redirect && !isAdmin) {
+    if (!this.isFolder && redirect && !isAdmin) {
       YpNavHelpers.redirectTo("/group/" + redirect);
     } else {
-      this.collectionItemType = this.folder ? "community" : "group";
-      if (this.folder) {
+      this.collectionItemType = this.isFolder ? "community" : "group";
+      if (this.isFolder) {
         // Member-only children can omit the parent domain in this response.
         this.collectionItems = community.Communities?.map(child =>
           child.Domain ? child : { ...child, Domain: community.Domain }
@@ -86,10 +87,10 @@ export class YpCommunity extends YpCollection {
         community.configuration.facebookPixelId
       );
 
-      const firstGroup = this.folder ? undefined : community.Groups?.[0];
+      const firstGroup = this.isFolder ? undefined : community.Groups?.[0];
       window.appGlobals.setAnonymousGroupStatus(firstGroup);
       window.appGlobals.setRegistrationQuestionGroup(firstGroup);
-      if (this.folder) this.locationHidden = true;
+      if (this.isFolder) this.locationHidden = true;
       else this._hideMapIfNotUsedByGroups();
       this._openHelpPageIfNeededOnce();
 
@@ -178,7 +179,7 @@ export class YpCommunity extends YpCollection {
     if (community && window.location.href.indexOf("/community") > -1) {
       let backPath, headerTitle, headerDescription;
       if (community.CommunityFolder) {
-        backPath = "/community_folder/" + community.CommunityFolder.id;
+        backPath = "/community/" + community.CommunityFolder.id;
         headerTitle = community.CommunityFolder.name;
         headerDescription = community.CommunityFolder.description;
       } else {
@@ -213,7 +214,7 @@ export class YpCommunity extends YpCollection {
   scrollToCollectionItemSubClass() {
     if (!this.collection) return;
     const cache = window.appGlobals.cache;
-    const back = this.folder ? cache.backToFolderCommunityItems : cache.backToCommunityGroupItems;
+    const back = this.isFolder ? cache.backToFolderCommunityItems : cache.backToCommunityGroupItems;
     const item = back?.[this.collection.id];
     const list = this.$$("#collectionItems") as YpCollectionItemsList | null;
     if (item && list) {

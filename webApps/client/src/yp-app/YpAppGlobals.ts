@@ -529,18 +529,8 @@ export class YpAppGlobals extends YpCodeBase {
             YpNavHelpers.redirectTo(
               "/group/" + results.community.configuration.redirectToGroupId
             );
-          } else if (
-            results.community &&
-            !results.community.is_community_folder
-          ) {
+          } else if (results.community) {
             YpNavHelpers.redirectTo("/community/" + results.community.id);
-          } else if (
-            results.community &&
-            results.community.is_community_folder
-          ) {
-            YpNavHelpers.redirectTo(
-              "/community_folder/" + results.community.id
-            );
           } else {
             YpNavHelpers.redirectTo("/domain/" + this.domain.id);
             this.fireGlobal("yp-change-header", {

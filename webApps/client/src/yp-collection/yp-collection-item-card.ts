@@ -397,9 +397,6 @@ export class YpCollectionItemCard extends YpBaseElement {
   }
 
   get contentUrlBase() {
-    if (this.itemType === "community" && (this.item as YpCommunityData).is_community_folder) {
-      return "community_folder";
-    }
     if (this.itemType === "groupCommunityLink") {
       return "community";
     } else if (this.itemType === "groupDataViz") {
