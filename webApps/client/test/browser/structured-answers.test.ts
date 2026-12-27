@@ -424,6 +424,48 @@ describe("Structured idea responses", () => {
     });
   }
 
+  it("keeps each checked choice through translation even when the serialized answers are identical", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "checkboxes", uniqueId: "frequency", text: "How often?",
+      checkboxes: [{ text: "Yes, occasionally" }, { text: "A,B" }, { text: "A" }, { text: "B" },
+        { text: "Other, explain", isSpecify: true }],
+    };
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${question}></yp-structured-question-edit>`);
+    const boxes = () => Array.from(editor.shadowRoot!.querySelectorAll<HTMLInputElement>("md-checkbox"));
+    const translated = () => YpSurveyHelpers.translatedQuestions([question],
+      ["¿Con qué frecuencia?", "Sí, a veces", "Uno, dos", "Uno", "Dos", "Otro, explique"])![0];
+    for (const selected of [[0, 1, 4], [0, 2, 3, 4]]) {
+      boxes().forEach((box, index) => {
+        box.checked = selected.includes(index);
+        box.dispatchEvent(new Event("change"));
+      });
+      const detail = editor.$$(".specifyInput") as HTMLInputElement;
+      detail.value = "Weekend";
+      detail.dispatchEvent(new InputEvent("input"));
+      for (const labels of [translated(), question]) {
+        editor.question = labels;
+        await editor.updateComplete;
+        expect(boxes().map(box => box.checked)).to.eql(boxes().map((_, index) => selected.includes(index)));
+        expect(detail.value).to.equal("Weekend");
+        expect(editor.getAnswer()?.value).to.equal("Yes, occasionally,A,B,Other, explain:Weekend");
+      }
+    }
+  });
+
+  it("recognizes comma-containing labels when opening a legacy checkbox answer", async () => {
+    const question: YpStructuredQuestionData = {
+      type: "checkboxes", uniqueId: "frequency", text: "How often?",
+      checkboxes: [{ text: "Yes, occasionally" }, { text: "Other, explain", isSpecify: true }, { text: "No" }],
+    };
+    const value = "Yes, occasionally,Other, explain:Weekends";
+    const editor = await fixture<YpStructuredQuestionEdit>(html`
+      <yp-structured-question-edit .index=${0} .question=${question}
+        .structuredAnswers=${[{ uniqueId: "frequency", value }]}></yp-structured-question-edit>`);
+    expect(editor.getAnswer()?.value).to.equal(value);
+    expect((editor.$$(".specifyInput") as HTMLInputElement).value).to.equal("Weekends");
+  });
+
   it("round-trips saved choices and enforces the maximum on the actual checkbox controls", async () => {
     const question: YpStructuredQuestionData = {
       type: "checkboxes", uniqueId: "travel", text: "How do you get here?", maxLength: 2,

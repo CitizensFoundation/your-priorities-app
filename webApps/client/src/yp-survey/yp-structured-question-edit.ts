@@ -74,7 +74,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   debunceChangeEventTimer: ReturnType<typeof setTimeout> | undefined;
 
-  private draft?: YpStructuredAnswer["value"];
+  // Keep live checkbox boundaries until the answer leaves the editor.
+  private draft?: YpStructuredAnswer["value"] | string[];
 
   protected override willUpdate(changes: Map<PropertyKey, unknown>) {
     super.willUpdate(changes);
@@ -733,7 +734,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   private answerChanged(value: YpStructuredAnswer["value"] = this.getAnswer(true)?.value ?? "") {
-    this.draft = value;
+    this.draft = this.questionType === "checkboxes" ? this.checkedChoices() : value;
     const detail = { value };
     this.fire("yp-answer-content-changed", detail);
     clearTimeout(this.debunceChangeEventTimer);
@@ -747,7 +748,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   _debounceChangeEvent(event: Event) {
     event.stopPropagation();
     const value = this.getAnswer(true)?.value ?? "";
-    if (value !== this.draft) this.answerChanged(value);
+    const previous = Array.isArray(this.draft) ? this.draft.join(",") : this.draft;
+    if (value !== previous) this.answerChanged(value);
   }
 
   _onInput(event: Event) {
@@ -880,6 +882,33 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return undefined;
   }
 
+  private checkedChoices() {
+    const selected: string[] = [];
+    this.question.checkboxes?.forEach((option, index) => {
+      if (this.checkbox(index)?.checked) selected.push(this.withDetail(this.choiceValue(option), index, false));
+    });
+    return selected;
+  }
+
+  private storedCheckboxChoices(text: string, options: Choice[]) {
+    // Older answers have no escaping. Prefer the longest known label at
+    // each boundary, then consume its optional explanation up to the comma.
+    const labels = options.flatMap(option => [this.choiceValue(option), option.text])
+      .filter(label => label.includes(",")).sort((a, b) => b.length - a.length);
+    if (!labels.length) return text.split(",");
+    const entries: string[] = [];
+    let start = 0;
+    while (start < text.length) {
+      const label = labels.find(label => text.startsWith(label, start) &&
+        [undefined, ",", ":"].includes(text[start + label.length]));
+      const comma = text.indexOf(",", start + (label?.length ?? 0));
+      entries.push(text.slice(start, comma < 0 ? text.length : comma));
+      if (comma < 0) break;
+      start = comma + 1;
+    }
+    return entries;
+  }
+
   private detailField(index: number, radio: boolean): TextField | null {
     const suffix = radio ? "__radioOther" : "_checkboxOther";
     return this.$$(`#structuredQuestion_${this.index}_${index}${suffix}`) as TextField | null;
@@ -926,10 +955,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         if (this.radio(index)?.checked) value = this.withDetail(this.choiceValue(option), index, true);
       });
     } else if (type === "checkboxes") {
-      const selected: string[] = [];
-      this.question.checkboxes?.forEach((option, index) => {
-        if (this.checkbox(index)?.checked) selected.push(this.withDetail(this.choiceValue(option), index, false));
-      });
+      const selected = this.checkedChoices();
       if (selected.length) value = selected.join(",");
     } else if (type === "checkbox") {
       value = (item as Checkbox).checked;
@@ -937,7 +963,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return value;
   }
 
-  setAnswer(value: YpStructuredAnswer["value"]) {
+  setAnswer(value: YpStructuredAnswer["value"] | string[]) {
     const item = this.$$("#structuredQuestion_" + this.index);
     if (!item || value == null) return;
     this.draft = value;
@@ -954,18 +980,19 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       (item as Checkbox).checked = value === true || text === "true" || text === "1";
     } else if (type === "radios" || type === "checkboxes") {
       const radio = type === "radios";
-      const selected = radio ? [text] : text.split(",");
       const options = (radio ? this.question.radioButtons : this.question.checkboxes) ?? [];
+      const selected = radio ? [text] : Array.isArray(value) ? value : this.storedCheckboxChoices(text, options);
       const matches = new Map<Choice, string>();
       // Keep each unresolved entry until its translation arrives. Re-reading
       // the visible controls here would lose part of a mixed-language draft.
-      this.draft = selected.map(entry => {
+      const canonical = selected.map(entry => {
         const match = this.resolveChoice(options, entry);
         if (!match) return entry;
         matches.set(match.option, match.detail);
         const label = this.choiceValue(match.option);
         return match.detail ? label + ":" + match.detail : label;
-      }).join(",");
+      });
+      this.draft = radio ? canonical[0] : canonical;
       options.forEach((option, index) => {
         const control = radio ? this.radio(index) : this.checkbox(index);
         if (!control) return;
