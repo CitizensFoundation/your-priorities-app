@@ -115,6 +115,34 @@ it("keeps typed answers on a language change and isolates them between requests"
   expect(send().disabled && input().disabled).to.equal(true);
 });
 
+it("keeps a trial count in progress through live snapshots and commits it on change", async () => {
+  const element = await fixture<YpLiveWorkflowRuns>(html`
+    <yp-live-workflow-runs .workspace=${snapshot().workspace} .operator=${true}
+      .selectedAssets=${["items"]}></yp-live-workflow-runs>`);
+  const commands: RunCommand[] = [];
+  element.addEventListener("workflow-run", event => commands.push((event as CustomEvent).detail));
+  const root = element.shadowRoot!;
+  const count = root.querySelector<HTMLInputElement>('input[type="number"]')!;
+  count.focus();
+  for (const value of ["", "1", "12"]) {
+    count.value = value;
+    count.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    element.workspace = snapshot().workspace;
+    element.runs = [run("completed")];
+    await element.updateComplete;
+    expect(root.activeElement).to.equal(count);
+    expect(count.value).to.equal(value);
+  }
+  count.dispatchEvent(new Event("change"));
+  await element.updateComplete;
+  root.querySelector<HTMLButtonElement>(".toolbar button")!.click();
+  expect(commands).to.deep.equal([{ type: "draft", options: { mode: "trial", sampleCount: 12 } }]);
+  count.value = "42";
+  count.dispatchEvent(new Event("change"));
+  await element.updateComplete;
+  expect(count.value).to.equal("20");
+});
+
 it("allows only a current operator to approve a valid, finite cap and resets it for another run", async () => {
   const element = await fixture<YpLiveWorkflowRuns>(html`
     <yp-live-workflow-runs .workspace=${snapshot().workspace} .draft=${run()}></yp-live-workflow-runs>`);

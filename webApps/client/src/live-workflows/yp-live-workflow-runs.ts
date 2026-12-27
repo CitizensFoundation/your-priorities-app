@@ -1,7 +1,6 @@
 import { css, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
-import { live } from "lit/directives/live.js";
 import { dollars } from "./api.js";
 import { controlStyles, WorkflowElement } from "./workflow-controls.js";
 
@@ -232,7 +231,7 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
     const reuse = this.run?.reuse;
     return html`<div class="row">
       <label>${this.label("trialRecords")}
-        <input type="number" min="1" max="20" .value=${live(String(this.sampleCount))} ?disabled=${disabled}
+        <input type="number" min="1" max="20" .value=${String(this.sampleCount)} ?disabled=${disabled}
           @change=${(event: Event) => {
             const input = event.target as HTMLInputElement;
             this.sampleCount = Math.max(1, Math.min(20, Math.trunc(input.valueAsNumber || 5)));
