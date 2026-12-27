@@ -784,6 +784,62 @@ test("two tabs reviewing the same uncertain vote make only one request per revie
   }
 });
 
+test("discard cannot erase a submission while another tab is sending it", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.rejectVotes = true;
+  await site.go("/domain/1", "yp-domain");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  for (const kind of ["vote", "point"] as const) {
+    const path = kind === "vote" ? "/api/posts/41/endorse" : "/api/points/1";
+    const saved = await page.evaluate(kind => {
+      const queue = window.appGlobals.offline;
+      queue.save(kind === "vote" ? {
+        kind, targetId: 41, groupId: 1, method: "POST",
+        body: JSON.stringify({ post_id: 41, value: 1 }), summary: "Crossing",
+      } : {
+        kind, targetId: 1, method: "POST",
+        body: JSON.stringify({ postId: 41, value: 1, content: "School access" }), summary: "School access",
+      }, 7);
+      return queue.pending()[0];
+    }, kind);
+    let release!: () => void;
+    state.holdResponses.set(path, new Promise<void>(resolve => { release = resolve; }));
+    const writing = page.waitForRequest(req => new URL(req.url()).pathname === path && req.method() === "POST");
+    const sending = page.evaluate(item => window.appGlobals.offline.send(item), saved);
+    try {
+      await writing;
+      await other.waitForFunction(() => window.appGlobals.offline.pending()[0]?.status === "unconfirmed");
+      const attempt = await other.evaluate(() => window.appGlobals.offline.pending()[0]);
+      assert.notEqual(attempt.revision, saved.revision);
+      const discarded = await other.evaluate(item => Promise.race([
+        window.appGlobals.offline.discard(item),
+        new Promise(resolve => setTimeout(() => resolve("waited for send"), 2000)),
+      ]), attempt);
+      assert.equal(discarded, false);
+      assert.deepEqual(await other.evaluate(() => window.appGlobals.offline.pending()), [attempt]);
+    } finally {
+      release();
+      state.holdResponses.delete(path);
+      await sending;
+    }
+    if (kind === "vote") {
+      assert.equal(await sending, "failed");
+      assert.equal(await other.evaluate(() => {
+        const queue = window.appGlobals.offline;
+        return queue.discard(queue.pending()[0]);
+      }), true);
+    } else {
+      assert.equal(await sending, "sent");
+    }
+    assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), []);
+  }
+});
+
 test("a moved idea shows the new group for review before sending a saved argument", async t => {
   const { page, state, go } = await fixture(t);
   state.userId = 7;

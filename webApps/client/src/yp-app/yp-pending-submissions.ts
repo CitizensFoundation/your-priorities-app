@@ -69,15 +69,17 @@ export class YpPendingSubmissions extends YpBaseElement {
     }
   }
 
-  private discard(item: YpPendingSubmission) {
+  private async discard(item: YpPendingSubmission) {
     this.message = undefined;
     const version = item.revision ?? item.key;
     if (this.removing !== version) {
       this.removing = version;
       return;
     }
-    if (!window.appGlobals.offline.discard(item)) this.message = "pendingChanged";
     this.removing = undefined;
+    const removed = await window.appGlobals.offline.discard(item);
+    if (item.ownerId !== window.appUser.user?.id) return;
+    if (!removed) this.message = "pendingChanged";
     this.refresh();
   }
 

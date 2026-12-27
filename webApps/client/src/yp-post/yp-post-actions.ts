@@ -602,8 +602,8 @@ export class YpPostActions extends YpBaseElement {
         if (current()) this.voteMessage = "voteFailed";
         return;
       }
-      if (earlier) offline.discard(earlier);
       confirmVote(result, post);
+      if (earlier) await offline.discard(earlier);
     } catch {
       if (current()) this.voteMessage = "voteFailed";
     } finally {

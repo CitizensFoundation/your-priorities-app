@@ -30,11 +30,11 @@ beforeEach(() => {
   previousKeys = new Set(offline.pending().map(item => item.key));
   window.serverApi.getPoints = async () => ({ points: [], count: 0 });
 });
-afterEach(() => {
+afterEach(async () => {
   fixtureCleanup();
   window.fetch = original;
   for (const item of offline.pending()) {
-    if (!previousKeys.has(item.key)) offline.discard(item);
+    if (!previousKeys.has(item.key)) await offline.discard(item);
   }
   Reflect.deleteProperty(navigator, "onLine");
 });

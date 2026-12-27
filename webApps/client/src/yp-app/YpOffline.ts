@@ -141,12 +141,25 @@ export class YpOffline extends YpCodeBase {
       localStorage.getItem(item.key) === JSON.stringify(item);
   }
 
-  discard(item: YpPendingSubmission) {
-    try {
-      if (!this.isCurrent(item) || this.sending.has(item.key)) return false;
+  private lockName(item: YpPendingSubmission) {
+    // Pending votes in two tabs can compete for the last vote in a group.
+    return item.kind === "vote" && item.groupId
+      ? `${prefix}${item.ownerId}-group-${item.groupId}` : item.key;
+  }
+
+  async discard(item: YpPendingSubmission): Promise<boolean> {
+    const remove = () => {
+      if (this.sending.has(item.key) || !this.isCurrent(item)) return false;
       localStorage.removeItem(item.key);
       this.notify();
       return true;
+    };
+    try {
+      // Never queue a discard behind a send. Its recovery record may be
+      // the only indication that the server received the submission.
+      if (!navigator.locks) return remove();
+      return await navigator.locks.request(this.lockName(item), { ifAvailable: true },
+        lock => !!lock && remove());
     } catch {
       return false;
     }
@@ -163,10 +176,7 @@ export class YpOffline extends YpCodeBase {
     try {
       // Re-check the exact reviewed version after acquiring a cross-tab lock.
       if (navigator.locks) {
-        // Two tabs can review different votes for the last place in a group.
-        const lock = item.kind === "vote" && item.groupId
-          ? `${prefix}${item.ownerId}-group-${item.groupId}` : item.key;
-        return await navigator.locks.request(lock, () => this.sendReviewed(item));
+        return await navigator.locks.request(this.lockName(item), () => this.sendReviewed(item));
       }
       return await this.sendReviewed(item);
     } catch {

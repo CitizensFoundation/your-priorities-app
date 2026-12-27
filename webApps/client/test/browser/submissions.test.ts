@@ -868,14 +868,14 @@ describe("offline review", () => {
     let calls = 0;
     window.fetch = async () => { calls++; return Response.json({}); };
     expect(await offline.send(original)).to.equal("changed");
-    expect(offline.discard(original)).to.be.false;
+    expect(await offline.discard(original)).to.be.false;
     window.appUser.user = user();
     expect(offline.pending()).to.have.length(1);
     expect(offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
     expect(await offline.send(original)).to.equal("changed");
     expect(calls).to.equal(0);
     expect(offline.pending()).to.have.length(1);
-    expect(offline.discard(offline.pending()[0])).to.be.true;
+    expect(await offline.discard(offline.pending()[0])).to.be.true;
     expect(localStorage.getItem("yp-send-later-test")).to.be.a("string");
   });
 
@@ -899,6 +899,7 @@ describe("offline review", () => {
     await ui.updateComplete;
     expect(offline.pending()).to.have.length(1);
     discard();
+    await waitUntil(() => offline.pending().length === 0);
     await ui.updateComplete;
     expect(offline.pending()).to.have.length(0);
     expect(el.shadowRoot!.textContent).not.to.include("pendingSaved");
