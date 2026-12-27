@@ -2,6 +2,8 @@ import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testi
 import { YpTestHelpers } from "../../src/common/test/setup-app.js";
 import { YpOffline } from "../../src/yp-app/YpOffline.js";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
+import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
+import "../../src/yp-post/yp-post-actions.js";
 import type { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
 import "../../src/yp-post/yp-post-points.js";
 
@@ -101,6 +103,25 @@ describe("independent argument composers", () => {
     expect(el.uploadedVideoDownId).to.equal(21);
   });
 
+  it("keeps a replacement upload and a changed field while an online save is in flight", async () => {
+    const el = await debate();
+    const draft = el.$$("#up_point") as HTMLInputElement;
+    draft.value = "Earlier draft";
+    attach(el, "Up", "audio", 12);
+    let confirm!: (point: YpPointData) => void;
+    window.serverApi.addPoint = async () => new Promise<YpPointData>(resolve => { confirm = resolve; });
+    const saving = el.addPoint(draft.value, 1, undefined, 12);
+    await waitUntil(() => !!confirm);
+    draft.value = "New draft";
+    attach(el, "Up", "audio", 14);
+    confirm(newPoint(29, 1));
+    await saving;
+    expect(el.uploadedAudioUpId).to.equal(14);
+    expect(draft.value).to.equal("New draft");
+    expect(el.totalCount).to.equal(1);
+    expect(el.post.counter_points).to.equal(1);
+  });
+
   it("leaves drafts in place when the browser cannot store a pending argument", async () => {
     const el = await debate();
     attach(el, "Up", "video", 34);
@@ -115,5 +136,168 @@ describe("independent argument composers", () => {
     } finally {
       offline.save = save;
     }
+  });
+});
+
+function newPoint(id = 15, value = -1) {
+  const point = { ...YpTestHelpers.getPoint(), id, value, user_id: 1, post_id: 1, group_id: 1, content: "More shade" };
+  point.PointRevisions![0].content = point.content;
+  return point;
+}
+
+async function queuePoint(el: YpPostPoints, point: YpPointData) {
+  online(false);
+  await el.addPoint(point.content, point.value, undefined, undefined);
+  online(true);
+  window.fetch = async (url, options) => {
+    if (String(url).endsWith("/isloggedin")) return Response.json({ id: 1 });
+    if (String(url).endsWith("/api/points/1")) return Response.json(point);
+    return original(url, options);
+  };
+  return offline.pending()[0];
+}
+
+describe("reviewing a queued argument on the open post", () => {
+  it("inserts the first opposing argument once and preserves the next draft", async () => {
+    const el = await debate();
+    const other = await debate(true, 2);
+    const actions = await fixture<YpPostActions>(html`<yp-post-actions
+      .post=${{ ...el.post }} .onlyShowDebate=${true}></yp-post-actions>`);
+    const point = newPoint();
+    const pending = await queuePoint(el, point);
+    const draft = el.$$("#down_point") as HTMLInputElement;
+    draft.value = "Keep writing";
+    attach(el, "Up", "audio", 52);
+    const updates: { count: number; firstPoint: YpPointData }[] = [];
+    el.addEventListener("yp-debate-info", e => updates.push((e as CustomEvent).detail));
+    expect(await offline.send(pending)).to.equal("sent");
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1, point } }));
+    await Promise.all([el.updateComplete, actions.updateComplete]);
+    expect(offline.pending()).to.have.length(0);
+    expect(el.storedPoints?.map(p => p.id)).to.deep.equal([15]);
+    expect(el.downPoints?.[0].latestContent).to.equal("More shade");
+    expect(el.storedDownPointsCount).to.equal(1);
+    expect(el.totalCount).to.equal(1);
+    expect(el.post.counter_points).to.equal(1);
+    expect(updates.map(u => [u.count, u.firstPoint.id])).to.deep.equal([[1, 15]]);
+    expect(actions.$$("md-badge")?.hasAttribute("hidden")).to.be.false;
+    expect(actions.$$(".action-debate md-filled-tonal-icon-button")
+      ?.getAttribute("aria-label")).to.include("(1)");
+    expect(other.storedPoints).to.have.length(0);
+    expect(other.post.counter_points).to.equal(0);
+    expect(draft.value).to.equal("Keep writing");
+    expect(el.uploadedAudioUpId).to.equal(52);
+  });
+
+  it("keeps the full debate count when only one page was loaded on mobile", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint(13)], count: 8 });
+    const el = await debate(false);
+    const pending = await queuePoint(el, newPoint(14, 1));
+    expect(await offline.send(pending)).to.equal("sent");
+    expect(el.points?.map(p => p.id)).to.deep.equal([14, 13]);
+    expect(el.totalCount).to.equal(9);
+    expect(el.post.counter_points).to.equal(9);
+    expect(el.storedUpPointsCount).to.equal(1);
+    expect(el.storedDownPointsCount).to.equal(1);
+  });
+
+  it("retains the confirmation when an earlier read finishes later", async () => {
+    const el = await debate();
+    const pending = await queuePoint(el, newPoint());
+    let finish!: (value: YpGetPointsResponse) => void;
+    window.serverApi.getPoints = async () => new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
+    const read = el._getPoints();
+    expect(await offline.send(pending)).to.equal("sent");
+    finish({ points: [], count: 0 });
+    await read;
+    expect(el.downPoints?.map(p => p.id)).to.deep.equal([15]);
+    expect(el.post.counter_points).to.equal(1);
+  });
+
+  it("shows a confirmed text argument even when the reply has no revision history", async () => {
+    const el = await debate();
+    const point = newPoint();
+    point.PointRevisions = undefined;
+    expect(await offline.send(await queuePoint(el, point))).to.equal("sent");
+    expect(el.downPoints?.[0].latestContent).to.equal(point.content);
+    expect(el.totalCount).to.equal(1);
+  });
+
+  it("reloads an empty debate if the reply has only the new argument ID", async () => {
+    const el = await debate();
+    const point = newPoint();
+    const pending = await queuePoint(el, point);
+    const fetch = window.fetch;
+    window.fetch = async (url, options) => String(url).endsWith("/api/points/1")
+      ? Response.json({ id: point.id }) : fetch(url, options);
+    window.serverApi.getPoints = async () => ({ points: [point], count: 1 });
+    expect(await offline.send(pending)).to.equal("sent");
+    await waitUntil(() => el.totalCount === 1);
+    expect(el.downPoints?.[0].id).to.equal(point.id);
+    expect(el.post.counter_points).to.equal(1);
+  });
+
+  it("does not count a queued argument twice when a delayed read already contains it", async () => {
+    const el = await debate();
+    const point = newPoint();
+    const pending = await queuePoint(el, point);
+    let finish!: (value: YpGetPointsResponse) => void;
+    window.serverApi.getPoints = async () => new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
+    const read = el._getPoints();
+    expect(await offline.send(pending)).to.equal("sent");
+    expect(el.totalCount).to.equal(1);
+    finish({ points: [point, newPoint(19, 1)], count: 2 });
+    await read;
+    expect(el.storedPoints?.map(p => p.id)).to.deep.equal([15, 19]);
+    expect(el.post.counter_points).to.equal(2);
+  });
+
+  it("keeps the server count if the new argument ranks below the returned page", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint(11)], count: 120 });
+    const el = await debate();
+    const pending = await queuePoint(el, newPoint());
+    let finish!: (value: YpGetPointsResponse) => void;
+    window.serverApi.getPoints = async () => new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
+    const read = el._getPoints();
+    expect(await offline.send(pending)).to.equal("sent");
+    finish({ points: [newPoint(11)], count: 121 });
+    await read;
+    expect(el.storedPoints?.map(p => p.id)).to.deep.equal([15, 11]);
+    expect(el.post.counter_points).to.equal(121);
+  });
+
+  it("only counts new debate arguments from an incremental notification", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint()], count: 1 });
+    const el = await debate();
+    window.serverApi.getNewPoints = async () => [newPoint(), newPoint(16, 0), newPoint(17, 1)];
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1 } }));
+    await waitUntil(() => el.upPoints?.[0]?.id === 17);
+    expect(el.storedPoints?.map(p => p.id)).to.deep.equal([17, 15]);
+    expect(el.post.counter_points).to.equal(2);
+    expect(el.storedDownPointsCount).to.equal(1);
+  });
+
+  it("ignores an incremental notification that finishes on another post", async () => {
+    window.serverApi.getPoints = async id => id === 1 ? { points: [newPoint()], count: 1 } : { points: [], count: 0 };
+    const el = await debate();
+    let reply!: (points: YpPointData[]) => void;
+    window.serverApi.getNewPoints = async () => new Promise<YpPointData[]>(resolve => { reply = resolve; });
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1 } }));
+    el.post = { ...el.post, id: 2, counter_points: 0 };
+    await waitUntil(() => el.totalCount === 0);
+    reply([newPoint(17)]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(el.storedPoints).to.have.length(0);
+    expect(el.post.counter_points).to.equal(0);
+  });
+
+  it("leaves the debate untouched if the reply identifies a different post", async () => {
+    const el = await debate();
+    const pending = await queuePoint(el, { ...newPoint(), post_id: 2 });
+    expect(await offline.send(pending)).to.equal("failed");
+    expect(offline.pending()).to.have.length(1);
+    expect(el.storedPoints).to.have.length(0);
+    expect(el.totalCount).to.equal(0);
+    expect(el.post.counter_points).to.equal(0);
   });
 });

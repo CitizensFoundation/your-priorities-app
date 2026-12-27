@@ -72,6 +72,7 @@ export class YpPostActions extends YpBaseElement {
     super.connectedCallback();
     this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.addGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.addGlobalListener("yp-debate-info", this.debateUpdated);
     this.addGlobalListener("yp-pending-changed", this.pendingChanged);
     this.addGlobalListener("yp-logged-in", this.onSessionChange);
     this.syncVote();
@@ -81,6 +82,7 @@ export class YpPostActions extends YpBaseElement {
   override disconnectedCallback() {
     this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.removeGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.removeGlobalListener("yp-debate-info", this.debateUpdated);
     this.removeGlobalListener("yp-pending-changed", this.pendingChanged);
     this.removeGlobalListener("yp-logged-in", this.onSessionChange);
     super.disconnectedCallback();
@@ -97,6 +99,12 @@ export class YpPostActions extends YpBaseElement {
           item.kind === "vote" && item.targetId === this.post?.id)) {
       this.voteMessage = undefined;
     }
+  };
+
+  private debateUpdated = (event: CustomEvent<{ postId: number; count: number }>) => {
+    if (!this.post || this.post.id !== event.detail.postId) return;
+    this.post.counter_points = event.detail.count;
+    this.requestUpdate();
   };
 
   private voteConfirmed = (event: CustomEvent<ConfirmedVote>) => {

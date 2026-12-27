@@ -26,7 +26,7 @@ function requestFor(item: YpPendingSubmission) {
   }
   const payload = JSON.parse(body);
   if (kind === "point" && method === "POST" && validId(payload.postId)) {
-    return { path: `/api/points/${targetId}`, type: "application/json" };
+    return { path: `/api/points/${targetId}`, type: "application/json", postId: payload.postId };
   }
   if (kind === "vote" && (method === "POST" || method === "DELETE") &&
       payload.post_id === targetId && (payload.value === 1 || payload.value === -1)) {
@@ -208,7 +208,7 @@ export class YpOffline extends YpCodeBase {
         (vote ? !isConfirmedVote(result, item.targetId, expected, item.ownerId)
           : !validId(result.id) || (result.group_id != null && Number(result.group_id) !== item.targetId)) ||
         (item.kind === "point" && result.post_id != null &&
-          Number(result.post_id) !== JSON.parse(item.body).postId)) return "failed";
+          Number(result.post_id) !== request.postId)) return "failed";
 
     // Another tab may have superseded this vote while the server was working.
     if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
@@ -217,6 +217,9 @@ export class YpOffline extends YpCodeBase {
     if (owner() === item.ownerId) {
       if (vote) confirmVote(result, undefined, item.groupId);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);
+      if (item.kind === "point") {
+        this.fireGlobal("yp-update-points-for-post", { postId: request.postId, point: result });
+      }
       window.appGlobals.groupNeedsRefresh = true;
       if (!vote && window.appGlobals.currentGroup?.id === item.targetId) {
         this.fireGlobal("yp-refresh-group");

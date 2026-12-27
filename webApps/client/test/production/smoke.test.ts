@@ -6,6 +6,7 @@ import type { Browser, Page } from "puppeteer-core";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
 import type { YpMediaRecorder } from "../../src/yp-media-recorder/yp-media-recorder.js";
 import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
+import type { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import type { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
 import type { YpGroup } from "../../src/yp-collection/yp-group.js";
@@ -551,6 +552,61 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   assert.deepEqual(await page.evaluate(() => [
     window.appUser.endorsementPostsIndex[44]?.value, window.appUser.groupCurrentVoteCountIndex[1],
   ]), [1, 2]);
+});
+
+test("a queued argument appears on the open post as soon as its author sends it", async t => {
+  const { state, page, go, logs } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.posts[0].counter_points = 0;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await click(page, "#mainArea");
+  await waitFor(page, "#down_point");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
+  await page.setOfflineMode(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await page.evaluate(() => {
+    const input = window.findYP<HTMLInputElement>("#down_point")[0];
+    input.value = "Please consider another location for the crossing.";
+    input.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
+  });
+  await click(page, ".submitButton[is-down]", "yp-post-points");
+  await page.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
+  await page.setOfflineMode(false);
+  await page.waitForFunction(() => navigator.onLine);
+  const writes = () => state.requests.filter(r => r.url === "/api/points/1" && r.method === "POST");
+  assert.equal(writes().length, 0);
+  await page.evaluate(() => {
+    window.findYP<HTMLInputElement>("#down_point")[0].value = "An unfinished second argument";
+  });
+  await click(page, "button.review");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
+  assert.equal(writes().length, 1);
+  assert.deepEqual(await page.evaluate(() => {
+    const debate = window.findYP<YpPostPoints>("yp-post-points")[0];
+    return {
+      postId: debate.post.id, count: debate.post.counter_points,
+      badgeUpdated: window.findYP(".action-debate md-filled-tonal-icon-button")
+        .some(button => button.checkVisibility() && button.getAttribute("aria-label")?.includes("(1)")),
+      content: debate.downPoints?.map(p => p.latestContent),
+      tabUpdated: window.findYP("yp-post")[0].shadowRoot!.querySelector("md-secondary-tab")?.textContent.includes("(1)"),
+      draft: window.findYP<HTMLInputElement>("#down_point")[0].value,
+    };
+  }), {
+    postId: 41, count: 1, content: ["Please consider another location for the crossing."],
+    tabUpdated: true, badgeUpdated: true, draft: "An unfinished second argument",
+  });
+  // The virtualizer only renders rows in view. The pending panel must not
+  // scroll the author away from a new draft when they send an earlier one.
+  await page.evaluate(() => window.findYP("#listDown")[0].scrollIntoView({ block: "center" }));
+  await page.waitForFunction(() => window.findYP("#listDown yp-point").some(el => el.checkVisibility()));
+  await page.goBack();
+  await page.waitForFunction(() => location.pathname === "/group/1" && !window.appGlobals.groupNeedsRefresh &&
+    window.findYP<YpPostActions>("yp-post-actions").some(actions =>
+      actions.checkVisibility() && actions.post.id === 41 && actions.post.counter_points === 1));
+  assert.equal(logs.some(line => line.includes("Can't find element to refresh #groupPage")), false);
 });
 
 test("pending work survives failed sign-out and is private to the signed-in account", async t => {

@@ -847,6 +847,7 @@ export class YpPost extends YpCollection {
 
   override connectedCallback() {
     super.connectedCallback();
+    this.addListener("yp-debate-info", this._updateDebateInfo);
     this.addListener("yp-post-image-count", this._updatePostImageCount);
     document.addEventListener("keydown", this._boundDocumentKeydown);
     this.addGlobalListener("yp-go-to-next-post", this._boundGoToNextPost);
@@ -875,7 +876,9 @@ export class YpPost extends YpCollection {
 
   _updateDebateInfo(event: CustomEvent) {
     const detail = event.detail;
-    this.debateCount = YpFormattingHelpers.number(detail.count);
+    if (detail.postId === this.post?.id) {
+      this.debateCount = YpFormattingHelpers.number(detail.count);
+    }
   }
 
   _mainContainerClasses() {
@@ -976,6 +979,7 @@ export class YpPost extends YpCollection {
 
   _processIncomingPost(fromCache = false) {
     if (this.post) {
+      this.debateCount = YpFormattingHelpers.number(this.post.counter_points);
       this.refresh();
 
       if (!fromCache) window.appGlobals.cache.addPostsToCacheLater([this.post]);

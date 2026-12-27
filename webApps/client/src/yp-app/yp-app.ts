@@ -1343,6 +1343,10 @@ export class YpApp extends YpBaseElement {
     if (el) {
       await el.getCollection();
       el.refresh();
+    } else if (id === "#groupPage") {
+      // Lit detaches the cached group while a post is open. The group
+      // consumes this flag when it reconnects.
+      window.appGlobals.groupNeedsRefresh = true;
     } else {
       console.warn("Can't find element to refresh", id);
     }

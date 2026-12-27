@@ -186,6 +186,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   noMorePoints = false;
 
   private pointRequestSerial = 0;
+  private addedWhileLoading?: YpPointData[];
 
   get textValueUp() {
     if (this.$$("#up_point"))
@@ -1248,7 +1249,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.addListener("yp-point-deleted", this._pointDeleted);
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);
-    this.addListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
+    this.addGlobalListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
   }
 
   override disconnectedCallback() {
@@ -1256,7 +1257,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.removeListener("yp-point-deleted", this._pointDeleted);
     this.removeListener("yp-update-point-in-list", this._updatePointInLists);
     this.removeListener("yp-list-resize", this._listResize);
-    this.removeListener(
+    this.removeGlobalListener(
       "yp-update-points-for-post",
       this._loadNewPointsIfNeeded
     );
@@ -1266,15 +1267,19 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     window.scrollBy(0, 200);
   }
 
-  _loadNewPointsIfNeeded(event: CustomEvent) {
-    if (this.post && this.post.id == event.detail.postId) {
-      if (this.latestPointCreatedAt) {
-        this._getNewPoints();
-      } else {
-        console.error("Trying to send point without latestPointCreatedAt");
-      }
+  _loadNewPointsIfNeeded = (event: CustomEvent<{ postId: number; point?: YpPointData }>) => {
+    const { postId, point } = event.detail;
+    if (!this.post || this.post.id !== postId || this.post.Group?.configuration?.hideDebate) return;
+    if (point?.id && (point.value === 1 || point.value === -1) &&
+        (point.content || point.PointRevisions?.length || point.PointVideos?.length || point.PointAudios?.length)) {
+      void this._insertNewPoint(point, false);
+    } else if (!point && this.latestPointCreatedAt) {
+      void this._getNewPoints();
+    } else {
+      // An ID-only confirmation or a first notification needs a full read.
+      void this._getPoints();
     }
-  }
+  };
 
   _loadMorePoints() {
     if (!this.loadMoreInProgress && !this.noMorePoints) {
@@ -1346,20 +1351,15 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   async _getNewPoints() {
-    if (this.latestPointCreatedAt) {
-      let points = (await window.serverApi.getNewPoints(
-        this.post.id,
-        this.latestPointCreatedAt
-      )) as Array<YpPointData>;
-      points = this._preProcessPoints(points);
-      points.forEach((point) => {
-        this._insertNewPoint(point);
-      });
-      await this.updateComplete;
-
-      this._listResize();
-      this._updateCounterInfo();
-      this.addPointDisabled = false;
+    if (!this.latestPointCreatedAt) return;
+    const post = this.post;
+    const serial = this.pointRequestSerial;
+    const points = await window.serverApi.getNewPoints(post.id, this.latestPointCreatedAt);
+    if (!this.isConnected || this.post !== post || serial !== this.pointRequestSerial ||
+        !Array.isArray(points)) return;
+    for (const point of points) {
+      // The incremental endpoint also returns neutral entries.
+      if (point.value === 1 || point.value === -1) void this._insertNewPoint(point, false);
     }
   }
 
@@ -1499,6 +1499,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
 
     const requestSerial = ++this.pointRequestSerial;
+    const additions: YpPointData[] = [];
+    this.addedWhileLoading = additions;
     this.fetchActive = true;
     let pointsWithCount: YpGetPointsResponse | void;
 
@@ -1508,40 +1510,40 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       )) as YpGetPointsResponse;
     } finally {
       if (requestSerial === this.pointRequestSerial) {
+        this.addedWhileLoading = undefined;
         this.fetchActive = false;
       }
     }
 
-    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId) {
-      return;
-    }
+    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId ||
+        !Array.isArray(pointsWithCount?.points)) return;
 
-    if (pointsWithCount) {
-      this.storedPoints = this._preProcessPoints(pointsWithCount.points);
-      this.totalCount = pointsWithCount.count;
-      this.storedUpPointsCount = 0;
-      this.storedDownPointsCount = 0;
-
-      if (this.storedPoints) {
-        for (let i = 0; i < this.storedPoints.length; i++) {
-          if (this.storedPoints[i].value > 0) {
-            this.storedUpPointsCount += 1;
-          } else if (this.storedPoints[i].value < 0) {
-            this.storedDownPointsCount += 1;
-          }
-          this.loadedPointIds[this.storedPoints[i].id] = true;
-        }
-        this._processStoredPoints();
-        this.removeElementsByClass(this, "inserted-outside-list");
-        this._updateCounterInfo();
-        this._scrollPointIntoView();
-        this._checkForMultipleLanguages();
-      }
+    // A write can finish after the server took this snapshot.
+    const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
+    this.loadedPointIds = {};
+    this.latestPointCreatedAt = undefined;
+    this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points]);
+    // A ranked page can omit the confirmed point even when its count includes it.
+    this.totalCount = missing.length
+      ? Math.max(pointsWithCount.count, this.storedPoints.length, this.totalCount ?? 0)
+      : pointsWithCount.count;
+    this.storedUpPointsCount = 0;
+    this.storedDownPointsCount = 0;
+    for (const point of this.storedPoints) {
+      if (point.value > 0) this.storedUpPointsCount++;
+      else if (point.value < 0) this.storedDownPointsCount++;
+      this.loadedPointIds[point.id] = true;
     }
+    this._processStoredPoints();
+    this.removeElementsByClass(this, "inserted-outside-list");
+    this._updateCounterInfo();
+    this._scrollPointIntoView();
+    this._checkForMultipleLanguages();
   }
 
   _postChanged() {
     this.pointRequestSerial += 1;
+    this.addedWhileLoading = undefined;
     this.fetchActive = false;
 
     // Remove any manually inserted points when the list is updated
@@ -1807,70 +1809,46 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _preProcessPoints(points: Array<YpPointData>): Array<YpPointData> {
-    for (let i = 0; i < points.length; i++) {
-      if (
-        !this.latestPointCreatedAt ||
-        !this.latestPointCreatedAt ||
-        points[i].created_at > this.latestPointCreatedAt
-      ) {
-        this.latestPointCreatedAt = points[i].created_at;
+  _preProcessPoints(points: YpPointData[]) {
+    for (const point of points) {
+      if (!this.latestPointCreatedAt || point.created_at > this.latestPointCreatedAt) {
+        this.latestPointCreatedAt = point.created_at;
       }
-      if (
-        points &&
-        points.length > 0 &&
-        points[i].PointRevisions &&
-        points![i].PointRevisions!.length > 0 &&
-        points![i].PointRevisions![points![i].PointRevisions!.length - 1] &&
-        points![i].PointRevisions![points![i].PointRevisions!.length - 1]
-          .content
-      ) {
-        points[i].latestContent =
-          points![i].PointRevisions![
-            points![i].PointRevisions!.length - 1
-          ].content;
-      } else {
-        console.warn("No content for point in _preProcessPoints");
-      }
+      const revisions = point.PointRevisions;
+      point.latestContent = revisions?.[revisions.length - 1]?.content ?? point.latestContent ?? point.content;
     }
     return points;
   }
 
   _updateCounterInfo() {
-    if (this.wide && this.upPoints) {
-      this.fire("yp-debate-info", {
-        count: this.totalCount,
-        firstPoint: this.upPoints[0],
-      });
-    } else if (this.points) {
-      this.fire("yp-debate-info", {
-        count: this.totalCount,
-        firstPoint: this.points[0],
-      });
-    }
+    if (!this.post || this.totalCount === undefined) return;
+    this.post.counter_points = this.totalCount;
+    this.fire("yp-debate-info", {
+      postId: this.post.id,
+      count: this.totalCount,
+      firstPoint: this.wide ? this.upPoints?.[0] ?? this.downPoints?.[0] : this.points?.[0],
+    });
   }
 
-  async _insertNewPoint(point: YpPointData) {
-    if (!this.loadedPointIds[point.id]) {
-      this.loadedPointIds[point.id] = true;
-      if (this.wide) {
-        if (point.value > 0) {
-          this.upPoints?.unshift(point);
-        } else if (point.value < 0) {
-          this.downPoints?.unshift(point);
-        }
-      } else {
-        this.points?.unshift(point);
-      }
-      this.requestUpdate();
-      await this.updateComplete;
-      this.scrollToId = point.id;
-      this._scrollPointIntoView();
-      setTimeout(() => {
-        this._listResize();
-      }, 10);
-      this.storedPoints?.unshift(point);
-    }
+  async _insertNewPoint(point: YpPointData, scroll = true) {
+    if (this.loadedPointIds[point.id]) return;
+    this._preProcessPoints([point]);
+    this.loadedPointIds[point.id] = true;
+    this.addedWhileLoading?.unshift(point);
+    this.storedPoints = [point, ...(this.storedPoints ?? [])];
+    if (point.value > 0) this.storedUpPointsCount++;
+    else this.storedDownPointsCount++;
+    this.totalCount = (this.totalCount ?? this.post.counter_points ?? 0) + 1;
+    this._processStoredPoints();
+    this._updateCounterInfo();
+
+    if (!scroll) return;
+    const post = this.post;
+    await this.updateComplete;
+    if (!this.isConnected || this.post !== post) return;
+    this.scrollToId = point.id;
+    this._scrollPointIntoView();
+    setTimeout(() => this._listResize(), 10);
   }
 
   _addMorePoint(point: YpPointData) {
@@ -1902,7 +1880,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   _completeNewPointResponse(point: YpPointData) {
     this.addPointDisabled = false;
-    point = this._preProcessPoints([point])[0];
     if (!point.checkTranscriptFor && window.appGlobals.hasTranscriptSupport === true) {
       if (this.currentVideoId || (point.PointVideos && point.PointVideos.length > 0)) {
         point.checkTranscriptFor = "video";
@@ -1930,11 +1907,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
     }
-    this._insertNewPoint(point);
-    this.post.counter_points = this.post.counter_points + 1;
-    //TODO: Get working with a global dialog with  this.newPointTextCombined
-    //this.$$('#newPointToast').show();
-    this._updateCounterInfo();
+    void this._insertNewPoint(point);
     if (point.value > 0) {
       window.appGlobals.activity("completed", "newPointFor");
     } else {

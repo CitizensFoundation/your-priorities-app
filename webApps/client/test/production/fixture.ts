@@ -45,6 +45,7 @@ function json(response: ServerResponse, body: unknown, status = 200) {
 
 export async function startFixture() {
   const { domain, community, group, posts } = data();
+  const points: YpPointData[] = [];
   const state = {
     domain, community, group, posts, userId: 0, rejectVotes: false, workerRevision: 1,
     rejectRatings: false, rejectLogout: false,
@@ -143,7 +144,25 @@ export async function startFixture() {
         currentPostIndex: 0, nextPostId: 42, totalPostsCount: 3,
         context: { groupId: 1, filter: "newest", statusFilter: "open" },
       });
-      if (path.endsWith("/points")) return json(res, { points: [], count: 0 });
+      if (path === "/api/points/1" && req.method === "POST" && state.userId) {
+        const { postId, value, content } = JSON.parse(body.toString());
+        const target = posts.find(row => row.id === postId);
+        if (!target) return json(res, {}, 404);
+        const User = { id: state.userId, name: "Alex" };
+        const point = {
+          id: 701 + points.length, post_id: postId, group_id: group.id, user_id: User.id,
+          language: "en", value, content, User, public_data: {}, created_at: new Date(),
+          PointRevisions: [{ id: 1, content, User }], counter_quality_up: 0, counter_quality_down: 0,
+        } as YpPointData;
+        points.unshift(point);
+        target.counter_points++;
+        return json(res, point);
+      }
+      const debate = path.match(/^\/api\/posts\/(\d+)\/points$/);
+      if (debate) {
+        const items = points.filter(row => row.post_id === Number(debate[1]));
+        return json(res, { points: items, count: items.length });
+      }
       const rating = path.match(/^\/api\/ratings\/(\d+)\/(\d+)$/);
       if (rating) {
         if (state.rejectRatings) return json(res, {}, 503);
