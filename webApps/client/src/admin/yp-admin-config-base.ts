@@ -174,6 +174,11 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     this.configChanged = false;
   }
 
+  protected _formError(event: CustomEvent) {
+    const offline = event.detail?.offline || !navigator.onLine;
+    this._showErrorDialog(this.t(offline ? "youAreOfflineCantSend" : "submissionFailed"));
+  }
+
   _selectTab(event: CustomEvent) {
     this.selectedTab = (event.target as MdTabs).activeTabIndex;
   }
@@ -222,6 +227,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     if (window.appGlobals.hasVideoUpload) this.hasVideoUpload = true;
     if (window.appGlobals.hasAudioUpload) this.hasAudioUpload = true;
     this.addListener("yp-form-response", this._formResponse);
+    this.addListener("yp-form-error", this._formError);
     this.addListener("yp-updated-collection", this._updateCollection);
   }
 
@@ -234,6 +240,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       this.hasAudioUpload = true;
     });
     this.removeListener("yp-form-response", this._formResponse);
+    this.removeListener("yp-form-error", this._formError);
     this.removeListener("yp-updated-collection", this._updateCollection);
   }
 
@@ -1304,10 +1311,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
 
     this.saving = true;
     try {
-      if (!await form.submit()) {
-        this._showErrorDialog(this.t(navigator.onLine ? "submissionFailed" : "youAreOfflineCantSend"));
-        return;
-      }
+      if (!await form.submit()) return;
       this.sendUpdateCollectionEvents();
       this.afterSave();
     } finally {

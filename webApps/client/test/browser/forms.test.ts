@@ -1,5 +1,6 @@
 import { expect, fixture, fixtureCleanup } from "@open-wc/testing/pure";
 import { html } from "lit";
+import { YpAdminConfigCommunity } from "../../src/admin/yp-admin-config-community.js";
 import { YpAdminConfigBase } from "../../src/admin/yp-admin-config-base.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import { YpForm } from "../../src/common/yp-form.js";
@@ -59,6 +60,68 @@ it("returns a positive form result only for a confirmed submission", async () =>
   window.fetch = async () => Response.json({ id: 99 });
   expect(await form.submit()).to.equal(true);
   expect(events).to.eql(["yp-form-invalid", "yp-form-error", "yp-form-error", "yp-form-response"]);
+});
+
+class CommunitySaveProbe extends YpAdminConfigCommunity {
+  redirects: number[] = [];
+  refreshes = 0;
+  followUps = 0;
+  override _updateEmojiBindings() {}
+  override _finishRedirect(community: YpCommunityData) { this.redirects.push(community.id); }
+  override sendUpdateCollectionEvents() { this.refreshes++; }
+  override afterSave() { this.followUps++; }
+  override render() {
+    return html`<yp-form id="form"><form action="/communities/1" method="POST">
+      <input name="hostname" required value="already-used">
+    </form></yp-form>`;
+  }
+}
+customElements.define("yp-test-community-save", CommunitySaveProbe);
+
+it("shows the hostname conflict once and saves only after a successful correction", async () => {
+  const editor = await fixture<CommunitySaveProbe>(new CommunitySaveProbe());
+  const form = editor.shadowRoot!.querySelector<YpForm>("#form")!;
+  const field = form.querySelector("input")!;
+  const save = () => editor._save(new CustomEvent("save"));
+  const errors: unknown[] = [], dialogs: string[] = [], generic: string[] = [];
+  const responses: unknown[] = [];
+  form.addEventListener("yp-form-error", event => errors.push((event as CustomEvent).detail.response));
+  form.addEventListener("yp-form-response", event => responses.push((event as CustomEvent).detail));
+  editor.addEventListener("yp-error", event => generic.push((event as CustomEvent).detail));
+  const original = window.appDialogs;
+  window.appDialogs = {
+    getDialogAsync(name: string, open: (dialog: { open(text: string): void }) => void) {
+      if (name === "confirmationDialog") open({ open: text => dialogs.push(text) });
+    },
+  } as unknown as typeof original;
+  try {
+    editor.configChanged = true;
+    const conflict = { isError: true, hostnameTaken: true };
+    window.fetch = async () => Response.json(conflict);
+    await save();
+    expect(errors).to.eql([conflict]);
+    expect(dialogs).to.eql(["hostnameTaken"]);
+    expect(generic).to.be.empty;
+    expect(responses).to.be.empty;
+    expect(field.value).to.equal("already-used");
+    expect(editor.configChanged).to.equal(true);
+    expect(editor.redirects).to.be.empty;
+    expect([editor.refreshes, editor.followUps]).to.eql([0, 0]);
+
+    window.fetch = async () => Response.json({ isError: true });
+    await save();
+    expect(generic).to.eql(["submissionFailed"]);
+    expect(dialogs).to.eql(["hostnameTaken"]);
+    field.value = "available";
+    window.fetch = async () => Response.json({ id: 23 });
+    await save();
+    expect(responses).to.eql([{ id: 23 }]);
+    expect(editor.configChanged).to.equal(false);
+    expect(editor.redirects).to.eql([23]);
+    expect([editor.refreshes, editor.followUps]).to.eql([1, 1]);
+  } finally {
+    window.appDialogs = original;
+  }
 });
 
 it("retains admin edits and skips collection refresh and follow-up saves until a successful retry", async () => {

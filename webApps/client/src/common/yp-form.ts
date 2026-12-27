@@ -85,16 +85,14 @@ export class YpForm extends YpBaseElement {
    */
 
   /**
-   * Fired after the form is submitted and a response is received. An
-   * IronRequestElement is included as the event.detail object.
+   * Fired on success with the server response in event.detail.
    *
    * @event yp-form-response
    */
 
   /**
-   * Fired after the form is submitted and an error is received. An
-   * error message is included in event.detail.error and an
-   * IronRequestElement is included in event.detail.request.
+   * Server validation errors include the reply in event.detail.response.
+   * Only local offline submissions set event.detail.offline.
    *
    * @event yp-form-error
    */
@@ -307,7 +305,7 @@ export class YpForm extends YpBaseElement {
       }
       const result = await window.serverApi.submitForm(url, method, headers, body);
       if (!result || result.error || result.isError || (creatingPost && !result.id)) {
-        this.fire('yp-form-error');
+        this.fire('yp-form-error', result?.error || result?.isError ? { response: result } : {});
         return false;
       }
       this.fire('yp-form-response', result);

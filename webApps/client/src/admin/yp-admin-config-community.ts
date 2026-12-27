@@ -724,34 +724,27 @@ export class YpAdminConfigCommunity extends YpAdminConfigBase {
     }
   }
 
+  protected override _formError(event: CustomEvent) {
+    if (!event.detail?.response?.hostnameTaken) return super._formError(event);
+    window.appDialogs.getDialogAsync(
+      "confirmationDialog",
+      (dialog: YpConfirmationDialog) => dialog.open(this.t("hostnameTaken"), undefined)
+    );
+  }
+
   override async _formResponse(event: CustomEvent) {
     super._formResponse(event);
     const community = event.detail as YpCommunityData;
-    if (community) {
-      if (community.hostnameTaken) {
-        window.appDialogs.getDialogAsync(
-          "confirmationDialog",
-          (dialog: YpConfirmationDialog) => {
-            dialog.open(this.t("hostnameTaken"), undefined);
-          }
-        );
-      } else {
-        if (this.uploadedVideoId && this.connectedVideoToCollection) {
-          await window.adminServerApi.addVideoToCollection(
-            community.id,
-            {
-              videoId: this.uploadedVideoId,
-            },
-            "community"
-          );
-          this._finishRedirect(community);
-        } else {
-          this._finishRedirect(community);
-        }
-      }
-    } else {
+    if (!community) {
       console.warn("No community found on custom redirect");
+      return;
     }
+    if (this.uploadedVideoId && this.connectedVideoToCollection) {
+      await window.adminServerApi.addVideoToCollection(
+        community.id, { videoId: this.uploadedVideoId }, "community"
+      );
+    }
+    this._finishRedirect(community);
   }
 
   _finishRedirect(community: YpCommunityData) {
