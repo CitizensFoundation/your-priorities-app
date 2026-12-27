@@ -245,8 +245,12 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getPost(postId: number) {
-    return this.fetchWrapper(this.baseUrlPath + `/post/${postId}`);
+  public getPost(postId: number, requireSuccess = false) {
+    return this.fetchWrapper(
+      this.baseUrlPath + `/posts/${postId}`,
+      requireSuccess ? { cache: "no-store", redirect: "error" } : {},
+      !requireSuccess, undefined, requireSuccess
+    );
   }
 
   public getGroup(groupId: number) {

@@ -30,7 +30,7 @@ function requestFor(item: YpPendingSubmission) {
   }
   if (kind === "vote" && (method === "POST" || method === "DELETE") &&
       payload.post_id === targetId && (payload.value === 1 || payload.value === -1)) {
-    return { path: `/api/posts/${targetId}/endorse`, type: "application/json" };
+    return { path: `/api/posts/${targetId}/endorse`, type: "application/json", postId: targetId };
   }
   return undefined;
 }
@@ -172,14 +172,38 @@ export class YpOffline extends YpCodeBase {
     if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
     const appUser = window.appUser;
     const account = appUser.user;
+    const stale = () => {
+      if (owner() !== item.ownerId || appUser.user !== account) return "account";
+      if (!navigator.onLine || !this.isCurrent(item)) return "changed";
+      return undefined;
+    };
     const check = item.kind === "point" ? undefined : appUser.trackEndorsementChanges();
     try {
       const user = await window.serverApi.isloggedin();
       if (user?.id !== item.ownerId) return "account";
+      if (request.postId) {
+        const post = await window.serverApi.getPost(request.postId, true);
+        const reason = stale();
+        if (reason) return reason;
+        if (post?.id !== request.postId || post.error || post.isError || !validId(post.group_id) ||
+            (post.Group?.id != null && post.Group.id !== post.group_id)) return "failed";
+        const groupId = item.kind === "point" ? item.targetId : item.groupId;
+        if (groupId && groupId !== post.group_id) {
+          // The user reviewed the previous destination. Retain the body and
+          // any uncertain-delivery warning, and acquire fresh locks on retry.
+          const moved: YpPendingSubmission = {
+            ...item, revision: revision(), groupVoteLimit: undefined,
+            ...(item.kind === "point" ? { targetId: post.group_id } : { groupId: post.group_id }),
+            movedToGroup: [post.Group?.name, "#" + post.group_id].filter(Boolean).join(" "),
+          };
+          localStorage.setItem(item.key, JSON.stringify(moved));
+          return "changed";
+        }
+      }
       const settings = item.kind === "vote" && item.groupId
         ? await window.serverApi.getGroupConfiguration(item.groupId, true) : undefined;
-      if (owner() !== item.ownerId || appUser.user !== account) return "account";
-      if (!navigator.onLine || !this.isCurrent(item)) return "changed";
+      const reason = stale();
+      if (reason) return reason;
       if (check) {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);

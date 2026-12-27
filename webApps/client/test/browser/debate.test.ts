@@ -227,6 +227,7 @@ async function queuePoint(el: YpPostPoints, point: YpPointData) {
   online(true);
   window.fetch = async (url, options) => {
     if (String(url).endsWith("/isloggedin")) return Response.json({ id: 1 });
+    if (url === "/api/posts/1") return Response.json({ id: 1, group_id: 1 });
     if (String(url).endsWith("/api/points/1")) return Response.json(point);
     return original(url, options);
   };

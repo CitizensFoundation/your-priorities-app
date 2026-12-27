@@ -1459,6 +1459,8 @@ interface YpPendingAction {
 }
 
 interface YpPendingSubmission extends YpPendingAction {
+  /** Destination shown for a new review after a post moves. */
+  movedToGroup?: string;
   ownerId: number;
   createdAt: number;
   key: string;

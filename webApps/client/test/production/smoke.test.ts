@@ -784,6 +784,32 @@ test("two tabs reviewing the same uncertain vote make only one request per revie
   }
 });
 
+test("a moved idea shows the new group for review before sending a saved argument", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/domain/1", "yp-domain");
+  await signedIn(page);
+  const original = await page.evaluate(() => {
+    const queue = window.appGlobals.offline;
+    queue.save({
+      kind: "point", targetId: 8, method: "POST", summary: "A safer junction",
+      body: JSON.stringify({ postId: 41, value: 1, content: "A safer junction" }),
+    }, 7);
+    return queue.pending()[0];
+  });
+  await click(page, "button.review");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => window.findYP("li bdi", window.findYP("yp-pending-submissions")[0].shadowRoot!)
+    .some(element => element.textContent === "Safer streets #1"));
+  const writes = () => state.requests.filter(item => item.url.startsWith("/api/points/") && item.method === "POST");
+  assert.equal(writes().length, 0);
+  assert.equal(await page.evaluate(saved => window.appGlobals.offline.send(saved), original), "changed");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
+  assert.deepEqual(writes(), [{ method: "POST", url: "/api/points/1", body: original.body }]);
+  assert.equal(state.requests.filter(item => item.url === "/api/posts/41").length, 2);
+});
+
 test("reviewing a saved vote on another page respects lowered and removed limits", async t => {
   const { page, state, go } = await fixture(t);
   state.userId = 7;

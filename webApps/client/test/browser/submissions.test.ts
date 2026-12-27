@@ -321,6 +321,89 @@ describe("confirmed votes", () => {
 });
 
 describe("offline review", () => {
+  beforeEach(() => {
+    window.serverApi.getPost = async id => idea(id);
+  });
+
+  for (const kind of ["vote", "point"] as const) {
+    it(`requires a fresh review before sending a ${kind} for a moved post`, async () => {
+      window.serverApi = new YpServerApi();
+      const action: YpPendingAction = kind === "vote" ? { ...pending, groupId: 8, groupVoteLimit: 3 } : {
+        kind, targetId: 8, method: "POST", body: JSON.stringify({ postId: 43, content: "My point" }), summary: "My point",
+      };
+      expect(offline.save(action, account)).to.equal(true);
+      const [original] = offline.pending();
+      const writes: string[] = [], settings: string[] = [];
+      let limit = 1;
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json({ id: account, Endorsements: [
+          { ...vote(44).endorsement, Post: { group_id: 9 } },
+        ] });
+        if (url === "/api/posts/43") {
+          expect(init?.cache).to.equal("no-store");
+          expect(init?.redirect).to.equal("error");
+          return Response.json({ id: 43, group_id: 9, Group: { id: 9, name: "School streets" } });
+        }
+        if (String(url).endsWith("/configuration")) {
+          settings.push(String(url));
+          return Response.json({ maxNumberOfGroupVotes: limit });
+        }
+        writes.push(String(url));
+        expect(init?.body).to.equal(action.body);
+        return Response.json(kind === "vote" ? vote() : { id: 25, post_id: 43, group_id: 9 });
+      };
+      expect(await offline.send(original)).to.equal("changed");
+      const [updated] = offline.pending();
+      expect(updated.revision).not.to.equal(original.revision);
+      expect(updated.status).to.equal("pending");
+      expect(updated.body).to.equal(original.body);
+      expect(kind === "vote" ? updated.groupId : updated.targetId).to.equal(9);
+      expect(await offline.send(original)).to.equal("changed");
+      expect(settings).to.be.empty;
+      expect(writes).to.be.empty;
+      if (kind === "vote") {
+        expect(await offline.send(updated)).to.equal("limit");
+        expect(writes).to.be.empty;
+        limit = 2;
+      }
+      expect(await offline.send(updated)).to.equal("sent");
+      expect(writes).to.eql([kind === "vote" ? "/api/posts/43/endorse" : "/api/points/9"]);
+      expect(settings).to.eql(kind === "vote" ? Array(2).fill("/api/groups/9/configuration") : []);
+      expect(offline.pending()).to.be.empty;
+    });
+  }
+
+  it("does not write or replace the draft if membership cannot be verified or the account changes", async () => {
+    window.serverApi = new YpServerApi();
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    const [item] = offline.pending();
+    const writes: string[] = [];
+    let change = () => {};
+    for (const response of [new Response(null, { status: 503 }), Response.json({ id: 43, group_id: 8 }, { status: 429 }),
+      Response.json({ id: 43 }), Response.json({ id: 44, group_id: 8 }), Response.json({ id: 43, group_id: 0 }),
+      Response.json({ id: 43, group_id: 8, Group: { id: 9 } }), Response.json({ error: true, id: 43, group_id: 8 })]) {
+      window.fetch = async url => {
+        if (String(url).endsWith("/isloggedin")) return Response.json(user());
+        if (url === "/api/posts/43") {
+          change();
+          return response.clone();
+        }
+        writes.push(String(url));
+        return Response.json(vote());
+      };
+      expect(await offline.send(item)).to.equal("failed");
+      expect(offline.pending()).to.eql([item]);
+    }
+    change = () => { window.appUser.user = user(322); };
+    expect(await offline.send(item)).to.equal("account");
+    window.appUser.user = user();
+    expect(offline.pending()).to.eql([item]);
+    change = () => localStorage.setItem(item.key, JSON.stringify({ ...item, revision: "other-tab" }));
+    expect(await offline.send(item)).to.equal("changed");
+    expect(offline.pending()[0].revision).to.equal("other-tab");
+    expect(writes).to.be.empty;
+  });
+
   it("waits for an explicit send, validates the owner, and retains the exact payload after HTTP errors", async () => {
     const el = await actions();
     const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
@@ -607,6 +690,7 @@ describe("offline review", () => {
       const previous = { ...vote(44).endorsement, group_id: 8 };
       appUser.updateEndorsementForPost(44, previous);
       const voting = await actions(idea(44));
+      window.serverApi.getPost = async id => ({ ...idea(id), group_id: 9, Group: { ...idea().Group, id: 9 } });
       expect(offline.save({ ...pending, groupId: 9 }, account)).to.equal(true);
       let reply!: (response: Response) => void;
       window.fetch = async url => {

@@ -147,6 +147,8 @@ export class YpPendingSubmissions extends YpBaseElement {
             <li>
               <strong>${this.actionTitle(item)}</strong>
               <p dir="auto">${item.summary || "#" + item.targetId}</p>
+              ${item.movedToGroup
+                ? html`<p>${this.t("groupHeader")} <bdi>${item.movedToGroup}</bdi></p>` : nothing}
               ${item.status === "unconfirmed" && this.sending !== item.key
                 ? html`<p class="warning">${this.t("pendingUnconfirmed")}</p>` : nothing}
               <div class="buttons">
