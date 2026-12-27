@@ -412,9 +412,11 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getGroupConfiguration(groupId: number) {
+  public getGroupConfiguration(groupId: number, requireSuccess = false) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/groups/${groupId}/configuration`
+      this.baseUrlPath + `/groups/${groupId}/configuration`,
+      { cache: 'no-store', redirect: 'error' },
+      !requireSuccess, undefined, requireSuccess
     );
   }
 

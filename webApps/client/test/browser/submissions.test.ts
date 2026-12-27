@@ -311,6 +311,7 @@ describe("offline review", () => {
         expect(options?.cache).to.equal("no-store");
         return Response.json({ id: session });
       }
+      if (url === "/api/groups/8/configuration") return Response.json({ canVote: true });
       expect(url).to.equal("/api/posts/43/endorse");
       calls.push(options!);
       return calls.length === 1 ? new Response(null, { status: 503 }) : Response.json(vote());
@@ -356,6 +357,7 @@ describe("offline review", () => {
     setOnline(true);
     const [a, b] = offline.pending();
     expect(a.groupVoteLimit).to.equal(1);
+    window.serverApi.getGroupConfiguration = async () => second.Group.configuration;
     let writes = 0;
     window.fetch = async (url, options) => {
       if (String(url).endsWith("/isloggedin")) return Response.json({ id: account });
@@ -378,6 +380,83 @@ describe("offline review", () => {
     expect(offline.pending()).to.eql([b]);
   });
 
+  it("uses fresh group settings for a queued vote when limits change or are removed", async () => {
+    const calls: (RequestCache | undefined)[] = [];
+    let settings: Record<string, unknown> = { canVote: true, maxNumberOfGroupVotes: "1" };
+    let writes = 0;
+    window.fetch = async (url, options) => {
+      if (String(url).endsWith("/isloggedin")) return Response.json({ id: account, Endorsements: [
+        { ...vote(44).endorsement, Post: { group_id: 8 } },
+      ] });
+      if (url === "/api/groups/8/configuration") {
+        calls.push(options?.cache);
+        return Response.json(settings);
+      }
+      writes++;
+      return Response.json(vote());
+    };
+    expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 3 }, account)).to.equal(true);
+    const [item] = offline.pending();
+    expect(await offline.send(item)).to.equal("limit");
+    settings = { canVote: false, maxNumberOfGroupVotes: null };
+    expect(await offline.send(item)).to.equal("closed");
+    expect(writes).to.equal(0);
+    expect(offline.pending()).to.eql([item]);
+    // A removed limit takes precedence over both the displayed and saved one.
+    const group = idea().Group;
+    group.configuration.maxNumberOfGroupVotes = 1;
+    window.appGlobals.currentGroup = group;
+    expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 1 }, account)).to.equal(true);
+    settings = { canVote: true, maxNumberOfGroupVotes: null };
+    expect(await offline.send(offline.pending()[0])).to.equal("sent");
+    expect(writes).to.equal(1);
+    expect(calls).to.eql(["no-store", "no-store", "no-store"]);
+    expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(2);
+  });
+
+  it("keeps the exact vote pending when group settings cannot be verified", async () => {
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    const [item] = offline.pending();
+    let writes = 0;
+    for (const response of [new Response(null, { status: 503 }), Response.json({}, { status: 429 }),
+      new Response(null, { status: 204 }), Response.json({ error: "unavailable" }),
+      Response.json({ maxNumberOfGroupVotes: "invalid" })]) {
+      window.fetch = async url => {
+        if (String(url).endsWith("/isloggedin")) return Response.json(user());
+        if (url === "/api/groups/8/configuration") return response;
+        writes++;
+        return Response.json(vote());
+      };
+      expect(await offline.send(item)).to.equal("failed");
+      expect(offline.pending()).to.eql([item]);
+    }
+    expect(writes).to.equal(0);
+  });
+
+  it("checks the account and reviewed version again after the group settings arrive", async () => {
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    const [item] = offline.pending();
+    let writes = 0;
+    let change: () => void;
+    window.fetch = async url => {
+      if (String(url).endsWith("/isloggedin")) return Response.json(user());
+      if (url === "/api/groups/8/configuration") {
+        change();
+        return Response.json({});
+      }
+      writes++;
+      return Response.json(vote());
+    };
+    change = () => { window.appUser.user = user(322); };
+    expect(await offline.send(item)).to.equal("account");
+    window.appUser.user = user();
+    expect(offline.pending()).to.eql([item]);
+    change = () => localStorage.setItem(item.key, JSON.stringify({ ...item, revision: "other-tab" }));
+    expect(await offline.send(item)).to.equal("changed");
+    expect(offline.pending()[0].revision).to.equal("other-tab");
+    expect(writes).to.equal(0);
+  });
+
   it("blocks a new downvote at the limit but allows a switch and either undo", async () => {
     const post = idea();
     post.Group.configuration.maxNumberOfGroupVotes = 1;
@@ -386,6 +465,7 @@ describe("offline review", () => {
     await el.generateEndorsement(-1);
     setOnline(true);
     const [down] = offline.pending();
+    window.serverApi.getGroupConfiguration = async () => post.Group.configuration;
     const other = { ...vote(44).endorsement, group_id: 8 };
     let sessionVotes = [other];
     const methods: string[] = [];
@@ -418,6 +498,7 @@ describe("offline review", () => {
       body: JSON.stringify({ post_id: 43, value: -1 }) };
     window.appUser.updateEndorsementForPost(44, { ...vote(44).endorsement, group_id: 8 });
     expect(offline.save(down, account)).to.equal(true);
+    window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: 1 });
     let writes = 0;
     window.fetch = async url => {
       if (String(url).endsWith("/isloggedin")) return Response.json({ id: account });
@@ -448,6 +529,7 @@ describe("offline review", () => {
       // A recorded vote may only identify the post. The reviewed item still knows its group.
       const current = vote().endorsement;
       expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 2 }, account)).to.equal(true);
+      window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: 2 });
       let writes = 0;
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) {
@@ -509,6 +591,7 @@ describe("offline review", () => {
       let reply!: (response: Response) => void;
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
+        if (url === "/api/groups/9/configuration") return Response.json({});
         return Response.json(String(url).endsWith("/44/endorse")
           ? { ...vote(44, value), oldEndorsementValue: 1 } : vote());
       };
@@ -529,6 +612,7 @@ describe("offline review", () => {
     const el = await actions();
     window.appUser.updateEndorsementForPost(43, { ...vote().endorsement, group_id: 8 });
     expect(offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.equal(true);
+    window.serverApi.getGroupConfiguration = async () => ({});
     const [item] = offline.pending();
     window.fetch = async () => Response.json(user(322));
     expect(await offline.send(item)).to.equal("account");

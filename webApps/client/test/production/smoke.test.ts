@@ -730,6 +730,39 @@ test("two tabs reviewing the same uncertain vote make only one request per revie
   }
 });
 
+test("reviewing a saved vote on another page respects lowered and removed limits", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  state.group.configuration.maxNumberOfGroupVotes = 2;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await page.setOfflineMode(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await click(page, ".up-vote-icon");
+  await waitFor(page, "button.review");
+  await page.setOfflineMode(false);
+  await page.waitForFunction(() => navigator.onLine);
+  state.group.configuration.maxNumberOfGroupVotes = "1";
+  state.votes.set(42, { id: 8, post_id: 42, value: 1, user_id: 7, Post: { group_id: 1 } });
+  await go("/domain/1", "button.review");
+  await signedIn(page);
+  const send = () => page.evaluate(() => {
+    const queue = window.appGlobals.offline;
+    return queue.send(queue.pending()[0]);
+  });
+  assert.equal(await send(), "limit");
+  assert.equal(state.requests.some(r => r.url.endsWith("/endorse")), false);
+  assert.equal(await page.evaluate(() => window.appGlobals.offline.pending()[0].status), "pending");
+
+  // Another vote now exhausts even the limit originally saved on this device.
+  state.votes.set(43, { id: 9, post_id: 43, value: 1, user_id: 7, Post: { group_id: 1 } });
+  state.group.configuration.maxNumberOfGroupVotes = null;
+  assert.equal(await send(), "sent");
+  assert.equal(await page.evaluate(() => window.appUser.groupCurrentVoteCountIndex[1]), 3);
+  assert.equal(state.requests.filter(r => r.url === "/api/groups/1/configuration").length, 2);
+  assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 1);
+});
+
 test("pending votes reconcile the other tab's selection and disable both directions at the limit", async t => {
   const site = await fixture(t);
   const { page, state } = site;

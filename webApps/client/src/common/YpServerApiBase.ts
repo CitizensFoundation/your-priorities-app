@@ -110,7 +110,7 @@ export class YpServerApiBase extends YpCodeBase {
     } else {
       if (response.status == 401) {
         this.accessError();
-      } else if (response.status == 429 && errorId !== "formError") {
+      } else if (response.status == 429 && errorId !== "formError" && !throwError) {
         let responseJson = null;
         try {
           responseJson = await response.json();

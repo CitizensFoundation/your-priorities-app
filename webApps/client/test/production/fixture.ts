@@ -94,6 +94,7 @@ export async function startFixture() {
       if (path === "/api/notifications") return json(res, { notifications: [], unseenCount: 0 });
       if (path.endsWith("/pages") || path.endsWith("/my_domains")) return json(res, []);
       if (path === "/api/groups/1") return json(res, { group, hasNonOpenPosts: false });
+      if (path === "/api/groups/1/configuration") return json(res, group.configuration);
       if (path === "/api/groups/1/post_locations") return json(res, [{
         ...posts[0], location: { latitude: 64.15, longitude: -21.94 },
       }]);
