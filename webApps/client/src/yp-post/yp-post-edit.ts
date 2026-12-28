@@ -1450,9 +1450,18 @@ export class YpPostEdit extends YpEditBase {
     `;
   }
 
+  // The form receives its own response even after navigation has detached the
+  // editor. Account for the vote independently of the connected view's redirect.
+  private authorVoteConfirmed(event: CustomEvent<YpPostData>) {
+    if (event.target === event.currentTarget && event.detail?.newEndorsement) {
+      registerAuthorEndorsement(event.detail, this.group?.id);
+    }
+  }
+
   override render() {
     return html`
-        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}>
+        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}
+          @yp-form-response=${this.authorVoteConfirmed}>
           <form
             name="ypForm"
             .method="${this.method}"
@@ -2439,8 +2448,6 @@ export class YpPostEdit extends YpEditBase {
 
   override customRedirect(post: YpPostData) {
     if (post) {
-      registerAuthorEndorsement(post, this.group?.id);
-
       if (this.saveSurveyAnswers && this.structuredAnswersJson) {
         this.saveSurveyAnswersToLocalStorage();
       }

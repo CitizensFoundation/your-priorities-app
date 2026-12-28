@@ -1035,6 +1035,38 @@ test("an online idea reserves the last vote until the author's endorsement is co
   assert.equal(state.votes.size, 1);
 });
 
+test("leaving an online idea before confirmation keeps the last vote spent in the group", async t => {
+  const { page, state, writes } = await ideaDrafts(t);
+  const path = "/api/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  const submission = page.evaluate(async () => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    await editor.customSubmit();
+    return editor.isConnected;
+  });
+  try {
+    await issued;
+    await page.evaluate(() => {
+      history.pushState({}, "", "/group/1");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await waitFor(page, ".up-vote-icon");
+    assert.equal(await page.evaluate(() => window.findYP("yp-post-edit").length), 0);
+  } finally {
+    hold.resolve();
+  }
+  assert.equal(await submission, false);
+  await settle(page);
+  assert.deepEqual(writes(), [path]);
+  assert.deepEqual(await page.evaluate(() => [
+    location.pathname, window.appUser.groupCurrentVoteCountIndex[1],
+    window.appUser.endorsementPostsIndex[44]?.value,
+    window.findYP<YpPostActions>("yp-post-actions").every(control => control.votingStateDisabled),
+  ]), ["/group/1", 1, 1, true]);
+});
+
 test("online creation rechecks the allowance after a pending idea in another tab", async t => {
   const { page, state, draft, writes, newPage, origin } = await ideaDrafts(t);
   const other = await newPage();
