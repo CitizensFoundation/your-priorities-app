@@ -65,7 +65,8 @@ function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknow
   // Only a verified configuration can authorize a write. A missing or null
   // limit in that configuration means the group is now unlimited.
   if (!item.groupId || !validSettings(settings)) return "failed";
-  if (settings.canVote === false) return "closed";
+  // Both endorsement routes require a literal true, including removals.
+  if (settings.canVote !== true) return "closed";
   if (item.method === "DELETE") return;
   if (value === -1 && settings.hideDownVoteForPost) return "closed";
   const limit = groupVoteLimit(settings.maxNumberOfGroupVotes);

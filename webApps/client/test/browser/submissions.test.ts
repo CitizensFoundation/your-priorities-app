@@ -428,7 +428,7 @@ describe("offline review", () => {
         }
         if (String(url).endsWith("/configuration")) {
           settings.push(String(url));
-          return Response.json({ maxNumberOfGroupVotes: limit, disableDebate: limit === 1 });
+          return Response.json({ canVote: true, maxNumberOfGroupVotes: limit, disableDebate: limit === 1 });
         }
         writes.push(String(url));
         expect(init?.body).to.equal(action.body);
@@ -689,13 +689,37 @@ describe("offline review", () => {
     expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(2);
   });
 
+  for (const method of ["POST", "DELETE"] as const) {
+    it(`requires explicit voting permission before a pending ${method} can be sent`, async () => {
+      const writes: string[] = [];
+      const existing = method === "DELETE" ? [{ ...vote().endorsement, group_id: 8 }] : [];
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json({ id: account, Endorsements: existing });
+        writes.push(init!.method!);
+        return Response.json(vote(43, method === "POST" ? 1 : 0));
+      };
+      expect(offline.save({ ...pending, groupId: 8, method }, account)).to.equal(true);
+      const [item] = offline.pending();
+      for (const settings of [{}, { canVote: null }, { canVote: "true" }, { canVote: 1 }, { canVote: false }]) {
+        window.serverApi.getGroupConfiguration = async () => settings;
+        expect(await offline.send(item)).to.equal("closed");
+        expect(writes).to.be.empty;
+        expect(offline.pending()).to.eql([item]);
+      }
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      expect(await offline.send(item)).to.equal("sent");
+      expect(writes).to.eql([method]);
+      expect(offline.pending()).to.be.empty;
+    });
+  }
+
   it("keeps the exact vote pending when group settings cannot be verified", async () => {
     expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();
     let writes = 0;
     for (const response of [new Response(null, { status: 503 }), Response.json({}, { status: 429 }),
       new Response(null, { status: 204 }), Response.json({ error: "unavailable" }),
-      Response.json({ maxNumberOfGroupVotes: "invalid" })]) {
+      Response.json({ canVote: true, maxNumberOfGroupVotes: "invalid" })]) {
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) return Response.json(user());
         if (url === "/api/groups/8/configuration") return response;
@@ -773,7 +797,7 @@ describe("offline review", () => {
       body: JSON.stringify({ post_id: 43, value: -1 }) };
     window.appUser.updateEndorsementForPost(44, { ...vote(44).endorsement, group_id: 8 });
     expect(offline.save(down, account)).to.equal(true);
-    window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: 1 });
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 1 });
     let writes = 0;
     window.fetch = async url => {
       if (String(url).endsWith("/isloggedin")) return Response.json({ id: account });
@@ -804,7 +828,7 @@ describe("offline review", () => {
       // A recorded vote may only identify the post. The reviewed item still knows its group.
       const current = vote().endorsement;
       expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 2 }, account)).to.equal(true);
-      window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: 2 });
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 2 });
       let writes = 0;
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) {
@@ -868,7 +892,7 @@ describe("offline review", () => {
       let reply!: (response: Response) => void;
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
-        if (url === "/api/groups/9/configuration") return Response.json({});
+        if (url === "/api/groups/9/configuration") return Response.json({ canVote: true });
         return Response.json(String(url).endsWith("/44/endorse")
           ? { ...vote(44, value), oldEndorsementValue: 1 } : vote());
       };
