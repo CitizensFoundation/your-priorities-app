@@ -1,6 +1,7 @@
 import { css, html, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { live } from "lit/directives/live.js";
 import { dollars } from "./api.js";
 import { controlStyles, WorkflowElement } from "./workflow-controls.js";
 
@@ -55,7 +56,19 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
     .toolbar { margin-block: 10px; }
   `];
 
+  private get enabledAgents() {
+    return this.workspace.graph.nodes.filter(node => node.kind === "agent" && node.enabled);
+  }
+
   protected override willUpdate(changed: PropertyValues<this>) {
+    if (changed.has("workspace") && this.workspace) {
+      const agents = this.enabledAgents;
+      const lostTarget = this.targetNodeId && !agents.some(node => node.id === this.targetNodeId);
+      const lostRestart = this.restartNodeId && !agents.some(node => node.id === this.restartNodeId);
+      if (lostTarget) this.targetNodeId = "";
+      if (lostRestart) this.restartNodeId = "";
+      if (lostTarget || lostRestart) this.closeEstimate();
+    }
     if (changed.get("run")?.id !== this.run?.id && changed.has("run")) {
       this.confirmingCancel = false;
       this.invalidCap = false;
@@ -66,7 +79,7 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
   }
 
   private command(command: RunCommand) {
-    if (this.busy || !this.isConnected || (!this.operator && command.type !== "close")) return;
+    if (!this.isConnected || (command.type !== "close" && (this.busy || !this.operator))) return;
     this.dispatchEvent(new CustomEvent<RunCommand>("workflow-run", { detail: command }));
   }
 
@@ -223,10 +236,10 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
 
   override render() {
     if (!this.workspace) return nothing;
-    const agents = this.workspace.graph.nodes.filter(node => node.kind === "agent" && node.enabled);
+    const agents = this.enabledAgents;
     const reuseSource = this.runs.find(run => run.id === this.reuseRunId);
     const disabled = !this.operator || this.busy;
-    const cannotStart = disabled || !this.selectedAssets.length || Boolean(this.workspace.activeRunId) ||
+    const cannotStart = disabled || !agents.length || !this.selectedAssets.length || Boolean(this.workspace.activeRunId) ||
       Boolean(this.reuseRunId && (!reuseSource || !this.restartNodeId));
     const reuse = this.run?.reuse;
     return html`<div class="row">
@@ -244,8 +257,8 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
           this.targetNodeId = (event.target as HTMLSelectElement).value;
           this.closeEstimate();
         }}>
-          <option value="">${this.label("whole")}</option>
-          ${agents.map(node => html`<option value=${node.id} ?selected=${node.id === this.targetNodeId}>
+          <option value="" .selected=${live(!this.targetNodeId)}>${this.label("whole")}</option>
+          ${agents.map(node => html`<option value=${node.id} .selected=${live(node.id === this.targetNodeId)}>
             ${this.label("through", { agent: node.label })}
           </option>`)}
         </select>
@@ -277,8 +290,8 @@ export class YpLiveWorkflowRuns extends WorkflowElement {
           this.restartNodeId = (event.target as HTMLSelectElement).value;
           this.closeEstimate();
         }}>
-          <option value="" ?selected=${!this.restartNodeId}>${this.label("selectAgent")}</option>
-          ${agents.map(node => html`<option value=${node.id} ?selected=${node.id === this.restartNodeId}>${node.label}</option>`)}
+          <option value="" .selected=${live(!this.restartNodeId)}>${this.label("selectAgent")}</option>
+          ${agents.map(node => html`<option value=${node.id} .selected=${live(node.id === this.restartNodeId)}>${node.label}</option>`)}
         </select>
       </label>
     </details>

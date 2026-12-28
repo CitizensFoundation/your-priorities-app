@@ -23,11 +23,10 @@ class Stream {
   }
 }
 
-const graph = { nodes: [], edges: [] };
 function snapshot(groupId = 4) {
   return {
     workspace: {
-      groupId, graph, revision: 1, operator: { userId: 7, generation: 1 },
+      groupId, graph: { nodes: [agent("node")], edges: [] }, revision: 1, operator: { userId: 7, generation: 1 },
       config: { packageId: `package-${groupId}`, budgetMicros: 10_000_000, trialBudgetMicros: 2_000_000,
         codexModel: "test", codexReasoningEffort: "medium", quotaBytes: 256 * 1024 ** 2 },
       activeRunId: null, spentMicros: 0, reservedMicros: 0, storedBytes: 1024, nextEvent: 1,
@@ -141,6 +140,78 @@ it("keeps a trial count in progress through live snapshots and commits it on cha
   count.dispatchEvent(new Event("change"));
   await element.updateComplete;
   expect(count.value).to.equal("20");
+});
+
+function agent(id: string, enabled = true): YpWorkflowNode {
+  return { id, kind: "agent", enabled, label: id, models: {}, configuration: {}, position: { x: 0, y: 0 } };
+}
+
+function selectOption(select: HTMLSelectElement, value: string) {
+  select.value = value;
+  select.dispatchEvent(new Event("change"));
+}
+
+it("drops disabled targets without shifting the scope to a different agent", async () => {
+  const workspace = snapshot().workspace;
+  workspace.graph.nodes = [agent("first"), agent("target"), agent("last")];
+  const element = await fixture<YpLiveWorkflowRuns>(html`
+    <yp-live-workflow-runs .workspace=${workspace} .operator=${true}
+      .selectedAssets=${["items"]}></yp-live-workflow-runs>`);
+  const commands: RunCommand[] = [];
+  element.addEventListener("workflow-run", event => commands.push((event as CustomEvent).detail));
+  const scope = element.shadowRoot!.querySelector("select")!;
+  selectOption(scope, "target");
+  await element.updateComplete;
+  element.draft = { ...run(), targetNodeId: "target" };
+  element.workspace = { ...workspace, graph: { ...workspace.graph, nodes: [agent("target"), agent("last")] } };
+  await element.updateComplete;
+  expect(scope.value).to.equal("target");
+  expect(commands).to.be.empty;
+  element.workspace = { ...workspace, graph: { ...workspace.graph, nodes: [
+    agent("target", false), agent("last"),
+  ] } };
+  await element.updateComplete;
+  expect(scope.value).to.equal("");
+  expect(commands).to.deep.equal([{ type: "close" }]);
+  element.draft = undefined;
+  element.workspace = workspace;
+  await element.updateComplete;
+  expect(scope.value).to.equal("");
+  element.shadowRoot!.querySelector<HTMLButtonElement>(".toolbar button")!.click();
+  expect(commands[1]).to.deep.equal({ type: "draft", options: { mode: "trial", sampleCount: 5 } });
+});
+
+it("requires a new restart agent when the old one disappears, keeping valid reuse and scope", async () => {
+  const workspace = snapshot().workspace;
+  workspace.graph.nodes = [agent("restart"), agent("target"), agent("alternative")];
+  const previous = { ...run("completed"), stageOutputs: {} };
+  const element = await fixture<YpLiveWorkflowRuns>(html`
+    <yp-live-workflow-runs .workspace=${workspace} .operator=${true} .runs=${[previous]}
+      .selectedAssets=${["items"]}></yp-live-workflow-runs>`);
+  const commands: RunCommand[] = [];
+  element.addEventListener("workflow-run", event => commands.push((event as CustomEvent).detail));
+  const [scope, reuse, restart] = element.shadowRoot!.querySelectorAll("select");
+  selectOption(scope, "target");
+  selectOption(reuse, previous.id);
+  await element.updateComplete;
+  selectOption(restart, "restart");
+  await element.updateComplete;
+  commands.length = 0;
+  element.draft = { ...run(), id: "estimate" };
+  element.workspace = { ...workspace, graph: { ...workspace.graph, nodes: [agent("target"), agent("alternative")] } };
+  await element.updateComplete;
+  const estimate = element.shadowRoot!.querySelector<HTMLButtonElement>(".toolbar button:nth-child(2)")!;
+  expect([scope.value, reuse.value, restart.value]).to.deep.equal(["target", previous.id, ""]);
+  expect(estimate.disabled).to.equal(true);
+  estimate.click();
+  expect(commands).to.deep.equal([{ type: "close" }]);
+  element.draft = undefined;
+  selectOption(restart, "alternative");
+  await element.updateComplete;
+  estimate.click();
+  expect(commands[1]).to.deep.equal({ type: "draft", options: {
+    mode: "bulk", sampleCount: 11, targetNodeId: "target", reuse: { runId: previous.id, fromNodeId: "alternative" },
+  } });
 });
 
 it("allows only a current operator to approve a valid, finite cap and resets it for another run", async () => {
@@ -395,6 +466,60 @@ it("clears data and closes the stream on group, account and connection changes",
   parent.append(element);
   await waitUntil(() => streams.length === 4);
   expect(streams[3].url).to.equal("/api/live-workflows/groups/6/stream?after=0");
+});
+
+it("invalidates estimates and pending trial starts when a graph update disables the selected agent", async () => {
+  const current = snapshot();
+  current.workspace.graph.nodes.push(agent("backup"));
+  const draft = { ...run(), targetNodeId: "node" };
+  let finishTrial: ((response: Response) => void) | undefined;
+  respond = path => {
+    if (path.endsWith("/runs")) {
+      if (current.workspace.revision === 1) return json(draft);
+      return new Promise(resolve => { finishTrial = resolve; });
+    }
+    return json(current);
+  };
+  const element = await workflow();
+  const root = element.shadowRoot!;
+  const controls = root.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")!;
+  const update = () => root.querySelector("yp-live-workflow-assistant-settings")!
+    .dispatchEvent(new CustomEvent("workflow-updated"));
+  const scope = controls.shadowRoot!.querySelector("select")!;
+  const [trial, estimate] = controls.shadowRoot!.querySelectorAll<HTMLButtonElement>(".toolbar button");
+  root.querySelectorAll<HTMLButtonElement>(".tabs button")[1].click();
+  await element.updateComplete;
+  root.querySelector<HTMLInputElement>('input[aria-label="Select Items.csv"]')!.click();
+  await element.updateComplete;
+  selectOption(scope, "node");
+  await controls.updateComplete;
+  estimate.click();
+  await waitUntil(() => Boolean(controls.draft) && !controls.busy);
+  expect(controls.shadowRoot!.querySelector(".estimate")).to.exist;
+  current.workspace.graph.nodes[0].enabled = false;
+  current.workspace.revision++;
+  update();
+  await waitUntil(() => controls.workspace.revision === 2);
+  await controls.updateComplete;
+  expect(controls.shadowRoot!.querySelector(".estimate")).to.be.null;
+  expect(scope.value).to.equal("");
+  selectOption(scope, "backup");
+  await controls.updateComplete;
+  trial.click();
+  await waitUntil(() => Boolean(finishTrial));
+  current.workspace.graph.nodes[1].enabled = false;
+  current.workspace.revision++;
+  update();
+  await waitUntil(() => controls.workspace.revision === 3);
+  finishTrial!(json({ ...draft, id: "trial", mode: "trial", revision: 2, targetNodeId: "backup" }));
+  await waitUntil(() => !controls.busy);
+  expect(scope.value).to.equal("");
+  expect(trial.disabled && estimate.disabled).to.be.true;
+  expect(requests.filter(row => row.path.endsWith("/start"))).to.be.empty;
+  expect(requests.filter(row => row.path.endsWith("/runs")).map(row => row.body)).to.deep.equal([
+    { assetIds: ["items"], mode: "bulk", sampleCount: 5, targetNodeId: "node" },
+    { assetIds: ["items"], mode: "trial", sampleCount: 5, targetNodeId: "backup" },
+  ]);
 });
 
 it("retains the exact spending limit after a failed start and sends only the confirmed request", async () => {

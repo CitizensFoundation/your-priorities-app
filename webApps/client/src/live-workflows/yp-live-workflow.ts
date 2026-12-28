@@ -517,7 +517,8 @@ export class YpLiveWorkflow extends WorkflowElement {
         : !operatorChanged || this.checkingOperator);
       if (this.draft) {
         const saved = snapshot.runs.find(run => run.id === this.draft?.id);
-        if (saved && saved.status !== "awaiting_approval") this.draft = undefined;
+        if (this.draft.revision !== snapshot.workspace.revision ||
+            (saved && saved.status !== "awaiting_approval")) this.draft = undefined;
       }
       // Keep the run and its final agent messages visible when it releases the active lock.
       if (!this.viewedRunId && this.workspace?.activeRunId && !snapshot.workspace.activeRunId)
@@ -790,12 +791,12 @@ export class YpLiveWorkflow extends WorkflowElement {
 
   private async runCommand(event: CustomEvent<RunCommand>) {
     const command = event.detail;
-    if (this.busy) return;
+    // A live graph update can invalidate the estimate during another action.
     if (command.type === "close") {
       this.draft = undefined;
       return;
     }
-    if (!this.operator) return;
+    if (this.busy || !this.operator) return;
     if (command.type === "select") {
       this.selectedAssets = command.assetIds;
       this.draft = undefined;
@@ -810,7 +811,7 @@ export class YpLiveWorkflow extends WorkflowElement {
           ...command.options, assetIds,
         });
         if (!this.operator || this.workspace?.operator?.generation !== operator ||
-            this.selectedAssets !== assetIds) return;
+            this.selectedAssets !== assetIds || this.workspace?.revision !== run.revision) return;
         if (command.options.mode === "trial") {
           await this.api.request(`/runs/${run.id}/start`, "POST", {});
           this.viewedRunId = run.id;
