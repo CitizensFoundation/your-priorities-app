@@ -1,4 +1,5 @@
 var auth = require("authorized");
+const { createVisiblePostGroupLookup } = require("./utils/visiblePostGroup.cjs");
 const { Op } = require("sequelize");
 var models = require("./models/index.cjs");
 var log = require("./utils/logger.cjs");
@@ -1003,40 +1004,10 @@ auth.role("post.statusChange", function (post, req, done) {
   }
 });
 
+auth.visiblePostGroup = createVisiblePostGroupLookup(models, auth.isGroupMemberOrOpenToCommunityMember);
 auth.role("post.viewUser", function (post, req, done) {
-  //TODO: Profile this function for that second level Community include
-  models.Post.findOne({
-    where: { id: post.id },
-    attributes: ["id", "user_id"],
-    include: [
-      {
-        model: models.Group,
-        required: true,
-        attributes: ["id", "access", "user_id", "configuration"],
-        include: [
-          {
-            model: models.Community,
-            required: true,
-            attributes: ["id", "access", "user_id", "configuration"],
-          },
-        ],
-      },
-    ],
-  })
-    .then(function (post) {
-      if (post) {
-        var group = post.Group;
-        if (group.access === models.Group.ACCESS_PUBLIC) {
-          done(null, true);
-        } else if (req.user && post.user_id === req.user.id) {
-          done(null, true);
-        } else {
-          auth.isGroupMemberOrOpenToCommunityMember(group, req, done);
-        }
-      } else {
-        done(null, false);
-      }
-    })
+  auth.visiblePostGroup(req, post.id)
+    .then((groupId) => done(null, groupId != null))
     .catch(function (error) {
       log.error("Error in authentication", { error });
       done(null, false);

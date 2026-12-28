@@ -5,6 +5,7 @@ import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
 import { savePostContribution } from "../utils/savePostContribution.cjs";
+import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
 test("ordinary contributions keep their existing save path", async () => {
@@ -24,9 +25,15 @@ test("pending writes require the reviewed owner and group through persistence", 
   const writes: string[] = [];
   const transaction = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   let group = 3;
+  let visible = true;
+  let revokeOnMove = false;
+  let authorId = 6;
+  let publicGroup = false;
+  let controllers = 0;
   let moveBeforeSave = false;
   let locked = false;
   const db = {
+    Group: { ACCESS_PUBLIC: 0 }, Community: {},
     Post: { findOne({ where, ...options }: {
       where: { id: number; group_id: number }; transaction?: Transaction; lock?: string;
     }) {
@@ -35,7 +42,11 @@ test("pending writes require the reviewed owner and group through persistence", 
         assert.equal(options.lock, transaction.LOCK.UPDATE);
         locked = where.id === 8 && where.group_id === group;
       }
-      return Promise.resolve(where.id === 8 && where.group_id === group ? { id: 8 } : null);
+      if (options.transaction) return Promise.resolve(locked ? { id: 8 } : null);
+      assert.equal(where.group_id, undefined, "visibility must be checked without assuming a destination");
+      return Promise.resolve(where.id === 8 && group ? {
+        id: 8, user_id: authorId, Group: { id: group, access: publicGroup ? 0 : 2 },
+      } : null);
     } },
     sequelize: { async transaction(run: (tx: Transaction) => Promise<unknown>) {
       try {
@@ -44,9 +55,18 @@ test("pending writes require the reviewed owner and group through persistence", 
         locked = false;
       }
     } },
-  } as unknown as Parameters<typeof savePostContribution>[0];
+  } as unknown as Parameters<typeof savePostContribution>[0] & Parameters<typeof createVisiblePostGroupLookup>[0];
+  const visibleGroup = createVisiblePostGroupLookup(db, (candidate, req, done) => {
+    assert.equal(candidate.id, group);
+    assert.deepEqual(req.user, { id: account });
+    done(null, visible);
+  });
   const controller: RequestHandler = async (req, res) => {
-    if (moveBeforeSave) group = 4;
+    controllers++;
+    if (moveBeforeSave) {
+      group = 4;
+      if (revokeOnMove) visible = false;
+    }
     if (req.path.endsWith("/endorse") || req.baseUrl.endsWith("/points")) {
       const record = { save(options: { transaction?: Transaction }) {
         assert.ok(locked, "save must run under the matching post lock");
@@ -64,7 +84,7 @@ test("pending writes require the reviewed owner and group through persistence", 
     if (account) req.user = { id: account };
     next();
   });
-  app.use("/api/pending", pendingSubmissions(controller, controller, db.Post));
+  app.use("/api/pending", pendingSubmissions(controller, controller, visibleGroup));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
@@ -105,6 +125,32 @@ test("pending writes require the reviewed owner and group through persistence", 
       }
       const wrongTarget = path.startsWith("/points/") ? { postId: -8, value: 1 } : { post_id: 9, value: 1 };
       assert.equal((await send(method, path, "7", "3", wrongTarget)).status, 400);
+      visible = false;
+      const before = controllers;
+      for (const destination of [3, 4, 0]) {
+        group = destination;
+        const unavailable = await send(method, path, "7");
+        assert.equal(unavailable.status, 404);
+        assert.equal(await unavailable.text(), "Not Found");
+        assert.equal(writes.length, previous);
+      }
+      assert.equal(controllers, before, "a private or absent post never reaches the write controller");
+      group = 4;
+      for (const access of ["author", "public"]) {
+        authorId = access === "author" ? 7 : 6;
+        publicGroup = access === "public";
+        assert.equal((await send(method, path, "7")).status, 409);
+      }
+      publicGroup = false;
+      visible = true;
+      group = 3;
+      moveBeforeSave = revokeOnMove = true;
+      const hidden = await send(method, path, "7");
+      assert.equal(hidden.status, 404);
+      assert.equal(await hidden.text(), "Not Found");
+      assert.equal(writes.length, previous);
+      revokeOnMove = false;
+      visible = true;
       for (const lateMove of [false, true]) {
         group = lateMove ? 3 : 4;
         moveBeforeSave = lateMove;

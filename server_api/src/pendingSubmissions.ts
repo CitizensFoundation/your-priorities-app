@@ -1,11 +1,11 @@
 import { Router, type RequestHandler } from "express";
-import type models from "./models/index.cjs";
-import { groupChanged, type ReviewedPost } from "./utils/savePostContribution.cjs";
+import type { createVisiblePostGroupLookup } from "./utils/visiblePostGroup.cjs";
+import { rejectDestination, type ReviewedPost } from "./utils/savePostContribution.cjs";
 
 // Keep replay on a separate path so a server without this guard cannot
 // mistake a pending submission for an ordinary, unbound write.
 export function pendingSubmissions(
-  posts: RequestHandler, points: RequestHandler, Post: typeof models.Post
+  posts: RequestHandler, points: RequestHandler, visiblePostGroup: ReturnType<typeof createVisiblePostGroupLookup>
 ) {
   const router = Router();
   router.use(async (req, res, next) => {
@@ -36,12 +36,14 @@ export function pendingSubmissions(
         res.sendStatus(400);
         return;
       }
-      // Report a moved post before the new group's access or voting settings
-      // can obscure the reason for rejection. The save repeats this under lock.
-      const reviewed: ReviewedPost = { id: postId, group_id: groupId };
-      if ((!vote && target !== groupId) ||
-          !await Post.findOne({ where: reviewed, attributes: ["id"] })) {
-        groupChanged(res);
+      // The point controller authorizes the URL group. Check access to the
+      // actual post independently before revealing a destination conflict.
+      const reviewed: ReviewedPost = {
+        id: postId, group_id: groupId, visibleGroup: () => visiblePostGroup(req, postId),
+      };
+      const actual = await reviewed.visibleGroup();
+      if (actual !== groupId || (!vote && target !== groupId)) {
+        rejectDestination(res, actual);
         return;
       }
       res.locals.reviewedPost = reviewed;

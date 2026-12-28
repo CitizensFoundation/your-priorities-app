@@ -2,10 +2,15 @@ import type { Response } from "express";
 import type { Model } from "sequelize";
 import type db from "../models/index.cjs";
 
-export type ReviewedPost = { id: number; group_id: number };
+export type ReviewedPost = {
+  id: number;
+  group_id: number;
+  visibleGroup: () => Promise<number | undefined>;
+};
 
-export function groupChanged(res: Response) {
-  res.status(409).json({ code: "PENDING_GROUP_CHANGED" });
+export function rejectDestination(res: Response, visibleGroupId: number | undefined) {
+  if (visibleGroupId == null) res.sendStatus(404);
+  else res.status(409).json({ code: "PENDING_GROUP_CHANGED" });
 }
 
 // The route's first lookup can go stale during authorization. Lock the same
@@ -21,11 +26,14 @@ export async function savePostContribution(
 
   const saved = await models.sequelize.transaction(async transaction => {
     const post = await models.Post.findOne({
-      where: reviewed, attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE,
+      where: { id: reviewed.id, group_id: reviewed.group_id },
+      attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE,
     });
     if (!post) return;
     return record.save({ transaction });
   });
-  if (!saved) groupChanged(res);
+  // A move during authorization can also revoke access. Recheck after
+  // releasing the transaction, before giving a destination-specific reason.
+  if (!saved) rejectDestination(res, await reviewed.visibleGroup());
   return saved;
 }
