@@ -106,9 +106,11 @@ export function checkIdeaSubmission(groupId: number, settings: unknown) {
 
 function checkPoint(item: YpPendingSubmission, settings: unknown): SendResult | undefined {
   if (!validSettings(settings)) return "failed";
-  const { value } = JSON.parse(item.body);
+  const { value, audioId, videoId } = JSON.parse(item.body);
   if (value !== 1 && value !== -1) return "failed";
   if (settings.hideDebate || settings.disableDebate ||
+      (audioId != null && settings.allowPointAudioUploads !== true) ||
+      (videoId != null && settings.allowPointVideoUploads !== true) ||
       (value === 1 ? settings.hidePointFor : settings.hidePointAgainst)) return "closed";
   return undefined;
 }

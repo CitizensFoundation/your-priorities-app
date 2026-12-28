@@ -883,6 +883,38 @@ describe("offline review", () => {
     expect(writes).to.eql(["/api/pending/points/8", "/api/pending/points/8"]);
   });
 
+  for (const [field, permission, other] of [
+    ["audioId", "allowPointAudioUploads", "allowPointVideoUploads"],
+    ["videoId", "allowPointVideoUploads", "allowPointAudioUploads"],
+  ] as const) {
+    it(`retains the saved ${field} when the destination disallows that recording`, async () => {
+      const body = JSON.stringify({ postId: 43, content: "Explain this", value: 1, [field]: 62 });
+      expect(offline.save({ kind: "point", targetId: 8, method: "POST", body, summary: "Recording" }, account)).to.be.true;
+      window.serverApi.isloggedin = async () => user();
+      const writes: unknown[] = [];
+      window.fetch = async (url, init) => {
+        writes.push([url, init?.body]);
+        return Response.json({ id: 27, group_id: Number(String(url).split("/").at(-1)), post_id: 43 });
+      };
+      const [original] = offline.pending();
+      window.serverApi.getGroupConfiguration = async () => ({ [permission]: false, [other]: true });
+      expect(await offline.send(original)).to.equal("closed");
+      expect(offline.pending()).to.eql([original]);
+      window.serverApi.getPost = async () => ({ ...idea(), group_id: 9, Group: { ...idea().Group, id: 9 } });
+      expect(await offline.send(original)).to.equal("changed");
+      const [moved] = offline.pending();
+      expect(moved.targetId).to.equal(9);
+      window.serverApi.getGroupConfiguration = async () => ({ [other]: true });
+      expect(await offline.send(moved)).to.equal("closed");
+      expect(offline.pending()).to.eql([moved]);
+      expect(writes).to.eql([]);
+      window.serverApi.getGroupConfiguration = async () => ({ [permission]: true });
+      expect(await offline.send(moved)).to.equal("sent");
+      expect(writes).to.eql([["/api/pending/points/9", body]]);
+      expect(offline.pending()).to.be.empty;
+    });
+  }
+
   it("keeps a hidden downvote pending and rechecks after the group enables it again", async () => {
     let hidden = true;
     window.serverApi.getGroupConfiguration = async () => ({ hideDownVoteForPost: hidden, canVote: true });
