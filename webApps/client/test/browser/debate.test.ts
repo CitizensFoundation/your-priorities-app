@@ -198,6 +198,98 @@ describe("independent argument composers", () => {
     expect(el.post.counter_points).to.equal(1);
   });
 
+  it("keeps an unsent draft when leaving before the browser finishes preparing the request", async () => {
+    const el = await debate();
+    const field = el.$$("#up_point") as HTMLInputElement;
+    field.value = "Keep me";
+    let writes = 0;
+    window.serverApi.addPoint = async () => { writes++; return newPoint(35, 1); };
+    const saving = el.addPoint(field.value, 1, undefined, undefined);
+    el.remove();
+    await saving;
+    expect(writes).to.equal(0);
+    expect(field.value).to.equal("Keep me");
+    expect(el.addPointDisabled).to.equal(false);
+  });
+
+  it("reconciles a confirmed argument while cached and reports the count when the post returns", async () => {
+    const wide = matchMedia("(min-width: 900px)").matches;
+    const el = await debate(wide);
+    const parent = el.parentElement!;
+    const actions = await fixture<YpPostActions>(html`<yp-post-actions
+      .post=${{ ...el.post }} .onlyShowDebate=${true}></yp-post-actions>`);
+    const draft = el.$$(wide ? "#up_point" : "#mobile_point") as HTMLInputElement;
+    draft.value = "More shade";
+    draft.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    let finish!: (point: YpPointData) => void;
+    window.serverApi.addPoint = () => new Promise(resolve => { finish = resolve; });
+    const saving = el.addPoint(draft.value, 1, undefined, undefined);
+    await waitUntil(() => !!finish);
+    el.remove();
+    finish(newPoint(32, 1));
+    await saving;
+    await actions.updateComplete;
+    expect(actions.post.counter_points).to.equal(1);
+    const counts: number[] = [];
+    parent.addEventListener("yp-debate-info", event => counts.push((event as CustomEvent).detail.count));
+    parent.append(el);
+    await el.updateComplete;
+    expect(draft.value).to.equal("");
+    expect(el.storedPoints?.map(point => point.id)).to.eql([32]);
+    expect(el.post.counter_points).to.equal(1);
+    expect(el.totalCount).to.equal(1);
+    expect(counts).to.eql([1]);
+    expect(el.addPointDisabled).to.equal(false);
+    expect(el.scrollToId).not.to.equal(32);
+  });
+
+  it("keeps a replacement draft and upload while updating a cached debate exactly once", async () => {
+    const el = await debate();
+    const field = el.$$("#down_point") as HTMLInputElement;
+    field.value = "Sent text";
+    attach(el, "Down", "video", 12);
+    let finish!: (point: YpPointData) => void;
+    window.serverApi.addPoint = () => new Promise(resolve => { finish = resolve; });
+    const saving = el.addPoint(field.value, -1, 12, undefined);
+    await waitUntil(() => !!finish);
+    field.value = "Next draft";
+    attach(el, "Down", "video", 14);
+    const point = newPoint(33);
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1, point } }));
+    el.remove();
+    finish(point);
+    await saving;
+    expect(el.storedPoints?.map(item => item.id)).to.eql([33]);
+    expect(el.totalCount).to.equal(1);
+    expect(field.value).to.equal("Next draft");
+    expect(el.uploadedVideoDownId).to.equal(14);
+  });
+
+  for (const change of ["account", "post", "failure"] as const) {
+    it(`preserves a cached draft after ${change === "failure" ? "a failed write" : "a change of " + change}`, async () => {
+      const el = await debate();
+      const original = window.appUser.user;
+      const field = el.$$("#up_point") as HTMLInputElement;
+      field.value = "Keep me";
+      let finish!: (point: YpPointData) => void;
+      window.serverApi.addPoint = () => new Promise(resolve => { finish = resolve; });
+      const saving = el.addPoint(field.value, 1, undefined, undefined);
+      await waitUntil(() => !!finish);
+      el.remove();
+      try {
+        if (change === "account") window.appUser.user = { ...original!, id: 2 };
+        if (change === "post") el.post = { ...el.post, id: 2 };
+        finish(change === "failure" ? { isError: true } as unknown as YpPointData : newPoint(34, 1));
+        await saving;
+        expect(field.value).to.equal("Keep me");
+        expect(el.post.counter_points).to.equal(0);
+        expect(el.storedPoints ?? []).to.be.empty;
+      } finally {
+        window.appUser.user = original;
+      }
+    });
+  }
+
   it("leaves drafts in place when the browser cannot store a pending argument", async () => {
     const el = await debate();
     attach(el, "Up", "video", 34);

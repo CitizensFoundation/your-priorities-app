@@ -159,6 +159,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   noMorePoints = false;
 
   private pointRequestSerial = 0;
+  private detachedCounterPost?: YpPostData;
   private changesWhileLoading?: {
     added: YpPointData[];
     replacements: Map<number, YpPointData>;
@@ -1125,6 +1126,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);
     this.addGlobalListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
+    // The parent post page was not listening while it was cached.
+    if (this.detachedCounterPost && this.detachedCounterPost === this.post) {
+      this._processStoredPoints();
+      this._updateCounterInfo();
+    }
+    this.detachedCounterPost = undefined;
   }
 
   override disconnectedCallback() {
@@ -1691,6 +1698,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   _updateCounterInfo() {
     if (!this.post || this.totalCount === undefined) return;
     this.post.counter_points = this.totalCount;
+    if (!this.isConnected) {
+      this.detachedCounterPost = this.post;
+      this.fireGlobal("yp-debate-info", { postId: this.post.id, count: this.totalCount });
+      return;
+    }
     this.fire("yp-debate-info", {
       postId: this.post.id,
       count: this.totalCount,
@@ -1775,7 +1787,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
     }
-    void this._insertNewPoint(point);
+    void this._insertNewPoint(point, this.isConnected);
     if (point.value > 0) {
       window.appGlobals.activity("completed", "newPointFor");
     } else {
@@ -1840,14 +1852,18 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const owner = user.user.id;
     const post = this.post;
     const composer = this.wide ? (value > 0 ? "Up" : "Down") : "Mobile";
-    const current = () => this.isConnected && post === this.post && owner === user.user?.id;
-    const error = (key: string) => this.fireGlobal("yp-open-toast", { text: this.t(key) });
+    const current = () => post === this.post && owner === window.appUser.user?.id;
+    const error = (key: string) => {
+      if (this.isConnected) this.fireGlobal("yp-open-toast", { text: this.t(key) });
+    };
     this.addPointDisabled = true;
     this.currentVideoId = videoId;
     this.currentAudioId = audioId;
     try {
       const fingerprint = await user.getBrowserFingerprintData("point");
-      if (!current()) return;
+      // Only start a write from the active editor. Once sent, reconcile its
+      // confirmation even if navigation has put this same editor in the cache.
+      if (!this.isConnected || !current()) return;
       const body = {
         postId: post.id, content, value, ...fingerprint,
         videoId, audioId, appLanguage: this.language,
@@ -1868,11 +1884,13 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       }
       const point = await window.serverApi.addPoint(post.group_id, body);
       if (!current()) return;
-      if (!point?.id || point.error || point.isError) {
+      if (!point?.id || point.error || point.isError ||
+          (point.post_id != null && Number(point.post_id) !== post.id) ||
+          (point.user_id != null && Number(point.user_id) !== owner)) {
         error("submissionFailed");
         return;
       }
-      if (videoId || audioId) window.appGlobals.showSpeechToTextInfoIfNeeded();
+      if (this.isConnected && (videoId || audioId)) window.appGlobals.showSpeechToTextInfoIfNeeded();
       this._completeNewPointResponse(point);
       this.clearSubmittedDraft(composer, content, videoId, audioId);
       this.requestUpdate();

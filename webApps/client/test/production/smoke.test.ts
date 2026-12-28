@@ -871,6 +871,57 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   ]), [1, 2]);
 });
 
+test("an argument confirmed after returning to the group is reconciled on the cached post", async t => {
+  const { page, state, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.posts[0].counter_points = 0;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await click(page, "#mainArea");
+  await waitFor(page, "#up_point");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  const draft = "Provide shade near the crossing";
+  await page.evaluate(text => {
+    const field = window.findYP<HTMLInputElement>("#up_point")[0];
+    field.value = text;
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    window.findYP<HTMLInputElement>("#down_point")[0].value = "Keep this counterargument";
+  }, draft);
+  const path = "/api/points/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const result = page.waitForResponse(res => new URL(res.url()).pathname === path);
+  try {
+    const writing = page.waitForRequest(req => new URL(req.url()).pathname === path && req.method() === "POST");
+    await click(page, ".submitButton[is-up]", "yp-post-points");
+    await writing;
+    await page.goBack();
+    await page.waitForFunction(() => location.pathname === "/group/1" &&
+      !window.findYP("yp-post-points").length && !!window.findYP("yp-posts-list").length);
+  } finally {
+    hold.resolve();
+  }
+  await (await result).json();
+  await settle(page);
+  const count = await page.evaluate(() => window.findYP<YpPostActions>("yp-post-actions")
+    .find(actions => actions.checkVisibility() && actions.post.id === 41)?.post.counter_points);
+  await click(page, "#mainArea");
+  await waitFor(page, "#up_point");
+  await settle(page);
+  assert.deepEqual(await page.evaluate(() => {
+    const debate = window.findYP<YpPostPoints>("yp-post-points")[0];
+    return {
+      text: window.findYP<HTMLInputElement>("#up_point")[0].value,
+      other: window.findYP<HTMLInputElement>("#down_point")[0].value,
+      content: debate.upPoints?.map(point => point.latestContent),
+      count: debate.post.counter_points,
+      tab: window.findYP("yp-post")[0].shadowRoot!.querySelector("md-secondary-tab")?.textContent.includes("(1)"),
+    };
+  }), { text: "", other: "Keep this counterargument", content: [draft], count: 1, tab: true });
+  assert.equal(count, 1);
+  assert.equal(state.requests.filter(req => req.url === path && req.method === "POST").length, 1);
+});
+
 test("a queued argument appears on the open post as soon as its author sends it", async t => {
   const { state, page, go, logs } = await fixture(t, 1280, 920);
   state.userId = 7;
