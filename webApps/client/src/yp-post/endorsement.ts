@@ -87,18 +87,19 @@ const inFlight = new Set<string>();
 
 export interface PendingVoteChange {
   userId: number;
-  postId: number;
+  // A new idea reserves the group allowance before it has a post ID.
+  postId?: number;
   groupId?: number;
 }
 
-export function votePending(userId: number, postId: number, groupId?: number) {
-  return inFlight.has(`${userId}:post:${postId}`) ||
+export function votePending(userId: number, postId: number | undefined, groupId?: number) {
+  return (postId != null && inFlight.has(`${userId}:post:${postId}`)) ||
     (!!groupId && inFlight.has(`${userId}:group:${groupId}`));
 }
 
-export function claimVote(userId: number, postId: number, groupId?: number) {
-  if (votePending(userId, postId, groupId)) return;
-  const keys = [`${userId}:post:${postId}`];
+export function claimVote(userId: number, postId: number | undefined, groupId?: number) {
+  if ((postId == null && !groupId) || votePending(userId, postId, groupId)) return;
+  const keys = postId == null ? [] : [`${userId}:post:${postId}`];
   if (groupId) keys.push(`${userId}:group:${groupId}`);
   const notify = () => document.dispatchEvent(new CustomEvent<PendingVoteChange>(
     "yp-vote-pending-changed", { detail: { userId, postId, groupId } }

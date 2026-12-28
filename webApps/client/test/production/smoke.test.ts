@@ -1508,6 +1508,45 @@ test("discard cannot erase a submission while another tab is sending it", async 
   }
 });
 
+test("a move after review retains the pending argument and shows the new destination", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/domain/1", "yp-domain");
+  await signedIn(page);
+  const saved = await page.evaluate(() => {
+    const queue = window.appGlobals.offline;
+    queue.save({
+      kind: "point", method: "POST", targetId: 1, groupName: "Safer streets", summary: "Better access",
+      body: JSON.stringify({ postId: 41, value: 1, content: "Better access" }),
+    }, 7);
+    return queue.pending()[0];
+  });
+  const post = state.posts[0];
+  const count = post.counter_points;
+  const path = "/api/pending/points/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  await click(page, "button.review");
+  const writing = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  try {
+    await click(page, "li button", "yp-pending-submissions");
+    const request = await writing;
+    assert.equal(request.headers()["x-yp-pending-group"], "1");
+    post.group_id = 2;
+    post.Group = { ...state.group, id: 2, name: "Moved group" };
+  } finally {
+    hold.resolve();
+  }
+  await page.waitForFunction(() => window.appGlobals.offline.pending()[0]?.targetId === 2);
+  assert.match(await pendingPreview(page), /Moved group #2 · Idea #41/);
+  const [moved] = await page.evaluate(() => window.appGlobals.offline.pending());
+  assert.equal(moved.status, "pending");
+  assert.equal(moved.body, saved.body);
+  assert.equal(await page.evaluate(item => window.appGlobals.offline.send(item), saved), "changed");
+  assert.equal(post.counter_points, count);
+  assert.equal(state.requests.filter(r => r.url.startsWith("/api/pending/")).length, 1);
+});
+
 test("a moved idea shows the new group for review before sending a saved argument", async t => {
   const { page, state, go } = await fixture(t);
   state.userId = 7;
@@ -1614,6 +1653,48 @@ test("pending votes reconcile the other tab's selection and disable both directi
   assert.deepEqual(buttons, [[41, 1, false, false], [42, 1, false, false], [43, 0, true, true]]);
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
+
+for (const first of ["post", "vote"] as const) {
+  test(`pending ideas and votes share the last allowance across tabs when the ${first} goes first`, async t => {
+    const site = await fixture(t);
+    const { page, state } = site;
+    state.userId = 7;
+    state.group.configuration.maxNumberOfGroupVotes = 1;
+    await site.go("/domain/1", "yp-domain");
+    await signedIn(page);
+    const other = await site.newPage();
+    await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
+    await signedIn(other);
+    const saved = await page.evaluate(() => {
+      const queue = window.appGlobals.offline;
+      queue.save({ kind: "post", method: "POST", targetId: 1, summary: "Draft", body: "name=Draft" }, 7);
+      queue.save({ kind: "vote", method: "POST", targetId: 41, groupId: 1, summary: "Crossing",
+        body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
+      return queue.pending();
+    });
+    const path = first === "post" ? "/api/pending/posts/1" : "/api/pending/posts/41/endorse";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const writing = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    const send = (tab: Page, draft: YpPendingSubmission) =>
+      tab.evaluate(item => window.appGlobals.offline.send(item), draft);
+    const firstWrite = send(page, saved.find(item => item.kind === first)!);
+    const remaining = saved.find(item => item.kind !== first)!;
+    let secondWrite!: ReturnType<typeof send>;
+    try {
+      await writing;
+      secondWrite = send(other, remaining);
+      await other.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
+        lock => lock.name?.startsWith("yp-pending-")), { timeout: 4000 });
+    } finally {
+      hold.resolve();
+    }
+    assert.deepEqual(await Promise.all([firstWrite, secondWrite]), ["sent", "limit"]);
+    assert.equal(state.votes.size, 1);
+    assert.deepEqual(state.requests.filter(r => r.url.startsWith("/api/pending/")).map(r => r.url), [path]);
+    assert.deepEqual(await other.evaluate(() => window.appGlobals.offline.pending()), [remaining]);
+  });
+}
 
 test("two tabs cannot spend the last group vote twice while reviewing offline work", async t => {
   const site = await fixture(t);

@@ -79,6 +79,15 @@ export async function startFixture() {
       if (path !== url.pathname && (!state.userId || req.headers["x-yp-pending-owner"] !== String(state.userId))) {
         return json(res, { code: "PENDING_OWNER_MISMATCH" }, 412);
       }
+      if (path !== url.pathname && (path.startsWith("/api/points/") || path.endsWith("/endorse"))) {
+        const payload = JSON.parse(body.toString());
+        const post = posts.find(row => row.id === (payload.postId ?? payload.post_id));
+        const expected = req.headers["x-yp-pending-group"];
+        if (!post || expected !== String(post.group_id) ||
+            (payload.postId && path !== "/api/points/" + expected)) {
+          return json(res, { code: "PENDING_GROUP_CHANGED" }, 409);
+        }
+      }
       if (path === "/api/domains") return json(res, { domain });
       if (path.endsWith("/isloggedin")) return json(res, state.userId ? {
         id: state.userId, name: "Alex", profile_data: {}, Endorsements: [...state.votes.values()].filter(v => v.user_id === state.userId), PointQualities: [], Ratings: [],

@@ -36,6 +36,10 @@ function requestFor(item: YpPendingSubmission) {
   return undefined;
 }
 
+function destinationGroupId(item: YpPendingSubmission) {
+  return item.kind === "vote" ? item.groupId : item.targetId;
+}
+
 function owner() {
   return window.appUser?.loggedIn() ? window.appUser.user?.id : undefined;
 }
@@ -151,9 +155,10 @@ export class YpOffline extends YpCodeBase {
   }
 
   private lockName(item: YpPendingSubmission) {
-    // Pending votes in two tabs can compete for the last vote in a group.
-    return item.kind === "vote" && item.groupId
-      ? `${prefix}${item.ownerId}-group-${item.groupId}` : item.key;
+    // Creating an idea also spends a positive vote for its author.
+    const groupId = destinationGroupId(item);
+    return item.kind !== "point" && groupId
+      ? `${prefix}${item.ownerId}-group-${groupId}` : item.key;
   }
 
   async discard(item: YpPendingSubmission): Promise<boolean> {
@@ -177,10 +182,9 @@ export class YpOffline extends YpCodeBase {
   async send(item: YpPendingSubmission): Promise<SendResult> {
     if (this.sending.has(item.key)) return "changed";
     // A limit may have been introduced since this vote was saved.
-    const release = item.kind === "vote"
-      ? claimVote(item.ownerId, item.targetId, item.groupId)
-      : undefined;
-    if (item.kind === "vote" && !release) return "changed";
+    const release = item.kind === "point" ? undefined :
+      claimVote(item.ownerId, item.kind === "vote" ? item.targetId : undefined, destinationGroupId(item));
+    if (item.kind !== "point" && !release) return "changed";
     this.sending.add(item.key);
     try {
       // Re-check the exact reviewed version after acquiring a cross-tab lock.
@@ -202,34 +206,38 @@ export class YpOffline extends YpCodeBase {
     if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
     const appUser = window.appUser;
     const account = appUser.user;
-    const stale = () => {
+    const stale = (reviewed = item) => {
       if (owner() !== item.ownerId || appUser.user !== account) return "account";
-      if (!navigator.onLine || !this.isCurrent(item)) return "changed";
+      if (!navigator.onLine || !this.isCurrent(reviewed)) return "changed";
+      return undefined;
+    };
+    const groupId = destinationGroupId(item);
+    const checkDestination = async (reviewed: YpPendingSubmission): Promise<SendResult | undefined> => {
+      if (!request.postId) return;
+      const post = await window.serverApi.getPost(request.postId, true);
+      const reason = stale(reviewed);
+      if (reason) return reason;
+      if (post?.id !== request.postId || post.error || post.isError || !validId(post.group_id) ||
+          (post.Group?.id != null && post.Group.id !== post.group_id)) return "failed";
+      if (groupId && groupId !== post.group_id) {
+        // The user reviewed the previous destination. Retain the body and
+        // any uncertain-delivery warning, and acquire fresh locks on retry.
+        const moved: YpPendingSubmission = {
+          ...reviewed, revision: revision(), groupVoteLimit: undefined,
+          ...(item.kind === "point" ? { targetId: post.group_id } : { groupId: post.group_id }),
+          groupName: post.Group?.name, movedToGroup: undefined,
+        };
+        localStorage.setItem(item.key, JSON.stringify(moved));
+        return "changed";
+      }
       return undefined;
     };
     const check = item.kind === "point" ? undefined : appUser.trackEndorsementChanges();
     try {
       const user = await window.serverApi.isloggedin();
       if (user?.id !== item.ownerId) return "account";
-      const groupId = item.kind === "vote" ? item.groupId : item.targetId;
-      if (request.postId) {
-        const post = await window.serverApi.getPost(request.postId, true);
-        const reason = stale();
-        if (reason) return reason;
-        if (post?.id !== request.postId || post.error || post.isError || !validId(post.group_id) ||
-            (post.Group?.id != null && post.Group.id !== post.group_id)) return "failed";
-        if (groupId && groupId !== post.group_id) {
-          // The user reviewed the previous destination. Retain the body and
-          // any uncertain-delivery warning, and acquire fresh locks on retry.
-          const moved: YpPendingSubmission = {
-            ...item, revision: revision(), groupVoteLimit: undefined,
-            ...(item.kind === "point" ? { targetId: post.group_id } : { groupId: post.group_id }),
-            groupName: post.Group?.name, movedToGroup: undefined,
-          };
-          localStorage.setItem(item.key, JSON.stringify(moved));
-          return "changed";
-        }
-      }
+      const destination = await checkDestination(item);
+      if (destination) return destination;
       const settings = groupId ? await window.serverApi.getGroupConfiguration(groupId, true) : undefined;
       const reason = stale();
       if (reason) return reason;
@@ -240,6 +248,9 @@ export class YpOffline extends YpCodeBase {
       if (item.kind === "post") {
         if (!validSettings(settings)) return "failed";
         if (!YpAccessHelpers.groupAcceptsPosts(settings)) return "closed";
+        const limit = groupVoteLimit(settings.maxNumberOfGroupVotes);
+        if (limit === undefined) return "failed";
+        if (voteBlockedByLimit(0, 1, appUser.groupCurrentVoteCountIndex[item.targetId], limit)) return "limit";
       } else {
         const restriction = item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
         if (restriction) return restriction;
@@ -258,18 +269,28 @@ export class YpOffline extends YpCodeBase {
         Accept: "application/json",
         "Content-Type": request.type,
         "X-YP-Pending-Owner": String(item.ownerId),
+        ...(request.postId && { "X-YP-Pending-Group": String(groupId) }),
       },
       body: item.body,
       redirect: "error",
     });
-    if (!response.redirected && response.status === 412 &&
-        (await response.json())?.code === "PENDING_OWNER_MISMATCH") {
-      // The guard rejected this attempt before writing. Restore any earlier
-      // uncertainty, but never replace a newer draft from another tab.
-      if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
-        localStorage.setItem(item.key, JSON.stringify(item));
+    if (!response.redirected && (response.status === 412 || response.status === 409)) {
+      const code = (await response.json())?.code;
+      const accountChanged = response.status === 412 && code === "PENDING_OWNER_MISMATCH";
+      const moved = response.status === 409 && request.postId && code === "PENDING_GROUP_CHANGED";
+      if (accountChanged || moved) {
+        // These rejections precede persistence. Restore any earlier uncertainty
+        // without overwriting a newer draft or automatically retrying the write.
+        if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
+          const restored = moved ? { ...item, revision: revision() } : item;
+          localStorage.setItem(item.key, JSON.stringify(restored));
+          if (moved && !stale(restored)) {
+            // Only a fresh, authorized read may supply the new destination.
+            await checkDestination(restored).catch(() => undefined);
+          }
+        }
+        return accountChanged ? "account" : "changed";
       }
-      return "account";
     }
     if (!response.ok || response.redirected) return "failed";
     const result = await response.json();

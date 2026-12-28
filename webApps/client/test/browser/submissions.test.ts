@@ -636,6 +636,115 @@ describe("offline review", () => {
     });
   }
 
+  for (const operation of ["point", "vote", "undo"] as const) {
+    it(`keeps a ${operation} when the post moves during the write and requires another review`, async () => {
+      const action: YpPendingAction = operation === "point" ? {
+        kind: "point", method: "POST", targetId: 8, summary: "More trees",
+        body: JSON.stringify({ postId: 43, content: "More trees", value: 1 }),
+      } : { ...pending, method: operation === "undo" ? "DELETE" : "POST", groupId: 8 };
+      expect(offline.save(action, account)).to.equal(true);
+      const [item] = offline.pending();
+      const reviewed = { ...item, status: operation === "undo" ? "unconfirmed" as const : item.status };
+      localStorage.setItem(item.key, JSON.stringify(reviewed));
+      const writes: (string | null)[] = [];
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      window.serverApi.getPost = async () => writes.length ? {
+        ...idea(), group_id: 9, Group: { ...idea().Group, id: 9, name: "New destination" },
+      } : idea();
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json({
+          id: account, Endorsements: operation === "undo" ? [vote().endorsement] : [],
+        });
+        writes.push(new Headers(init?.headers).get("X-YP-Pending-Group"));
+        return Response.json({ code: "PENDING_GROUP_CHANGED" }, { status: 409 });
+      };
+      expect(await offline.send(reviewed)).to.equal("changed");
+      const [moved] = offline.pending();
+      expect(moved.revision).not.to.equal(reviewed.revision);
+      expect(moved.groupName).to.equal("New destination");
+      expect(moved.kind === "point" ? moved.targetId : moved.groupId).to.equal(9);
+      expect(moved.status).to.equal(reviewed.status);
+      expect(moved.body).to.equal(reviewed.body);
+      expect(await offline.send(reviewed)).to.equal("changed");
+      expect(writes).to.eql(["8"]);
+    });
+  }
+
+  it("does not overwrite a newer vote or clear an uncertain result on an unrelated conflict", async () => {
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    const [item] = offline.pending();
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+    let replaced = false;
+    window.fetch = async url => {
+      if (String(url).endsWith("/isloggedin")) return Response.json(user());
+      if (replaced) localStorage.setItem(item.key, JSON.stringify({ ...item, revision: "newer" }));
+      return Response.json({ code: replaced ? "PENDING_GROUP_CHANGED" : "OTHER" }, { status: 409 });
+    };
+    expect(await offline.send(item)).to.equal("failed");
+    const [uncertain] = offline.pending();
+    expect(uncertain.status).to.equal("unconfirmed");
+    replaced = true;
+    expect(await offline.send(uncertain)).to.equal("changed");
+    expect(offline.pending()).to.eql([{ ...item, revision: "newer" }]);
+  });
+
+  it("reserves a group vote for a pending idea and releases it on failure without locking a same-numbered post", async () => {
+    const post = idea();
+    post.Group.configuration.maxNumberOfGroupVotes = 1;
+    const controls = await actions(post);
+    const other = idea(8);
+    other.group_id = other.Group.id = 9;
+    other.Group.configuration.maxNumberOfGroupVotes = 1;
+    const separate = await actions(other);
+    expect(offline.save({
+      kind: "post", method: "POST", targetId: 8, body: "name=Idea", summary: "Idea",
+    }, account)).to.equal(true);
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    const items = offline.pending();
+    const draft = items.find(item => item.kind === "post")!;
+    const pendingVote = items.find(item => item.kind === "vote")!;
+    let finish!: (response: Response) => void;
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 1 });
+    window.fetch = async url => String(url).endsWith("/isloggedin")
+      ? Response.json(user()) : new Promise(resolve => { finish = resolve; });
+    const sending = offline.send(draft);
+    await waitUntil(() => !!finish);
+    try {
+      await controls.updateComplete;
+      expect(controls.votingStateDisabled).to.equal(true);
+      expect(separate.votingStateDisabled).to.equal(false);
+      expect(await offline.send(pendingVote)).to.equal("changed");
+    } finally {
+      finish(new Response(null, { status: 503 }));
+      expect(await sending).to.equal("failed");
+    }
+    await controls.updateComplete;
+    expect(controls.votingStateDisabled).to.equal(false);
+    expect(offline.pending()).to.deep.include(pendingVote);
+  });
+
+  it("leaves a pending idea untouched if the author has used the last vote", async () => {
+    expect(offline.save({
+      kind: "post", method: "POST", targetId: 8, body: "name=Idea", summary: "Idea",
+    }, account)).to.equal(true);
+    const [item] = offline.pending();
+    const writes: string[] = [];
+    window.fetch = async url => {
+      if (String(url).endsWith("/isloggedin")) {
+        return Response.json({ id: account, Endorsements: [{ ...vote().endorsement, Post: { group_id: 8 } }] });
+      }
+      writes.push(String(url));
+      return Response.json({ id: 45, group_id: 8, user_id: account });
+    };
+    window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: "1" });
+    expect(await offline.send(item)).to.equal("limit");
+    expect(offline.pending()).to.eql([item]);
+    expect(writes).to.be.empty;
+    window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: "0" });
+    expect(await offline.send(item)).to.equal("sent");
+    expect(writes).to.eql(["/api/pending/posts/8"]);
+  });
+
   it("keeps pending ideas until the destination confirms that it accepts submissions", async () => {
     const body = "name=My+idea&description=More+text";
     expect(offline.save({ kind: "post", targetId: 8, method: "POST", body, summary: "My idea" }, account)).to.be.true;
