@@ -61,13 +61,19 @@ export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) 
 export function confirmVote(result: YpEndorseResponse, post?: YpPostData, savedGroupId?: number) {
   const vote = result.endorsement;
   const postId = Number(vote.post_id);
-  const cached = window.appGlobals.cache?.postItemsCache?.[postId];
+  const cache = window.appGlobals.cache;
+  const cached = cache?.postItemsCache?.[postId];
+  const selected = cache?.cachedPostItem?.id === postId ? cache.cachedPostItem : undefined;
+  const groupId = vote.Post?.group_id ?? post?.group_id ?? savedGroupId ?? cached?.group_id ?? selected?.group_id;
+  const row = cache?.currentPostListForGroup?.[groupId]?.find(item => item.id === postId);
+  // A sorted list can hold a different object from the detail cache. An
+  // offscreen row won't receive the event, so update each distinct copy now.
   const detail: ConfirmedVote = { result, counted: new WeakSet() };
-  if (post) countVote(post, detail);
-  if (cached) countVote(cached, detail);
+  for (const copy of [post, cached, selected, row]) {
+    if (copy) countVote(copy, detail);
+  }
 
-  const groupId = vote.Post?.group_id ?? post?.group_id ?? savedGroupId ?? cached?.group_id;
-  const group = post?.Group ?? cached?.Group ?? window.appGlobals.currentGroup;
+  const group = post?.Group ?? row?.Group ?? selected?.Group ?? cached?.Group ?? window.appGlobals.currentGroup;
   window.appUser.updateEndorsementForPost(
     postId, { ...vote, post_id: postId, group_id: groupId },
     group?.id === groupId ? group : undefined

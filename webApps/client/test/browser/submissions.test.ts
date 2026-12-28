@@ -3,6 +3,7 @@ import { YpBaseElement } from "../../src/common/yp-base-element.js";
 import { AcNotificationList } from "../../src/ac-notifications/ac-notification-list.js";
 import { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
+import { YpCache } from "../../src/yp-app/YpCache.js";
 import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
 import { YpOffline } from "../../src/yp-app/YpOffline.js";
 import type { YpForm } from "../../src/common/yp-form.js";
@@ -1143,6 +1144,37 @@ describe("offline review", () => {
     expect(await offline.send(item)).to.equal("sent");
     expect(writes).to.equal(1);
     expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(0);
+  });
+
+  it("counts a saved vote and undo once in the offscreen sorted row and each selected or cached copy", async () => {
+    const cache = window.appGlobals.cache = new YpCache();
+    const original = idea(), row = idea(), selected = idea(), other = idea(44);
+    const request = { urlWithoutOffset: "/api/groups/8/posts/top", nextOffset: 2 };
+    cache.addPostsToCache([original]);
+    cache.addPostsToCache([other, row]);
+    cache.setCurrentPostListForGroup(8, [other, row], request);
+    cache.cachedPostItem = selected;
+    row.counter_endorsements_up = 9;
+    selected.counter_endorsements_up = 7;
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+    window.serverApi.isloggedin = async () => window.appUser.user;
+    window.fetch = async (_, init) => Response.json(init?.method === "DELETE"
+      ? { ...vote(43, 0), oldEndorsementValue: 1 } : vote());
+    const totals = () => [original, row, selected, other].map(post => post.counter_endorsements_up);
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+    expect(await offline.send(offline.pending()[0])).to.equal("sent");
+    expect(totals()).to.eql([5, 10, 8, 4]);
+    expect(cache.getPostFromCache(43)).to.equal(original);
+    expect(cache.getCurrentPostListRequestForGroup(8)).to.equal(request);
+    const controls = await actions(row);
+    expect(controls.isEndorsed).to.be.true;
+
+    // When the same object is selected, in the list and mounted, count it once.
+    cache.cachedPostItem = row;
+    expect(offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.be.true;
+    expect(await offline.send(offline.pending()[0])).to.equal("sent");
+    expect(totals()).to.eql([4, 9, 8, 4]);
+    expect(controls.isEndorsed).to.be.false;
   });
 
   for (const recorded of [false, true]) {
