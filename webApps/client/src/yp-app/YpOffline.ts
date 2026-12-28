@@ -49,6 +49,20 @@ function validSettings(settings: unknown): settings is YpGroupConfiguration {
     !("error" in settings && settings.error) && !("isError" in settings && settings.isError);
 }
 
+// Online creation and replay must use the same per-account group lock.
+export function groupVoteLockName(ownerId: number, groupId: number) {
+  return `${prefix}${ownerId}-group-${groupId}`;
+}
+
+export function checkIdeaSubmission(groupId: number, settings: unknown) {
+  if (!validSettings(settings)) return "failed";
+  if (!YpAccessHelpers.groupAcceptsPosts(settings)) return "closed";
+  const limit = groupVoteLimit(settings.maxNumberOfGroupVotes);
+  if (limit === undefined) return "failed";
+  if (voteBlockedByLimit(0, 1, window.appUser.groupCurrentVoteCountIndex[groupId], limit)) return "limit";
+  return undefined;
+}
+
 function checkPoint(item: YpPendingSubmission, settings: unknown): SendResult | undefined {
   if (!validSettings(settings)) return "failed";
   const { value } = JSON.parse(item.body);
@@ -158,7 +172,7 @@ export class YpOffline extends YpCodeBase {
     // Creating an idea also spends a positive vote for its author.
     const groupId = destinationGroupId(item);
     return item.kind !== "point" && groupId
-      ? `${prefix}${item.ownerId}-group-${groupId}` : item.key;
+      ? groupVoteLockName(item.ownerId, groupId) : item.key;
   }
 
   async discard(item: YpPendingSubmission): Promise<boolean> {
@@ -245,16 +259,9 @@ export class YpOffline extends YpCodeBase {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
       }
-      if (item.kind === "post") {
-        if (!validSettings(settings)) return "failed";
-        if (!YpAccessHelpers.groupAcceptsPosts(settings)) return "closed";
-        const limit = groupVoteLimit(settings.maxNumberOfGroupVotes);
-        if (limit === undefined) return "failed";
-        if (voteBlockedByLimit(0, 1, appUser.groupCurrentVoteCountIndex[item.targetId], limit)) return "limit";
-      } else {
-        const restriction = item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
-        if (restriction) return restriction;
-      }
+      const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
+        : item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
+      if (restriction) return restriction;
     } finally {
       check?.stop();
     }

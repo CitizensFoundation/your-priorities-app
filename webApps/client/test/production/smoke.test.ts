@@ -958,6 +958,109 @@ test("rejected votes can be retried, with hidden totals revealed only on confirm
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
+async function ideaDrafts(t: TestContext) {
+  const site = await fixture(t, 1280, 920);
+  const { state, page, go } = site;
+  state.userId = 7;
+  Object.assign(state.group.configuration, { hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: "1" });
+  await go("/group/1/new_post", "#description");
+  await signedIn(page);
+  const draft = await page.evaluate(() => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    for (const [selector, value] of [["#name", "New crossing"], ["#description", "Keep this draft"]]) {
+      const field = editor.$$(selector) as HTMLInputElement;
+      field.value = value;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    const queue = window.appGlobals.offline;
+    queue.save({ kind: "post", method: "POST", targetId: 1, summary: "Earlier idea", body: "name=Earlier+idea" }, 7);
+    return queue.pending()[0];
+  });
+  const writes = () => state.requests.filter(row => row.method === "POST" &&
+    ["/api/posts/1", "/api/pending/posts/1"].includes(row.url)).map(row => row.url);
+  return { ...site, draft, writes };
+}
+
+test("the online idea editor respects the last vote after closing a pending send", async t => {
+  const { page, state, writes } = await ideaDrafts(t);
+  const path = "/api/pending/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const buttons = () => page.evaluate(() => Array.from(window.findYP<YpPostEdit>("yp-post-edit")[0]
+    .shadowRoot!.querySelectorAll<HTMLButtonElement>(".primarySaveButton md-filled-button, .actionBar md-filled-button"),
+    button => button.disabled));
+  try {
+    await click(page, "button.review");
+    const sending = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    await click(page, "li button", "yp-pending-submissions");
+    await sending;
+    await click(page, "dialog > button.secondary", "yp-pending-submissions");
+    assert.deepEqual(await buttons(), [true, true]);
+    await page.evaluate(async () => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      (editor.$$("form") as HTMLFormElement).requestSubmit();
+      await editor.submit(false);
+    });
+    assert.deepEqual(writes(), []);
+  } finally {
+    hold.resolve();
+  }
+  await page.waitForFunction(() => window.appUser.groupCurrentVoteCountIndex[1] === 1);
+  await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+  await waitFor(page, ".validationMessage");
+  assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /uses one vote/);
+  assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#description")[0].value), "Keep this draft");
+  assert.deepEqual(writes(), [path]);
+  assert.equal(state.votes.size, 1);
+});
+
+test("an online idea reserves the last vote until the author's endorsement is confirmed", async t => {
+  const { page, state, draft, writes } = await ideaDrafts(t);
+  const path = "/api/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const sendPending = () => page.evaluate(item => window.appGlobals.offline.send(item), draft);
+  try {
+    const sending = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+    await sending;
+    assert.equal(await sendPending(), "changed");
+  } finally {
+    hold.resolve();
+  }
+  await page.waitForFunction(() => location.pathname === "/post/44");
+  assert.equal(await sendPending(), "limit");
+  assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), [draft]);
+  assert.deepEqual(writes(), [path]);
+  assert.equal(state.votes.size, 1);
+});
+
+test("online creation rechecks the allowance after a pending idea in another tab", async t => {
+  const { page, state, draft, writes, newPage, origin } = await ideaDrafts(t);
+  const other = await newPage();
+  await other.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  await page.bringToFront();
+  const path = "/api/pending/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const sending = other.waitForRequest(req => new URL(req.url()).pathname === path);
+  const pending = other.evaluate(item => window.appGlobals.offline.send(item), draft);
+  try {
+    await sending;
+    await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+    await page.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
+      lock => lock.name?.startsWith("yp-pending-")), { timeout: 4000 });
+  } finally {
+    hold.resolve();
+  }
+  assert.equal(await pending, "sent");
+  await waitFor(page, ".validationMessage");
+  assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /uses one vote/);
+  assert.equal(await page.evaluate(() => window.appUser.groupCurrentVoteCountIndex[1]), 1);
+  assert.deepEqual(writes(), [path]);
+});
+
 test("an idea waits for both its image and its document before saving", async t => {
   const { state, page, go, origin } = await fixture(t, 1280, 920);
   state.userId = 7;

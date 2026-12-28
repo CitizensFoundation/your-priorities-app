@@ -18,7 +18,8 @@ import "../common/yp-image.js";
 import { LazyViews } from "../common/LazyViews.js";
 import "../common/yp-emoji-selector.js";
 
-import { registerAuthorEndorsement } from "./endorsement.js";
+import { claimVote, groupVoteLimit, type PendingVoteChange, registerAuthorEndorsement, votePending } from "./endorsement.js";
+import { checkIdeaSubmission, groupVoteLockName } from "../yp-app/YpOffline.js";
 import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
@@ -163,9 +164,21 @@ export class YpPostEdit extends YpEditBase {
     if (this.activeUploads > 0) this.activeUploads--;
   }
 
-  private get saveDisabled() {
-    return this.submitDisabled || this.activeUploads > 0;
+  private get needsAuthorVote() {
+    return this.new && navigator.onLine && groupVoteLimit(this.group?.configuration?.maxNumberOfGroupVotes) !== 0;
   }
+
+  private get saveDisabled() {
+    const ownerId = window.appUser?.user?.id;
+    return this.submitDisabled || this.activeUploads > 0 ||
+      (this.needsAuthorVote && !!ownerId && votePending(ownerId, undefined, this.group?.id));
+  }
+
+  private votePendingChanged = ({ detail }: CustomEvent<PendingVoteChange>) => {
+    if (this.needsAuthorVote && detail.groupId === this.group?.id && detail.userId === window.appUser?.user?.id) {
+      this.requestUpdate();
+    }
+  };
 
   @property({ type: String })
   validationErrorMessage: string | undefined;
@@ -1310,12 +1323,62 @@ export class YpPostEdit extends YpEditBase {
     void this.customSubmit();
   }
 
+  // The author automatically votes for a new idea. Hold the reservation through
+  // the form response, which indexes that vote before another send can start.
+  private async submitWithAuthorVote(form: YpForm, ownerId: number, groupId: number) {
+    const release = claimVote(ownerId, undefined, groupId);
+    if (!release) return false;
+    const appUser = window.appUser;
+    const account = appUser.user;
+    const signal = this.connectionSignal;
+    const current = () => !signal.aborted && this.isConnected && this.new && this.group?.id === groupId &&
+      this.activeUploads === 0 && this.formElement === form && appUser.user === account &&
+      window.appUser === appUser && account?.id === ownerId && navigator.onLine;
+    const send = async () => {
+      if (!current()) return false;
+      // Another tab may have used the last vote while we waited for the lock.
+      const check = appUser.trackEndorsementChanges();
+      try {
+        const [session, settings] = await Promise.all([
+          window.serverApi.isloggedin(),
+          window.serverApi.getGroupConfiguration(groupId, true),
+        ]);
+        if (!current()) return false;
+        if (session?.id !== ownerId || !Array.isArray(session.Endorsements)) {
+          this._showErrorDialog(this.t("submissionFailed"));
+          return false;
+        }
+        appUser.reconcileEndorsements(session, undefined, undefined, check.changed);
+        const reason = checkIdeaSubmission(groupId, settings);
+        if (reason) {
+          this._showErrorDialog(this.t(reason === "limit" ? "pendingIdeaLimit" :
+            reason === "closed" ? "pendingRestricted" : "submissionFailed"));
+          return false;
+        }
+      } finally {
+        check.stop();
+      }
+      return current() && form.submit();
+    };
+    try {
+      return navigator.locks
+        ? await navigator.locks.request(groupVoteLockName(ownerId, groupId), { signal }, send)
+        : await send();
+    } catch (error) {
+      if (signal.aborted) return false;
+      throw error;
+    } finally {
+      release();
+    }
+  }
+
   async submit(validate = true) {
     if (this.activeUploads > 0) {
       this.submitDisabled = false;
       return;
     }
-    const id = this.new ? this.group?.id : this.post?.id;
+    const creating = this.new;
+    const id = creating ? this.group?.id : this.post?.id;
     if (!id) {
       this._showErrorDialog(this.t("submissionFailed"));
       this.submitDisabled = false;
@@ -1331,7 +1394,7 @@ export class YpPostEdit extends YpEditBase {
       await this.updateComplete;
       const form = this.$$("#form") as YpForm;
       if (this.activeUploads > 0 || !this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
-          id !== (this.new ? this.group?.id : this.post?.id)) {
+          this.new !== creating || id !== (creating ? this.group?.id : this.post?.id)) {
         this.submitDisabled = false;
         return;
       }
@@ -1345,8 +1408,13 @@ export class YpPostEdit extends YpEditBase {
         this.saveOfflineIdea(form, ownerId);
         return;
       }
-      (this.$$("#spinner") as Progress).hidden = false;
-      await form.submit();
+      const spinner = this.$$("#spinner") as Progress;
+      spinner.hidden = false;
+      const sent = this.needsAuthorVote ? await this.submitWithAuthorVote(form, ownerId, id) : await form.submit();
+      if (!sent) {
+        this.submitDisabled = false;
+        spinner.hidden = true;
+      }
     } catch {
       this._formError();
     }
@@ -1539,6 +1607,7 @@ export class YpPostEdit extends YpEditBase {
   //TODO: Investigate if any are missing .html version of listeners
   override connectedCallback() {
     super.connectedCallback();
+    this.addGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.addListener("yp-form-invalid", this._formInvalid);
     this.addListener(
       "yp-answer-content-changed-debounced",
@@ -1567,6 +1636,7 @@ export class YpPostEdit extends YpEditBase {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.removeGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.removeListener("yp-form-invalid", this._formInvalid);
     this.removeListener(
       "yp-answer-content-changed-debounced",
@@ -1882,7 +1952,7 @@ export class YpPostEdit extends YpEditBase {
     }
 
     this.validationErrorMessage = undefined;
-    this.submit();
+    await this.submit();
   }
 
   _resizeScrollerIfNeeded() {

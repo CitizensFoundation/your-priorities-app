@@ -1,6 +1,7 @@
 import type { YpFileUpload } from '../../yp-file-upload/yp-file-upload.js';
 import { html, fixture, expect, aTimeout, waitUntil } from '@open-wc/testing';
 
+import { votePending } from '../endorsement.js';
 import { YpPostEdit } from '../yp-post-edit.js';
 import '../yp-post-edit.js';
 import { YpTestHelpers } from '../../common/test/setup-app.js';
@@ -112,6 +113,64 @@ describe('YpPostEdit', () => {
     } finally {
       window.XMLHttpRequest = request;
       window.serverApi.createPresignUrl = presign;
+    }
+  });
+
+  it('releases the author vote after failed checks and form writes without locking edits or unlimited groups', async () => {
+    const group = YpTestHelpers.getGroup();
+    group.configuration.maxNumberOfGroupVotes = "1";
+    element.group = group;
+    element.new = true;
+    await element.updateComplete;
+    const user = window.appUser;
+    const api = window.serverApi;
+    const original = { user: user.user, getBrowserFingerprintData: user.getBrowserFingerprintData };
+    const requests = { isloggedin: api.isloggedin, getGroupConfiguration: api.getGroupConfiguration };
+    const owner = { ...YpTestHelpers.getUser(), Endorsements: [] };
+    const busy = () => votePending(owner.id, undefined, group.id);
+    const reservations: boolean[] = [];
+    try {
+      user.user = owner;
+      user.getBrowserFingerprintData = async () => ({});
+      api.isloggedin = async () => owner;
+      api.getGroupConfiguration = async () => { throw new Error("Offline"); };
+      const form = element.formElement!;
+      form.submit = async () => {
+        reservations.push(busy());
+        if (reservations.length === 1) throw new Error("Disconnected");
+        return false;
+      };
+      await element.submit(false);
+      expect(reservations).to.eql([]);
+      expect(busy()).to.be.false;
+      expect(element.submitDisabled).to.be.false;
+
+      api.getGroupConfiguration = async () => group.configuration;
+      for (const count of [1, 2]) {
+        await element.submit(false);
+        expect(reservations).to.have.length(count);
+        expect(busy()).to.be.false;
+        expect(element.submitDisabled).to.be.false;
+      }
+      element.new = false;
+      await element.submit(false);
+      element.new = true;
+      group.configuration.maxNumberOfGroupVotes = "0";
+      await element.submit(false);
+      expect(reservations).to.eql([true, true, false, false]);
+
+      group.configuration.maxNumberOfGroupVotes = 1;
+      api.isloggedin = async () => {
+        user.user = { ...owner, id: owner.id + 1 };
+        return owner;
+      };
+      await element.submit(false);
+      expect(reservations).to.have.length(4);
+      expect(busy()).to.be.false;
+      expect(element.submitDisabled).to.be.false;
+    } finally {
+      Object.assign(user, original);
+      Object.assign(api, requests);
     }
   });
 
