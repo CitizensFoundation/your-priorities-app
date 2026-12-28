@@ -3,7 +3,7 @@ import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 
 import { CollectionTabTypes, YpCollection } from "./yp-collection.js";
 import { YpCollectionItemsList } from "./yp-collection-items-list.js";
-import { TemplateResult, html, nothing, LitElement, css } from "lit";
+import { type PropertyValues, TemplateResult, html, nothing, LitElement, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 
 import "@material/web/tabs/tabs.js";
@@ -446,6 +446,18 @@ export class YpGroup extends YpCollection {
       ? activeTabIndex + 3 : activeTabIndex;
     this.userSelectedPostStatusTab = true;
     this.selectedGroupTab = selectedTab;
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>) {
+    super.willUpdate(changed);
+    // Leaving the inline editor keeps this group mounted. Consume its deferred
+    // refresh before rendering the list so the first page only loads once.
+    if (changed.has("subRoute") && window.appGlobals.groupNeedsRefresh &&
+        this.hasActivePostEditor && !this.isNewPost && this.collection &&
+        this._isCurrentCollection(this.collection.id)) {
+      window.appGlobals.groupNeedsRefresh = false;
+      void this.getCollection();
+    }
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>) {

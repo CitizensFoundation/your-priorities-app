@@ -328,6 +328,57 @@ async function queuePoint(el: YpPostPoints, point: YpPointData) {
 }
 
 describe("reviewing a queued argument on the open post", () => {
+  it("retries a failed cached refresh and accepts ranked snapshots that omit the new point", async () => {
+    const el = await debate();
+    const parent = el.parentElement!;
+    const pending = await queuePoint(el, newPoint(801));
+    el.remove();
+    expect(await offline.send(pending)).to.equal("sent");
+    let reads = 0;
+    window.serverApi.getPoints = async () => ++reads === 1
+      ? null : { points: [newPoint(802)], count: 101 };
+    parent.append(el);
+    await el.updateComplete;
+    expect(el.totalCount).to.equal(0);
+    el.remove();
+    parent.append(el);
+    await el.updateComplete;
+    expect(reads).to.equal(2);
+    expect(el.totalCount).to.equal(101);
+    el.remove();
+    parent.append(el);
+    await el.updateComplete;
+    expect(reads).to.equal(2);
+  });
+
+  it("refreshes only the cached debate that missed a confirmed argument", async () => {
+    const el = await debate();
+    const other = await debate(true, 2);
+    const parent = el.parentElement!;
+    const otherParent = other.parentElement!;
+    const point = newPoint();
+    const pending = await queuePoint(el, point);
+    el.remove();
+    other.remove();
+    const reads: number[] = [];
+    window.serverApi.getPoints = async id => {
+      reads.push(id);
+      return { points: [point], count: 1 };
+    };
+    expect(await offline.send(pending)).to.equal("sent");
+    otherParent.append(other);
+    parent.append(el);
+    await Promise.all([el.updateComplete, other.updateComplete]);
+    expect(reads).to.eql([1]);
+    await waitUntil(() => el.totalCount === 1);
+    expect(el.downPoints?.map(p => p.id)).to.eql([point.id]);
+    el.remove();
+    parent.append(el);
+    await el.updateComplete;
+    expect(reads).to.eql([1]);
+    expect(other.totalCount).to.equal(0);
+  });
+
   it("inserts the first opposing argument once and preserves the next draft", async () => {
     const el = await debate();
     const other = await debate(true, 2);

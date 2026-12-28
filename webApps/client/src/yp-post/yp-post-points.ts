@@ -160,10 +160,16 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   private pointRequestSerial = 0;
   private detachedCounterPost?: YpPostData;
+  private lastRefreshedPointId?: number;
   private changesWhileLoading?: {
+    sentPointId?: number;
     added: YpPointData[];
     replacements: Map<number, YpPointData>;
   };
+
+  private get lastSentPointId() {
+    return this.post && window.appGlobals.offline?.lastSentPointId?.(this.post.id);
+  }
 
   get textValueUp() {
     if (this.$$("#up_point"))
@@ -1132,6 +1138,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       this._updateCounterInfo();
     }
     this.detachedCounterPost = undefined;
+
+    // Cached pages miss the live event. A successful ranked snapshot can
+    // account for a sent point even if the point itself is outside the page.
+    const sentPointId = this.lastSentPointId;
+    if (this.hasUpdated && sentPointId && !this.loadedPointIds[sentPointId] &&
+        sentPointId !== this.lastRefreshedPointId && sentPointId !== this.changesWhileLoading?.sentPointId) {
+      void this._getPoints();
+    }
   }
 
   override disconnectedCallback() {
@@ -1384,7 +1398,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const requestSerial = ++this.pointRequestSerial;
     const additions: YpPointData[] = [];
     const replacements = new Map<number, YpPointData>();
-    this.changesWhileLoading = { added: additions, replacements };
+    const sentPointId = this.lastSentPointId;
+    this.changesWhileLoading = { added: additions, replacements, sentPointId };
     this.fetchActive = true;
     let pointsWithCount: YpGetPointsResponse | void;
 
@@ -1402,6 +1417,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId ||
         !Array.isArray(pointsWithCount?.points)) return;
 
+    this.lastRefreshedPointId = sentPointId;
     // A write can finish after the server took this snapshot.
     const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
     this.loadedPointIds = {};
@@ -1429,6 +1445,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   _postChanged() {
     this.pointRequestSerial += 1;
+    this.lastRefreshedPointId = undefined;
     this.changesWhileLoading = undefined;
     this.fetchActive = false;
 

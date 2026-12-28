@@ -133,6 +133,10 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
 
   // DATA PROCESSING
 
+  get hasActivePostEditor() {
+    return !!this.$$("yp-post-edit");
+  }
+
   override connectedCallback() {
     super.connectedCallback();
 
@@ -169,6 +173,7 @@ export abstract class YpCollection extends YpBaseElementWithLogin {
         this._reloadCollectionOnConnect = true;
       } else if (
         this.collectionType == "group" &&
+        !this.hasActivePostEditor &&
         window.appGlobals.groupNeedsRefresh
       ) {
         window.appGlobals.groupNeedsRefresh = false;

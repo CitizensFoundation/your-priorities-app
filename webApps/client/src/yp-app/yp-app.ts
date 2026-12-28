@@ -1340,13 +1340,14 @@ export class YpApp extends YpBaseElement {
 
   async _refreshByName(id: string) {
     const el = this.$$(id) as YpCollection;
+    // Reloading an uncached group unmounts its inline idea editor.
+    if (id === "#groupPage") {
+      window.appGlobals.groupNeedsRefresh = !el || el.hasActivePostEditor;
+      if (window.appGlobals.groupNeedsRefresh) return;
+    }
     if (el) {
       await el.getCollection();
       el.refresh();
-    } else if (id === "#groupPage") {
-      // Lit detaches the cached group while a post is open. The group
-      // consumes this flag when it reconnects.
-      window.appGlobals.groupNeedsRefresh = true;
     } else {
       console.warn("Can't find element to refresh", id);
     }

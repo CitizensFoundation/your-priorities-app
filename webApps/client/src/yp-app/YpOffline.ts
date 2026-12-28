@@ -78,6 +78,13 @@ function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknow
 
 export class YpOffline extends YpCodeBase {
   private readonly sending = new Set<string>();
+  // Cached debates can miss confirmation events. Keep only an ID per post,
+  // never the argument text or media.
+  private readonly sentPointIds = new Map<number, number>();
+
+  lastSentPointId(postId: number) {
+    return this.sentPointIds.get(postId);
+  }
 
   constructor() {
     super();
@@ -269,7 +276,8 @@ export class YpOffline extends YpCodeBase {
     if (owner() === item.ownerId) {
       if (vote) confirmVote(result, undefined, item.groupId);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);
-      if (item.kind === "point") {
+      if (item.kind === "point" && request.postId) {
+        this.sentPointIds.set(request.postId, result.id);
         this.fireGlobal("yp-update-points-for-post", { postId: request.postId, point: result });
       }
       window.appGlobals.groupNeedsRefresh = true;

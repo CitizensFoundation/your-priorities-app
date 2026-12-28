@@ -1045,6 +1045,84 @@ test("an argument confirmed after returning to the group is reconciled on the ca
   assert.equal(state.requests.filter(req => req.url === path && req.method === "POST").length, 1);
 });
 
+for (const kind of ["post", "point"] as const) {
+  test(`sending a queued ${kind} preserves the active idea editor until the author leaves`, async t => {
+    const { page, state, go } = await fixture(t);
+    state.userId = 7;
+    state.posts[0].counter_points = 0;
+    await go("/group/1", ".up-vote-icon");
+    await signedIn(page);
+    await page.evaluate(() => {
+      history.pushState({}, "", "/group/1/new_post");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await waitFor(page, "yp-post-edit");
+    const editor = await page.evaluateHandle(() => window.findYP<YpPostEdit>("yp-post-edit")[0]);
+    assert.equal(await page.evaluate((el, kind) => {
+      const name = el.$$("#name") as HTMLInputElement;
+      name.value = "Unfinished crossing";
+      name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return window.appGlobals.offline.save({
+        kind, method: "POST", targetId: 1, summary: "Earlier draft",
+        body: kind === "post" ? "name=Earlier+draft&description=Crossing"
+          : JSON.stringify({ postId: 41, value: 1, content: "Earlier draft" }),
+      }, 7);
+    }, editor, kind), true);
+    const groupLoads = () => state.requests.filter(row => row.url === "/api/groups/1").length;
+    const postLoads = () => state.requests.filter(row => row.url.startsWith("/api/groups/1/posts/")).length;
+    const before = groupLoads();
+    const beforePosts = postLoads();
+    await click(page, "button.review");
+    await click(page, "li button", "yp-pending-submissions");
+    await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
+    await settle(page);
+    assert.deepEqual(await page.evaluate(el => [el.isConnected,
+      (el.$$("#name") as HTMLInputElement).value, window.appGlobals.groupNeedsRefresh], editor),
+    [true, "Unfinished crossing", true]);
+    assert.equal(groupLoads(), before);
+    await page.goBack();
+    const id = kind === "post" ? 44 : 41;
+    await page.waitForFunction(id => !window.appGlobals.groupNeedsRefresh &&
+      window.findYP<YpPostsList>("yp-posts-list").some(list => list.posts?.some(post =>
+        post.id === id && (id === 44 ? post.name === "Earlier draft" : post.counter_points === 1))), {}, id);
+    await settle(page);
+    assert.equal(groupLoads(), before + 1);
+    assert.equal(postLoads(), beforePosts + 1);
+  });
+}
+
+test("sending a queued argument from the group updates the cached debate on return", async t => {
+  const { page, state, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.posts[0].counter_points = 0;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await click(page, "#mainArea");
+  await waitFor(page, "#up_point");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  const debate = await page.evaluateHandle(() => window.findYP<YpPostPoints>("yp-post-points")[0]);
+  assert.equal(await page.evaluate(el => {
+    (el.$$("#down_point") as HTMLInputElement).value = "Unfinished counterargument";
+    return window.appGlobals.offline.save({
+      kind: "point", method: "POST", targetId: 1, summary: "More shade",
+      body: JSON.stringify({ postId: 41, value: 1, content: "More shade" }),
+    }, 7);
+  }, debate), true);
+  await page.goBack();
+  await page.waitForFunction(el => !el.isConnected && !!window.findYP("yp-posts-list").length, {}, debate);
+  await click(page, "button.review");
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => !window.appGlobals.offline.pending().length &&
+    window.findYP<YpPostsList>("yp-posts-list").some(list => list.posts?.[0].counter_points === 1));
+  await click(page, "#mainArea");
+  await page.waitForFunction(el => el.isConnected && el.totalCount === 1, { timeout: 5000 }, debate);
+  assert.deepEqual(await page.evaluate(el => [
+    el.upPoints?.map(point => point.latestContent), (el.$$("#down_point") as HTMLInputElement).value,
+    el.post.counter_points,
+  ], debate), [["More shade"], "Unfinished counterargument", 1]);
+  assert.equal(state.requests.filter(row => row.url === "/api/points/1" && row.method === "POST").length, 1);
+});
+
 test("a queued argument appears on the open post as soon as its author sends it", async t => {
   const { state, page, go, logs } = await fixture(t, 1280, 920);
   state.userId = 7;
