@@ -1,6 +1,6 @@
 import "@material/web/button/filled-button.js";
 import { html, css, nothing, TemplateResult } from "lit";
-import { property, customElement, query, state } from "lit/decorators.js";
+import { property, customElement, eventOptions, query, state } from "lit/decorators.js";
 
 import { DateTime } from "luxon";
 
@@ -150,11 +150,20 @@ export class YpPostEdit extends YpEditBase {
   @property({ type: Boolean })
   submitDisabled = false;
 
-  @state() private uploadingAudio = false;
-  @state() private uploadingVideo = false;
+  // An uploader can have several requests in flight. Each file emits one
+  // completion on success, failure, cancellation or disconnection.
+  @state() private activeUploads = 0;
 
-  private get mediaUploading() {
-    return this.uploadingVideo || this.uploadingAudio;
+  private uploadStarted() {
+    this.activeUploads++;
+  }
+
+  private uploadFinished() {
+    if (this.activeUploads > 0) this.activeUploads--;
+  }
+
+  private get saveDisabled() {
+    return this.submitDisabled || this.activeUploads > 0;
   }
 
   @property({ type: String })
@@ -912,6 +921,9 @@ export class YpPostEdit extends YpEditBase {
                     accept="application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,text/plain,application/pdf,image/*"
                     .target="/api/groups/${this.group.id}/upload_document"
                     method="POST"
+                    .inert=${this.submitDisabled}
+                    @file-upload-starting=${this.uploadStarted}
+                    @file-upload-complete=${this.uploadFinished}
                     @success="${this._documentUploaded}"
                   >
                   </yp-file-upload>
@@ -1094,6 +1106,9 @@ export class YpPostEdit extends YpEditBase {
                 method="POST"
                 buttonIcon="photo_camera"
                 .buttonText="${this.t("upload")}"
+                .inert=${this.submitDisabled}
+                @file-upload-starting=${this.uploadStarted}
+                @file-upload-complete=${this.uploadFinished}
                 @success="${this._imageUploaded}"
               >
               </yp-file-upload>
@@ -1131,8 +1146,8 @@ export class YpPostEdit extends YpEditBase {
                       .buttonText="${this.t("uploadVideo")}"
                       method="POST"
                       .inert=${this.submitDisabled}
-                      @file-upload-starting=${() => { this.uploadingVideo = true; }}
-                      @file-upload-complete=${() => { this.uploadingVideo = false; }}
+                      @file-upload-starting=${this.uploadStarted}
+                      @file-upload-complete=${this.uploadFinished}
                       @success="${this._videoUploaded}"
                     >
                     </yp-file-upload>
@@ -1164,8 +1179,8 @@ export class YpPostEdit extends YpEditBase {
                       buttonIcon="keyboard_voice"
                       .buttonText="${this.t("uploadAudio")}"
                       .inert=${this.submitDisabled}
-                      @file-upload-starting=${() => { this.uploadingAudio = true; }}
-                      @file-upload-complete=${() => { this.uploadingAudio = false; }}
+                      @file-upload-starting=${this.uploadStarted}
+                      @file-upload-complete=${this.uploadFinished}
                       @success="${this._audioUploaded}"
                     >
                     </yp-file-upload>
@@ -1286,8 +1301,19 @@ export class YpPostEdit extends YpEditBase {
     </md-filled-tonal-icon-button>`;
   }
 
+  // Handle Enter before yp-form can submit without the editor's checks.
+  @eventOptions({ capture: true })
+  private submitFromForm(event: SubmitEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    void this.customSubmit();
+  }
+
   async submit(validate = true) {
-    if (this.mediaUploading) return;
+    if (this.activeUploads > 0) {
+      this.submitDisabled = false;
+      return;
+    }
     const id = this.new ? this.group?.id : this.post?.id;
     if (!id) {
       this._showErrorDialog(this.t("submissionFailed"));
@@ -1303,7 +1329,7 @@ export class YpPostEdit extends YpEditBase {
       await this._populateFraudDetectionInputs();
       await this.updateComplete;
       const form = this.$$("#form") as YpForm;
-      if (this.mediaUploading || !this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
+      if (this.activeUploads > 0 || !this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
           id !== (this.new ? this.group?.id : this.post?.id)) {
         this.submitDisabled = false;
         return;
@@ -1326,7 +1352,7 @@ export class YpPostEdit extends YpEditBase {
       <md-filled-button
         type="button"
         @click="${this.customSubmit}"
-        .disabled="${this.submitDisabled || this.mediaUploading}"
+        .disabled="${this.saveDisabled}"
         tabindex="${ifDefined(tabIndexValue)}"
         aria-hidden="${ifDefined(ariaHidden)}"
         >${this.saveText || this.t("save")}</md-filled-button
@@ -1351,7 +1377,7 @@ export class YpPostEdit extends YpEditBase {
 
   override render() {
     return html`
-        <yp-form id="form" method="POST" .params="${this.params}">
+        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}>
           <form
             name="ypForm"
             .method="${this.method}"
@@ -1812,7 +1838,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   async customSubmit() {
-    if (this.submitDisabled || this.mediaUploading) {
+    if (this.saveDisabled) {
       return;
     }
     this.submitDisabled = true;

@@ -75,6 +75,46 @@ describe('YpPostEdit', () => {
     });
   }
 
+  it('counts overlapping files until each completes, fails or is cancelled', async () => {
+    const group = YpTestHelpers.getGroup();
+    group.configuration.attachmentsEnabled = true;
+    element.group = group;
+    await element.updateComplete;
+    const image = element.$$('#imageFileUpload') as YpFileUpload;
+    const attachment = element.$$('#attachmentFileUpload') as YpFileUpload;
+    const save = element.$$('.primarySaveButton md-filled-button') as HTMLButtonElement;
+    const presign = window.serverApi.createPresignUrl;
+    const request = window.XMLHttpRequest;
+    try {
+      image.addEventListener('error', event => event.stopPropagation(), { once: true });
+      window.serverApi.createPresignUrl = async () => ({ presignedUrl: '/upload/plan.pdf' });
+      window.XMLHttpRequest = class extends XMLHttpRequest {
+        override open() {}
+        override send() {}
+        override abort() { this.dispatchEvent(new Event('abort')); }
+      };
+      const first = new File(['first'], 'a.png', { type: 'image/png' }) as YpUploadFileData;
+      const second = new File(['second'], 'b.png', { type: 'image/png' }) as YpUploadFileData;
+      const pdf = new File(['document'], 'plan.pdf', { type: 'application/pdf' }) as YpUploadFileData;
+      image._fileChange({ target: { files: [first] } });
+      image._fileChange({ target: { files: [second] } });
+      attachment._fileChange({ target: { files: [pdf] } });
+      await element.updateComplete;
+      expect(save.disabled).to.equal(true);
+      attachment.cancel(pdf);
+      first.xhr!.dispatchEvent(new Event('error'));
+      await waitUntil(() => first.error);
+      await element.updateComplete;
+      expect(save.disabled).to.equal(true);
+      image.cancel(second);
+      await element.updateComplete;
+      expect(save.disabled).to.equal(false);
+    } finally {
+      window.XMLHttpRequest = request;
+      window.serverApi.createPresignUrl = presign;
+    }
+  });
+
   it('passes the a11y audit', async () => {
     await expect(element).shadowDom.to.be.accessible();
   });

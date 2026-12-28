@@ -195,6 +195,12 @@ export async function startFixture() {
         state.votes.set(post_id, endorsement);
         return json(res, { endorsement, oldEndorsementValue: old?.value });
       }
+      if (path === "/api/images" && req.method === "POST" && url.searchParams.get("itemType") === "post-header") {
+        return json(res, { id: 12, formats: JSON.stringify(["/images/manifest_yp/icon-48x48.png"]) });
+      }
+      if (path === "/api/groups/1/getPresignedAttachmentURL") {
+        return json(res, { presignedUrl: "/upload/attachment?signature=fixture" });
+      }
       if (path.includes("/createAndGetPreSignedUploadUrl")) {
         const video = path.includes("/videos/");
         return json(res, {

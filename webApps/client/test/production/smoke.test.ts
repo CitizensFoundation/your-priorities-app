@@ -622,6 +622,66 @@ test("rejected votes can be retried, with hidden totals revealed only on confirm
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
+test("an idea waits for both its image and its document before saving", async t => {
+  const { state, page, go, origin } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  Object.assign(state.group.configuration, { attachmentsEnabled: true, hideNewPointOnNewIdea: true });
+  await go("/group/1/new_post", "#attachmentFileUpload");
+  await signedIn(page);
+  const image = Promise.withResolvers<void>();
+  const documentUpload = Promise.withResolvers<void>();
+  state.holdResponses.set("/api/images", image.promise);
+  state.holdResponses.set("/upload/attachment", documentUpload.promise);
+  const creations = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  const saveDisabled = () => page.evaluate(() => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    return [...editor.shadowRoot!.querySelectorAll<HTMLButtonElement>(
+      ".primarySaveButton md-filled-button, .actionBar md-filled-button"
+    )].map(button => button.disabled);
+  });
+  try {
+    await page.evaluate(() => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      for (const [selector, value] of [["#name", "Crossing"], ["#description", "Attached plan"]]) {
+        const field = editor.$$(selector) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+      for (const [selector, filename, type] of [
+        ["#imageFileUpload", "cover.png", "image/png"], ["#attachmentFileUpload", "plan.pdf", "application/pdf"],
+      ]) {
+        const uploader = editor.$$(selector) as YpFileUpload;
+        const file = new File(["example"], filename, { type }) as YpUploadFileData;
+        uploader._fileChange({ target: { files: [file] } });
+      }
+    });
+    assert.deepEqual(await saveDisabled(), [true, true]);
+    image.resolve();
+    await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0]?.uploadedHeaderImageId === 12);
+    assert.deepEqual(await saveDisabled(), [true, true]);
+    await page.evaluate(async () => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      (editor.$$("form") as HTMLFormElement).requestSubmit();
+      await editor.customSubmit();
+      await editor.submit(false);
+    });
+    assert.equal(creations().length, 0);
+    documentUpload.resolve();
+    await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0]?.uploadedDocumentFilename === "plan.pdf");
+    assert.deepEqual(await saveDisabled(), [false, false]);
+    await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+    await page.waitForFunction(() => location.pathname === "/post/44");
+    assert.equal(creations().length, 1);
+    const fields = new URLSearchParams(creations()[0].body);
+    assert.equal(fields.get("uploadedHeaderImageId"), "12");
+    assert.equal(fields.get("uploadedDocumentFilename"), "plan.pdf");
+    assert.equal(fields.get("uploadedDocumentUrl"), origin + "/upload/attachment");
+  } finally {
+    image.resolve();
+    documentUpload.resolve();
+  }
+});
+
 test("an offline legacy idea keeps its answers and credits the author once on manual send", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;
