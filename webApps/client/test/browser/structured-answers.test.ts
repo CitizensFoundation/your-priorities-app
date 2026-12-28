@@ -239,6 +239,23 @@ describe("Structured idea responses", () => {
     expect(YpSurveyHelpers.translatedQuestions(questions, labels.slice(1))).to.equal(undefined);
   });
 
+  it("restores repeated registration labels in order and leaves unmatched questions empty", async () => {
+    const group = YpTestHelpers.getGroup();
+    group.configuration.registrationQuestionsJson = [
+      { uniqueId: "first", type: "textField", text: "Street" },
+      { uniqueId: "district", type: "textField", text: "District" },
+      { uniqueId: "second", type: "textField", text: "Street" },
+      { uniqueId: "third", type: "textField", text: "Street" },
+    ];
+    const saved = [{ Street: "First" }, { District: "South" }, { Street: "Second" }];
+    const form = await fixture<YpRegistrationQuestions>(html`
+      <yp-registration-questions .group=${group} .structuredAnswers=${saved}></yp-registration-questions>`);
+    const fields = [...form.renderRoot.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit")];
+    await Promise.all(fields.map(field => field.updateComplete));
+    expect(fields.map(field => field.getAnswer()?.value)).to.eql(["First", "South", "Second", ""]);
+    expect(saved).to.eql([{ Street: "First" }, { District: "South" }, { Street: "Second" }]);
+  });
+
   it("cancels registration translations on group changes and resets the original questions", async () => {
     const original = window.serverApi.getTranslatedRegistrationQuestions;
     const requests: { resolve: (data: unknown) => void; signal?: AbortSignal }[] = [];

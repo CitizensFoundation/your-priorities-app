@@ -25,11 +25,20 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
   protected override willUpdate(changes: Map<PropertyKey, unknown>) {
     super.willUpdate(changes);
-    if (changes.has("group") || changes.has("structuredAnswers")) {
-      this.savedAnswers = this.structuredQuestions?.flatMap(question => {
-        const key = question.originalText ?? question.text;
-        const entry = this.structuredAnswers?.find(item => Object.prototype.hasOwnProperty.call(item, key));
-        return entry && question.uniqueId ? [{ uniqueId: question.uniqueId, value: entry[key] }] : [];
+    if (changes.has("group") || changes.has("structuredAnswers") || changes.has("selectedSegment")) {
+      // Registration records use labels, so each occurrence can fill only one field.
+      const byLabel = new Map<string, string[]>();
+      for (const entry of this.structuredAnswers ?? []) {
+        for (const [label, value] of Object.entries(entry)) {
+          const values = byLabel.get(label);
+          if (values) values.push(value);
+          else byLabel.set(label, [value]);
+        }
+      }
+      this.savedAnswers = this.filteredQuestions?.flatMap(question => {
+        if (!question.uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return [];
+        const value = byLabel.get(question.originalText ?? question.text)?.shift();
+        return value === undefined ? [] : [{ uniqueId: question.uniqueId, value }];
       });
     }
   }
@@ -366,9 +375,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
         "#structuredQuestionContainer_" + liveIndex
       ) as YpStructuredQuestionEdit;
       if (questionElement) {
-        const text = questionElement.question.originalText
-          ? questionElement.question.originalText
-          : questionElement.question.text;
+        const text = questionElement.question.originalText ?? questionElement.question.text;
 
         const answer = questionElement.getAnswer();
 
@@ -379,7 +386,8 @@ export class YpRegistrationQuestions extends YpBaseElement {
         }
       }
     });
-    this.structuredAnswers = answers;
+    // The wire format omits unanswered questions. Feeding it back into the
+    // editors could move a later answer to an earlier field with the same label.
     return answers;
   }
 

@@ -5,6 +5,8 @@ import { YpLogin } from "../../src/yp-user/yp-login.js";
 import { YpForgotPassword } from "../../src/yp-user/yp-forgot-password.js";
 import { YpResetPassword } from "../../src/yp-user/yp-reset-password.js";
 import { YpAcceptInvite } from "../../src/yp-user/yp-accept-invite.js";
+import type { YpRegistrationQuestions } from "../../src/yp-user/yp-registration-questions.js";
+import type { YpStructuredQuestionEdit } from "../../src/yp-survey/yp-structured-question-edit.js";
 import { YpRegistrationQuestionsDialog } from "../../src/yp-user/yp-registration-questions-dialog.js";
 
 const originalFetch = window.fetch;
@@ -72,6 +74,35 @@ describe("failed writes in dialogs", () => {
     window.fetch = async () => new Response(null, { status: 404 });
     await invite._reallyAcceptInvite();
     expect(invite.shadowRoot!.querySelector("md-dialog")!.open).to.equal(false);
+  });
+
+  it("retries registration with the distinct answers entered under repeated labels", async () => {
+    const dialog = await fixture<YpRegistrationQuestionsDialog>(new YpRegistrationQuestionsDialog());
+    dialog.registrationQuestionsGroup = { id: 7, configuration: { registrationQuestionsJson: [
+      { uniqueId: "optional", type: "radios", text: "Street", radioButtons: [{ text: "Oak Road" }] },
+      { uniqueId: "first", type: "textField", text: "Street" },
+      { uniqueId: "second", type: "textField", text: "Street" },
+    ] } } as YpGroupData;
+    await dialog.updateComplete;
+    const form = dialog.$$("#registrationQuestions") as YpRegistrationQuestions;
+    await form.updateComplete;
+    const fields = [...form.renderRoot.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit")];
+    await Promise.all(fields.map(field => field.updateComplete));
+    fields[1].setAnswer("Oak Road");
+    fields[2].setAnswer("Main Road");
+    const submissions: unknown[] = [];
+    window.appUser.setHasRegistrationAnswers = () => {};
+    window.fetch = async (_, init) => {
+      submissions.push(JSON.parse(String(init?.body)).registration_answers);
+      return submissions.length === 1 ? new Response(null, { status: 503 }) : new Response("OK");
+    };
+    expect(await dialog._validateAndSend()).to.equal(false);
+    await form.updateComplete;
+    await Promise.all(fields.map(field => field.updateComplete));
+    expect(fields.map(field => field.getAnswer()?.value)).to.eql([undefined, "Oak Road", "Main Road"]);
+    expect(await dialog._validateAndSend()).to.equal(true);
+    const expected = [{ Street: "Oak Road" }, { Street: "Main Road" }];
+    expect(submissions).to.eql([expected, expected]);
   });
 
   it("only marks registration complete once the server accepts the answers", async () => {
