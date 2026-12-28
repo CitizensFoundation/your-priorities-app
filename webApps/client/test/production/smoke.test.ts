@@ -383,6 +383,38 @@ for (const action of ["dismiss", "retry"]) {
   });
 }
 
+for (const failure of [false, true]) {
+  test(`Share cancels a vote when it replaces a ${failure ? "failed" : "pending"} login download`, async t => {
+    const { page, state, go } = await fixture(t);
+    const path = featurePath("yp-login");
+    const module = Promise.withResolvers<void>();
+    if (failure) state.failAssets.add(path);
+    else state.holdResponses.set(path, module.promise);
+    await go("/group/1", ".up-vote-icon");
+    await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    try {
+      await click(page, ".up-vote-icon");
+      if (failure) await waitFor(page, ".retryFeature");
+      else await page.waitForFunction(() => window.appDialogs.loadingDialogOpen);
+      assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams?.postId), 41);
+      await page.evaluate(() => window.appDialogs.getDialogAsync("shareDialog", () => {}));
+      await waitFor(page, "yp-share-menu");
+      assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams), null);
+    } finally {
+      state.failAssets.clear();
+      module.resolve();
+    }
+    await page.evaluate(() => window.appUser.openUserlogin());
+    await waitFor(page, "#loginDialog[open]");
+    state.userId = 7;
+    await page.evaluate(() => window.appUser.loginFromSaml());
+    await signedIn(page);
+    await waitFor(page, ".up-vote-icon");
+    await settle(page);
+    assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 0);
+  });
+}
+
 test("closing sign-in cancels the requested vote before a delayed provider response", async t => {
   const { page, state, go } = await fixture(t);
   await go("/group/1", ".up-vote-icon");

@@ -374,9 +374,11 @@ export class YpAppDialogs extends YpBaseElement {
     this.registrationQuestionsOpen = false;
   }
 
-  private beginLoad(slot: string) {
-    const load: DialogLoad = {};
+  private beginLoad(slot: string, onDismiss?: () => void) {
+    const previous = this.loads.get(slot);
+    const load: DialogLoad = { onDismiss };
     this.loads.set(slot, load);
+    this.cancelLoad(previous);
     this.updateLoadStatus();
     return load;
   }
@@ -387,16 +389,22 @@ export class YpAppDialogs extends YpBaseElement {
     this.failedLoad = loads.find(load => load.retry);
   }
 
-  private dismissFailure() {
-    if (!this.failedLoad) return;
-    const { onDismiss } = this.failedLoad;
-    this.failedLoad.retry = this.failedLoad.onDismiss = undefined;
-    this.updateLoadStatus();
+  private cancelLoad(load?: DialogLoad) {
+    if (!load) return;
+    const { onDismiss } = load;
+    load.retry = load.onDismiss = undefined;
     onDismiss?.();
   }
 
+  private dismissFailure() {
+    this.cancelLoad(this.failedLoad);
+    this.updateLoadStatus();
+  }
+
   private resetRequests() {
+    const pending = [...this.loads.values()];
     this.loads.clear();
+    for (const load of pending) this.cancelLoad(load);
     this.updateLoadStatus();
     this.missingEmailOpen = this.registrationQuestionsOpen = false;
   }
@@ -442,7 +450,7 @@ export class YpAppDialogs extends YpBaseElement {
   async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown, onDismiss?: () => void) {
     const toast = idName === 'notificationToast' || idName === 'masterToast';
     const slot = independentDialogs.has(idName) ? idName : "selected";
-    const request = toast ? undefined : this.beginLoad(slot);
+    const request = toast ? undefined : this.beginLoad(slot, onDismiss);
     // Notifications can coexist with dialogs but cannot outlive their session,
     // even if the same user signs in again before the import completes.
     const session = this.notificationSession;
@@ -461,9 +469,11 @@ export class YpAppDialogs extends YpBaseElement {
       } catch (error) {
         console.warn("Failed to load dialog " + idName, error);
         if (request && active()) {
-          request.onDismiss = onDismiss;
           request.retry = () => {
-            if (active()) void this.getDialogAsync(idName, callback, onDismiss);
+            if (!active() || !request.retry) return;
+            // An explicit retry carries the same action into the new request.
+            request.onDismiss = undefined;
+            void this.getDialogAsync(idName, callback, onDismiss);
           };
         }
         return;
@@ -480,11 +490,21 @@ export class YpAppDialogs extends YpBaseElement {
     await this.updateComplete;
     const element = this.shadowRoot?.getElementById(idName) as LitElement | null;
     if (!element || !customElements.get(element.localName)) {
-      if (active()) console.warn("Unknown client dialog", idName);
+      if (active()) {
+        this.cancelLoad(request);
+        console.warn("Unknown client dialog", idName);
+      }
       return;
     }
     await element.updateComplete;
-    if (active() && element.isConnected) await callback(element as T);
+    if (!active()) return;
+    if (!element.isConnected) {
+      this.cancelLoad(request);
+      return;
+    }
+    // Once opened, the dialog's own close handler owns cancellation.
+    if (request) request.onDismiss = undefined;
+    await callback(element as T);
   }
 
   _forgotPassword() {
