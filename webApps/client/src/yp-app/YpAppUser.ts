@@ -390,9 +390,13 @@ export class YpAppUser extends YpCodeBase {
         () => this.openUserlogin(email, collectionConfiguration, redirectToURL)
       );
     } else {
+      const endorsement = this.loginForEndorseParams;
       window.appDialogs.getDialogAsync("userLogin", (dialog: YpLogin) => {
         dialog.setup(this._handleLogin.bind(this), window.appGlobals.domain!);
         dialog.openDialog(redirectToURL, email, collectionConfiguration);
+      }, () => {
+        // The login component never mounted, so its close handler cannot run.
+        if (endorsement && this.loginForEndorseParams === endorsement) this.cancelLoginEndorsement();
       });
     }
   }

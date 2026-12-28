@@ -10,7 +10,7 @@ import type { YpSnackbar } from '../yp-app/yp-snackbar.js';
 import './yp-confirmation-dialog.js';
 import '../yp-api-action-dialog/yp-api-action-dialog.js';
 
-type DialogLoad = { loading?: boolean; retry?: () => void };
+type DialogLoad = { loading?: boolean; retry?: () => void; onDismiss?: () => void };
 
 // These slots remain mounted when renderSelectedDialog switches views.
 const independentDialogs = new Set([
@@ -388,8 +388,11 @@ export class YpAppDialogs extends YpBaseElement {
   }
 
   private dismissFailure() {
-    if (this.failedLoad) this.failedLoad.retry = undefined;
+    if (!this.failedLoad) return;
+    const { onDismiss } = this.failedLoad;
+    this.failedLoad.retry = this.failedLoad.onDismiss = undefined;
     this.updateLoadStatus();
+    onDismiss?.();
   }
 
   private resetRequests() {
@@ -436,7 +439,7 @@ export class YpAppDialogs extends YpBaseElement {
     }
   }
 
-  async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown) {
+  async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown, onDismiss?: () => void) {
     const toast = idName === 'notificationToast' || idName === 'masterToast';
     const slot = independentDialogs.has(idName) ? idName : "selected";
     const request = toast ? undefined : this.beginLoad(slot);
@@ -457,9 +460,12 @@ export class YpAppDialogs extends YpBaseElement {
         await loadElement(...entry);
       } catch (error) {
         console.warn("Failed to load dialog " + idName, error);
-        if (request && active()) request.retry = () => {
-          if (active()) void this.getDialogAsync(idName, callback);
-        };
+        if (request && active()) {
+          request.onDismiss = onDismiss;
+          request.retry = () => {
+            if (active()) void this.getDialogAsync(idName, callback, onDismiss);
+          };
+        }
         return;
       } finally {
         clearTimeout(timer);

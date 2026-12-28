@@ -352,6 +352,37 @@ test("a failed SAML check leaves the login dialog open and defers the action unt
   assert.equal(await page.evaluate(() => window.appUser.loginForNewPostGroupId), null);
 });
 
+for (const action of ["dismiss", "retry"]) {
+  test(`${action} after a failed sign-in download only resumes an explicitly retried vote`, async t => {
+    const { page, state, go } = await fixture(t);
+    state.failAssets.add(featurePath("yp-login"));
+    await go("/group/1", ".up-vote-icon");
+    await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    await click(page, ".up-vote-icon");
+    await waitFor(page, ".retryFeature");
+    assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams?.postId), 41);
+    state.failAssets.clear();
+    if (action === "dismiss") {
+      await click(page, ".loadActions md-text-button:not(.retryFeature)");
+      await page.waitForFunction(() => !window.findYP(".retryFeature").length);
+      await page.evaluate(() => window.appUser.openUserlogin());
+    } else {
+      await click(page, ".retryFeature");
+    }
+    await waitFor(page, "#loginDialog[open]");
+    state.userId = 7;
+    await page.evaluate(() => window.appUser.loginFromSaml());
+    await signedIn(page);
+    await waitFor(page, ".up-vote-icon");
+    if (action === "retry") {
+      await page.waitForFunction(() => window.appUser.endorsementPostsIndex[41]?.value === 1);
+    }
+    await settle(page);
+    assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, action === "retry" ? 1 : 0);
+    assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams), null);
+  });
+}
+
 test("closing sign-in cancels the requested vote before a delayed provider response", async t => {
   const { page, state, go } = await fixture(t);
   await go("/group/1", ".up-vote-icon");

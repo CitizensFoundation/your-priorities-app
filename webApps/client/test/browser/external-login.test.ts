@@ -93,6 +93,25 @@ describe("external login verification", () => {
     expect(app.closed).to.equal(0);
   });
 
+  it("dismisses only the vote associated with the failed login request", () => {
+    const dialogs = window.appDialogs;
+    const dismiss: (() => void)[] = [];
+    try {
+      window.appDialogs = {
+        getDialogAsync(_name: string, _open: unknown, onDismiss: () => void) { dismiss.push(onDismiss); },
+      } as unknown as typeof window.appDialogs;
+      app.openUserlogin = YpAppUser.prototype.openUserlogin;
+      app.loginForEndorse(post, 1);
+      app.loginForEndorse({ ...post, id: 42 }, -1);
+      dismiss[0]();
+      expect(app.loginForEndorseParams?.postId).to.equal(42);
+      dismiss[1]();
+      expect(app.loginForEndorseParams).to.equal(null);
+    } finally {
+      window.appDialogs = dialogs;
+    }
+  });
+
   it("opens missing email and SAML confirmation with the right field and mode", async () => {
     const dialogs = window.appDialogs;
     const shown: [boolean, string][] = [];
