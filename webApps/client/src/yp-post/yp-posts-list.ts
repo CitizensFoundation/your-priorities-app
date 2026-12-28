@@ -71,7 +71,7 @@ export class YpPostsList extends YpBaseElement {
   @state() private loadFailed = false;
   private request?: AbortController;
   private activeQuery?: string;
-  private listVersion = 0;
+  private readonly postRefreshes = new Map<number, symbol>();
   private readonly listLayout = flow();
   private readonly gridLayout = grid({
     itemSize: { width: "420px", height: "442px" },
@@ -424,7 +424,7 @@ export class YpPostsList extends YpBaseElement {
 
   override disconnectedCallback() {
     if (this.request) this.moreToLoad = true;
-    this.listVersion++;
+    this.postRefreshes.clear();
     this.cancelLoading();
     super.disconnectedCallback();
     this.removeListener("yp-filter-category-change", this._categoryChanged);
@@ -447,11 +447,15 @@ export class YpPostsList extends YpBaseElement {
 
   async _refreshPost(event: CustomEvent) {
     const postId: number = event.detail.id as number;
-    const version = this.listVersion;
-    if (!postId || !this.posts) return;
-    const post = await window.serverApi.getPost(postId) as YpPostData | undefined;
-    if (this.isConnected && version === this.listVersion && post?.id === postId &&
-        this.posts.some(item => item.id === postId)) {
+    if (!postId || !this.posts?.some(item => item.id === postId)) return;
+    const request = Symbol();
+    this.postRefreshes.set(postId, request);
+    const post = await window.serverApi.getPost(postId).catch(() => undefined) as YpPostData | undefined;
+    // A second rating for this idea supersedes the earlier read, even if the
+    // new read failed. Refreshes for other ideas are independent.
+    if (this.postRefreshes.get(postId) !== request) return;
+    this.postRefreshes.delete(postId);
+    if (this.isConnected && post?.id === postId && this.posts?.some(item => item.id === postId)) {
       this.posts = this.posts.map(item => item.id === post.id ? post : item);
       window.appGlobals.cache.updatePostInCache(post);
     }
@@ -680,7 +684,7 @@ export class YpPostsList extends YpBaseElement {
   refreshGroupFromFilter() {
     this.cancelLoading();
     this.activeQuery = this.queryKey;
-    this.listVersion++;
+    this.postRefreshes.clear();
     this.posts = undefined;
     this.postsCount = undefined;
     this.nextOffset = 0;

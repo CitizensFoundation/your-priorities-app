@@ -128,15 +128,61 @@ it("adopts updated rating data from an equally long list when the group reconnec
   const parent = el.parentElement!;
   // The first refresh in the list already gave it a separate array.
   el.posts = [...posts];
+  let finish!: (post: YpPostData) => void;
+  window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
+  const old = el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
   el.remove();
   const updated = { ...posts[0], name: "Refreshed", group_id: 1 };
   cache.updatePostInCache(updated);
   parent.append(el);
   await el.updateComplete;
+  finish({ ...posts[0], name: "Old rating", group_id: 1 });
+  await old;
+  expect(cache.getPostFromCache(1)).to.equal(updated);
   expect(el.posts?.[0]).to.equal(updated);
   expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
   expect(request.nextOffset).to.equal(2);
   expect(el.moreToLoad).to.equal(true);
+});
+
+it("applies only the latest rating refresh per idea to the list and both caches", async () => {
+  const el = await list();
+  requests[0].reply(page([1, 2], 4));
+  await waitUntil(() => el.moreToLoad);
+  const cache = window.appGlobals.cache;
+  const listRequest = cache.getCurrentPostListRequestForGroup(1);
+  const replies: ((post?: YpPostData) => void)[] = [];
+  window.serverApi.getPost = () => new Promise(resolve => replies.push(resolve));
+  const refresh = (id: number) => el._refreshPost(new CustomEvent("refresh", { detail: { id } }));
+  const rated = (id: number, score: number) => ({
+    id, name: "Idea " + id, group_id: 1,
+    public_data: { ratings: [{ averageRating: score, count: 1 }] },
+  }) as YpPostData;
+  const old = refresh(1);
+  const other = refresh(2);
+  const recent = refresh(1);
+  const first = rated(1, 4);
+  const second = rated(2, 3);
+  replies[2](first);
+  replies[1](second);
+  await Promise.all([recent, other]);
+  replies[0](rated(1, 1));
+  await old;
+  for (const post of [first, second]) {
+    expect(el.posts?.[post.id - 1]).to.equal(post);
+    expect(cache.getPostFromCache(post.id)).to.equal(post);
+    expect(cache.currentPostListForGroup[1][post.id - 1]).to.equal(post);
+  }
+  expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(listRequest);
+
+  const superseded = refresh(1);
+  const failed = refresh(1);
+  replies[4]();
+  await failed;
+  replies[3](rated(1, 2));
+  await superseded;
+  expect(el.posts?.[0]).to.equal(first);
+  expect(cache.getPostFromCache(1)).to.equal(first);
 });
 
 it("keeps refreshed ratings through detail pagination and returning to the list", async () => {
