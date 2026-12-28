@@ -526,6 +526,47 @@ test("login and ratings dialogs load when requested and release the loading stat
     ["POST", "POST", "DELETE", "DELETE"]);
 });
 
+test("a confirmed rating reaches the replacement row when the grid becomes a list", async t => {
+  const { page, state, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.group.configuration.itemViewMode = "grid";
+  state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+  await go("/group/1", "yp-post-ratings-info");
+  await signedIn(page);
+  await waitFor(page, "yp-post-card#postCard41");
+  await click(page, "button", "yp-post-ratings-info");
+  await waitFor(page, "#ratingsDialog[open]");
+  const score = ".choices button:nth-child(4)";
+  await click(page, score);
+  await waitFor(page, score + '[aria-pressed="true"]');
+  await page.setViewport({ width: 390, height: 844 });
+  await waitFor(page, "yp-post-list-item#postCard41");
+  await waitFor(page, "#ratingsDialog[open]");
+  const path = "/api/posts/41";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  try {
+    const reading = page.waitForRequest(req => new URL(req.url()).pathname === path, { timeout: 5000 });
+    await click(page, ".closeButton", "yp-dialog-ratings");
+    await reading;
+    // A point confirmation has advanced the count since the ratings snapshot.
+    await page.evaluate(() => {
+      window.findYP<YpPostsList>("yp-posts-list")[0].posts!.find(post => post.id === 41)!.counter_points++;
+    });
+  } finally {
+    hold.resolve();
+  }
+  await waitFor(page, ".summary yp-rating");
+  const copies = await page.evaluate(() => {
+    const cache = window.appGlobals.cache;
+    const control = window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
+      .find(view => view.post.id === 41 && view.checkVisibility())!;
+    return [control.post, cache.getPostFromCache(41), cache.currentPostListForGroup[1].find(post => post.id === 41)!]
+      .map(post => ({ points: post.counter_points, ...post.public_data?.ratings?.[0] }));
+  });
+  for (const copy of copies) assert.deepEqual(copy, { points: 5, averageRating: 4, count: 1 });
+});
+
 test("rating an idea keeps both debate drafts through adding and removing the score", async t => {
   const { state, page, go } = await fixture(t, 1280, 920);
   state.userId = 7;

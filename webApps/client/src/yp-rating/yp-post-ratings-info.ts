@@ -91,10 +91,12 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
 
   openRatingsDialog(resume?: { postId: number; route: string }) {
     const post = this.post;
-    // Signing in can replace the list while the ratings module is loading.
-    // Only the explicit login continuation can outlive its original control.
-    const current = () => !this.disabled && this.post?.id === post?.id &&
-      (resume ? resume.postId === post?.id && resume.route === location.href : this.isConnected);
+    const route = resume?.route ?? location.href;
+    const owner = window.appUser.user?.id;
+    const sameContext = () => location.href === route && window.appUser.user?.id === owner;
+    // Only a login continuation can open the dialog after its control is replaced.
+    const current = () => sameContext() && !this.disabled && this.post?.id === post?.id &&
+      (resume ? resume.postId === post?.id : this.isConnected);
     if (!post || !current()) return;
     window.appGlobals.activity("open", "post.ratings");
     if (!window.appUser.loggedIn()) {
@@ -104,8 +106,10 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
     window.appDialogs.getRatingsDialogAsync((dialog: YpDialogRatings) => {
       if (!current()) return;
       dialog.open(post, () => {
+        if (!sameContext()) return;
+        // A layout change can replace an ordinary signed-in card while the dialog is open.
         if (this.isConnected && this.post?.id === post.id) this.refreshRatings();
-        else if (resume?.route === location.href) this.fireGlobal("yp-refresh-post-ratings", post.id);
+        else this.fireGlobal("yp-refresh-post-ratings", post.id);
       });
     });
   }
