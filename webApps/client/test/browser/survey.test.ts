@@ -181,7 +181,79 @@ describe("Standalone surveys", () => {
     }
   });
 
+  it("restores only string arrays on multi-select questions and keeps cleared selections empty", async () => {
+    const { getSurveyGroup, postSurvey } = window.serverApi;
+    const group = surveyGroup(721);
+    group.configuration.structuredQuestionsJson!.push({
+      type: "checkboxes", uniqueId: "choices", text: "Choose", checkboxes: [{ text: "A" }],
+    });
+    window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+    const submitted: unknown[] = [];
+    window.serverApi.postSurvey = async (_, body) => { submitted.push(body); return false; };
+    try {
+      sessionStorage.setItem(key, JSON.stringify([
+        ...saved, { uniqueId: "location", value: ["unexpected"] },
+        { uniqueId: "choices", value: ["A", 2] },
+      ]));
+      const form = await loadSurvey();
+      expect(form.initiallyLoadedAnswers).to.eql(saved);
+      const choices = field(form, 4);
+      choices.setAnswer(["A"]);
+      choices.setAnswer([]);
+      await form._submit();
+      expect(submitted).to.eql([{ structuredAnswers: saved }]);
+      expect(JSON.parse(sessionStorage.getItem(key)!)).to.eql([...saved, { uniqueId: "choices", value: [] }]);
+    } finally {
+      window.serverApi.getSurveyGroup = getSurveyGroup;
+      window.serverApi.postSurvey = postSurvey;
+    }
+  });
+
   for (const signedIn of [false, true]) {
+    it(`preserves checkbox boundaries in ${signedIn ? "local" : "session"} drafts and submits the API string`, async () => {
+      const { getSurveyGroup, postSurvey } = window.serverApi;
+      const previous = window.appUser.user;
+      const storage = signedIn ? localStorage : sessionStorage;
+      const draftKey = signedIn ? "yp-survey-v2-42-721" : key;
+      const group = surveyGroup(721);
+      group.configuration.structuredQuestionsJson = [{
+        uniqueId: "selection", type: "checkboxes", text: "Choose",
+        checkboxes: [{ text: "A,B" }, { text: "A" }, { text: "B" }],
+      }];
+      const submitted: unknown[] = [];
+      window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+      window.serverApi.postSurvey = async (_, body) => { submitted.push(body); return false; };
+      const boxes = (form: YpSurveyGroup) =>
+        Array.from(field(form, 0).renderRoot.querySelectorAll<HTMLInputElement>("md-checkbox"));
+      try {
+        window.appUser.user = signedIn ? { id: 42 } as YpUserData : undefined;
+        const form = await loadSurvey();
+        for (const box of boxes(form).slice(1)) {
+          box.checked = true;
+          box.dispatchEvent(new Event("change"));
+        }
+        form.remove(); // Flush before the debounce expires.
+        const restored = await loadSurvey();
+        expect(boxes(restored).map(box => box.checked)).to.eql([false, true, true]);
+        const draft = [{ uniqueId: "selection", value: ["A", "B"] }];
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql(draft);
+        await restored._submit();
+        expect(submitted).to.eql([{ structuredAnswers: [{ uniqueId: "selection", value: "A,B" }] }]);
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql(draft);
+        restored.remove();
+        // Existing flattened drafts still use the longest known label.
+        storage.setItem(draftKey, JSON.stringify([{ uniqueId: "selection", value: "A,B" }]));
+        const legacy = await loadSurvey();
+        expect(boxes(legacy).map(box => box.checked)).to.eql([true, false, false]);
+        legacy._saveState();
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql([{ uniqueId: "selection", value: ["A,B"] }]);
+      } finally {
+        window.appUser.user = previous;
+        window.serverApi.getSurveyGroup = getSurveyGroup;
+        window.serverApi.postSurvey = postSurvey;
+      }
+    });
+
     it(`excludes password details from ${signedIn ? "local" : "session"} storage without removing them from submission`, async () => {
       const { getSurveyGroup, postSurvey } = window.serverApi;
       const previous = window.appUser.user;
@@ -197,7 +269,8 @@ describe("Standalone surveys", () => {
       window.serverApi.postSurvey = async (_, body) => { submitted.push(body.structuredAnswers); return false; };
       try {
         window.appUser.user = signedIn ? { id: 42 } as YpUserData : undefined;
-        storage.setItem(draftKey, JSON.stringify([...saved, { uniqueId: "access", value: "Enter code:old-secret" }]));
+        storage.setItem(draftKey, JSON.stringify([...saved, { uniqueId: "access", value: "Enter code:old-secret" },
+          { uniqueId: "access", value: ["Enter code:old-secret-array"] }]));
         const form = await loadSurvey();
         const editor = field(form, 4);
         const box = editor.$$("md-checkbox") as HTMLInputElement;

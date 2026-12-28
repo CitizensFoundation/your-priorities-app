@@ -28,6 +28,9 @@ import { Radio } from "@material/web/radio/internal/radio.js";
 
 type Choice = Pick<YpRadioButtonData, "text" | "originalText" | "isSpecify">;
 
+// Drafts can retain choice boundaries that the submission format cannot express.
+export type StructuredDraftAnswer = YpStructuredAnswer | { uniqueId: string; value: string[] };
+
 @customElement("yp-structured-question-edit")
 export class YpStructuredQuestionEdit extends YpBaseElement {
   @property({ type: Object })
@@ -61,7 +64,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   isFromNewPost = false;
 
   @property({ type: Array })
-  structuredAnswers: Array<YpStructuredAnswer> | undefined;
+  structuredAnswers: StructuredDraftAnswer[] | undefined;
 
   @property({ type: Number })
   debounceTimeMs = 2000;
@@ -74,8 +77,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   debunceChangeEventTimer: ReturnType<typeof setTimeout> | undefined;
 
-  // Keep live checkbox boundaries until the answer leaves the editor.
-  private draft?: YpStructuredAnswer["value"] | string[];
+  private draft?: StructuredDraftAnswer["value"];
 
   protected override willUpdate(changes: Map<PropertyKey, unknown>) {
     super.willUpdate(changes);
@@ -931,6 +933,14 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return this.question.radioButtons?.find((_, i) => this.radio(i)?.checked)?.skipTo;
   }
 
+  getDraftAnswer(): StructuredDraftAnswer | undefined {
+    const { uniqueId } = this.question;
+    if (uniqueId && this.questionType === "checkboxes") {
+      return { uniqueId, value: this.checkedChoices() };
+    }
+    return this.getAnswer(true);
+  }
+
   getAnswer(suppressNotFoundError = false): YpStructuredAnswer | undefined {
     const { uniqueId } = this.question;
     if (!uniqueId) return;
@@ -963,7 +973,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return value;
   }
 
-  setAnswer(value: YpStructuredAnswer["value"] | string[]) {
+  setAnswer(value: StructuredDraftAnswer["value"]) {
     const item = this.$$("#structuredQuestion_" + this.index);
     if (!item || value == null) return;
     this.draft = value;

@@ -4,7 +4,7 @@ import "@material/web/button/filled-button.js";
 import "@material/web/button/text-button.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 import "../yp-magic-text/yp-magic-text.js";
-import type { YpStructuredQuestionEdit } from "./yp-structured-question-edit.js";
+import type { StructuredDraftAnswer, YpStructuredQuestionEdit } from "./yp-structured-question-edit.js";
 import "./yp-structured-question-edit.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
@@ -30,10 +30,10 @@ export class YpSurveyGroup extends YpBaseElement {
   structuredQuestions: Array<YpStructuredQuestionData> | undefined;
 
   @property({ type: Array })
-  structuredAnswers: Array<YpStructuredAnswer> | undefined;
+  structuredAnswers: StructuredDraftAnswer[] | undefined;
 
   @property({ type: Array })
-  initiallyLoadedAnswers: Array<YpStructuredAnswer> | undefined;
+  initiallyLoadedAnswers: StructuredDraftAnswer[] | undefined;
 
   liveQuestionIds: Array<number> = [];
 
@@ -195,7 +195,7 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   _serializeAnswers() {
-    this.structuredAnswers = this.visibleFields.flatMap(editor => editor.getAnswer(true) ?? []);
+    this.structuredAnswers = this.visibleFields.flatMap(editor => editor.getDraftAnswer() ?? []);
   }
 
   private get current() {
@@ -224,7 +224,9 @@ export class YpSurveyGroup extends YpBaseElement {
     this.surveySubmitError = undefined;
     try {
       const confirmed = await window.serverApi.postSurvey(group.id, {
-        structuredAnswers: this.structuredAnswers,
+        // Only the API uses comma-delimited checkboxes. Keep the saved draft
+        // lossless if submission fails or the response is lost.
+        structuredAnswers: fields.flatMap(editor => editor.getAnswer(true) ?? []),
       });
       if (!confirmed) throw new Error("Unconfirmed survey");
       if (draft) this._clearState(draft);
@@ -300,10 +302,13 @@ export class YpSurveyGroup extends YpBaseElement {
       const answers: unknown = JSON.parse(raw ?? "null");
       if (!Array.isArray(answers)) return;
       const safe = answers.filter(answer => !this.isPasswordAnswer(answer?.uniqueId));
-      this.initiallyLoadedAnswers = this.structuredAnswers = safe.filter(answer =>
-        typeof answer?.uniqueId === "string" && this.liveUniqueIds.includes(answer.uniqueId) &&
-        ["string", "number", "boolean"].includes(typeof answer.value)
-      );
+      this.initiallyLoadedAnswers = this.structuredAnswers = safe.filter(answer => {
+        if (typeof answer?.uniqueId !== "string" || !this.liveUniqueIds.includes(answer.uniqueId)) return false;
+        if (!Array.isArray(answer.value)) return ["string", "number", "boolean"].includes(typeof answer.value);
+        const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[answer.uniqueId]];
+        return question && YpSurveyHelpers.questionType(question) === "checkboxes" &&
+          answer.value.every((choice: unknown) => typeof choice === "string");
+      });
       // Clean older copies without replacing edits made in another tab.
       if (safe.length !== answers.length && storage.getItem(key) === raw) {
         storage.setItem(key, JSON.stringify(safe));
