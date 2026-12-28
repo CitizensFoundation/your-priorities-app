@@ -1,6 +1,7 @@
 var express = require("express");
 var router = express.Router();
 var models = require("../models/index.cjs");
+const { savePostContribution } = require("../utils/savePostContribution.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -999,9 +1000,9 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
       screen_width: req.body.screen_width,
     },
   });
-  point
-    .save()
-    .then(function () {
+  return savePostContribution(models, res, point)
+    .then(function (saved) {
+      if (!saved) return;
       log.info("Point Created", {
         pointId: point ? point.id : -1,
         context: "create",

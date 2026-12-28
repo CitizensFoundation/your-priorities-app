@@ -2,6 +2,7 @@ var express = require("express");
 const { Op } = require("sequelize");
 var router = express.Router();
 var models = require("../models/index.cjs");
+const { savePostContribution } = require("../utils/savePostContribution.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -2610,7 +2611,8 @@ router.post(
                     ip_address: req.clientIp,
                   });
                 }
-                endorsement.save().then(function () {
+                return savePostContribution(models, res, endorsement).then(function (saved) {
+                  if (!saved) return;
                   log.info("Endorsements Created", {
                     endorsementId: endorsement ? endorsement.id : -1,
                     userId: req.user ? req.user.id : -1,
@@ -2810,7 +2812,8 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
                 else if (endorsement.value < 0) oldEndorsementValue = -1;
                 endorsement.value = 0;
                 //endorsement.deleted = true;
-                endorsement.save().then(function () {
+                return savePostContribution(models, res, endorsement).then(function (saved) {
+                  if (!saved) return;
                   if (oldEndorsementValue > 0) {
                     changePostCounter(
                       req,
