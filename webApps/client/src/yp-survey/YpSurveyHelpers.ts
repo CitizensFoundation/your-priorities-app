@@ -11,6 +11,14 @@ export class YpSurveyHelpers {
     return question.type?.toLowerCase() || "textarea";
   }
 
+  static hasPasswordField(question?: YpStructuredQuestionData) {
+    // A detail is embedded in the same answer as its sibling choices.
+    const passwordDetail = (option: YpCheckboxData) =>
+      option.isSpecify && option.subType?.toLowerCase() === "password";
+    return question?.subType?.toLowerCase() === "password" ||
+      !!question?.checkboxes?.some(passwordDetail) || !!question?.radioButtons?.some(passwordDetail);
+  }
+
   static isInputField(question: YpStructuredQuestionData) {
     return inputTypes.has(this.questionType(question));
   }

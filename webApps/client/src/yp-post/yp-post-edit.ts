@@ -1334,8 +1334,14 @@ export class YpPostEdit extends YpEditBase {
         this.submitDisabled = false;
         return;
       }
-      if (validate && !form.validate()) {
+      const saveOffline = !navigator.onLine && this.new && this.group &&
+        !this.uploadedAudioId && !this.uploadedVideoId && !this.hasPasswordQuestions;
+      if ((validate || saveOffline) && !form.validate()) {
         this.fire("yp-form-invalid");
+        return;
+      }
+      if (saveOffline) {
+        this.saveOfflineIdea(form, ownerId);
         return;
       }
       (this.$$("#spinner") as Progress).hidden = false;
@@ -1581,30 +1587,34 @@ export class YpPostEdit extends YpEditBase {
     this.removeListener("yp-form-error", this._formError);
   }
 
+  private get hasPasswordQuestions() {
+    return this.group?.configuration.structuredQuestionsJson?.some(YpSurveyHelpers.hasPasswordField) ||
+      this.structuredQuestions?.some(YpSurveyHelpers.hasPasswordField);
+  }
+
+  private saveOfflineIdea(form: YpForm, ownerId: number) {
+    this.submitDisabled = false;
+    const group = this.group!;
+    const body = form.encodeFormBody();
+    const fields = new URLSearchParams(body);
+    const saved = window.appGlobals.offline.save({
+      kind: "post", targetId: group.id, method: "POST", body,
+      groupName: group.name,
+      summary: [fields.get("name"), fields.get("description")].filter(Boolean).join(" · "),
+    }, ownerId);
+    if (!saved) {
+      this._showErrorDialog(this.t("pendingSaveFailed"));
+      return;
+    }
+    this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
+    YpNavHelpers.redirectTo(`/group/${group.id}`);
+  }
+
   _formError(event?: CustomEvent) {
     this.submitDisabled = false;
     const spinner = this.$$("#spinner");
     if (spinner) spinner.hidden = true;
-    const detail = event?.detail;
-    const owner = window.appUser.user?.id;
-    if (detail?.offline && this.new && this.group && owner &&
-        detail.url === `/posts/${this.group.id}` && typeof detail.body === "string" &&
-        !this.uploadedAudioId && !this.uploadedVideoId) {
-      const fields = new URLSearchParams(detail.body);
-      const saved = window.appGlobals.offline.save({
-        kind: "post", targetId: this.group.id, method: "POST", body: detail.body,
-        groupName: this.group.name,
-        summary: [fields.get("name"), fields.get("description")].filter(Boolean).join(" · "),
-      }, owner);
-      if (saved) {
-        this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
-        YpNavHelpers.redirectTo(`/group/${this.group.id}`);
-        return;
-      }
-      this._showErrorDialog(this.t("pendingSaveFailed"));
-    } else {
-      this._showErrorDialog(this.t(detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
-    }
+    this._showErrorDialog(this.t(event?.detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
   }
 
   _showErrorDialog(errorText: string) {
@@ -1817,7 +1827,7 @@ export class YpPostEdit extends YpEditBase {
     const answers = await this._collectStructuredAnswers();
     this.structuredAnswersJson = JSON.stringify(answers);
     await this.updateComplete;
-    this.submit();
+    await this.submit();
   }
 
   async _submitWithStructuredQuestionsString() {
@@ -2328,6 +2338,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   saveSurveyAnswersToLocalStorage() {
+    if (this.hasPasswordQuestions) return;
     localStorage.setItem(
       this.surveyAnswerLocalstorageKey,
       JSON.stringify(this.structuredAnswersJson)
@@ -2336,6 +2347,7 @@ export class YpPostEdit extends YpEditBase {
 
   async checkSurveyAnswers() {
     setTimeout(() => {
+      if (this.hasPasswordQuestions) return;
       const answersText = localStorage.getItem(
         this.surveyAnswerLocalstorageKey
       );
@@ -2422,6 +2434,8 @@ export class YpPostEdit extends YpEditBase {
         pointFor: "",
         categoryId: undefined,
       } as YpPostData;
+      this.structuredAnswersJson = "";
+      this.structuredAnswersString = "";
       this.location = undefined;
       this.selectedCategoryArrayId = undefined;
       this.selectedCategoryId = undefined;

@@ -735,7 +735,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   private answerChanged(value: YpStructuredAnswer["value"] = this.getAnswer(true)?.value ?? "") {
     this.draft = this.questionType === "checkboxes" ? this.checkedChoices() : value;
-    const detail = { value };
+    const detail = YpSurveyHelpers.hasPasswordField(this.question) ? {} : { value };
     this.fire("yp-answer-content-changed", detail);
     clearTimeout(this.debunceChangeEventTimer);
     this.debunceChangeEventTimer = setTimeout(() => {

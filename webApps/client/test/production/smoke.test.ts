@@ -713,6 +713,73 @@ test("an idea waits for both its image and its document before saving", async t 
   }
 });
 
+test("a password detail stays in the live idea while offline and is sent only on online retry", async t => {
+  const { state, page, go } = await fixture(t);
+  state.userId = 7;
+  Object.assign(state.group.configuration, {
+    structuredQuestionsJson: [{ uniqueId: "access", type: "checkboxes", text: "Access",
+      checkboxes: [{ text: "Enter code", isSpecify: true, subType: "password" }] }],
+    hideNewPointOnNewIdea: true,
+  });
+  await go("/group/1/new_post", ".specifyInput");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 1);
+  await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
+  const writes = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  const secret = "private-test-answer";
+  await page.setOfflineMode(true);
+  try {
+    await page.waitForFunction(() => !navigator.onLine);
+    const result = await page.evaluate(async secret => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      const events: unknown[] = [];
+      const record = (event: Event) => events.push((event as CustomEvent).detail);
+      const types = ["yp-answer-content-changed", "yp-answer-content-changed-debounced", "yp-form-error"];
+      types.forEach(type => document.addEventListener(type, record));
+      try {
+        const name = editor.$$("#name") as HTMLInputElement;
+        name.value = "Crossing";
+        name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        const question = editor.$$("yp-structured-question-edit")!;
+        Object.assign(question, { debounceTimeMs: 0 });
+        const box = question.shadowRoot!.querySelector("md-checkbox")!;
+        box.checked = true;
+        box.dispatchEvent(new Event("change"));
+        const detail = question.shadowRoot!.querySelector(".specifyInput") as HTMLInputElement;
+        detail.value = secret;
+        detail.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 0));
+        await editor.customSubmit();
+        return { events, retained: detail.value === secret, error: editor.validationErrorMessage,
+          pending: window.appGlobals.offline.pending().length,
+          persisted: [localStorage, sessionStorage].some(store => JSON.stringify(store).includes(secret)) };
+      } finally {
+        types.forEach(type => document.removeEventListener(type, record));
+      }
+    }, secret);
+    assert.equal(JSON.stringify(result.events).includes(secret), false);
+    assert.deepEqual(result.events.at(-1), { offline: true });
+    assert.ok(result.events.length >= 3);
+    assert.equal(result.pending, 0);
+    assert.equal(result.persisted, false);
+    assert.equal(result.retained, true);
+    assert.match(result.error!, /offline/i);
+    assert.equal(writes().length, 0);
+    assert.equal(new URL(page.url()).pathname, "/group/1/new_post");
+  } finally {
+    await page.setOfflineMode(false);
+  }
+  await page.waitForFunction(() => navigator.onLine);
+  await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+  await page.waitForFunction(() => location.pathname === "/post/44");
+  assert.equal(writes().length, 1);
+  assert.deepEqual(JSON.parse(new URLSearchParams(writes()[0].body).get("structuredAnswersJson")!), [
+    { uniqueId: "access", value: "Enter code:" + secret },
+  ]);
+  assert.equal(await page.evaluate(secret =>
+    [localStorage, sessionStorage].some(store => JSON.stringify(store).includes(secret)), secret), false);
+});
+
 test("an offline legacy idea keeps its answers and credits the author once on manual send", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;

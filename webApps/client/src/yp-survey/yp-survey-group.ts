@@ -260,12 +260,7 @@ export class YpSurveyGroup extends YpBaseElement {
 
   private isPasswordAnswer(id: string) {
     const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[id]];
-    // A detail field is embedded in one answer with all sibling choices.
-    // The legacy string has no safe way to remove just the password.
-    const passwordDetail = (option: YpCheckboxData) =>
-      option.isSpecify && option.subType?.toLowerCase() === "password";
-    return question?.subType?.toLowerCase() === "password" ||
-      question?.checkboxes?.some(passwordDetail) || question?.radioButtons?.some(passwordDetail);
+    return YpSurveyHelpers.hasPasswordField(question);
   }
 
   private persistDraft() {

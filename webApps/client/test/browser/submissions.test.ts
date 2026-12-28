@@ -1059,7 +1059,7 @@ it("fires one error on the submitting form and preserves input across retries", 
   expect(first.querySelector("input")!.value).to.equal("A & B");
   setOnline(false);
   await first.submit();
-  expect(errors[1]).to.eql({ offline: true, url: "/posts/8", body: "name=A%20%26%20B" });
+  expect(errors[1]).to.eql({ offline: true });
 });
 
 class LifetimeProbe extends YpBaseElement {

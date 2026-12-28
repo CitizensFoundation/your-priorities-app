@@ -281,14 +281,17 @@ export class YpForm extends YpBaseElement {
     return json;
   }
 
+  encodeFormBody(json: Record<string, string> = this.serializeForm()) {
+    return Object.keys(json)
+      .map(key => encodeURIComponent(key) + '=' + encodeURIComponent(json[key]))
+      .join('&');
+  }
+
   async _makeAjaxRequest(json: Record<string, string>): Promise<boolean> {
     if (this.submitting || !this._form) return false;
     const url = this._form.getAttribute('action');
     const method = this._form.getAttribute('method')?.toUpperCase() || 'GET';
     const headers = { ...this.headers, 'content-type': 'application/x-www-form-urlencoded' };
-    const body = Object.keys(json)
-      .map(key => encodeURIComponent(key) + '=' + encodeURIComponent(json[key]))
-      .join('&');
 
     this.submitting = true;
     this.fire('yp-form-submit');
@@ -299,11 +302,11 @@ export class YpForm extends YpBaseElement {
       }
       const creatingPost = method === 'POST' && /^\/posts\/\d+$/.test(url);
       if (!navigator.onLine) {
-        // Only the post editor may save a draft. Never broadcast credentials.
-        this.fire('yp-form-error', creatingPost ? { offline: true, url, body } : { offline: true });
+        // Composed events can be observed outside the editor.
+        this.fire('yp-form-error', { offline: true });
         return false;
       }
-      const result = await window.serverApi.submitForm(url, method, headers, body);
+      const result = await window.serverApi.submitForm(url, method, headers, this.encodeFormBody(json));
       if (!result || result.error || result.isError || (creatingPost && !result.id)) {
         this.fire('yp-form-error', result?.error || result?.isError ? { response: result } : {});
         return false;
