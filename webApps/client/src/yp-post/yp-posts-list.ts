@@ -452,17 +452,11 @@ export class YpPostsList extends YpBaseElement {
     const current = this.posts?.find(item => item.id === postId);
     if (!postId || !current) return;
     const cache = window.appGlobals.cache;
-    const connection = this.connectionSignal;
     const query = this.activeQuery;
     await cache.refreshPostRatings(postId, () => window.serverApi.getPost(postId), post => {
       if (query !== this.activeQuery || !this.posts?.includes(current)) return;
-      if (connection.aborted || cache.cachedPostItem === current) {
-        // Navigation can hand this exact row to the detail view before the GET finishes.
-        cache.updatePostRatings(current, post);
-      } else {
-        this.posts = this.posts.map(item => item === current ? post : item);
-        cache.updatePostInCache(post);
-      }
+      // Even an active row can have newer point counts or edits than this snapshot.
+      cache.updatePostRatings(current, post);
     });
   }
 

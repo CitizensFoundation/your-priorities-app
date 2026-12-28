@@ -126,7 +126,7 @@ it("adopts updated rating data from an equally long list when the group reconnec
   const request = cache.getCurrentPostListRequestForGroup(1)!;
   const posts = cache.currentPostListForGroup[1];
   const parent = el.parentElement!;
-  // The first refresh in the list already gave it a separate array.
+  // A reconnected list can hold a separate array.
   el.posts = [...posts];
   let finish!: (post: YpPostData) => void;
   window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
@@ -196,12 +196,45 @@ it("ignores a late rating from a previous account while the group is cached", as
   }
 });
 
+it("merges delayed ratings without replacing newer content or confirmed point counts in the active list", async () => {
+  const el = await list();
+  const data = page([1], 3);
+  const current = data.posts[0];
+  current.group_id = 1;
+  requests[0].reply(data);
+  await waitUntil(() => el.moreToLoad);
+  const cache = window.appGlobals.cache;
+  const request = cache.getCurrentPostListRequestForGroup(1);
+  let finish!: (post: YpPostData) => void;
+  window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
+  const loading = el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
+  const ratings = [{ averageRating: 3.5, count: 2 }];
+  const snapshot = { ...current, counter_points: 3, public_data: { ratings } } as YpPostData;
+  Object.assign(current, { name: "Edited idea", counter_points: 4, public_data: { tags: "keep" } });
+  const row = { ...current, name: "Navigation copy" };
+  const detail = { ...current, name: "Detail copy" };
+  cache.setCurrentPostListForGroup(1, [row], request);
+  cache.postItemsCache[1] = detail;
+  finish(snapshot);
+  await loading;
+  expect(el.posts?.[0]).to.equal(current);
+  expect(cache.currentPostListForGroup[1][0]).to.equal(row);
+  expect(cache.getPostFromCache(1)).to.equal(detail);
+  expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
+  expect([current.name, row.name, detail.name]).to.eql(["Edited idea", "Navigation copy", "Detail copy"]);
+  for (const post of [current, row, detail]) {
+    expect(post.counter_points).to.equal(4);
+    expect(post.public_data).to.eql({ tags: "keep", ratings });
+  }
+});
+
 it("applies only the latest rating refresh per idea to the list and both caches", async () => {
   const el = await list();
   requests[0].reply(page([1, 2], 4));
   await waitUntil(() => el.moreToLoad);
   const cache = window.appGlobals.cache;
   const listRequest = cache.getCurrentPostListRequestForGroup(1);
+  const originals = [...el.posts!];
   const replies: ((post?: YpPostData) => void)[] = [];
   window.serverApi.getPost = () => new Promise(resolve => replies.push(resolve));
   const refresh = (id: number) => el._refreshPost(new CustomEvent("refresh", { detail: { id } }));
@@ -220,9 +253,11 @@ it("applies only the latest rating refresh per idea to the list and both caches"
   replies[0](rated(1, 1));
   await old;
   for (const post of [first, second]) {
-    expect(el.posts?.[post.id - 1]).to.equal(post);
-    expect(cache.getPostFromCache(post.id)).to.equal(post);
-    expect(cache.currentPostListForGroup[1][post.id - 1]).to.equal(post);
+    const original = originals[post.id - 1];
+    expect(el.posts?.[post.id - 1]).to.equal(original);
+    expect(cache.getPostFromCache(post.id)).to.equal(original);
+    expect(cache.currentPostListForGroup[1][post.id - 1]).to.equal(original);
+    expect(original.public_data?.ratings).to.eql(post.public_data?.ratings);
   }
   expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(listRequest);
 
@@ -232,8 +267,8 @@ it("applies only the latest rating refresh per idea to the list and both caches"
   await failed;
   replies[3](rated(1, 2));
   await superseded;
-  expect(el.posts?.[0]).to.equal(first);
-  expect(cache.getPostFromCache(1)).to.equal(first);
+  expect(el.posts?.[0]).to.equal(originals[0]);
+  expect(cache.getPostFromCache(1).public_data?.ratings).to.eql(first.public_data?.ratings);
 });
 
 it("keeps refreshed ratings through detail pagination and returning to the list", async () => {
@@ -247,8 +282,9 @@ it("keeps refreshed ratings through detail pagination and returning to the list"
   const rated = { ...posts[0], group_id: 1, public_data: { ...posts[0].public_data!, ratings: [rating] } };
   window.serverApi.getPost = async () => rated;
   await el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
-  expect(el.posts?.[0]).to.equal(rated);
-  expect(cache.getPostFromCache(1)).to.equal(rated);
+  expect(el.posts?.[0]).to.equal(posts[0]);
+  expect(cache.getPostFromCache(1)).to.equal(posts[0]);
+  expect(posts[0].public_data?.ratings).to.eql([rating]);
   expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
   expect(request.nextOffset).to.equal(2);
   const parent = el.parentElement!;
