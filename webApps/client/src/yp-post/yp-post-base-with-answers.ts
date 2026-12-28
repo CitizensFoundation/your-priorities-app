@@ -1,6 +1,6 @@
 import { property } from "lit/decorators.js";
 import type { YpBaseElement } from "../common/yp-base-element.js";
-import { textFromFormattedContent } from "../common/sanitizeContent.js";
+import { structuredAnswerPreview } from "./idea-preview.js";
 import { YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 type Constructor<T> = new (...args: any[]) => T;
@@ -157,9 +157,8 @@ export const YpPostBaseWithAnswers = <T extends Constructor<YpBaseElement>>(supe
         const text = typeof answer.value === "boolean"
           ? this.t(answer.value ? "yes" : "no") : String(answer.value);
         if (preview) {
-          const label = textFromFormattedContent(question.text);
-          const answerText = question.richTextAllowed ? textFromFormattedContent(text) : text;
-          output += `${label}: ${answerText} `;
+          const summary = structuredAnswerPreview(question, text);
+          if (summary) output += summary + " ";
           if (output.length > 272) break;
           continue;
         }

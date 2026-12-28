@@ -19,6 +19,7 @@ import { LazyViews } from "../common/LazyViews.js";
 import "../common/yp-emoji-selector.js";
 
 import { registerAuthorEndorsement } from "./endorsement.js";
+import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
@@ -1596,11 +1597,10 @@ export class YpPostEdit extends YpEditBase {
     this.submitDisabled = false;
     const group = this.group!;
     const body = form.encodeFormBody();
-    const fields = new URLSearchParams(body);
     const saved = window.appGlobals.offline.save({
       kind: "post", targetId: group.id, method: "POST", body,
       groupName: group.name,
-      summary: [fields.get("name"), fields.get("description")].filter(Boolean).join(" · "),
+      summary: pendingIdeaSummary(body, this.structuredQuestions, key => this.t(key)),
     }, ownerId);
     if (!saved) {
       this._showErrorDialog(this.t("pendingSaveFailed"));

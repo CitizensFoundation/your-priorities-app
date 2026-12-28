@@ -509,6 +509,66 @@ describe("offline review", () => {
     expect(shadow.textContent).not.to.match(/undefined|private|fingerprint/);
   });
 
+  it("distinguishes older fixed-title ideas by visible answers and the initial argument only", async () => {
+    const group = idea().Group;
+    Object.assign(group, { id: 8 });
+    group.configuration.structuredQuestionsJson = [
+      { uniqueId: "rich", text: "<em>Area &amp; need</em>", type: "textArea", richTextAllowed: true },
+      { uniqueId: "plain", text: "Note", type: "textField" },
+      { uniqueId: "hidden", text: "Private", type: "textField", hiddenToUser: true },
+      { uniqueId: "secret", text: "Access", type: "checkboxes", checkboxes: [
+        { text: "Code", isSpecify: true, subType: "password" },
+      ] },
+    ];
+    window.appGlobals.currentGroup = group;
+    for (const [place, point] of [["Park", "More shade"], ["Lake", "Safer paths"]]) {
+      const body = new URLSearchParams({
+        name: "Same title", pointFor: point, pointValCode: "private code", referrer: "private URL",
+        structuredAnswersJson: JSON.stringify([
+          { uniqueId: "rich", value: "<p>" + place + " &amp; trees</p><script>private script</script>" },
+          { uniqueId: "plain", value: "<b>literal</b>" },
+          { uniqueId: "plain", value: { metadata: "private data" } },
+          { uniqueId: "hidden", value: "private answer" },
+          { uniqueId: "secret", value: "Code:password-value" },
+          { uniqueId: "unknown", value: "private unknown" },
+        ]),
+      }).toString();
+      expect(offline.save({ kind: "post", targetId: 8, method: "POST", summary: "Same title", body }, account)).to.be.true;
+    }
+    const originals = offline.pending();
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const shadow = ui.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>(".review")!.click();
+    await ui.updateComplete;
+    const rows = [...shadow.querySelectorAll("dialog[open] li")].map(row => row.textContent!);
+    expect(rows).to.have.length(2);
+    expect(rows.some(text => text.includes("Area & need: Park & trees") && text.includes("More shade"))).to.be.true;
+    expect(rows.some(text => text.includes("Area & need: Lake & trees") && text.includes("Safer paths"))).to.be.true;
+    expect(rows.every(text => text.includes("Note: <b>literal</b>"))).to.be.true;
+    expect(shadow.querySelector("li b, li script, li em")).to.equal(null);
+    expect(shadow.textContent).not.to.match(/private|password-value|referrer|pointValCode|uniqueId|\[object Object\]/i);
+    expect(offline.pending()).to.eql(originals);
+  });
+
+  it("shows the argument but never raw answers for older drafts without a usable schema", async () => {
+    for (const data of ['[{"uniqueId":"old","value":"private"}]', "private malformed JSON"]) {
+      const body = new URLSearchParams({ name: "Proposal", pointFor: "Quieter traffic", structuredAnswersJson: data });
+      expect(offline.save({ kind: "post", targetId: 8, method: "POST", summary: "Proposal",
+        body: body.toString() }, account)).to.be.true;
+    }
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const shadow = ui.shadowRoot!;
+    expect([...shadow.querySelectorAll("li")].every(row => row.textContent!.includes("Quieter traffic"))).to.be.true;
+    expect(shadow.textContent).not.to.include("private");
+    window.appGlobals.currentGroup = { ...idea().Group, id: 8, configuration: {
+      structuredQuestionsJson: [{ uniqueId: "new", type: "textField", text: "New" }],
+    } };
+    ui.requestUpdate();
+    await ui.updateComplete;
+    expect(shadow.querySelectorAll("li")).to.have.length(2);
+    expect(shadow.textContent).not.to.include("private");
+  });
+
   it("isolates destination numbers in right-to-left names, including older moved drafts", async () => {
     for (const groupId of [8, 9]) {
       const targetId = 40 + groupId;

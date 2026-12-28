@@ -3,6 +3,7 @@ import { customElement, state } from "lit/decorators.js";
 import { join } from "lit/directives/join.js";
 import { repeat } from "lit/directives/repeat.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
+import { pendingIdeaSummary } from "../yp-post/idea-preview.js";
 
 @customElement("yp-pending-submissions")
 export class YpPendingSubmissions extends YpBaseElement {
@@ -99,8 +100,13 @@ export class YpPendingSubmissions extends YpBaseElement {
     }
 
     let title: string;
+    let summary = item.summary;
     if (item.kind === "post") {
       title = this.t("pendingPost");
+      const { currentGroup, cache } = window.appGlobals;
+      const group = currentGroup?.id === item.targetId ? currentGroup : cache?.groupItemsCache[item.targetId];
+      summary = pendingIdeaSummary(item.body, group?.configuration?.structuredQuestionsJson,
+        key => this.t(key), item.summary);
     } else {
       // The queue validates the target and JSON before returning a point or vote.
       const { value, postId, audioId, videoId } = JSON.parse(item.body);
@@ -125,7 +131,7 @@ export class YpPendingSubmissions extends YpBaseElement {
     return html`
       <strong>${title}</strong>
       <p class="destination">${join(details, " · ")}</p>
-      ${item.summary ? html`<p dir="auto">${item.summary}</p>` : nothing}
+      ${summary ? html`<p dir="auto">${summary}</p>` : nothing}
     `;
   }
 

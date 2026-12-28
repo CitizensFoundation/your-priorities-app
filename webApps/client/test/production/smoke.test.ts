@@ -1044,6 +1044,56 @@ test("a password detail stays in the live idea while offline and is sent only on
     [localStorage, sessionStorage].some(store => JSON.stringify(store).includes(secret)), secret), false);
 });
 
+test("offline ideas with a fixed title show visible answers after reload", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  Object.assign(state.group.configuration, {
+    hideNameInputAndReplaceWith: "Street proposal",
+    structuredQuestionsJson: [
+      { uniqueId: "where", type: "textField", text: "<em>Street &amp; area</em>" },
+      { uniqueId: "private", type: "textField", text: "Private question", hiddenToUser: true },
+      { uniqueId: "agree", type: "checkbox", text: "Supports trial" },
+      { uniqueId: "count", type: "numberField", text: "Cars" },
+    ],
+  });
+  await go("/group/1/new_post", "#structuredQuestion_0");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 4);
+  await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
+  await page.setOfflineMode(true);
+  try {
+    await page.waitForFunction(() => !navigator.onLine);
+    await page.evaluate(async () => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      for (const [selector, value] of [
+        ["#structuredQuestion_0", "School <b>road</b>"], ["#structuredQuestion_1", "Hidden answer"],
+        ["#structuredQuestion_3", "0"],
+      ]) {
+        const input = window.findYP<HTMLInputElement>(selector, editor.shadowRoot!)[0];
+        input.value = value;
+        input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+      await editor.customSubmit();
+    });
+    await page.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
+  } finally {
+    await page.setOfflineMode(false);
+  }
+  // No question configuration is available here. The saved preview must stand alone.
+  await go("/domain/1", "button.review");
+  await signedIn(page);
+  await click(page, "button.review");
+  const preview = await pendingPreview(page);
+  assert.match(preview, /Street proposal/);
+  assert.match(preview, /Street & area: School <b>road<\/b>/);
+  assert.match(preview, /Supports trial: No/);
+  assert.match(preview, /Cars: 0/);
+  assert.doesNotMatch(preview, /Private question|Hidden answer|postBaseId|structuredAnswersJson|uniqueId/);
+  assert.equal(await page.evaluate(() => window.findYP("dialog[open] li p b").length), 0);
+  const fields = new URLSearchParams(await page.evaluate(() => window.appGlobals.offline.pending()[0].body));
+  assert.match(fields.get("structuredAnswersJson")!, /Hidden answer/);
+});
+
 test("an offline legacy idea keeps its answers and credits the author once on manual send", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;
