@@ -452,12 +452,10 @@ export class YpPostsList extends YpBaseElement {
     const current = this.posts?.find(item => item.id === postId);
     if (!postId || !current) return;
     const cache = window.appGlobals.cache;
-    const query = this.activeQuery;
-    await cache.refreshPostRatings(postId, () => window.serverApi.getPost(postId), post => {
-      if (query !== this.activeQuery || !this.posts?.includes(current)) return;
-      // Even an active row can have newer point counts or edits than this snapshot.
-      cache.updatePostRatings(current, post);
-    });
+    // A sort or filter can replace the row while the request is in flight.
+    // The cache checks the account and read order, then merges only ratings.
+    await cache.refreshPostRatings(postId, () => window.serverApi.getPost(postId),
+      post => cache.updatePostRatings(current, post));
   }
 
   _getPostLink(post: YpPostData) {

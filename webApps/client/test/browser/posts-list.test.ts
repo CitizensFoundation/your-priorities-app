@@ -174,6 +174,45 @@ it("updates a rating shared with an open post while its list is detached", async
   expect(el.posts?.[0].public_data?.ratings).to.eql(ratings);
 });
 
+for (const change of ["sort", "reload", "filter out"]) {
+  it(`merges confirmed ratings after a list replacement (${change})`, async () => {
+    const el = await list();
+    const original = page([1, 2]);
+    const current = original.posts[0];
+    current.group_id = 1;
+    requests[0].reply(original);
+    await waitUntil(() => el.posts?.length === 2);
+    const cache = window.appGlobals.cache;
+    const selected = cache.cachedPostItem = { ...current, name: "Detail selection" };
+    let finish!: (post: YpPostData) => void;
+    window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
+    const loading = el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
+    if (change === "reload") void el.refreshGroupFromFilter();
+    else if (change === "sort") el.filter = "top";
+    else el.searchingFor = "playground";
+    await el.updateComplete;
+    const next = page(change === "filter out" ? [2] : [2, 1], 5);
+    const row = next.posts[1];
+    if (row) Object.assign(row, { name: "Newer row", group_id: 1, counter_points: 7, public_data: { tags: "new" } });
+    requests[1].reply(next);
+    await waitUntil(() => el.posts?.[0].id === 2);
+    const request = cache.getCurrentPostListRequestForGroup(1);
+    const ratings = [{ count: 3, averageRating: 4 }];
+    finish({ ...current, counter_points: 1, public_data: { ratings } } as YpPostData);
+    await loading;
+    expect(cache.getPostFromCache(1)).to.equal(current);
+    expect(current.public_data?.ratings).to.eql(ratings);
+    expect(selected.public_data?.ratings).to.eql(ratings);
+    expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
+    expect(el.posts).to.eql(next.posts);
+    expect(next.posts[0].public_data).to.equal(undefined);
+    if (row) {
+      expect(row.public_data).to.eql({ tags: "new", ratings });
+      expect([row.name, row.counter_points]).to.eql(["Newer row", 7]);
+    }
+  });
+}
+
 it("ignores a late rating from a previous account while the group is cached", async () => {
   const el = await list();
   requests[0].reply(page([1]));
