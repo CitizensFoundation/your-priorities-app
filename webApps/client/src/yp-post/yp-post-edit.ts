@@ -1331,7 +1331,9 @@ export class YpPostEdit extends YpEditBase {
     const current = () => this.isConnected && this.new && this.group?.id === groupId &&
       this.activeUploads === 0 && this.formElement === form;
     try {
-      return await withOnlineGroupVote({ ownerId, groupId, signal: this.connectionSignal, current }, async (settings, active) => {
+      return await withOnlineGroupVote({
+        ownerId, groupId, signal: this.connectionSignal, current,
+      }, async ({ settings, active }) => {
         const reason = checkIdeaSubmission(groupId, settings);
         if (reason) {
           this._showErrorDialog(this.t(reason === "limit" ? "pendingIdeaLimit" :

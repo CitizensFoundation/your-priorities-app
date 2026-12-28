@@ -5,7 +5,7 @@ import { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import { YpCache } from "../../src/yp-app/YpCache.js";
 import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
-import { YpOffline } from "../../src/yp-app/YpOffline.js";
+import { groupVoteLockName, YpOffline } from "../../src/yp-app/YpOffline.js";
 import type { YpForm } from "../../src/common/yp-form.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import type { YpPointActions } from "../../src/yp-point/yp-point-actions.js";
@@ -419,6 +419,33 @@ describe("confirmed votes", () => {
     expect(offline.pending()).to.be.empty;
     expect(el.isEndorsed).to.be.true;
   });
+
+  for (const replaced of [false, true]) {
+    it(`cleans up only the confirmed vote revision before yielding a contended group lock (replaced: ${replaced})`, async () => {
+      const post = idea();
+      post.Group.configuration.maxNumberOfGroupVotes = 2;
+      currentGroupVotes(2);
+      const el = await actions(post);
+      expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+      let reply!: (response: Response) => void;
+      window.fetch = () => new Promise(resolve => { reply = resolve; });
+      const voting = el.generateEndorsement(1);
+      await waitUntil(() => !!reply);
+      if (replaced) {
+        expect(offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+      }
+      const before = offline.pending();
+      // Another tab's next operation must see the queue after confirmation,
+      // even if the browser immediately grants it the same lock.
+      const next = navigator.locks.request(groupVoteLockName(account, 8), () => offline.pending());
+      reply(Response.json(vote()));
+      const seen = await next;
+      await voting;
+      expect(el.isEndorsed).to.be.true;
+      expect(seen).to.eql(replaced ? before : []);
+      expect(offline.pending()).to.eql(seen);
+    });
+  }
 
   it("does not repeat an online vote or undo another tab's new selection", async () => {
     const post = idea();

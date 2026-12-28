@@ -53,19 +53,25 @@ export function groupVoteLockName(ownerId: number, groupId: number) {
   return `${prefix}${ownerId}-group-${groupId}`;
 }
 
+export interface OnlineGroupVote {
+  settings: YpGroupConfiguration;
+  active: () => boolean;
+  lock?: Lock | null;
+}
+
 // Hold the same lock as pending submissions from the fresh allowance read
 // through the confirmed write. A queued action may outlive its view or account.
 export async function withOnlineGroupVote(
   { ownerId, groupId, postId, signal, current }: {
     ownerId: number; groupId: number; postId?: number; signal: AbortSignal; current: () => boolean;
   },
-  submit: (settings: YpGroupConfiguration, active: () => boolean) => Promise<boolean>
+  submit: (reservation: OnlineGroupVote) => Promise<boolean>
 ) {
   const appUser = window.appUser;
   const account = appUser.user;
   const active = () => !signal.aborted && navigator.onLine && window.appUser === appUser &&
     appUser.user === account && account?.id === ownerId && current();
-  const send = async () => {
+  const send = async (lock?: Lock | null) => {
     if (!active()) return false;
     const check = appUser.trackEndorsementChanges();
     let settings: YpGroupConfiguration;
@@ -83,7 +89,7 @@ export async function withOnlineGroupVote(
     } finally {
       check.stop();
     }
-    return active() && submit(settings, active);
+    return active() && submit({ settings, active, lock });
   };
   try {
     return navigator.locks
@@ -220,7 +226,7 @@ export class YpOffline extends YpCodeBase {
       ? groupVoteLockName(item.ownerId, groupId) : item.key;
   }
 
-  async discard(item: YpPendingSubmission): Promise<boolean> {
+  async discard(item: YpPendingSubmission, heldLock?: Lock | null): Promise<boolean> {
     const remove = () => {
       if (this.sending.has(item.key) || !this.isCurrent(item)) return false;
       localStorage.removeItem(item.key);
@@ -228,10 +234,11 @@ export class YpOffline extends YpCodeBase {
       return true;
     };
     try {
-      // Never queue a discard behind a send. Its recovery record may be
-      // the only indication that the server received the submission.
-      if (!navigator.locks) return remove();
-      return await navigator.locks.request(this.lockName(item), { ifAvailable: true },
+      // A confirmed online vote can clear its exact revision before handing
+      // the group lock to the next tab. Manual discards never wait behind a send.
+      const name = this.lockName(item);
+      if (!navigator.locks || heldLock?.name === name) return remove();
+      return await navigator.locks.request(name, { ifAvailable: true },
         lock => !!lock && remove());
     } catch {
       return false;

@@ -4,7 +4,7 @@ import {
   groupVoteLimit, isConfirmedVote, voteBlockedByLimit, votePending,
 } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
-import { checkVote, withOnlineGroupVote } from "../yp-app/YpOffline.js";
+import { checkVote, type OnlineGroupVote, withOnlineGroupVote } from "../yp-app/YpOffline.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -625,11 +625,15 @@ export class YpPostActions extends YpBaseElement {
       const earlier = offline?.pending().find(
         item => item.kind === "vote" && item.targetId === post.id
       );
-      const send = async (settings?: YpGroupConfiguration) => {
-        if (settings) {
-          const reason = checkVote({ targetId: post.id, groupId, method }, value, settings);
+      const send = async (reservation?: OnlineGroupVote) => {
+        const complete = async () => {
+          if (earlier) await offline.discard(earlier, reservation?.lock);
+          return true;
+        };
+        if (reservation) {
+          const reason = checkVote({ targetId: post.id, groupId, method }, value, reservation.settings);
           // Never toggle a vote that another tab already made or changed.
-          if (reason === "recorded") return true;
+          if (reason === "recorded") return complete();
           if (reason) {
             this.voteMessage = reason === "limit" ? "pendingLimit" : "voteFailed";
             return false;
@@ -642,16 +646,16 @@ export class YpPostActions extends YpBaseElement {
           return false;
         }
         confirmVote(result, post);
-        return true;
+        return complete();
       };
-      const confirmed = limited
-        ? await withOnlineGroupVote({
-            ownerId, groupId, postId: post.id, signal,
-            current: () => current() && this.isConnected && !this.allDisabled && !this.votingDisabled,
-          }, send)
-        : await send();
-      // Discard acquires the group lock itself and checks the exact revision.
-      if (confirmed && earlier) await offline.discard(earlier);
+      if (limited) {
+        await withOnlineGroupVote({
+          ownerId, groupId, postId: post.id, signal,
+          current: () => current() && this.isConnected && !this.allDisabled && !this.votingDisabled,
+        }, send);
+      } else {
+        await send();
+      }
     } catch {
       if (current()) this.voteMessage = "voteFailed";
     } finally {
