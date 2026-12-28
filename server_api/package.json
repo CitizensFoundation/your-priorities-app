@@ -192,7 +192,7 @@
     "publish_live_with_copy": "npm run build:dev && node scripts/copyDeclarations.ts && npm pack && node repack && node publish.js https://registry.npmjs.org/",
     "publish_live": "npm run build:dev && npm run test:aoi && npm pack && node repack && node publish.js https://registry.npmjs.org/",
     "publish_local": "npm run build;npm pack && node repack && node publish.js http://localhost:4873",
-    "test": "node --test ./src/tests/*.test.cjs && npm run test:aoi && npm run test:live-workflows",
+    "test": "node --test ./src/tests/*.test.cjs && node --import tsx --test ./src/tests/*.test.ts && npm run test:aoi && npm run test:live-workflows",
     "test:aoi": "node --experimental-strip-types --test --test-isolation=none test/aoi-analysis.test.ts",
     "start": "nodemon -e ts ts-out/server.js",
     "watch-start": "DEBUG=router:* tsc --outDir ./ts-out -w & nodemon -q ./ts-out/server.js",
