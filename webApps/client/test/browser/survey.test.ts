@@ -275,6 +275,54 @@ describe("Standalone surveys", () => {
     });
   }
 
+  it("keeps a numbered anonymous user's answers in this tab across account changes", async () => {
+    const previous = window.appUser.user;
+    const draftKey = "yp-survey-v2-42-721";
+    const account = { id: 42, profile_data: { isAnonymousUser: true } } as YpUserData;
+    const previousGroup = window.appGlobals.currentAnonymousGroup;
+    const previousAnonymous = window.appGlobals.currentAnonymousUser;
+    const get = window.serverApi.getSurveyGroup;
+    const group = surveyGroup(721);
+    group.configuration.allowAnonymousUsers = true;
+    window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+    const regular = JSON.stringify([{ uniqueId: "location", value: "Account answer" }]);
+    try {
+      localStorage.setItem(draftKey, regular);
+      window.appUser.user = undefined;
+      window.appGlobals.currentAnonymousUser = account;
+      const form = await loadSurvey();
+      expect(window.appUser.user).to.equal(account);
+      expect(field(form, 1).getAnswer()?.value).to.equal("");
+      const detail = field(form, 1).$$("#structuredQuestion_1") as HTMLInputElement;
+      detail.value = "Tab answer";
+      detail.dispatchEvent(new InputEvent("input"));
+      // Change the same profile before the editor's debounce timer has run.
+      account.profile_data!.isAnonymousUser = false;
+      form.fireGlobal("yp-logged-in", account);
+      await waitUntil(() => field(form, 1)?.getAnswer()?.value === "Account answer");
+      expect(localStorage.getItem(draftKey)).to.equal(regular);
+      expect(JSON.parse(sessionStorage.getItem(draftKey)!)).to.deep.include({
+        uniqueId: "location", value: "Tab answer",
+      });
+      expect(sessionStorage.getItem(key)).to.equal(null);
+
+      const parent = form.parentElement!;
+      form.remove();
+      account.profile_data!.isAnonymousUser = true;
+      parent.append(form);
+      await waitUntil(() => field(form, 1)?.getAnswer()?.value === "Tab answer");
+      form._saveState();
+      expect(localStorage.getItem(draftKey)).to.equal(regular);
+      form.remove();
+    } finally {
+      window.appUser.user = previous;
+      window.appGlobals.currentAnonymousGroup = previousGroup;
+      window.appGlobals.currentAnonymousUser = previousAnonymous;
+      window.serverApi.getSurveyGroup = get;
+      sessionStorage.removeItem(draftKey);
+    }
+  });
+
   it("ignores superseded requests and offers a retry when a group is missing", async () => {
     const originalGet = window.serverApi.getSurveyGroup;
     const gets: { resolve: (result: unknown) => void; signal?: AbortSignal }[] = [];

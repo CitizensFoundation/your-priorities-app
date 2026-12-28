@@ -47,6 +47,12 @@ export class YpSurveyGroup extends YpBaseElement {
   @state() private loadFailed = false;
   private request?: AbortController;
   private owner?: number;
+  private anonymousOwner = false;
+
+  private get sameOwner() {
+    const user = window.appUser?.user;
+    return this.owner === user?.id && this.anonymousOwner === !!user?.profile_data?.isAnonymousUser;
+  }
 
   protected override willUpdate(changed: Map<PropertyKey, unknown>) {
     super.willUpdate(changed);
@@ -59,7 +65,7 @@ export class YpSurveyGroup extends YpBaseElement {
     this.addListener("yp-answer-content-changed", this.onAnswerChange);
     this.addListener("yp-answer-content-changed-debounced", this._saveState);
     this.addGlobalListener("yp-logged-in", this.accountChanged);
-    if (this.hasUpdated && (this.owner !== window.appUser?.user?.id || !this.surveyGroup)) {
+    if (this.hasUpdated && (!this.sameOwner || !this.surveyGroup)) {
       void this._getSurveyGroup();
     }
   }
@@ -71,7 +77,7 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   private accountChanged = () => {
-    if (this.owner !== window.appUser?.user?.id) void this._getSurveyGroup();
+    if (!this.sameOwner) void this._getSurveyGroup();
   };
 
   static override get styles() {
@@ -193,8 +199,7 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   private get current() {
-    return this.surveyGroup && this.surveyGroup.id === this.surveyGroupId &&
-      this.owner === window.appUser?.user?.id;
+    return this.surveyGroup && this.surveyGroup.id === this.surveyGroupId && this.sameOwner;
   }
 
   async _submit() {
@@ -250,7 +255,7 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   private get draftStorage() {
-    return this.owner == null ? sessionStorage : localStorage;
+    return this.owner == null || this.anonymousOwner ? sessionStorage : localStorage;
   }
 
   _saveState() {
@@ -317,13 +322,16 @@ export class YpSurveyGroup extends YpBaseElement {
     this.surveyGroup = this.structuredQuestions = this.structuredAnswers = this.initiallyLoadedAnswers = undefined;
     this.surveySubmitError = undefined;
     this.loadFailed = this.surveyCompleted = this.sending = this.dirty = false;
-    this.owner = window.appUser?.user?.id;
+    // Keep the storage choice with the draft, even if the profile changes in place.
+    const user = window.appUser?.user;
+    this.owner = user?.id;
+    this.anonymousOwner = !!user?.profile_data?.isAnonymousUser;
     if (!id || !this.isConnected) return;
 
     const { signal } = this.request = new AbortController();
     try {
       const result = await window.serverApi.getSurveyGroup(id, signal);
-      if (signal.aborted || this.surveyGroupId !== id || this.owner !== window.appUser?.user?.id) return;
+      if (signal.aborted || this.surveyGroupId !== id || !this.sameOwner) return;
       const group: YpGroupData = result?.surveyGroup ?? result;
       const questions = group?.configuration?.structuredQuestionsJson;
       if (group?.id !== id || !Array.isArray(questions) || !questions.length) {
@@ -350,7 +358,7 @@ export class YpSurveyGroup extends YpBaseElement {
       await this.updateComplete;
       if (!signal.aborted) this.updateBranches();
     } catch {
-      if (!signal.aborted && this.surveyGroupId === id) this.loadFailed = true;
+      if (!signal.aborted && this.surveyGroupId === id && this.sameOwner) this.loadFailed = true;
     }
   }
 
@@ -381,6 +389,8 @@ export class YpSurveyGroup extends YpBaseElement {
       }
 
       window.appGlobals.setAnonymousGroupStatus(this.surveyGroup);
+      // Restoring a guest can synchronously start a new survey request.
+      if (!this.current) return;
       window.appGlobals.setRegistrationQuestionGroup(this.surveyGroup);
 
       if (
