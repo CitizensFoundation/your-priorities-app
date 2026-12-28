@@ -737,7 +737,11 @@ describe("offline review", () => {
       return Response.json({ id: 45, group_id: 8, user_id: account });
     };
     window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: "1" });
-    expect(await offline.send(item)).to.equal("limit");
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const shadow = ui.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>(".review")!.click();
+    shadow.querySelector<HTMLButtonElement>("dialog[open] li button")!.click();
+    await waitUntil(() => shadow.querySelector('[role="status"]')?.textContent?.trim() === "pendingIdeaLimit");
     expect(offline.pending()).to.eql([item]);
     expect(writes).to.be.empty;
     window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: "0" });
