@@ -282,6 +282,15 @@ export class WorkflowVmRuntime {
     this.requireOpen();
     return z.boolean().parse(check.current);
   }
+  private async legacyStatus(location: Location, runId: string) {
+    const result = await this.api(
+      `/vm/groups/${location.groupId}/runs/${runId}/status`,
+      { runId },
+      AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10_000)]),
+    );
+    this.requireOpen();
+    return z.string().parse(result.status);
+  }
   private async execute(
     operation: string,
     value: Record<string, unknown>,
@@ -552,7 +561,21 @@ export class WorkflowVmRuntime {
       const recorded = !running && await this.pathExists(path.join(directory, "active.json"));
       if (running || recorded) {
         const attemptId = control === "resume" ? preparationId : value.controlId;
-        if (!await this.ownsCommand(location, runId, control, attemptId))
+        if (attemptId === undefined && control !== "resume") {
+          // Older APIs commit the stop state before dispatch. Only an
+          // explicitly marked legacy execution can use that narrower proof.
+          const marker = await this.recordedExecution(directory);
+          const expected = control === "pause" ? "paused" : "cancelled";
+          if (
+            marker?.legacyGroupId !== location.groupId ||
+            (running && marker.executionId !== running.executionId) ||
+            await this.legacyStatus(location, runId) !== expected
+          ) throw new Error(`Cannot verify this ${control} attempt. Retry with the updated API.`);
+        } else if (control === "resume" && !preparationId) {
+          // Running status alone cannot distinguish a delayed resume from
+          // the newer execution it would stop.
+          throw new Error("Cannot verify this resume attempt. Pause the run first, then resume.");
+        } else if (!await this.ownsCommand(location, runId, control, attemptId))
           return { runId, operation: control, accepted: false };
       }
       // A budget pause can arrive while Docker --rm is removing the old container.
@@ -964,15 +987,25 @@ export class WorkflowVmRuntime {
         },
         this.shutdown.signal,
       );
+      const legacy = preparationId === undefined;
+      // A rolled-back API may already have recorded this execution. Recover
+      // the checkpoint just as we would if the acknowledgement were lost.
+      if (!legacy && typeof decision.launch !== "boolean")
+        throw new Error("The workflow API did not return a launch decision");
       // A pause or cancellation may have reached the API before this command
       // arrived here. Keep prepared inputs for resume without spawning Docker.
-      if (decision.launch === false || this.shutdown.signal.aborted) {
+      if (
+        this.shutdown.signal.aborted || decision.launch === false ||
+        (legacy && await this.legacyStatus(location, run.id) !== "running")
+      ) {
         socket.close();
         return false;
       }
       await writeFile(
         path.join(directory, "active.json"),
-        JSON.stringify({ executionId }),
+        // Use the current launch attempt, never the initial run.json, since
+        // a later tagged resume can reuse a legacy checkpoint.
+        JSON.stringify({ executionId, ...(legacy && { legacyGroupId: location.groupId }) }),
         { mode: 0o600, flush: true },
       );
       // Shutdown owns the pending recovery receipt. No await separates this
@@ -1022,7 +1055,7 @@ export class WorkflowVmRuntime {
         await this.reportPendingRecovery(pending);
         // Keep the marker until the recovery is durable. Only remove our
         // own marker if Docker failed synchronously before creating a child.
-        if (await this.recordedExecutionId(directory) === executionId)
+        if ((await this.recordedExecution(directory))?.executionId === executionId)
           await unlink(path.join(directory, "active.json")).catch(() => undefined);
       }
       throw error;
@@ -1158,9 +1191,9 @@ export class WorkflowVmRuntime {
       throw error;
     }
   }
-  private async recordedExecutionId(
+  private async recordedExecution(
     directory: string,
-  ): Promise<string | undefined> {
+  ): Promise<{ executionId: string; legacyGroupId?: number } | undefined> {
     try {
       const marker = JSON.parse(
         await readFile(path.join(directory, "active.json"), {
@@ -1168,9 +1201,8 @@ export class WorkflowVmRuntime {
           flag: constants.O_RDONLY | constants.O_NOFOLLOW,
         }),
       );
-      return typeof marker?.executionId === "string"
-        ? marker.executionId
-        : undefined;
+      if (typeof marker?.executionId === "string" && marker.executionId)
+        return { executionId: marker.executionId, legacyGroupId: marker.legacyGroupId };
     } catch {
       // A legacy or interrupted marker write must not prevent container cleanup.
       return undefined;
@@ -1248,7 +1280,7 @@ export class WorkflowVmRuntime {
         if (!z.string().uuid().safeParse(runId).success) continue;
         const directory = path.join(root, runId);
         if (!(await this.pathExists(path.join(directory, "active.json")))) continue;
-        const executionId = await this.recordedExecutionId(directory);
+        const executionId = (await this.recordedExecution(directory))?.executionId;
         // Stop only a container recorded by this host. Never restart spending automatically.
         let pauseUnconfirmed = false;
         try {

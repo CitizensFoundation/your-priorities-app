@@ -30,12 +30,27 @@ type Approval = {
   method: string;
   params: Record<string, YpWorkflowJson>;
 };
-type LaunchAttempt = { runId?: string; afterEvent: number; superseded?: boolean };
+type LaunchAttempt = {
+  runId?: string;
+  afterEvent: number;
+  awaitingResume?: string;
+  superseded?: boolean;
+};
+
+function resumeReplyTimeoutMs(run: YpWorkflowRun) {
+  // Allow the full controlRun dispatch window plus time for the HTTP reply.
+  // An interrupted rebuild may queue behind an unconfirmed preparation.
+  const stopped = run.pauseUnconfirmed === false && run.pendingResumeExecutionId === undefined;
+  const dispatchMs = run.preparationInterrupted ? (stopped ? 1 : 2) * 15 * 60_000 : 120_000;
+  return dispatchMs + 15_000;
+}
+
 @customElement("yp-live-workflow")
 export class YpLiveWorkflow extends LitElement {
   @property({ type: Number }) groupId!: number;
   @state() private snapshot?: YpWorkflowSnapshot;
   @state() private error = "";
+  @state() private refreshError?: { message: string; throughEvent: number };
   @state() private working = false;
   @state() private pendingLaunch?: LaunchAttempt;
   @state() private stopping = false;
@@ -107,6 +122,7 @@ export class YpLiveWorkflow extends LitElement {
   private cursor = 0;
   private refreshSequence = 0;
   private appliedRefresh = 0;
+  private latestRefreshOutcome = 0;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private userChanged = (event: Event) => {
     this.loggedInUser =
@@ -849,6 +865,8 @@ export class YpLiveWorkflow extends LitElement {
       this.agentSaving = false;
       this.uploadProgress = 0;
       this.appliedRefresh = ++this.refreshSequence;
+      this.latestRefreshOutcome = this.appliedRefresh;
+      this.refreshError = undefined;
       this.stream?.close();
       this.stream = undefined;
       this.cursor = 0;
@@ -919,18 +937,23 @@ export class YpLiveWorkflow extends LitElement {
   }
   private async refresh() {
     const groupId = this.groupId;
-    // Launch, stop and stream refreshes can overlap. Keep the latest applied
-    // response even when two snapshots have the same workspace event cursor.
+    const { signal } = this.groupRequests;
+    const throughEvent = this.cursor;
     const sequence = ++this.refreshSequence;
-    const stale = () => this.groupId !== groupId || sequence < this.appliedRefresh;
+    const currentGroup = () => !signal.aborted && this.groupId === groupId;
     try {
       const snapshot = await this.api.request<YpWorkflowSnapshot>();
-      if (
-        stale() ||
-        (this.workspace?.id === snapshot.workspace.id &&
-          snapshot.workspace.nextEvent < this.workspace.nextEvent)
-      ) return;
+      // A request issued first can finish reading the newer workspace state.
+      // Only use request order to break ties or compare different workspaces.
+      const advance = this.workspace?.id === snapshot.workspace.id
+        ? snapshot.workspace.nextEvent - this.workspace.nextEvent : 0;
+      if (!currentGroup() || advance < 0 || (advance === 0 && sequence < this.appliedRefresh)) return;
       this.appliedRefresh = sequence;
+      this.latestRefreshOutcome = Math.max(this.latestRefreshOutcome, sequence);
+      // An older GET may still contain useful data without covering the
+      // event that prompted a later failed refresh.
+      if (this.refreshError && snapshot.workspace.nextEvent >= this.refreshError.throughEvent)
+        this.refreshError = undefined;
       if (snapshot.workspace.revision !== this.snapshot?.workspace.revision)
         this.firecrawlBalances = {};
       // Keep the run and its final agent messages visible when it releases the active lock.
@@ -958,16 +981,21 @@ export class YpLiveWorkflow extends LitElement {
       this.missing = false;
       if (!this.stream && this.isConnected) this.connect();
     } catch (error) {
-      if (stale()) return;
-      this.appliedRefresh = sequence;
-      this.error = error instanceof Error ? error.message : "Cannot load workflow";
+      // An error supersedes older errors, but never a pending snapshot.
+      if (!currentGroup() || sequence < this.latestRefreshOutcome) return;
+      this.latestRefreshOutcome = sequence;
+      this.refreshError = {
+        message: error instanceof Error ? error.message : "Cannot load workflow",
+        throughEvent,
+      };
       this.missing = error instanceof LiveWorkflowApiError && error.status === 404;
       if (this.missing) {
+        const stillMissing = () => currentGroup() && this.missing && sequence === this.latestRefreshOutcome;
         try {
           const { admin } = await this.api.request<{ admin: boolean }>("/access");
-          if (!stale()) this.mayCreate = admin;
+          if (stillMissing()) this.mayCreate = admin;
         } catch {
-          if (!stale()) this.mayCreate = false;
+          if (stillMissing()) this.mayCreate = false;
         }
       }
     }
@@ -981,10 +1009,8 @@ export class YpLiveWorkflow extends LitElement {
     const run = snapshot.runs.find((item) => item.id === attempt.runId);
     if (!run) return;
     if (run.status === "paused" && run.pauseUnconfirmed === false) {
-      // An unrelated refresh can still show the pause from before the resume.
-      const previous = this.snapshot?.runs.find((item) => item.id === run.id);
-      if (!attempt.superseded && previous?.status === "paused" &&
-          previous.pauseUnconfirmed === false && previous.executionId === run.executionId) return;
+      // This might still be the previous pause, even with a newer cursor.
+      if (attempt.awaitingResume) return;
     } else if (run.id === snapshot.workspace.activeRunId ||
                !["cancelled", "completed", "failed"].includes(run.status)) return;
     this.pendingLaunch = undefined;
@@ -1024,10 +1050,19 @@ export class YpLiveWorkflow extends LitElement {
       : {};
   }
   private event(event: YpWorkflowEvent) {
-    // A second client can pause before this tab sees an intermediate running snapshot.
+    // Only our own committed resume establishes a new baseline. A confirmed
+    // pause after that event can use the same execution ID as before.
     const attempt = this.pendingLaunch;
-    if (attempt?.runId && event.data.runId === attempt.runId && event.seq > attempt.afterEvent &&
-        event.type === "run.pause.confirmed") attempt.superseded = true;
+    if (attempt?.runId && event.data.runId === attempt.runId && event.seq > attempt.afterEvent) {
+      if (event.type === "run.resume" && attempt.awaitingResume &&
+          event.data.resumeRequestId === attempt.awaitingResume) {
+        attempt.afterEvent = event.seq;
+        delete attempt.awaitingResume;
+        if (this.snapshot) this.releaseStoppedLaunch(this.snapshot);
+      } else if (event.type === "run.pause.confirmed" && !attempt.awaitingResume) {
+        attempt.superseded = true;
+      }
+    }
     if (event.type === "asset.deleted")
       this.forgetAsset(String(event.data.assetId));
     if (
@@ -1581,16 +1616,33 @@ export class YpLiveWorkflow extends LitElement {
   ) {
     const attempt = operation === "resume" ? this.launchAttempt(run.id) : undefined;
     const { signal } = this.groupRequests;
+    let api = this.api;
+    let replyTimer: ReturnType<typeof setTimeout> | undefined;
+    if (attempt) {
+      attempt.awaitingResume = crypto.randomUUID();
+      body = { ...body, resumeRequestId: attempt.awaitingResume };
+      const request = new AbortController();
+      api = new LiveWorkflowApi(this.groupId, AbortSignal.any([signal, request.signal]));
+      // Older APIs omit the request ID. An untagged event can belong to
+      // another tab, so only this request's own deadline ends the wait.
+      replyTimer = setTimeout(() => {
+        if (signal.aborted || this.pendingLaunch !== attempt || !attempt.awaitingResume) return;
+        this.pendingLaunch = undefined;
+        request.abort();
+        this.error = "Resume confirmation timed out. Processing may have started. Check the run status before retrying.";
+        void this.refresh();
+      }, resumeReplyTimeoutMs(run));
+    }
     await this.action(async () => {
       if (!attempt && this.pendingLaunch?.runId === run.id) this.pendingLaunch.superseded = true;
       try {
-        await this.api.request(`/runs/${run.id}/${operation}`, "POST", body);
+        await api.request(`/runs/${run.id}/${operation}`, "POST", body);
       } catch (error) {
         // The run can change state while the server waits for the VM.
         if (!signal.aborted && (!attempt || this.pendingLaunch === attempt)) await this.refresh();
         throw error;
       }
-    }, attempt ?? "stopping");
+    }, attempt ?? "stopping").finally(() => clearTimeout(replyTimer));
   }
   private async resume(event: Event, run: YpWorkflowRun) {
     event.preventDefault();
@@ -1630,11 +1682,14 @@ export class YpLiveWorkflow extends LitElement {
             : html`<p>A group administrator needs to set up this workflow.</p>`
         }
       </section>`;
+    const errors = html`
+      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+      ${this.refreshError ? html`<p class="error" role="alert">
+        ${this.refreshError.message}
+        <button @click=${() => this.refresh()}>${this.snapshot ? "Retry refresh" : "Retry"}</button>
+      </p>` : nothing}`;
     if (!this.snapshot)
-      return this.error
-        ? html`<p class="error" role="alert">${this.error}</p>
-            <button @click=${() => this.refresh()}>Retry</button>`
-        : html`<p>Loading live workflow…</p>`;
+      return this.error || this.refreshError ? errors : html`<p>Loading live workflow…</p>`;
     const state = this.workspace!,
       permissions = this.snapshot.permissions;
     const views = new Map(Object.entries(this.snapshot.packageViewsBySource ?? {}));
@@ -1702,7 +1757,7 @@ export class YpLiveWorkflow extends LitElement {
             : nothing
         }
       </div>
-      ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
+      ${errors}
       <div class="layout ${analyzer ? "analyzer" : ""}">
         ${this.renderChat()}
         <section class="panel">

@@ -693,6 +693,7 @@ export class LiveWorkflowsController {
         req.body.budgetMicros,
         req.body.nodeBudgets,
         req.body.nodeRecordBudgets,
+        z.string().uuid().optional().parse(req.body.resumeRequestId),
       );
       return { ok: true };
     });

@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
 import { expectedIdahoResultFields } from "./manual/interactiveBrowserIdaho.js";
+import { workflowCommandTimeoutMs, workflowPreparationTimeoutMs } from "../runner/modelLimits.js";
 
 // Let a delayed response handler and Lit's update finish before checking the UI.
 async function finishResponse(page: Page, request: Request) {
@@ -2163,6 +2164,133 @@ test("switching workflow groups discards a pending trial draft before it can sta
   }
 });
 
+for (const outcome of ["recovery", "decline"] as const) {
+  test(`a batched resume ${outcome} releases a stalled request without an execution change`, async ({ page, request }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    await bar.getByRole("button", { name: "pause", exact: true }).click();
+    await expect(resume).toBeEnabled();
+    const reply = Promise.withResolvers<void>();
+    const path = "**/runs/*/resume";
+    await page.route(path, async (route) => {
+      const { resumeRequestId } = route.request().postDataJSON();
+      await request.post("/__fixture/resume-stopped", { data: { declined: outcome === "decline", resumeRequestId } });
+      await reply.promise;
+      await route.fulfill({ status: 409, json: { error: "Late resume reply" } });
+    });
+    try {
+      const original = page.waitForRequest(path);
+      await resume.click();
+      const pending = await original;
+      await expect(resume).toBeDisabled();
+      await expect(resume).toBeEnabled();
+      await expect(bar).toContainText("paused");
+      const finished = finishResponse(page, pending);
+      reply.resolve();
+      await finished;
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    } finally {
+      reply.resolve();
+    }
+  });
+}
+
+for (const outcome of ["recovery", "decline", "legacy recovery"] as const) {
+  test(`another tab's resume ${outcome} cannot release a delayed resume POST`, async ({ page, request }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    await bar.getByRole("button", { name: "pause", exact: true }).click();
+    await expect(resume).toBeEnabled();
+    const dispatch = Promise.withResolvers<void>();
+    const path = "**/runs/*/resume";
+    await page.route(path, async (route) => {
+      await dispatch.promise;
+      await route.fulfill({ status: 409, json: { error: "Unable to dispatch this resume" } });
+    });
+    try {
+      const pending = page.waitForRequest(path);
+      await resume.click();
+      await pending;
+      // A different attempt stopped before this request reached the API.
+      await request.post("/__fixture/resume-stopped", { data: {
+        declined: outcome === "decline",
+        resumeRequestId: outcome === "legacy recovery" ? undefined : "ba245ab9-fbdd-453d-997a-44fdb1464011",
+      } });
+      const { snapshot } = await (await request.get("/__fixture")).json();
+      await expect.poll(() => page.locator("yp-live-workflow").evaluate((element) => {
+        const workflow = element as unknown as {
+          cursor: number; snapshot: YpWorkflowSnapshot;
+        };
+        return Math.min(workflow.cursor, workflow.snapshot.workspace.nextEvent);
+      })).toBeGreaterThanOrEqual(snapshot.workspace.nextEvent);
+      await expect(resume).toBeDisabled();
+      dispatch.resolve();
+      await expect(page.getByRole("alert")).toContainText("Unable to dispatch this resume");
+      await expect(resume).toBeEnabled();
+    } finally {
+      dispatch.resolve();
+    }
+  });
+}
+
+for (const [phase, allowance] of [
+  ["checkpoint", workflowCommandTimeoutMs],
+  ["rebuild", workflowPreparationTimeoutMs],
+  ["queued rebuild", 2 * workflowPreparationTimeoutMs],
+] as const) {
+  test(`an untagged ${phase} resume has a bounded wait after a confirmed pause`, async ({ page, request }) => {
+    await page.clock.install();
+    const bar = page.getByRole("region", { name: "Run status" });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    const validate = page.getByRole("button", { name: /^Validate .* changes$/ });
+    const group = "**/api/live-workflows/groups/1";
+    let submissions = 0;
+    if (phase !== "checkpoint") await page.route(group, async (route) => {
+      const response = await route.fetch();
+      const snapshot = await response.json() as YpWorkflowSnapshot;
+      const active = snapshot.runs.find((r) => r.id === snapshot.workspace.activeRunId)!;
+      if (!submissions && active.status === "paused") {
+        active.preparationInterrupted = true;
+        active.pauseUnconfirmed = phase === "queued rebuild";
+      }
+      await route.fulfill({ response, json: snapshot });
+    });
+    await bar.getByRole("button", { name: "pause", exact: true }).click();
+    await expect(resume).toBeEnabled();
+    const reply = Promise.withResolvers<void>();
+    const path = "**/runs/*/resume";
+    await page.route(path, async (route) => {
+      submissions++;
+      // The older API commits the resume and emits only its run ID.
+      const body = route.request().postDataJSON();
+      delete body.resumeRequestId;
+      const response = await route.fetch({ postData: body });
+      await reply.promise;
+      await route.fulfill({ response });
+    });
+    try {
+      const post = page.waitForRequest(path);
+      await resume.click();
+      await expect(bar).toContainText("running");
+      await request.post((await post).url().replace(/resume$/, "pause"));
+      await expect(bar).toContainText("paused");
+      // Unidentified events cannot prove this tab submitted the resume.
+      await page.clock.fastForward(allowance - 5_000);
+      await expect(resume).toBeDisabled();
+      await Promise.all([
+        page.waitForResponse(group, { timeout: 5_000 }),
+        page.clock.fastForward(35_000),
+      ]);
+      await expect(validate).toBeEnabled();
+      await expect(resume).toBeEnabled();
+      await expect(page.getByRole("alert")).toContainText("Resume confirmation timed out");
+      expect(submissions).toBe(1);
+    } finally {
+      reply.resolve();
+    }
+  });
+}
+
 test("a confirmed pause frees a hanging resume without its reply clearing the next launch", async ({ page }) => {
   const bar = page.getByRole("region", { name: "Run status" });
   const pause = bar.getByRole("button", { name: "pause", exact: true });
@@ -2209,6 +2337,109 @@ test("a confirmed pause frees a hanging resume without its reply clearing the ne
     second.resolve();
   }
 });
+
+test("a failed pause and refresh keep separate errors and allow a read-only retry", async ({ page }) => {
+  const bar = page.getByRole("region", { name: "Run status" });
+  let pauses = 0;
+  let failRead = false;
+  await page.route("**/runs/*/pause", async (route) => {
+    pauses++;
+    await route.fetch();
+    failRead = true;
+    await route.fulfill({ status: 503, json: { error: "Pause acknowledgement lost" } });
+  });
+  await page.route("**/api/live-workflows/groups/1", (route) => failRead
+    ? route.fulfill({ status: 503, json: { error: "Status refresh failed" } })
+    : route.continue());
+  await bar.getByRole("button", { name: "pause", exact: true }).click();
+  const actionError = page.getByRole("alert").filter({ hasText: "Pause acknowledgement lost" });
+  const refreshError = page.getByRole("alert").filter({ hasText: "Status refresh failed" });
+  await expect(actionError).toBeVisible();
+  await expect(refreshError).toBeVisible();
+  await expect(bar).toContainText("running");
+  failRead = false;
+  await page.getByRole("button", { name: "Retry refresh" }).click();
+  await expect(bar).toContainText("paused");
+  await expect(refreshError).toHaveCount(0);
+  await expect(actionError).toBeVisible();
+  expect(pauses).toBe(1);
+});
+
+test("a stale running snapshot cannot clear a failed completion refresh", async ({ page, request }) => {
+  const bar = page.getByRole("region", { name: "Run status" });
+  const alert = page.getByRole("alert");
+  const captured = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let held = false;
+  let failing = true;
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    if (!held) {
+      held = true;
+      const response = await route.fetch();
+      captured.resolve();
+      await release.promise;
+      return route.fulfill({ response });
+    }
+    if (failing) return route.fulfill({ status: 503, json: { error: "Could not refresh completed run" } });
+    return route.continue();
+  });
+  const delayed = page.locator("yp-live-workflow").evaluate((element) =>
+    (element as unknown as { refresh(): Promise<void> }).refresh());
+  try {
+    await captured.promise;
+    await request.post("/__fixture/complete");
+    await expect(alert).toContainText("Could not refresh completed run");
+    release.resolve();
+    await delayed;
+    await expect(bar).toContainText("running");
+    await expect(alert).toContainText("Could not refresh completed run");
+    failing = false;
+    await page.getByRole("button", { name: "Retry refresh" }).click();
+    await expect(bar).toContainText("completed");
+    await expect(alert).toHaveCount(0);
+  } finally {
+    release.resolve();
+    await delayed;
+  }
+});
+
+for (const outcome of ["fails", "returns an older cursor"] as const) {
+  test(`a delayed final snapshot wins when an overlapping refresh ${outcome}`, async ({ page, request }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const { snapshot: previous } = await (await request.get("/__fixture")).json();
+    const captured = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let held = false;
+    await page.route("**/api/live-workflows/groups/1", async (route) => {
+      if (!held) {
+        const response = await route.fetch();
+        const snapshot = await response.json() as YpWorkflowSnapshot;
+        if (snapshot.workspace.activeRunId) return route.fulfill({ response });
+        held = true;
+        captured.resolve();
+        await release.promise;
+        return route.fulfill({ response });
+      }
+      await route.fulfill(outcome === "fails"
+        ? { status: 503, json: { error: "Temporary refresh failure" } }
+        : { json: previous });
+    });
+    try {
+      await request.post("/__fixture/complete");
+      await captured.promise;
+      await page.locator("yp-live-workflow").evaluate((element) =>
+        (element as unknown as { refresh(): Promise<void> }).refresh());
+      if (outcome === "fails") await expect(page.getByRole("alert")).toContainText("Temporary refresh failure");
+      await expect(bar).toContainText("running");
+      release.resolve();
+      await expect(bar).toContainText("completed");
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
 for (const stop of ["pause", "cancel"] as const) {
   test(`a stale launch snapshot cannot overwrite a successful ${stop}`, async ({ page }) => {
     const bar = page.getByRole("region", { name: "Run status" });

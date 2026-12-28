@@ -572,6 +572,7 @@ test("shutdown reports an uncertain stop and retains the marker when Docker fail
 for (const outcome of ["removed", "absent", "unavailable"] as const) {
   test(`a failed Docker client exit requires container cleanup (${outcome})`, async (t) => {
     const { vm, run, root, workspaceId, start, send } = await processingFixture(t);
+    Object.assign(run, { preparationId: randomUUID() });
     const actor = { userId: 10, admin: false };
     const marker = path.join(root, ".processing", workspaceId, run.id, "active.json");
     // Use a real child process as the Docker CLI. The daemon is simulated separately.
@@ -627,6 +628,7 @@ for (const outcome of ["removed", "absent", "unavailable"] as const) {
 
 test("a Docker client exit during an unsuccessful stop leaves the marker for a pause retry", async (t) => {
   const { vm, run, workspaceId, root, start, send } = await processingFixture(t);
+  Object.assign(run, { preparationId: randomUUID() });
   const marker = path.join(root, ".processing", workspaceId, run.id, "active.json");
   await writeFile(path.join(root, "no-docker"), `#!${process.execPath}\nsetTimeout(() => {}, 5000)`,
     { mode: 0o700 });
@@ -795,6 +797,93 @@ test("a superseded rebuild cannot rewrite a newer paused checkpoint", async (t) 
   });
 });
 
+test("a legacy API launch acknowledgement cannot override a stop during preparation", async (t) => {
+  const { vm, run, workspaceId, root, start } = await processingFixture(t);
+  vm.inputs = async () => [];
+  vm.socket = async () => ({ close() {} });
+  vm.api = async (route) => {
+    if (route.endsWith("/events")) return { ok: true };
+    assert.equal(route, `/vm/groups/1/runs/${run.id}/status`);
+    return { status: "paused" };
+  };
+  assert.partialDeepStrictEqual(await start(), { data: { accepted: false } });
+  assert.equal(vm.runs.size, 0);
+  await assert.rejects(stat(path.join(root, ".processing", workspaceId, run.id, "active.json")), { code: "ENOENT" });
+});
+
+for (const operation of ["pause", "cancel"] as const) {
+  test(`a legacy API can ${operation} its live execution during a VM-first upgrade`, async (t) => {
+    const { vm, run, workspaceId, root, start, send } = await processingFixture(t);
+    const marker = path.join(root, ".processing", workspaceId, run.id, "active.json");
+    await writeFile(path.join(root, "no-docker"), `#!${process.execPath}\nsetTimeout(() => {}, 10000)`,
+      { mode: 0o700 });
+    vm.inputs = async () => [];
+    vm.socket = async () => ({ close() {} });
+    let status = "running";
+    vm.api = async (route) => {
+      if (route.endsWith("/events")) return { ok: true };
+      assert.equal(route, `/vm/groups/1/runs/${run.id}/status`);
+      return { status };
+    };
+    type Child = { child: import("node:child_process").ChildProcess; done: Promise<void> };
+    let stops = 0;
+    vm.docker = async (args) => {
+      assert.deepEqual(args, ["stop", "--time", "5", `yp-workflow-run-${run.id}`]);
+      stops++;
+      (vm.runs.get(run.id) as Child).child.kill("SIGTERM");
+      return "";
+    };
+    const control = (operation: string) => send("control", { runId: run.id, operation });
+    await start();
+    const current = vm.runs.get(run.id) as Child;
+    assert.ok(current);
+    // A stale stop or an unidentifiable replacement must not kill a live container.
+    await assert.rejects(control(operation), /Cannot verify/);
+    await assert.rejects(control("resume"), /Cannot verify/);
+    assert.equal(stops, 0);
+    status = operation === "pause" ? "paused" : "cancelled";
+    assert.partialDeepStrictEqual(await control(operation), {
+      data: { [operation === "pause" ? "pauseConfirmed" : "cancelConfirmed"]: true },
+    });
+    await current.done;
+    assert.equal(stops, 1);
+    assert.equal(vm.runs.size, 0);
+    await assert.rejects(stat(marker), { code: "ENOENT" });
+    if (operation === "pause") {
+      status = "running";
+      assert.partialDeepStrictEqual(await control("resume"), { data: { accepted: true } });
+      status = "cancelled";
+      await control("cancel");
+      assert.equal(stops, 2);
+    }
+  });
+}
+
+test("a recorded legacy stop must belong to the current group and agree with the API", async (t) => {
+  const { vm, run, root, workspaceId, send } = await processingFixture(t);
+  const directory = path.join(root, ".processing", workspaceId, run.id);
+  const marker = path.join(directory, "active.json");
+  await mkdir(directory, { recursive: true });
+  const executionId = randomUUID();
+  const save = (legacyGroupId: number) => writeFile(marker, JSON.stringify({ executionId, legacyGroupId }));
+  const pause = () => send("control", { operation: "pause", runId: run.id });
+  let removals = 0;
+  vm.docker = async () => { removals++; return ""; };
+  vm.api = async () => ({ status: "paused" });
+  await save(2);
+  await assert.rejects(pause(), /Cannot verify/);
+  await save(1);
+  vm.api = async () => { throw new Error("API unavailable"); };
+  await assert.rejects(pause(), /API unavailable/);
+  vm.api = async () => ({ status: "running" });
+  await assert.rejects(pause(), /Cannot verify/);
+  assert.equal(removals, 0);
+  vm.api = async () => ({ status: "paused" });
+  await pause();
+  assert.equal(removals, 1);
+  await assert.rejects(stat(marker), { code: "ENOENT" });
+});
+
 test("a resume without authoritative ownership leaves the execution and its marker intact", async (t) => {
   const { vm, run, workspaceId, root, send } = await processingFixture(t);
   const directory = path.join(root, ".processing", workspaceId, run.id);
@@ -866,7 +955,7 @@ test("the VM keeps prepared inputs without launching when the API declines a lat
   ]);
 });
 
-for (const failure of ["lost request", "lost reply", "marker write", "spawn"] as const) {
+for (const failure of ["lost request", "lost reply", "missing decision", "marker write", "spawn"] as const) {
   test(`a launch failure (${failure}) survives an offline API and resumes the prepared checkpoint`, async (t) => {
     const { vm, run, workspaceId, root, start, send } = await processingFixture(t);
     const actor = { userId: 10, admin: false };
@@ -898,10 +987,13 @@ for (const failure of ["lost request", "lost reply", "marker write", "spawn"] as
       if (failure === "lost request") throw new Error("offline");
       const decision = await service.runnerEvent(1, hostId, run.id, body.type, body.data, body.key);
       if (failure === "lost reply") throw new Error("offline");
+      // A rolled-back API can record the execution but omit launch authorization.
+      if (failure === "missing decision") return { ok: true };
       if (failure === "marker write") await mkdir(marker);
       return decision;
     };
     await assert.rejects(start(), failure === "marker write" ? /EISDIR/ :
+      failure === "missing decision" ? /launch decision/ :
       failure === "spawn" ? { code: "ERR_INVALID_ARG_VALUE" } : /offline/);
     assert.equal(closed, true);
     assert.equal(vm.runs.size, 0);

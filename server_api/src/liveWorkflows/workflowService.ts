@@ -1909,6 +1909,7 @@ export class WorkflowService {
     approvedBudget?: number,
     approvedNodeBudgets?: Record<string, number>,
     approvedRecordBudgets?: Record<string, number>,
+    resumeRequestId?: string,
   ) {
     const transition = { id: randomUUID(), operation };
     const command = await this.store.transact(groupId, async (tx) => {
@@ -2094,7 +2095,12 @@ export class WorkflowService {
       else delete run.pauseUnconfirmed;
       await tx.put("run", id, run);
       await tx.put("run-control", id, { ...transition, at: Date.now(), rebuilding, timeoutMs, verifyWithPause });
-      await tx.emit(`run.${stagedOperation}`, { runId: id });
+      // Link the browser request to this commit without letting the client
+      // choose the preparation ID used to authorize VM commands.
+      await tx.emit(`run.${stagedOperation}`, {
+        runId: id,
+        ...(stagedOperation === "resume" && resumeRequestId && { resumeRequestId }),
+      });
       const dispatch = { state: tx.state, timeoutMs, verifyWithPause, needsQueue, wasStopped };
       if (rebuilding) {
         // There may be no run.json, or only part of the input/reuse files.

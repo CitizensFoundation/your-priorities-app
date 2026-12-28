@@ -404,6 +404,19 @@ const server = createServer(async (req, res) => {
         state.activeRunId = run.id;
         emit("run.queued", { runId: run.id });
       }
+      if (url.pathname === "/__fixture/resume-stopped") {
+        // Both events precede the next snapshot. No new execution started.
+        emit("run.resume", { runId: run.id, resumeRequestId: body.resumeRequestId });
+        run.status = "paused";
+        run.pauseUnconfirmed = false;
+        if (body.declined)
+          emit("run.resume.declined", { runId: run.id, operation: "resume" });
+        else
+          emit("run.recovered", {
+            runId: run.id, preparationId: randomUUID(), executionId: randomUUID(),
+            launchFailed: true, pauseUnconfirmed: false,
+          });
+      }
       if (url.pathname === "/__fixture/agent-message") {
         const at = new Date().toISOString();
         run.nodeStates.analyze = {
@@ -634,7 +647,7 @@ const server = createServer(async (req, res) => {
         delete run.pauseUnconfirmed;
         run.budgetMicros = body.budgetMicros;
         run.nodeBudgets = body.nodeBudgets;
-        emit("run.resume", { runId: run.id });
+        emit("run.resume", { runId: run.id, resumeRequestId: body.resumeRequestId });
       }
     } else if (url.pathname === "/__fixture")
       result = { requests, snapshot: snapshot() };

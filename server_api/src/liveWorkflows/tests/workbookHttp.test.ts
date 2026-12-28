@@ -71,8 +71,36 @@ async function vmHttpFixture(t: TestContext) {
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(10_000),
     });
-  return { base, store, post };
+  return { base, store, post, service };
 }
+
+test("the resume event identifies the browser request before dispatch, independently of VM ownership", async (t) => {
+  const { base, store, service } = await vmHttpFixture(t);
+  await store.transact(1, async (tx) => {
+    tx.state.activeRunId = runId;
+    const run = (await tx.get<YpWorkflowRun>("run", runId))!;
+    await tx.put("run", runId, { ...run, status: "paused", pauseUnconfirmed: false });
+  });
+  const resume = (resumeRequestId: string) => fetch(`${base}/api/live-workflows/groups/1/runs/${runId}/resume`, {
+    method: "POST",
+    headers: { origin: process.env.YP_LIVE_WORKFLOW_PUBLIC_ORIGIN ?? base, "content-type": "application/json" },
+    body: JSON.stringify({ resumeRequestId }),
+  });
+  assert.equal((await resume("invalid")).status, 400);
+  assert.deepEqual(await store.events(1, 0), []);
+  const requestId = randomUUID();
+  let event: YpWorkflowEvent | undefined;
+  let preparation: unknown;
+  service.broker.dispatchCommand = async ({ data }) => {
+    event = (await store.events(1, 0)).find((entry) => entry.type === "run.resume");
+    preparation = (data as { preparationId: unknown }).preparationId;
+    return { data: { accepted: false, operation: "resume", runId, pauseConfirmed: true } };
+  };
+  assert.equal((await resume(requestId)).status, 409);
+  assert.deepEqual(event?.data, { runId, resumeRequestId: requestId });
+  assert.equal(typeof preparation, "string");
+  assert.notEqual(preparation, requestId);
+});
 
 test("the VM can verify a pending resume only while that attempt still owns the run", async (t) => {
   const { post, store } = await vmHttpFixture(t);
