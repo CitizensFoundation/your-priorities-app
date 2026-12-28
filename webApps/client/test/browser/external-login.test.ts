@@ -90,6 +90,27 @@ describe("external login verification", () => {
     expect(app.closed).to.equal(0);
   });
 
+  it("opens missing email and SAML confirmation with the right field and mode", async () => {
+    const dialogs = window.appDialogs;
+    const shown: [boolean, string][] = [];
+    try {
+      window.appDialogs = {
+        getDialogAsync(name: string, callback: (dialog: { open(confirm: boolean, email: string): void }) => void) {
+          expect(name).to.equal("missingEmail");
+          callback({ open(confirm, email) { shown.push([confirm, email]); } });
+        },
+      } as unknown as typeof window.appDialogs;
+      session = async () => Response.json({ ...identity, loginProvider: "facebook", missingEmail: true });
+      await app.loginFromFacebook();
+      session = async () => Response.json({ ...identity, loginProvider: "saml", email: "alex@example.test",
+        profile_data: { saml_show_confirm_email_completed: false } });
+      await app.loginFromSaml();
+      expect(shown).to.eql([[false, ""], [true, "alex@example.test"]]);
+    } finally {
+      window.appDialogs = dialogs;
+    }
+  });
+
   it("ignores a delayed callback after a newer login check takes over", async () => {
     let finish!: (response: Response) => void;
     session = () => new Promise(resolve => { finish = resolve; });

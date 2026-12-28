@@ -349,6 +349,46 @@ test("a failed SAML check leaves the login dialog open and defers the action unt
   assert.equal(await page.evaluate(() => window.appUser.loginForNewPostGroupId), null);
 });
 
+test("a slow email prompt survives the ratings and registration requests after external login", async t => {
+  const { page, state, go } = await fixture(t);
+  Object.assign(state.group.configuration, {
+    customRatings: [{ name: "Benefit", numberOf: 5, emoji: "⭐" }],
+    registrationQuestionsJson: [{ type: "textField", uniqueId: "town", text: "Town" }],
+  });
+  const email = Promise.withResolvers<void>();
+  state.holdResponses.set(featurePath("yp-missing-email"), email.promise);
+  try {
+    await go("/group/1", "yp-post-ratings-info");
+    await click(page, "button", "yp-post-ratings-info");
+    await waitFor(page, "#loginDialog[open]");
+    state.userId = 7;
+    state.loginDetails = { missingEmail: true, loginProvider: "saml" };
+    await page.evaluate(() => window.appUser.loginFromSaml());
+    await waitFor(page, "#ratingsDialog[open]");
+    await page.waitForFunction(() =>
+      window.findYP("yp-registration-questions-dialog")[0]?.shadowRoot?.querySelector("md-dialog[open]"));
+    await page.waitForFunction(() => window.appDialogs.loadingDialogOpen);
+  } finally {
+    email.resolve();
+  }
+  await page.waitForFunction(() =>
+    window.findYP("yp-missing-email")[0]?.shadowRoot?.querySelector("md-dialog[open]"));
+  assert.deepEqual(await page.evaluate(() => {
+    const email = window.findYP("yp-missing-email")[0] as HTMLElement & { onlyConfirmingEmail: boolean };
+    return [email.onlyConfirmingEmail, window.findYP("#ratingsDialog[open]").length,
+      window.findYP("yp-registration-questions-dialog").length, window.appDialogs.loadingDialogOpen];
+  }), [false, 1, 1, false]);
+  await click(page, '[slot="actions"] md-text-button:nth-child(3)', "yp-missing-email");
+  await click(page, '[slot="actions"] md-text-button:last-child', "yp-registration-questions-dialog");
+  await page.waitForFunction(() => window.appUser.user?.hasRegistrationAnswers);
+  const score = ".choices button:nth-child(4)";
+  await click(page, score, "yp-dialog-ratings");
+  await waitFor(page, score + '[aria-pressed="true"]');
+  await click(page, ".closeButton", "yp-dialog-ratings");
+  await waitFor(page, ".summary yp-rating");
+  assert.equal(state.requests.filter(row => row.url === "/api/ratings/41/0").length, 1);
+});
+
 test("login and ratings dialogs load when requested and release the loading status", async t => {
   const site = await fixture(t);
   const { page, state } = site;

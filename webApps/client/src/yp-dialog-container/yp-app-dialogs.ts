@@ -10,6 +10,13 @@ import type { YpSnackbar } from '../yp-app/yp-snackbar.js';
 import './yp-confirmation-dialog.js';
 import '../yp-api-action-dialog/yp-api-action-dialog.js';
 
+type DialogLoad = { loading?: boolean; retry?: () => void };
+
+// These slots remain mounted when renderSelectedDialog switches views.
+const independentDialogs = new Set([
+  "missingEmail", "registrationQuestions", "apiActionDialog", "magicTextDialog", "mediaRecorder",
+]);
+
 const dialogs: Record<string, [string, LoadModule]> = {
   userLogin: ["yp-login", () => import("../yp-user/yp-login.js")],
   userEdit: ["yp-user-edit", () => import("../yp-user/yp-user-edit.js")],
@@ -68,9 +75,10 @@ export class YpAppDialogs extends YpBaseElement {
   @property({ type: Boolean })
   hasLoggedInUser = false;
 
-  private dialogRequest = 0;
+  private readonly loads = new Map<string, DialogLoad>();
   private notificationSession = 0;
-  @state() private retryLoad?: () => void;
+  @state() private missingEmailOpen = false;
+  @state() private failedLoad?: DialogLoad;
 
   facebookPixelTrackingId: string | undefined;
 
@@ -161,11 +169,6 @@ export class YpAppDialogs extends YpBaseElement {
           <yp-emoji-dialog id="emojiDialog"></yp-emoji-dialog>
         `;
         break;
-      case 'missingEmail':
-        selectedDialog = html`
-          <yp-missing-email id="missingEmail"></yp-missing-email>
-        `;
-        break;
       case 'postEdit':
         selectedDialog = html` <yp-post-edit id="postEdit"></yp-post-edit> `;
         break;
@@ -242,6 +245,9 @@ export class YpAppDialogs extends YpBaseElement {
         ? html` <yp-page-dialog id="pageDialog"></yp-page-dialog> `
         : nothing}
 
+      ${this.missingEmailOpen
+        ? html`<yp-missing-email id="missingEmail"></yp-missing-email>`
+        : nothing}
       ${this.registrationQuestionsOpen
         ? html`
             <yp-registration-questions-dialog
@@ -280,12 +286,12 @@ export class YpAppDialogs extends YpBaseElement {
         <div class="loadStatus" role="status" id="loadingDialog">
           <md-linear-progress indeterminate aria-label=${this.t("Loading")}></md-linear-progress>
         </div>` : nothing}
-      ${this.retryLoad ? html`
+      ${this.failedLoad?.retry ? html`
         <div class="loadStatus" role="alert">
           ${this.t("featureLoadError")}
           <div class="loadActions">
-            <md-text-button class="retryFeature" @click=${this.retryLoad}>${this.t("retryAction")}</md-text-button>
-            <md-text-button @click=${() => this.retryLoad = undefined}>${this.t("close")}</md-text-button>
+            <md-text-button class="retryFeature" @click=${this.failedLoad.retry}>${this.t("retryAction")}</md-text-button>
+            <md-text-button @click=${this.dismissFailure}>${this.t("close")}</md-text-button>
           </div>
         </div>` : nothing}
     `;
@@ -303,9 +309,7 @@ export class YpAppDialogs extends YpBaseElement {
         this.hasLoggedInUser = false;
       }
       if (userId != null && userId !== nextId) {
-        this.retryLoad = undefined;
-        this.loadingDialogOpen = false;
-        this.dialogRequest++;
+        this.resetRequests();
       }
       userId = nextId;
     });
@@ -313,11 +317,9 @@ export class YpAppDialogs extends YpBaseElement {
   }
 
   override disconnectedCallback() {
-    this.dialogRequest++;
+    this.resetRequests();
     this.notificationSession++;
     this.hasLoggedInUser = false;
-    this.loadingDialogOpen = false;
-    this.retryLoad = undefined;
     super.disconnectedCallback();
   }
 
@@ -372,12 +374,37 @@ export class YpAppDialogs extends YpBaseElement {
     this.registrationQuestionsOpen = false;
   }
 
+  private beginLoad(slot: string) {
+    const load: DialogLoad = {};
+    this.loads.set(slot, load);
+    this.updateLoadStatus();
+    return load;
+  }
+
+  private updateLoadStatus() {
+    const loads = [...this.loads.values()];
+    this.loadingDialogOpen = loads.some(load => load.loading);
+    this.failedLoad = loads.find(load => load.retry);
+  }
+
+  private dismissFailure() {
+    if (this.failedLoad) this.failedLoad.retry = undefined;
+    this.updateLoadStatus();
+  }
+
+  private resetRequests() {
+    this.loads.clear();
+    this.updateLoadStatus();
+    this.missingEmailOpen = this.registrationQuestionsOpen = false;
+  }
+
   async loadDataViz() {
-    this.retryLoad = undefined;
+    const load = this.beginLoad("dataViz");
     try {
       await loadElement("yp-group-data-viz", () => import("./yp-dialog-container-data-viz.js"));
     } catch {
-      this.retryLoad = () => this.loadDataViz();
+      load.retry = () => this.loadDataViz();
+      this.updateLoadStatus();
     }
   }
 
@@ -395,6 +422,7 @@ export class YpAppDialogs extends YpBaseElement {
       case 'confirmationDialog': this.confirmationDialogOpen = true; break;
       case 'autoTranslateDialog': this.autoTranslateDialogOpen = true; break;
       case 'apiActionDialog': this.apiActionDialogOpen = true; break;
+      case 'missingEmail': this.missingEmailOpen = true; break;
       case 'registrationQuestions': this.registrationQuestionsOpen = true; break;
       case 'magicTextDialog': this.magicTextDialogOpen = true; break;
       case 'mediaRecorder': this.mediaRecorderOpen = true; break;
@@ -410,30 +438,35 @@ export class YpAppDialogs extends YpBaseElement {
 
   async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown) {
     const toast = idName === 'notificationToast' || idName === 'masterToast';
-    const request = toast ? undefined : ++this.dialogRequest;
+    const slot = independentDialogs.has(idName) ? idName : "selected";
+    const request = toast ? undefined : this.beginLoad(slot);
     // Notifications can coexist with dialogs but cannot outlive their session,
     // even if the same user signs in again before the import completes.
     const session = this.notificationSession;
-    const active = () => this.isConnected && (toast || request === this.dialogRequest) &&
+    const active = () => this.isConnected && (!request || request === this.loads.get(slot)) &&
       (idName !== 'notificationToast' || session === this.notificationSession);
-    if (!toast) {
-      this.retryLoad = undefined;
-      this.loadingDialogOpen = false;
-    }
     const entry = Object.prototype.hasOwnProperty.call(dialogs, idName) && dialogs[idName];
     if (entry && !customElements.get(entry[0])) {
       const timer = setTimeout(() => {
-        if (!toast && active()) this.loadingDialogOpen = true;
+        if (request && active()) {
+          request.loading = true;
+          this.updateLoadStatus();
+        }
       }, 200);
       try {
         await loadElement(...entry);
       } catch (error) {
         console.warn("Failed to load dialog " + idName, error);
-        if (!toast && active()) this.retryLoad = () => this.getDialogAsync(idName, callback);
+        if (request && active()) request.retry = () => {
+          if (active()) void this.getDialogAsync(idName, callback);
+        };
         return;
       } finally {
         clearTimeout(timer);
-        if (request === this.dialogRequest) this.loadingDialogOpen = false;
+        if (request && active()) {
+          request.loading = false;
+          this.updateLoadStatus();
+        }
       }
     }
     if (!active()) return;

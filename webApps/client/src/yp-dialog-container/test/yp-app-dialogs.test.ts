@@ -89,6 +89,35 @@ describe('YpAppDialogs', () => {
     expect(element.loadingDialogOpen).to.equal(false);
   });
 
+  it('keeps required email and registration callbacks independent of ratings and of each other', async () => {
+    login(21);
+    const opened: string[] = [];
+    const load = (name: string) => element.getDialogAsync<HTMLElement>(name, dialog => opened.push(dialog.id));
+    await Promise.all([load('missingEmail'), load('ratings'), load('registrationQuestions')]);
+    expect(opened).to.have.members(['missingEmail', 'ratings', 'registrationQuestions']);
+    for (const id of opened) expect(element.$$('#' + id)?.isConnected).to.equal(true);
+    expect(element.loadingDialogOpen).to.equal(false);
+    login(22);
+    await element.updateComplete;
+    expect(element.$$('#missingEmail')).to.equal(null);
+    expect(element.$$('#registrationQuestions')).to.equal(null);
+  });
+
+  it('only supersedes requests for the same dialog slot', async () => {
+    login(21);
+    const opened: string[] = [];
+    const load = (name: string, label: string) => element.getDialogAsync(name, () => opened.push(label));
+    await Promise.all([
+      load('missingEmail', 'previous'), load('forgotPassword', 'forgot'),
+      load('missingEmail', 'current'), load('userLogin', 'login'),
+    ]);
+    expect(opened).to.have.members(['current', 'login']);
+    const pending = [load('missingEmail', 'email'), load('registrationQuestions', 'registration')];
+    login(null);
+    await Promise.all(pending);
+    expect(opened).to.have.members(['current', 'login']);
+  });
+
   it('closes wrapped dialogs through their close method', async () => {
     const dialog = await new Promise<YpLogin>((resolve) => {
       element.getDialogAsync('userLogin', resolve);

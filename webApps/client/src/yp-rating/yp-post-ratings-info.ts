@@ -14,6 +14,7 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
 
   override connectedCallback() {
     super.connectedCallback();
+    this.addGlobalListener("yp-refresh-post-ratings", this.refreshReplacedControl);
     // The details view can update the shared post while this card is detached.
     if (this.hasUpdated) this.requestUpdate();
   }
@@ -76,21 +77,32 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
     </button>`;
   }
 
-  openRatingsDialog() {
+  private refreshReplacedControl = (event: CustomEvent<number>) => {
+    if (this.post?.id === event.detail) this.refreshRatings();
+  };
+
+  private refreshRatings() {
+    this.requestUpdate();
+    this.fire("refresh", { id: this.post!.id });
+  }
+
+  openRatingsDialog(resume?: { postId: number; route: string }) {
     const post = this.post;
-    if (!post || this.disabled || !this.isConnected) return;
+    // Signing in can replace the list while the ratings module is loading.
+    // Only the explicit login continuation can outlive its original control.
+    const current = () => !this.disabled && this.post?.id === post?.id &&
+      (resume ? resume.postId === post?.id && resume.route === location.href : this.isConnected);
+    if (!post || !current()) return;
     window.appGlobals.activity("open", "post.ratings");
     if (!window.appUser.loggedIn()) {
       window.appUser.loginForRatings(this);
       return;
     }
     window.appDialogs.getRatingsDialogAsync((dialog: YpDialogRatings) => {
-      if (!this.isConnected || this.post?.id !== post.id || this.disabled) return;
+      if (!current()) return;
       dialog.open(post, () => {
-        if (this.isConnected && this.post?.id === post.id) {
-          this.requestUpdate();
-          this.fire("refresh", { id: post.id });
-        }
+        if (this.isConnected && this.post?.id === post.id) this.refreshRatings();
+        else if (resume?.route === location.href) this.fireGlobal("yp-refresh-post-ratings", post.id);
       });
     });
   }

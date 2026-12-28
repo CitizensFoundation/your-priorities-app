@@ -49,6 +49,7 @@ export async function startFixture() {
   const state = {
     domain, community, group, posts, userId: 0, rejectVotes: false, workerRevision: 1,
     rejectRatings: false, redirectRatingDelete: false, rejectLogout: false,
+    loginDetails: {} as Partial<YpUserData>,
     votes: new Map<number, { id: number; post_id: number; value: number; user_id: number; Post: { group_id: number } }>(),
     searchDelays: new Map<string, number>(),
     pageSize: 100,
@@ -78,7 +79,9 @@ export async function startFixture() {
       if (path === "/api/domains") return json(res, { domain });
       if (path.endsWith("/isloggedin")) return json(res, state.userId ? {
         id: state.userId, name: "Alex", profile_data: {}, Endorsements: [...state.votes.values()].filter(v => v.user_id === state.userId), PointQualities: [], Ratings: [],
+        ...state.loginDetails,
       } : { notLoggedIn: true });
+      if (path === "/api/users/setRegistrationAnswers" && req.method === "PUT") return json(res, true);
       if (path.endsWith("/logout")) {
         if (state.rejectLogout) return json(res, {}, 503);
         state.userId = 0;

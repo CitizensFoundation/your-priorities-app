@@ -3,7 +3,8 @@ import { YpServerApi } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpLogin } from "../yp-user/yp-login.js";
-import { YpRegistrationQuestionsDialog } from "../yp-user/yp-registration-questions-dialog.js";
+import type { YpRegistrationQuestionsDialog } from "../yp-user/yp-registration-questions-dialog.js";
+import type { YpMissingEmail } from "../yp-user/yp-missing-email.js";
 
 import FingerprintJS from "@fingerprintjs/fingerprintjs";
 import { YpSnackbar } from "./yp-snackbar.js";
@@ -44,7 +45,9 @@ export class YpAppUser extends YpCodeBase {
   } | null = null;
 
   loginForRatingsParams: {
-    postActionElement: HTMLElement;
+    postActionElement: YpPostRatingsInfo;
+    postId: number;
+    route: string;
   } | null = null;
 
   loginForPointQualityParams: {
@@ -282,8 +285,9 @@ export class YpAppUser extends YpCodeBase {
     this.openUserlogin();
   }
 
-  loginForRatings(postActionElement: HTMLElement) {
-    this.loginForRatingsParams = { postActionElement: postActionElement };
+  loginForRatings(postActionElement: YpPostRatingsInfo) {
+    if (!postActionElement.post) return;
+    this.loginForRatingsParams = { postActionElement, postId: postActionElement.post.id, route: location.href };
     this.openUserlogin();
   }
 
@@ -423,10 +427,8 @@ export class YpAppUser extends YpCodeBase {
       this.loginForEndorseParams = null;
     } else if (this.loginForRatingsParams) {
       const ratingsParams = this.loginForRatingsParams;
-      (
-        ratingsParams.postActionElement as YpPostRatingsInfo
-      ).openRatingsDialog();
       this.loginForRatingsParams = null;
+      ratingsParams.postActionElement.openRatingsDialog(ratingsParams);
     } else if (this.loginForPointQualityParams) {
       const pointQualityParams = this.loginForPointQualityParams;
       (
@@ -927,12 +929,12 @@ export class YpAppUser extends YpCodeBase {
           window.appGlobals.registrationQuestionsGroup.configuration
             .anonymousAskRegistrationQuestions))
     ) {
-      window.appDialogs.getDialogAsync(
-        "registrationQuestions",
-        (dialog: any /*YpRegistrationQuestionsDialog*/) => {
-          dialog.open(window.appGlobals.registrationQuestionsGroup!);
-        }
-      );
+      const group = window.appGlobals.registrationQuestionsGroup;
+      window.appDialogs.getDialogAsync<YpRegistrationQuestionsDialog>("registrationQuestions", dialog => {
+        if (this.user?.id === user.id && window.appGlobals.registrationQuestionsGroup?.id === group.id &&
+            !this.user.hasRegistrationAnswers) return dialog.open(group);
+        return;
+      });
     } else {
       this.fireGlobal("yp-registration-questions-done");
     }
@@ -964,15 +966,10 @@ export class YpAppUser extends YpCodeBase {
       this.setLoggedInUser(user, loginMethod);
     }
 
-    if (user.missingEmail) {
-      // TODO: Remove any
-      window.appDialogs.getDialogAsync("missingEmail", (dialog: any) => {
-        dialog.open(user.loginProvider);
-      });
-    } else if (user.profile_data?.saml_show_confirm_email_completed === false) {
-      // TODO: Remove any
-      window.appDialogs.getDialogAsync("missingEmail", (dialog: any) => {
-        dialog.open(user.loginProvider, true, user.email);
+    const confirmEmail = !user.missingEmail && user.profile_data?.saml_show_confirm_email_completed === false;
+    if (user.missingEmail || confirmEmail) {
+      window.appDialogs.getDialogAsync<YpMissingEmail>("missingEmail", dialog => {
+        dialog.open(confirmEmail, confirmEmail ? user.email ?? "" : "");
       });
     }
 
