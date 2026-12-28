@@ -1185,6 +1185,67 @@ test("an idea waits for both its image and its document before saving", async t 
   }
 });
 
+for (const scenario of ["late edit", "cleared required answer", "legacy edit"]) {
+  test(`idea submission reads and validates answers after waiting for a group vote (${scenario})`, async t => {
+    const { state, page, go } = await fixture(t);
+    state.userId = 7;
+    const legacy = scenario === "legacy edit";
+    const clearing = scenario === "cleared required answer";
+    Object.assign(state.group.configuration, {
+      maxNumberOfGroupVotes: "1", hideNewPointOnNewIdea: true,
+      ...(legacy ? { structuredQuestions: "Where?,80" } :
+        { structuredQuestionsJson: [{ uniqueId: "where", type: "textField", text: "Where?", required: true }] }),
+    });
+    await go("/group/1/new_post", "#structuredQuestion_0");
+    await signedIn(page);
+    if (!legacy) await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 1);
+    const type = (selector: string, text: string) => page.evaluate((selector, text) => {
+      const field = window.findYP<HTMLInputElement>(selector)[0];
+      field.value = text;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }, selector, text);
+    await type("#name", "A safer crossing");
+    await type("#structuredQuestion_0", "Old square");
+    const hold = Promise.withResolvers<void>();
+    const path = "/api/groups/1/configuration";
+    state.holdResponses.set(path, hold.promise);
+    const checking = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    const saving = page.evaluate(() => window.findYP<YpPostEdit>("yp-post-edit")[0].customSubmit());
+    try {
+      await checking;
+      // Exercise both sides of the debounce. A cleared answer can already be
+      // in the hidden field, while a last-second edit is only in the editor.
+      await page.evaluate(ms => {
+        Object.assign(window.findYP("yp-structured-question-edit")[0], { debounceTimeMs: ms });
+      }, clearing ? 0 : 30000);
+      await type("#structuredQuestion_0", clearing ? "" : "New crossing");
+      if (clearing) await page.waitForFunction(() =>
+        JSON.parse(window.findYP<YpPostEdit>("yp-post-edit")[0].structuredAnswersJson)[0]?.value === "");
+    } finally {
+      hold.resolve();
+    }
+    await saving;
+    const writes = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+    if (clearing) {
+      assert.equal(writes().length, 0);
+      await waitFor(page, ".validationMessage");
+      assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /Where/);
+      assert.equal(state.votes.size, 0);
+      await type("#structuredQuestion_0", "New crossing");
+      await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+    }
+    await page.waitForFunction(() => location.pathname === "/post/44");
+    assert.equal(writes().length, 1);
+    const fields = new URLSearchParams(writes()[0].body);
+    if (legacy) {
+      assert.equal(fields.get("description"), "Where?\nNew crossing");
+      assert.equal(fields.get("structuredAnswers"), "New crossing");
+    } else {
+      assert.deepEqual(JSON.parse(fields.get("structuredAnswersJson")!), [{ uniqueId: "where", value: "New crossing" }]);
+    }
+  });
+}
+
 test("a password detail stays in the live idea while offline and is sent only on online retry", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;

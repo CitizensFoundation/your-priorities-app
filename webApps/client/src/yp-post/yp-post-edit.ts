@@ -1331,13 +1331,16 @@ export class YpPostEdit extends YpEditBase {
     const current = () => this.isConnected && this.new && this.group?.id === groupId &&
       this.activeUploads === 0 && this.formElement === form;
     try {
-      return await withOnlineGroupVote({ ownerId, groupId, signal: this.connectionSignal, current }, async settings => {
+      return await withOnlineGroupVote({ ownerId, groupId, signal: this.connectionSignal, current }, async (settings, active) => {
         const reason = checkIdeaSubmission(groupId, settings);
         if (reason) {
           this._showErrorDialog(this.t(reason === "limit" ? "pendingIdeaLimit" :
             reason === "closed" ? "pendingRestricted" : "submissionFailed"));
           return false;
         }
+        // The lock and permission checks can outlast the answer debounce.
+        // Read and validate the live editors again before serializing the form.
+        if (!await this.prepareStructuredAnswers() || !active()) return false;
         return form.submit();
       });
     } finally {
@@ -1875,15 +1878,7 @@ export class YpPostEdit extends YpEditBase {
     this.structuredAnswersJson = JSON.stringify(answers);
   }
 
-  async _submitWithStructuredQuestionsJson() {
-    const answers = await this._collectStructuredAnswers();
-    this.structuredAnswersJson = JSON.stringify(answers);
-    await this.updateComplete;
-    await this.submit();
-  }
-
-  async _submitWithStructuredQuestionsString() {
-    const questions = this.structuredQuestions!;
+  private updateLegacyAnswers(questions: YpStructuredQuestionData[]) {
     const answers = questions.map((question, index) => {
       const editor = this.$$("#structuredQuestionContainer_" + index) as YpStructuredQuestionEdit | null;
       return editor?.value ?? question.value ?? "";
@@ -1896,43 +1891,30 @@ export class YpPostEdit extends YpEditBase {
     }
     this.structuredAnswersString = answers.join("%!#x");
     this.requestUpdate();
+  }
+
+  private async prepareStructuredAnswers() {
+    const json = this.group?.configuration?.structuredQuestionsJson;
+    if (!json && !this.structuredQuestions?.length) return true;
+    const answers = json ? await this._collectStructuredAnswers() : undefined;
+    if (!this.customValidation()) {
+      this.fire("yp-form-invalid");
+      return false;
+    }
+    if (answers) this.structuredAnswersJson = JSON.stringify(answers);
+    else if (this.structuredQuestions) this.updateLegacyAnswers(this.structuredQuestions);
+    // Let Lit update both the hidden fields and the legacy description.
     await this.updateComplete;
-    await this.submit();
+    return true;
   }
 
   async customSubmit() {
-    if (this.saveDisabled) {
-      return;
-    }
+    if (this.saveDisabled) return;
     this.submitDisabled = true;
-
-    const hasStructuredQuestions =
-      (this.group &&
-        this.group.configuration &&
-        this.group.configuration.structuredQuestionsJson &&
-        this.group.configuration.structuredQuestionsJson.length > 0) ||
-      (this.structuredQuestions && this.structuredQuestions.length > 0);
-
-    if (hasStructuredQuestions && !this.customValidation()) {
+    if (!await this.prepareStructuredAnswers()) {
       this.submitDisabled = false;
-      this.fire("yp-form-invalid");
       return;
     }
-
-    if (
-      this.group &&
-      this.group.configuration &&
-      this.group.configuration.structuredQuestionsJson
-    ) {
-      await this._submitWithStructuredQuestionsJson();
-      return;
-    }
-
-    if (this.structuredQuestions && this.structuredQuestions.length > 0) {
-      await this._submitWithStructuredQuestionsString();
-      return;
-    }
-
     this.validationErrorMessage = undefined;
     await this.submit();
   }
