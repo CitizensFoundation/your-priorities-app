@@ -163,6 +163,11 @@ export class YpAccessHelpers {
     }
   }
 
+  static groupAcceptsPosts(configuration: YpGroupConfiguration) {
+    // Older groups with no explicit setting accept new ideas.
+    return configuration.canAddNewPosts == null || configuration.canAddNewPosts === true;
+  }
+
   static checkGroupAccess(group: YpGroupData): boolean {
     if (group && window.appUser && window.appUser.adminRights) {
       return this._hasAccess(

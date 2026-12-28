@@ -396,6 +396,40 @@ describe("offline review", () => {
     });
   }
 
+  it("keeps pending ideas until the destination confirms that it accepts submissions", async () => {
+    const body = "name=My+idea&description=More+text";
+    expect(offline.save({ kind: "post", targetId: 8, method: "POST", body, summary: "My idea" }, account)).to.be.true;
+    const [saved] = offline.pending();
+    const checks: RequestInit[] = [];
+    const writes: unknown[] = [];
+    let response: Response | undefined;
+    window.fetch = async (url, init) => {
+      if (String(url).endsWith("/isloggedin")) return Response.json(user());
+      if (url === "/api/groups/8/configuration") {
+        checks.push(init!);
+        if (!response) throw new TypeError("Connection lost");
+        return response;
+      }
+      writes.push([url, init?.method, init?.body]);
+      return Response.json({ id: 45, group_id: 8, user_id: account });
+    };
+    response = Response.json({ canAddNewPosts: false });
+    expect(await offline.send(saved)).to.equal("closed");
+    for (response of [undefined, new Response("Sign in"), new Response(null, { status: 503 }),
+      Response.json({ canAddNewPosts: true }, { status: 429 }), Response.json(null), Response.json([]),
+      Response.json({ isError: true })]) {
+      expect(await offline.send(saved)).to.equal("failed");
+    }
+    expect(writes).to.be.empty;
+    expect(offline.pending()).to.eql([saved]);
+    response = Response.json({ canAddNewPosts: true });
+    expect(await offline.send(saved)).to.equal("sent");
+    expect(checks).to.have.length(9);
+    expect(checks.every(options => options.cache === "no-store" && options.redirect === "error")).to.equal(true);
+    expect(writes).to.eql([["/api/posts/8", "POST", body]]);
+    expect(offline.pending()).to.be.empty;
+  });
+
   it("checks current debate and side restrictions before sending a saved argument", async () => {
     const writes: string[] = [];
     let configuration: unknown;
@@ -747,6 +781,7 @@ describe("offline review", () => {
     let reply!: (response: Response) => void;
     window.fetch = async url => {
       if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
+      if (url === "/api/groups/8/configuration") return Response.json({});
       if (String(url).endsWith("/44/endorse")) return Response.json(vote(44));
       return Response.json({ id: 45, group_id: 8, user_id: account, newEndorsement: vote(45).endorsement });
     };
@@ -808,6 +843,7 @@ describe("offline review", () => {
   });
 
   it("indexes the author's pending idea endorsement without incrementing its counters", async () => {
+    window.serverApi.getGroupConfiguration = async () => ({});
     const created = { ...idea(), user_id: account, newEndorsement: vote().endorsement };
     created.counter_endorsements_up = 1;
     const other = idea(45);
@@ -829,6 +865,7 @@ describe("offline review", () => {
   });
 
   it("never credits another account's endorsement on an otherwise successful post", async () => {
+    window.serverApi.getGroupConfiguration = async () => ({});
     const result = { id: 43, group_id: 8, newEndorsement: { ...vote().endorsement, user_id: account + 1 } };
     window.fetch = async url => Response.json(String(url).endsWith("/isloggedin") ? user() : result);
     expect(offline.save({ kind: "post", targetId: 8, method: "POST", body: "name=New", summary: "New" }, account)).to.equal(true);

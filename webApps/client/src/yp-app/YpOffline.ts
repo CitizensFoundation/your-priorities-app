@@ -1,3 +1,4 @@
+import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
 
@@ -202,13 +203,13 @@ export class YpOffline extends YpCodeBase {
     try {
       const user = await window.serverApi.isloggedin();
       if (user?.id !== item.ownerId) return "account";
+      const groupId = item.kind === "vote" ? item.groupId : item.targetId;
       if (request.postId) {
         const post = await window.serverApi.getPost(request.postId, true);
         const reason = stale();
         if (reason) return reason;
         if (post?.id !== request.postId || post.error || post.isError || !validId(post.group_id) ||
             (post.Group?.id != null && post.Group.id !== post.group_id)) return "failed";
-        const groupId = item.kind === "point" ? item.targetId : item.groupId;
         if (groupId && groupId !== post.group_id) {
           // The user reviewed the previous destination. Retain the body and
           // any uncertain-delivery warning, and acquire fresh locks on retry.
@@ -221,7 +222,6 @@ export class YpOffline extends YpCodeBase {
           return "changed";
         }
       }
-      const groupId = item.kind === "point" ? item.targetId : item.kind === "vote" ? item.groupId : undefined;
       const settings = groupId ? await window.serverApi.getGroupConfiguration(groupId, true) : undefined;
       const reason = stale();
       if (reason) return reason;
@@ -229,7 +229,10 @@ export class YpOffline extends YpCodeBase {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
       }
-      if (item.kind === "point" || item.kind === "vote") {
+      if (item.kind === "post") {
+        if (!validSettings(settings)) return "failed";
+        if (!YpAccessHelpers.groupAcceptsPosts(settings)) return "closed";
+      } else {
         const restriction = item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
         if (restriction) return restriction;
       }

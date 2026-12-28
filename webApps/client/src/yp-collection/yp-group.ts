@@ -796,15 +796,7 @@ export class YpGroup extends YpCollection {
         group.configuration
       );
 
-      if (group.configuration.canAddNewPosts != undefined) {
-        if (group.configuration.canAddNewPosts === true) {
-          this.disableNewPosts = false;
-        } else {
-          this.disableNewPosts = true;
-        }
-      } else {
-        this.disableNewPosts = false;
-      }
+      this.disableNewPosts = !YpAccessHelpers.groupAcceptsPosts(group.configuration);
 
       setTimeout(async () => {
         if (this.collection !== group || !this._isCurrentCollection(group.id)) return;

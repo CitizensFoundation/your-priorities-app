@@ -653,6 +653,14 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   assert.equal(creations().length, 0);
   state.votes.set(42, { id: 8, post_id: 42, value: 1, user_id: 7, Post: { group_id: 1 } });
   await click(page, "button.review");
+  const draft = await page.evaluate(() => window.appGlobals.offline.pending()[0]);
+  state.group.configuration.canAddNewPosts = false;
+  await click(page, "li button", "yp-pending-submissions");
+  await page.waitForFunction(() => window.findYP("dialog[open] [role=status]")
+    .some(node => node.textContent.includes("no longer allows this action")));
+  assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), [draft]);
+  assert.equal(creations().length, 0);
+  state.group.configuration.canAddNewPosts = true;
   await click(page, "li button", "yp-pending-submissions");
   await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
   assert.equal(creations().length, 1);
