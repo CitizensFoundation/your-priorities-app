@@ -68,12 +68,12 @@ export class YpPostActions extends YpBaseElement {
   compact = false;
 
   @state() private voteMessage?: string;
-  private loginPostId?: number;
 
   override connectedCallback() {
     super.connectedCallback();
     this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.addGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.addGlobalListener("yp-resume-endorsement", this.resumeEndorsement);
     this.addGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.addGlobalListener("yp-debate-info", this.debateUpdated);
     this.addGlobalListener("yp-pending-changed", this.pendingChanged);
@@ -86,6 +86,7 @@ export class YpPostActions extends YpBaseElement {
   override disconnectedCallback() {
     this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.removeGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.removeGlobalListener("yp-resume-endorsement", this.resumeEndorsement);
     this.removeGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.removeGlobalListener("yp-debate-info", this.debateUpdated);
     this.removeGlobalListener("yp-pending-changed", this.pendingChanged);
@@ -572,21 +573,28 @@ export class YpPostActions extends YpBaseElement {
     return undefined;
   }
 
-  generateEndorsementFromLogin(value: number) {
-    if (this.isConnected && this.post?.id === this.loginPostId &&
-        !window.appUser.endorsementPostsIndex[this.post.id]?.value) {
-      void this.generateEndorsement(value);
-    }
-    this.loginPostId = undefined;
+  private resumeEndorsement = (event?: CustomEvent<number>) => {
+    // A replacement card may mount after the session response. Wait for its
+    // current settings, and let a pending group vote settle before trying.
+    if (!this.isConnected || !this.post || this.isUpdatePending || this.onlyShowDebate ||
+        this.hidden || (event && event.detail !== this.post.id) || this.pending) return;
+    const intent = window.appUser?.takeLoginEndorsement?.(this.post);
+    if (!intent || (intent.value < 0 && this.hideDownVote)) return;
+    this.syncVote();
+    void this.generateEndorsement(intent.value, intent.fingerprint);
+  };
+
+  override updated(changed: PropertyValues<this>) {
+    super.updated(changed);
+    if (window.appUser?.loginForEndorseParams) this.resumeEndorsement();
   }
 
-  async generateEndorsement(value: number) {
+  async generateEndorsement(value: number, loginFingerprint?: Record<string, unknown>) {
     if (!this.post || this.voteDisabled(value) || (value !== 1 && value !== -1)) return;
     const post = this.post;
     const user = window.appUser;
     if (!user.loggedIn() || !user.user) {
-      this.loginPostId = post.id;
-      user.loginForEndorse(this, { value });
+      user.loginForEndorse(post, value);
       return;
     }
     const ownerId = user.user.id;
@@ -596,7 +604,7 @@ export class YpPostActions extends YpBaseElement {
     const method = this.endorseValue === value ? "DELETE" : "POST";
     this.voteMessage = undefined;
     try {
-      const fingerprint = await user.getBrowserFingerprintData("endorsement");
+      const fingerprint = loginFingerprint ?? await user.getBrowserFingerprintData("endorsement");
       if (!current() || !this.isConnected) return;
       const body = { post_id: post.id, value, ...fingerprint };
       const offline = window.appGlobals.offline;

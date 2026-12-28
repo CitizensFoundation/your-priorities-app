@@ -8,7 +8,6 @@ import type { YpMissingEmail } from "../yp-user/yp-missing-email.js";
 
 import FingerprintJS from "@fingerprintjs/fingerprintjs";
 import { YpSnackbar } from "./yp-snackbar.js";
-import { YpPostActions } from "../yp-post/yp-post-actions.js";
 import { YpPostRatingsInfo } from "../yp-rating/yp-post-ratings-info.js";
 import { YpPointActions } from "../yp-point/yp-point-actions.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
@@ -40,9 +39,14 @@ export class YpAppUser extends YpCodeBase {
   } | null = null;
 
   loginForEndorseParams: {
-    postActionElement: HTMLElement;
-    params: { value: number };
+    postId: number;
+    groupId: number;
+    route: string;
+    value: number;
+    owner?: YpUserData;
+    fingerprint?: Record<string, unknown>;
   } | null = null;
+  private endorsementNavigation?: AbortController;
 
   loginForRatingsParams: {
     postActionElement: YpPostRatingsInfo;
@@ -277,12 +281,59 @@ export class YpAppUser extends YpCodeBase {
     this.openUserlogin();
   }
 
-  loginForEndorse(postActionElement: HTMLElement, params: { value: number }) {
-    this.loginForEndorseParams = {
-      postActionElement: postActionElement,
-      params: params,
+  loginForEndorse(post: YpPostData, value: number) {
+    this.cancelLoginEndorsement();
+    const route = location.href;
+    this.loginForEndorseParams = { postId: post.id, groupId: post.group_id, route, value };
+    this.endorsementNavigation = new AbortController();
+    const { signal } = this.endorsementNavigation;
+    const cancelOnNavigation = () => {
+      if (location.href !== route) this.cancelLoginEndorsement();
     };
+    window.addEventListener("location-changed", cancelOnNavigation, { signal });
+    window.addEventListener("popstate", cancelOnNavigation, { signal });
     this.openUserlogin();
+  }
+
+  cancelLoginEndorsement() {
+    this.endorsementNavigation?.abort();
+    this.endorsementNavigation = undefined;
+    this.loginForEndorseParams = null;
+  }
+
+  private async resumeLoginEndorsement() {
+    const intent = this.loginForEndorseParams;
+    if (!intent || intent.owner) return;
+    if (!this.user || !this.loggedIn() || intent.route !== location.href ||
+        this.endorsementPostsIndex[intent.postId]?.value) {
+      this.cancelLoginEndorsement();
+      return;
+    }
+
+    // Admin rights can replace the card during login or fingerprint lookup.
+    // Offer the vote to the active control only once it can send synchronously.
+    intent.owner = this.user;
+    try {
+      intent.fingerprint = await this.getBrowserFingerprintData("endorsement");
+    } catch {
+      if (this.loginForEndorseParams === intent) {
+        this.cancelLoginEndorsement();
+        this.showToast(this.t("voteFailed"));
+      }
+      return;
+    }
+    if (this.loginForEndorseParams === intent) {
+      this.fireGlobal("yp-resume-endorsement", intent.postId);
+    }
+  }
+
+  takeLoginEndorsement(post: YpPostData) {
+    const intent = this.loginForEndorseParams;
+    if (!intent?.fingerprint || intent.postId !== post.id) return;
+    this.cancelLoginEndorsement();
+    if (intent.route !== location.href || intent.groupId !== post.group_id ||
+        intent.owner !== this.user || !this.loggedIn() || this.endorsementPostsIndex[post.id]?.value) return;
+    return { value: intent.value, fingerprint: intent.fingerprint };
   }
 
   loginForRatings(postActionElement: YpPostRatingsInfo) {
@@ -420,11 +471,7 @@ export class YpAppUser extends YpCodeBase {
       //newPointParams.postPointsElement.addPoint(newPointParams.params.content, newPointParams.params.value);
       this.loginForNewPointParams = null;
     } else if (this.loginForEndorseParams) {
-      const endorseParams = this.loginForEndorseParams;
-      (
-        endorseParams.postActionElement as YpPostActions
-      ).generateEndorsementFromLogin(endorseParams.params.value);
-      this.loginForEndorseParams = null;
+      void this.resumeLoginEndorsement();
     } else if (this.loginForRatingsParams) {
       const ratingsParams = this.loginForRatingsParams;
       this.loginForRatingsParams = null;
@@ -482,6 +529,7 @@ export class YpAppUser extends YpCodeBase {
 
   setLoggedInUser(user: YpUserData, loginMethod = this.lastLoginMethod) {
     this.loginCheckToken++;
+    if (this.loginForEndorseParams?.owner) this.cancelLoginEndorsement();
     this.user = user;
     this.fireGlobal("yp-logged-in", this.user);
 
@@ -510,6 +558,7 @@ export class YpAppUser extends YpCodeBase {
   }
 
   removeUserSession() {
+    if (this.user) this.cancelLoginEndorsement();
     this.loginCheckToken += 1;
     this.sessionUnset("user");
     this.user = null;

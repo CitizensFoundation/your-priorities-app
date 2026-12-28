@@ -147,6 +147,8 @@ export class YpLogin extends YpBaseElement {
   private _boundLoggedInViaPolling = () => this.close();
 
   _logingDialogClose() {
+    // A provider can finish verification before the scheduled reload.
+    window.appUser.cancelLoginEndorsement();
     if (this.reloadPageOnDialogClose) {
       setTimeout(() => {
         window.location.reload();

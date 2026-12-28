@@ -9,6 +9,7 @@ import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import type { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import type { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
+import type { YpLogin } from "../../src/yp-user/yp-login.js";
 import type { YpGroup } from "../../src/yp-collection/yp-group.js";
 import { pathToFileURL } from "node:url";
 import { capture, captured, firefox, launchBrowser, openFixture } from "./browser.ts";
@@ -349,6 +350,62 @@ test("a failed SAML check leaves the login dialog open and defers the action unt
   assert.equal(await page.evaluate(() => window.appUser.loginForNewPostGroupId), null);
 });
 
+test("closing sign-in cancels the requested vote before a delayed provider response", async t => {
+  const { page, state, go } = await fixture(t);
+  await go("/group/1", ".up-vote-icon");
+  await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+  await click(page, ".up-vote-icon");
+  await waitFor(page, "#loginDialog[open]");
+  // Keep this page alive to exercise the interval before the scheduled reload.
+  await page.evaluate(() => {
+    window.findYP<YpLogin>("yp-login")[0].reloadPageOnDialogClose = false;
+  });
+  await click(page, ".closeLoginDialog");
+  state.userId = 7;
+  await page.evaluate(() => window.appUser.loginFromSaml());
+  await signedIn(page);
+  await waitFor(page, ".up-vote-icon");
+  await settle(page);
+  assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, 0);
+});
+
+for (const timing of ["before", "after"]) {
+  test(`external login resumes a vote when the replacement card mounts ${timing} verification`, async t => {
+    const { page, state, go } = await fixture(t);
+    await go("/group/1", ".up-vote-icon");
+    await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    await click(page, ".up-vote-icon");
+    await waitFor(page, "#loginDialog[open]");
+    const original = await page.evaluateHandle(() => window.findYP<YpPostActions>("yp-post-actions")
+      .find(actions => actions.post.id === 41 && !!actions.$$(".up-vote-icon"))!);
+    const session = Promise.withResolvers<void>();
+    const group = Promise.withResolvers<void>();
+    state.holdResponses.set("/api/users/loggedInUser/isloggedin", session.promise);
+    if (timing === "after") state.holdResponses.set("/api/groups/1", group.promise);
+    state.userId = 7;
+    const login = page.evaluate(() => window.appUser.loginFromSaml());
+    try {
+      // Admin rights reload the list independently of the session request.
+      await page.waitForFunction(card => !card.isConnected, {}, original);
+      if (timing === "before") await waitFor(page, ".up-vote-icon");
+      session.resolve();
+      await login;
+      await signedIn(page);
+      if (timing === "after") {
+        await settle(page);
+        assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, 0);
+      }
+    } finally {
+      group.resolve();
+      session.resolve();
+      await login;
+    }
+    await page.waitForFunction(() => window.findYP<YpPostActions>("yp-post-actions")
+      .some(card => card.post.id === 41 && card.isEndorsed), { timeout: 5000 });
+    assert.deepEqual(state.requests.filter(row => row.url.endsWith("/endorse"))
+      .map(row => [row.method, row.url, JSON.parse(row.body).value]), [["POST", "/api/posts/41/endorse", 1]]);
+  });
+}
 test("a slow email prompt survives the ratings and registration requests after external login", async t => {
   const { page, state, go } = await fixture(t);
   Object.assign(state.group.configuration, {

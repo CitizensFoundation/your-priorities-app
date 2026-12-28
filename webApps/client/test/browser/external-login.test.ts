@@ -21,6 +21,11 @@ describe("external login verification", () => {
   let resumed: number[];
   let methods: string[];
   let session: () => Promise<Response>;
+  const post = { id: 41, group_id: 1 } as YpPostData;
+  const resume = () => {
+    const intent = app.takeLoginEndorsement(post);
+    if (intent) resumed.push(intent.value);
+  };
 
   beforeEach(() => {
     notices = [];
@@ -34,18 +39,16 @@ describe("external login verification", () => {
     } as unknown as typeof window.appGlobals;
     window.serverApi = new YpServerApi();
     window.appUser = app = new LoginProbe(window.serverApi, true);
-    app.loginForEndorseParams = {
-      postActionElement: Object.assign(document.createElement("div"), {
-        generateEndorsementFromLogin(value: number) { resumed.push(value); },
-      }),
-      params: { value: 1 },
-    };
+    app.openUserlogin = () => {};
+    app.loginForEndorse(post, 1);
+    document.addEventListener("yp-resume-endorsement", resume);
     session = lost;
     window.fetch = async url => String(url).endsWith("/isloggedin")
       ? session() : Response.json({ GroupUsers: [], CommunityUsers: [], DomainUsers: [] });
   });
 
   afterEach(() => {
+    document.removeEventListener("yp-resume-endorsement", resume);
     window.fetch = originalFetch;
     app.removeUserSession();
   });

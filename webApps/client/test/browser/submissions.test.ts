@@ -164,6 +164,85 @@ describe("failed writes", () => {
   });
 });
 
+describe("votes started before signing in", () => {
+  const writes: Array<{ method: string; postId: number; value: number }> = [];
+
+  beforeEach(async () => {
+    writes.length = 0;
+    window.fetch = async (_, init) => {
+      const { post_id, value } = JSON.parse(String(init?.body));
+      writes.push({ method: init!.method!, postId: post_id, value });
+      return Response.json(vote(post_id, value));
+    };
+    const app = window.appUser;
+    app.openUserlogin = () => {};
+    app.user = null;
+    const original = await actions();
+    await original.generateEndorsement(-1);
+    original.remove();
+    app.user = user();
+  });
+
+  it("sends once on the current controls if the list changes during fingerprint lookup", async () => {
+    const app = window.appUser;
+    let finish!: () => void;
+    app.getBrowserFingerprintData = () => new Promise(resolve => {
+      finish = () => resolve({ endorsementBaseId: "test" });
+    });
+    const first = await actions();
+    app._checkLoginForParameters();
+    first.remove();
+    const other = await actions(idea(44));
+    const second = await actions();
+    const duplicate = await actions();
+    finish();
+    await waitUntil(() => second.isOpposed && duplicate.isOpposed);
+    expect(writes).to.eql([{ method: "POST", postId: 43, value: -1 }]);
+    expect(app.loginForEndorseParams).to.be.null;
+    expect(other.isOpposed).to.be.false;
+    expect(first.isOpposed).to.be.false;
+  });
+
+  for (const change of ["existing vote", "disabled", "hidden downvote", "at limit", "moved", "account"]) {
+    it(`does not send for a changed target or user state (${change})`, async () => {
+      const app = window.appUser;
+      const post = idea();
+      app._checkLoginForParameters();
+      if (change === "existing vote") app.endorsementPostsIndex[43] = vote(43, -1).endorsement;
+      if (change === "disabled") post.Group.configuration.canVote = false;
+      if (change === "hidden downvote") post.Group.configuration.hideDownVoteForPost = true;
+      if (change === "at limit") {
+        post.Group.configuration.maxNumberOfGroupVotes = 1;
+        app.groupCurrentVoteCountIndex[8] = 1;
+      }
+      if (change === "moved") post.group_id = post.Group.id = 9;
+      if (change === "account") app.user = user(account + 1);
+      const replacement = await actions(post);
+      expect(app.loginForEndorseParams).to.be.null;
+      expect(replacement.isOpposed).to.equal(change === "existing vote");
+      expect(writes).to.be.empty;
+    });
+  }
+
+  for (const when of ["before", "after"]) {
+    it(`cancels on navigation ${when} verification even if the voter returns to the route`, async () => {
+      const app = window.appUser;
+      const route = location.href;
+      if (when === "after") app._checkLoginForParameters();
+      try {
+        history.replaceState({}, "", "/group/2");
+        window.dispatchEvent(new CustomEvent("location-changed"));
+      } finally {
+        history.replaceState({}, "", route);
+      }
+      if (when === "before") app._checkLoginForParameters();
+      await actions();
+      expect(app.loginForEndorseParams).to.be.null;
+      expect(writes).to.be.empty;
+    });
+  }
+});
+
 describe("confirmed votes", () => {
   it("keeps totals private and permits retry after 503, a network error and an unexpected response", async () => {
     const el = await actions();
