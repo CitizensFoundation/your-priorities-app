@@ -1,6 +1,5 @@
 import { html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import { keyed } from "lit/directives/keyed.js";
 import "@material/web/button/outlined-button.js";
 import "@material/web/button/text-button.js";
 import "@material/web/textfield/outlined-text-field.js";
@@ -44,6 +43,12 @@ export class YpPostLocation extends YpBaseElement {
   }
 
   override willUpdate(changes: Map<PropertyKey, unknown>) {
+    // Removing the slotted element alone leaves its native pin and listeners on the map.
+    if (!this.location || !this.group || !window.appGlobals.googleMapsApiKey) {
+      this.shadowRoot?.querySelector<HTMLElement & { changeMap(map: null): void }>(
+        "lit-google-map-marker"
+      )?.changeMap(null);
+    }
     if (changes.has("post") || changes.has("group")) {
       ++this.request;
       clearTimeout(this.searchTimer);
@@ -69,8 +74,8 @@ export class YpPostLocation extends YpBaseElement {
       <lit-google-map id="map" api-key=${window.appGlobals.googleMapsApiKey}
         version="weekly" .zoom=${this.location?.map_zoom ?? 13}
         .centerLatitude=${lat} .centerLongitude=${lng} .styles=${[]} fit-to-markers>
-        ${this.location ? keyed(`${lat}:${lng}`, html`<lit-google-map-marker
-          slot="markers" .latitude=${lat} .longitude=${lng}></lit-google-map-marker>`) : nothing}
+        ${this.location ? html`<lit-google-map-marker
+          slot="markers" .latitude=${lat} .longitude=${lng}></lit-google-map-marker>` : nothing}
       </lit-google-map>
       <div id="attribution"></div>
       <div role="status">${this.busy ? this.t("Loading") : this.message}</div>
