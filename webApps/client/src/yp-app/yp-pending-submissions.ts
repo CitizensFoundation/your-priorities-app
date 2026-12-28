@@ -87,27 +87,35 @@ export class YpPendingSubmissions extends YpBaseElement {
   private renderDetails(item: YpPendingSubmission) {
     const groupId = item.kind === "vote" ? item.groupId : item.targetId;
     const details = [];
+    // Keep # with the digits even beside a right-to-left name.
+    const id = (value: number) => html`<bdi dir="ltr">#${value}</bdi>`;
+    const reference = (key: string, value: number) => html`${this.t(key)}&nbsp;${id(value)}`;
     if (groupId) {
-      const group = item.movedToGroup ?? [item.groupName, "#" + groupId].filter(Boolean).join(" ");
-      details.push(html`${this.t("groupHeader")} <bdi>${group}</bdi>`);
+      const name = typeof item.movedToGroup === "string"
+        ? item.movedToGroup.replace(/#\d+$/, "").trimEnd() : item.groupName;
+      details.push(name
+        ? html`${this.t("groupHeader")} <bdi>${name} ${id(groupId)}</bdi>`
+        : reference("groupHeader", groupId));
     }
 
-    let title = this.t("pendingPost");
-    if (item.kind !== "post") {
+    let title: string;
+    if (item.kind === "post") {
+      title = this.t("pendingPost");
+    } else {
       // The queue validates the target and JSON before returning a point or vote.
       const { value, postId, audioId, videoId } = JSON.parse(item.body);
       const idea = item.kind === "vote" ? item.targetId : postId;
-      details.push(html`${this.t("post.yourPost")} <bdi dir="ltr">#${idea}</bdi>`);
+      details.push(reference("post.yourPost", idea));
       if (item.kind === "point") {
         title = this.t("pendingPoint");
         if (value === 1 || value === -1) {
           title += " · " + this.t(value === 1 ? "pointForShort" : "pointAgainstShort");
         }
         if (Number.isSafeInteger(audioId) && audioId > 0) {
-          details.push(html`${this.t("uploadAudio")} <bdi dir="ltr">#${audioId}</bdi>`);
+          details.push(reference("uploadAudio", audioId));
         }
         if (Number.isSafeInteger(videoId) && videoId > 0) {
-          details.push(html`${this.t("uploadVideo")} <bdi dir="ltr">#${videoId}</bdi>`);
+          details.push(reference("uploadVideo", videoId));
         }
       } else {
         title = this.t(item.method === "DELETE" ? "pendingRemoveVote" : value > 0 ? "post.up_vote" : "post.down_vote");

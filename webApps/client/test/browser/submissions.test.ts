@@ -388,6 +388,25 @@ describe("offline review", () => {
     expect(shadow.textContent).not.to.match(/undefined|private|fingerprint/);
   });
 
+  it("isolates destination numbers in right-to-left names, including older moved drafts", async () => {
+    for (const groupId of [8, 9]) {
+      const targetId = 40 + groupId;
+      expect(offline.save({
+        ...pending, groupId, targetId, groupName: "شوارع آمنة",
+        body: JSON.stringify({ post_id: targetId, value: -1 }),
+      }, account)).to.be.true;
+    }
+    const older = offline.pending().find(item => item.groupId === 9)!;
+    localStorage.setItem(older.key, JSON.stringify({
+      ...older, groupName: undefined, movedToGroup: "طرق جديدة #9",
+    }));
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const labels = [...ui.shadowRoot!.querySelectorAll(".destination")];
+    const ids = labels.flatMap(label => [...label.querySelectorAll('bdi[dir="ltr"]')].map(node => node.textContent));
+    expect(ids.sort()).to.eql(["#48", "#49", "#8", "#9"]);
+    expect(labels.map(label => label.textContent).join(" ")).to.include("طرق جديدة #9").and.include("شوارع آمنة #8");
+  });
+
   for (const kind of ["vote", "point"] as const) {
     it(`requires a fresh review before sending a ${kind} for a moved post`, async () => {
       window.serverApi = new YpServerApi();
@@ -420,6 +439,7 @@ describe("offline review", () => {
       expect(updated.revision).not.to.equal(original.revision);
       expect(updated.status).to.equal("pending");
       expect(updated.body).to.equal(original.body);
+      expect(updated.groupName).to.equal("School streets");
       expect(kind === "vote" ? updated.groupId : updated.targetId).to.equal(9);
       expect(await offline.send(original)).to.equal("changed");
       expect(settings).to.be.empty;

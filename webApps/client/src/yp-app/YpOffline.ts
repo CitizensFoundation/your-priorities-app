@@ -216,7 +216,7 @@ export class YpOffline extends YpCodeBase {
           const moved: YpPendingSubmission = {
             ...item, revision: revision(), groupVoteLimit: undefined,
             ...(item.kind === "point" ? { targetId: post.group_id } : { groupId: post.group_id }),
-            movedToGroup: [post.Group?.name, "#" + post.group_id].filter(Boolean).join(" "),
+            groupName: post.Group?.name, movedToGroup: undefined,
           };
           localStorage.setItem(item.key, JSON.stringify(moved));
           return "changed";

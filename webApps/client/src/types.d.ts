@@ -1461,7 +1461,7 @@ interface YpPendingAction {
 }
 
 interface YpPendingSubmission extends YpPendingAction {
-  /** Destination shown for a new review after a post moves. */
+  /** Older drafts stored the new group name and ID as a single label. */
   movedToGroup?: string;
   ownerId: number;
   createdAt: number;
