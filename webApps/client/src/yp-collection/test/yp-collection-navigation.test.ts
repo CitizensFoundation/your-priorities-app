@@ -351,6 +351,66 @@ describe("collection navigation and lifecycle", () => {
     });
   }
 
+  it("merges a delayed detail rating into each newer record after the list is sorted again", async () => {
+    const detail = await mount("post") as PostNavigationProbe;
+    const cache = window.appGlobals.cache;
+    const record = (name: string, count: number) => ({
+      ...data(101), name, counter_points: count, counter_endorsements_up: count + 1,
+      public_data: { tags: name, ratings: [{ count: 1, averageRating: 2 }] },
+    }) as unknown as YpPostData;
+    const original = record("Original", 1);
+    detail.post = original;
+    cache.setCurrentPostListForGroup(20, [original]);
+    const control = new YpPostRatingsInfo();
+    control.post = original;
+    const pending = deferRequests();
+    let loading!: Promise<void>;
+    control.addEventListener("refresh", event => { loading = detail._getPost(event); });
+    control.fire("refresh", { id: 101 });
+    detail.remove();
+
+    const request = { urlWithoutOffset: "/api/groups/20/posts/newest", nextOffset: 2 };
+    const other = data(202) as unknown as YpPostData;
+    const row = record("New list title", 5);
+    const sorted = [other, row];
+    cache.setCurrentPostListForGroup(20, sorted, request);
+    const indexed = cache.postItemsCache[101] = record("New indexed post", 6);
+    const selected = cache.cachedPostItem = record("Reopened idea", 7);
+    const ratings = [{ count: 2, averageRating: 3 }];
+    pending[0].resolve({ ...data(101), public_data: { tags: "Outdated", ratings } });
+    await loading;
+    expect(cache.currentPostListForGroup[20]).to.equal(sorted);
+    expect(sorted[0]).to.equal(other);
+    expect(other.public_data).to.be.undefined;
+    expect(sorted[1]).to.equal(row);
+    expect(cache.getPostFromCache(101)).to.equal(indexed);
+    expect(cache.cachedPostItem).to.equal(selected);
+    expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
+    for (const [post, name, count] of [
+      [original, "Original", 1], [row, "New list title", 5],
+      [indexed, "New indexed post", 6], [selected, "Reopened idea", 7],
+    ] as const) {
+      expect(post.name).to.equal(name);
+      expect(post.counter_points).to.equal(count);
+      expect(post.counter_endorsements_up).to.equal(count + 1);
+      expect(post.public_data).to.eql({ tags: name, ratings });
+    }
+  });
+
+  it("does not import unrelated rating response fields or reinsert filtered rows", () => {
+    const cache = window.appGlobals.cache;
+    const post = data(101) as unknown as YpPostData;
+    const filtered = [data(202) as unknown as YpPostData];
+    cache.setCurrentPostListForGroup(20, filtered);
+    const ratings = [{ count: 1, averageRating: 3 }];
+    cache.updatePostRatings(post, { ...post, public_data: { tags: "Other data", ratings } } as YpPostData);
+    expect(post.public_data).to.eql({ ratings });
+    cache.updatePostRatings(post, { ...post, public_data: undefined });
+    expect(post.public_data?.ratings).to.be.undefined;
+    expect(cache.currentPostListForGroup[20]).to.equal(filtered);
+    expect(filtered.map(row => row.id)).to.eql([202]);
+  });
+
   it("applies only the latest rating aggregates and keeps the same debate post", async () => {
     const element = await mount("post") as PostNavigationProbe;
     const original = { ...data(101), counter_points: 9, public_data: { tags: "keep" } } as unknown as YpPostData;

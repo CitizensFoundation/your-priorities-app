@@ -154,13 +154,20 @@ export class YpCache extends YpCodeBase {
   }
 
   updatePostRatings(current: YpPostData, refreshed: YpPostData) {
-    // A shared post may have an active debate editor and newer counters.
-    // Preserve that object and notify the rating controls that use it.
-    current.public_data = current.public_data
-      ? { ...current.public_data, ratings: refreshed.public_data?.ratings }
-      : refreshed.public_data;
-    this.updatePostInCache(current);
-    this.fireGlobal("yp-post-ratings-updated", current.id);
+    // Sorting or filtering can replace the list while a detail read is in
+    // flight. Each copy owns its other fields, including newer debate counts.
+    const { id } = current;
+    const groupId = current.group_id ?? current.Group?.id;
+    const row = this.currentPostListForGroup[groupId]?.find(post => post.id === id);
+    const selected = this.cachedPostItem?.id === id ? this.cachedPostItem : undefined;
+    this.postItemsCache[id] ??= row ?? selected ?? current;
+    const ratings = refreshed.public_data?.ratings;
+    for (const post of new Set([current, row, selected, this.postItemsCache[id]])) {
+      if (post && (post.public_data || ratings)) {
+        post.public_data = { ...post.public_data, ratings } as YpPostData["public_data"];
+      }
+    }
+    this.fireGlobal("yp-post-ratings-updated", id);
   }
 
   updatePostInCache(post: YpPostData) {
