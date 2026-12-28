@@ -62,8 +62,8 @@ export async function startFixture() {
   };
   async function serve(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url!, "http://localhost");
-    const path = url.pathname;
-    const hold = state.holdResponses.get(path);
+    const path = url.pathname.replace(/^\/api\/pending\//, "/api/");
+    const hold = state.holdResponses.get(url.pathname);
     if (hold) await hold;
     if (path.startsWith("/api/") || path.startsWith("/upload/")) {
       const buffers: Buffer[] = [];
@@ -75,7 +75,10 @@ export async function startFixture() {
         res.end();
         return;
       }
-      state.requests.push({ method: req.method!, url: path + url.search, body: body.toString() });
+      state.requests.push({ method: req.method!, url: url.pathname + url.search, body: body.toString() });
+      if (path !== url.pathname && (!state.userId || req.headers["x-yp-pending-owner"] !== String(state.userId))) {
+        return json(res, { code: "PENDING_OWNER_MISMATCH" }, 412);
+      }
       if (path === "/api/domains") return json(res, { domain });
       if (path.endsWith("/isloggedin")) return json(res, state.userId ? {
         id: state.userId, name: "Alex", profile_data: {}, Endorsements: [...state.votes.values()].filter(v => v.user_id === state.userId), PointQualities: [], Ratings: [],

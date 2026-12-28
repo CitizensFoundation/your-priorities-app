@@ -321,7 +321,7 @@ async function queuePoint(el: YpPostPoints, point: YpPointData) {
     if (String(url).endsWith("/isloggedin")) return Response.json({ id: 1 });
     if (url === "/api/posts/1") return Response.json({ id: 1, group_id: 1 });
     if (url === "/api/groups/1/configuration") return Response.json(el.post.Group.configuration);
-    if (String(url).endsWith("/api/points/1")) return Response.json(point);
+    if (String(url).endsWith("/api/pending/points/1")) return Response.json(point);
     return original(url, options);
   };
   return offline.pending()[0];
@@ -449,7 +449,7 @@ describe("reviewing a queued argument on the open post", () => {
     const point = newPoint();
     const pending = await queuePoint(el, point);
     const fetch = window.fetch;
-    window.fetch = async (url, options) => String(url).endsWith("/api/points/1")
+    window.fetch = async (url, options) => String(url).endsWith("/api/pending/points/1")
       ? Response.json({ id: point.id }) : fetch(url, options);
     window.serverApi.getPoints = async () => ({ points: [point], count: 1 });
     expect(await offline.send(pending)).to.equal("sent");

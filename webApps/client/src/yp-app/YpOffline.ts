@@ -23,15 +23,15 @@ function requestFor(item: YpPendingSubmission) {
       (item.groupVoteLimit !== undefined && !validId(item.groupVoteLimit)) ||
       !["pending", "unconfirmed"].includes(item.status)) return;
   if (kind === "post" && method === "POST") {
-    return { path: `/api/posts/${targetId}`, type: "application/x-www-form-urlencoded" };
+    return { path: `/api/pending/posts/${targetId}`, type: "application/x-www-form-urlencoded" };
   }
   const payload = JSON.parse(body);
   if (kind === "point" && method === "POST" && validId(payload.postId)) {
-    return { path: `/api/points/${targetId}`, type: "application/json", postId: payload.postId };
+    return { path: `/api/pending/points/${targetId}`, type: "application/json", postId: payload.postId };
   }
   if (kind === "vote" && (method === "POST" || method === "DELETE") &&
       payload.post_id === targetId && (payload.value === 1 || payload.value === -1)) {
-    return { path: `/api/posts/${targetId}/endorse`, type: "application/json", postId: targetId };
+    return { path: `/api/pending/posts/${targetId}/endorse`, type: "application/json", postId: targetId };
   }
   return undefined;
 }
@@ -254,10 +254,23 @@ export class YpOffline extends YpCodeBase {
     localStorage.setItem(item.key, JSON.stringify(attempt));
     const response = await fetch(request.path, {
       method: item.method,
-      headers: { Accept: "application/json", "Content-Type": request.type },
+      headers: {
+        Accept: "application/json",
+        "Content-Type": request.type,
+        "X-YP-Pending-Owner": String(item.ownerId),
+      },
       body: item.body,
       redirect: "error",
     });
+    if (!response.redirected && response.status === 412 &&
+        (await response.json())?.code === "PENDING_OWNER_MISMATCH") {
+      // The guard rejected this attempt before writing. Restore any earlier
+      // uncertainty, but never replace a newer draft from another tab.
+      if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
+        localStorage.setItem(item.key, JSON.stringify(item));
+      }
+      return "account";
+    }
     if (!response.ok || response.redirected) return "failed";
     const result = await response.json();
     const vote = item.kind === "vote";

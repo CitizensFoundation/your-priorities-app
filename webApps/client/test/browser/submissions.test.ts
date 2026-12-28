@@ -570,7 +570,7 @@ describe("offline review", () => {
       expect(offline.pending()).to.eql([updated]);
       limit = 2;
       expect(await offline.send(updated)).to.equal("sent");
-      expect(writes).to.eql([kind === "vote" ? "/api/posts/43/endorse" : "/api/points/9"]);
+      expect(writes).to.eql([kind === "vote" ? "/api/pending/posts/43/endorse" : "/api/pending/points/9"]);
       expect(settings).to.eql(Array(2).fill("/api/groups/9/configuration"));
       expect(offline.pending()).to.be.empty;
     });
@@ -606,7 +606,7 @@ describe("offline review", () => {
     expect(await offline.send(saved)).to.equal("sent");
     expect(checks).to.have.length(9);
     expect(checks.every(options => options.cache === "no-store" && options.redirect === "error")).to.equal(true);
-    expect(writes).to.eql([["/api/posts/8", "POST", body]]);
+    expect(writes).to.eql([["/api/pending/posts/8", "POST", body]]);
     expect(offline.pending()).to.be.empty;
   });
 
@@ -644,7 +644,7 @@ describe("offline review", () => {
       expect(await offline.send(saved)).to.equal("sent");
     }
     expect(checks).to.equal(16);
-    expect(writes).to.eql(["/api/points/8", "/api/points/8"]);
+    expect(writes).to.eql(["/api/pending/points/8", "/api/pending/points/8"]);
   });
 
   it("keeps a hidden downvote pending and rechecks after the group enables it again", async () => {
@@ -697,6 +697,43 @@ describe("offline review", () => {
     expect(writes).to.be.empty;
   });
 
+  it("binds every replay to the reviewed owner and restores only the rejected revision", async () => {
+    const actions: YpPendingAction[] = [
+      { kind: "post", targetId: 8, method: "POST", summary: "Idea", body: "name=Idea" },
+      { kind: "point", targetId: 8, method: "POST", summary: "Argument",
+        body: JSON.stringify({ postId: 43, value: 1, content: "Argument" }) },
+      { ...pending, groupId: 8 },
+      { ...pending, groupId: 8, method: "DELETE" },
+    ];
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true, canAddNewPosts: true });
+    for (const action of actions) {
+      expect(offline.save(action, account)).to.equal(true);
+      const [item] = offline.pending();
+      let replace = false;
+      const calls: string[] = [];
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json({
+          id: account, Endorsements: action.method === "DELETE" ? [vote().endorsement] : [],
+        });
+        calls.push(`${init?.method} ${url} ${new Headers(init?.headers).get("X-YP-Pending-Owner")}`);
+        if (replace) localStorage.setItem(item.key, JSON.stringify({ ...item, revision: "newer" }));
+        return Response.json({ code: "PENDING_OWNER_MISMATCH" }, { status: 412 });
+      };
+      const path = action.kind === "vote" ? "posts/43/endorse" : action.kind + "s/8";
+      expect(await offline.send(item)).to.equal("account");
+      expect(calls).to.eql([`${item.method} /api/pending/${path} ${account}`]);
+      expect(offline.pending()).to.eql([item]);
+      const uncertain = { ...item, status: "unconfirmed" as const };
+      localStorage.setItem(item.key, JSON.stringify(uncertain));
+      expect(await offline.send(uncertain)).to.equal("account");
+      expect(offline.pending()).to.eql([uncertain]);
+      replace = true;
+      expect(await offline.send(uncertain)).to.equal("account");
+      expect(offline.pending()).to.eql([{ ...item, revision: "newer" }]);
+      clearPending();
+    }
+  });
+
   it("waits for an explicit send, validates the owner, and retains the exact payload after HTTP errors", async () => {
     const el = await actions();
     const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
@@ -708,7 +745,7 @@ describe("offline review", () => {
         return Response.json({ id: session });
       }
       if (url === "/api/groups/8/configuration") return Response.json({ canVote: true });
-      expect(url).to.equal("/api/posts/43/endorse");
+      expect(url).to.equal("/api/pending/posts/43/endorse");
       calls.push(options!);
       return calls.length === 1 ? new Response(null, { status: 503 }) : Response.json(vote());
     };
@@ -1174,7 +1211,7 @@ describe("offline review", () => {
       const replies = [new Response("<html>Sign in</html>"), Response.json({ error: true }), Response.json({ id: 48 })];
       window.fetch = async (url, options) => {
         if (String(url).endsWith("/isloggedin")) return Response.json(user());
-        expect(url).to.equal("/api/" + kind + "s/8");
+        expect(url).to.equal("/api/pending/" + kind + "s/8");
         expect(options!.body).to.equal(content);
         expect(new Headers(options!.headers).get("content-type")).to.equal(
           kind === "post" ? "application/x-www-form-urlencoded" : "application/json"

@@ -1040,7 +1040,7 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   await page.waitForFunction(() => location.pathname === "/group/1" && window.appGlobals.offline.pending().length === 1);
   await page.setOfflineMode(false);
   await page.waitForFunction(() => navigator.onLine);
-  const creations = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  const creations = () => state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST");
   assert.equal(creations().length, 0);
   state.votes.set(42, { id: 8, post_id: 42, value: 1, user_id: 7, Post: { group_id: 1 } });
   await click(page, "button.review");
@@ -1190,7 +1190,7 @@ test("sending a queued argument from the group updates the cached debate on retu
     el.upPoints?.map(point => point.latestContent), (el.$$("#down_point") as HTMLInputElement).value,
     el.post.counter_points,
   ], debate), [["More shade"], "Unfinished counterargument", 1]);
-  assert.equal(state.requests.filter(row => row.url === "/api/points/1" && row.method === "POST").length, 1);
+  assert.equal(state.requests.filter(row => row.url === "/api/pending/points/1" && row.method === "POST").length, 1);
 });
 
 test("a queued argument appears on the open post as soon as its author sends it", async t => {
@@ -1214,7 +1214,7 @@ test("a queued argument appears on the open post as soon as its author sends it"
   await page.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
   await page.setOfflineMode(false);
   await page.waitForFunction(() => navigator.onLine);
-  const writes = () => state.requests.filter(r => r.url === "/api/points/1" && r.method === "POST");
+  const writes = () => state.requests.filter(r => r.url === "/api/pending/points/1" && r.method === "POST");
   assert.equal(writes().length, 0);
   await page.evaluate(() => {
     window.findYP<HTMLInputElement>("#down_point")[0].value = "An unfinished second argument";
@@ -1247,6 +1247,43 @@ test("a queued argument appears on the open post as soon as its author sends it"
     window.findYP<YpPostActions>("yp-post-actions").some(actions =>
       actions.checkVisibility() && actions.post.id === 41 && actions.post.counter_points === 1));
   assert.equal(logs.some(line => line.includes("Can't find element to refresh #groupPage")), false);
+});
+
+test("a session switch during the last group check cannot publish another account's idea", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/domain/1", "yp-domain");
+  await signedIn(page);
+  const saved = await page.evaluate(() => {
+    const queue = window.appGlobals.offline;
+    queue.save({ kind: "post", targetId: 1, method: "POST", summary: "Draft", body: "name=Draft" }, 7);
+    return queue.pending()[0];
+  });
+  const count = state.posts.length;
+  const path = "/api/groups/1/configuration";
+  let release!: () => void;
+  state.holdResponses.set(path, new Promise<void>(resolve => { release = resolve; }));
+  const checking = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  const send = () => page.evaluate(item => window.appGlobals.offline.send(item), saved);
+  const first = send();
+  try {
+    await checking;
+    state.userId = 8; // Another tab changes the session, leaving this tab's appUser untouched.
+  } finally {
+    release();
+    state.holdResponses.delete(path);
+  }
+  const result = await first;
+  assert.equal(state.posts.length, count);
+  assert.equal(result, "account");
+  assert.equal(await page.evaluate(() => window.appUser.user?.id), 7);
+  assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), [saved]);
+  state.userId = 7;
+  assert.equal(await send(), "sent");
+  assert.equal(state.posts.length, count + 1);
+  assert.equal(state.posts[0].user_id, 7);
+  assert.deepEqual(state.requests.filter(r => r.method === "POST" && r.url.endsWith("/posts/1"))
+    .map(r => r.url), ["/api/pending/posts/1", "/api/pending/posts/1"]);
 });
 
 test("pending work survives failed sign-out and is private to the signed-in account", async t => {
@@ -1345,7 +1382,7 @@ test("discard cannot erase a submission while another tab is sending it", async 
   await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
   await signedIn(other);
   for (const kind of ["vote", "point"] as const) {
-    const path = kind === "vote" ? "/api/posts/41/endorse" : "/api/points/1";
+    const path = kind === "vote" ? "/api/pending/posts/41/endorse" : "/api/pending/points/1";
     const saved = await page.evaluate(kind => {
       const queue = window.appGlobals.offline;
       queue.save(kind === "vote" ? {
@@ -1409,7 +1446,7 @@ test("a moved idea shows the new group for review before sending a saved argumen
   await page.waitForFunction(() => window.findYP("li bdi", window.findYP("yp-pending-submissions")[0].shadowRoot!)
     .some(element => element.textContent === "Safer streets #1"));
   assert.doesNotMatch(await pendingPreview(page), /Old group|#8/);
-  const writes = () => state.requests.filter(item => item.url.startsWith("/api/points/") && item.method === "POST");
+  const writes = () => state.requests.filter(item => item.url.startsWith("/api/pending/points/") && item.method === "POST");
   assert.equal(writes().length, 0);
   assert.equal(await page.evaluate(saved => window.appGlobals.offline.send(saved), original), "changed");
   state.group.configuration.disableDebate = true;
@@ -1421,7 +1458,7 @@ test("a moved idea shows the new group for review before sending a saved argumen
   state.group.configuration.disableDebate = false;
   await click(page, "li button", "yp-pending-submissions");
   await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
-  assert.deepEqual(writes(), [{ method: "POST", url: "/api/points/1", body: original.body }]);
+  assert.deepEqual(writes(), [{ method: "POST", url: "/api/pending/points/1", body: original.body }]);
   assert.equal(state.requests.filter(item => item.url === "/api/posts/41").length, 3);
 });
 
