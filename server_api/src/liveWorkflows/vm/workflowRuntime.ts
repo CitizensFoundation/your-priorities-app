@@ -1,5 +1,10 @@
 import { codexOperations } from "../runner/cliArguments.js";
-import { workflowGatewayTimeoutMs } from "../runner/modelLimits.js";
+import {
+  workflowGatewayTimeoutMs,
+  workflowInputTimeoutMs,
+  workflowTrialGatewayTimeoutMs,
+} from "../runner/modelLimits.js";
+import { workflowDispatcher } from "../workflowDispatcher.js";
 import { writeWorkflowCli } from "./workflowCli.js";
 import { createServer, type Server } from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -40,8 +45,10 @@ const locationSchema = z.object({
   rootPath: z.string(),
 });
 const approvedSourceHash = z.string().regex(/^[a-f0-9]{64}$/).optional();
+const runtimeImageDigest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 type Location = z.infer<typeof locationSchema>;
 type Running = {
+  executionId: string;
   child: ChildProcess;
   socket: Server;
   directory: string;
@@ -49,14 +56,37 @@ type Running = {
   location: Location;
   run: YpWorkflowRun;
   stopped?: boolean;
+  stoppingForShutdown?: boolean;
   done: Promise<void>;
 };
+type PendingLaunch = {
+  key: string;
+  runId: string;
+  location: Location;
+  executionId?: string;
+  preparationId?: string;
+  recovery?: Promise<void>;
+};
+function pendingLaunch(
+  location: Location,
+  runId: string,
+  preparationId?: string,
+  executionId?: string,
+): PendingLaunch {
+  // Rebuilds share the original run ID. Older commands without an attempt
+  // ID keep their own slot for this run.
+  return { key: `${runId}:${preparationId ?? ""}`, runId, location, preparationId, executionId };
+}
 
 /** Trusted host coordinator. Processing containers have no network, host token, Docker socket,
  * ChatGPT auth directory, or provider credentials. All capabilities pass through scoped Unix sockets. */
 export class WorkflowVmRuntime {
   private readonly sockets = new Map<string, Server>();
   private readonly runs = new Map<string, Running>();
+  private readonly processingCommands = new Map<string, Promise<void>>();
+  private readonly pendingLaunches = new Map<string, PendingLaunch>();
+  private readonly shutdown = new AbortController();
+  private closing?: Promise<void>;
   private readonly outbox: DurableOutbox;
   private readonly timer: ReturnType<typeof setInterval>;
   constructor(
@@ -123,17 +153,22 @@ export class WorkflowVmRuntime {
       },
     }));
   }
-  private async api(route: string, body?: unknown) {
+  private async api(route: string, body?: unknown, signal?: AbortSignal) {
+    const timeoutMs = route.endsWith("/codex/trial")
+      ? workflowTrialGatewayTimeoutMs
+      : workflowGatewayTimeoutMs;
+    const timeout = AbortSignal.timeout(timeoutMs);
     const response = await fetch(
       `${this.config.apiBaseUrl}/api/live-workflows${route}`,
       {
+        dispatcher: workflowDispatcher(timeoutMs),
         method: body === undefined ? "GET" : "POST",
         headers: {
           authorization: `Bearer ${this.config.token}`,
           "content-type": "application/json",
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(workflowGatewayTimeoutMs),
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       },
     );
     const result = (await response.json()) as Record<string, unknown>;
@@ -179,6 +214,75 @@ export class WorkflowVmRuntime {
     return handle;
   }
   private async handle(
+    operation: string,
+    value: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (operation !== "run" && operation !== "control")
+      return this.execute(operation, value);
+    this.requireOpen();
+    // Queue before the first filesystem await. A stop must see any preceding
+    // launch registered (or abandoned), including a launch during resume.
+    const location = locationSchema.parse(value);
+    const { workspaceId } = location;
+    const run = value.run as YpWorkflowRun | undefined;
+    const preparing = operation === "run"
+      ? pendingLaunch(location, z.string().uuid().parse(run?.id), run?.preparationId)
+      : undefined;
+    // Register even while queued. Shutdown must report every attempt that
+    // has no active.json yet, including rebuilds of the same run.
+    const registerPreparation = () => {
+      if (preparing && !this.runs.has(preparing.runId) && !this.pendingLaunches.has(preparing.key))
+        this.pendingLaunches.set(preparing.key, preparing);
+    };
+    registerPreparation();
+    const previous = this.processingCommands.get(workspaceId);
+    const done = Promise.withResolvers<void>();
+    this.processingCommands.set(workspaceId, done.promise);
+    try {
+      await previous;
+      if (operation === "run" || value.operation === "resume") this.requireOpen();
+      // A duplicate or legacy command may have shared the preceding slot.
+      if (previous) registerPreparation();
+      return await this.execute(operation, value);
+    } catch (error) {
+      // launch() takes over this entry once the checkpoint is complete.
+      // Persist earlier failures before letting a queued stop acknowledge.
+      // Shutdown already reports all pending preparations in closeProcessing().
+      if (
+        preparing && !this.shutdown.signal.aborted &&
+        this.pendingLaunches.get(preparing.key) === preparing
+      )
+        await this.reportPendingRecovery(preparing);
+      throw error;
+    } finally {
+      if (preparing && this.pendingLaunches.get(preparing.key) === preparing)
+        this.pendingLaunches.delete(preparing.key);
+      done.resolve();
+      if (this.processingCommands.get(workspaceId) === done.promise)
+        this.processingCommands.delete(workspaceId);
+    }
+  }
+  private requireOpen() {
+    this.shutdown.signal.throwIfAborted();
+  }
+  // Check inside the workspace queue. Broker delivery can reorder commands
+  // even though the API committed their attempts in the correct order.
+  private async ownsCommand(
+    location: Location,
+    runId: string,
+    operation: "prepare" | "resume" | "pause" | "cancel",
+    attemptId: unknown,
+  ) {
+    if (!attemptId) throw new Error(`Cannot verify this ${operation} attempt. Retry with the updated API.`);
+    const check = await this.api(
+      `/vm/groups/${location.groupId}/runs/${runId}/command-check`,
+      { operation, attemptId: z.string().uuid().parse(attemptId) },
+      AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(10_000)]),
+    );
+    this.requireOpen();
+    return z.boolean().parse(check.current);
+  }
+  private async execute(
     operation: string,
     value: Record<string, unknown>,
   ): Promise<unknown> {
@@ -295,7 +399,11 @@ export class WorkflowVmRuntime {
     }
     if (operation === "inputs") {
       const assets = this.assets(value.assets);
-      const inputs = await this.inputs(location, assets);
+      // Standalone previews have no package snapshot. Drafts already do.
+      const image = value.runtimeImage === undefined
+        ? await this.imageId()
+        : runtimeImageDigest.parse(value.runtimeImage);
+      const inputs = await this.inputs(location, assets, image);
       const preview: Record<string, YpWorkflowJson>[] = [];
       let bytes = 0;
       for (const row of inputs.slice(0, 20)) {
@@ -330,9 +438,7 @@ export class WorkflowVmRuntime {
     if (operation === "run") {
       const run = value.run as YpWorkflowRun;
       z.string().uuid().parse(run?.id);
-      z.string()
-        .regex(/^sha256:[a-f0-9]{64}$/)
-        .parse(run.runtimeImage);
+      const image = runtimeImageDigest.parse(run.runtimeImage);
       const snapshot = validatePackage(value.files, run.sourceHash);
       if (
         run.sourceHash !== snapshot.hash ||
@@ -353,9 +459,17 @@ export class WorkflowVmRuntime {
         location.workspaceId,
         run.id,
       );
+      // A stop can arrive before the very first preparation. Only legacy
+      // launches without an attempt ID may start in a fresh directory unchecked.
+      if (run.preparationId !== undefined || run.preparationInterrupted || await this.pathExists(directory)) {
+        if (!await this.ownsCommand(location, run.id, "prepare", run.preparationId))
+          return { accepted: false, runId: run.id };
+      }
       await this.safeDirectory(directory);
       await this.materialize(path.join(directory, "package"), snapshot.files);
-      const inputs = await this.inputs(location, this.assets(value.assets));
+      this.requireOpen();
+      const inputs = await this.inputs(location, this.assets(value.assets), image);
+      this.requireOpen();
       await mkdir(path.join(directory, "data"), {
         recursive: true,
         mode: 0o700,
@@ -387,7 +501,7 @@ export class WorkflowVmRuntime {
               `${this.config.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
               {
                 headers: { authorization: `Bearer ${this.config.token}` },
-                signal: AbortSignal.timeout(60_000),
+                signal: AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(60_000)]),
               },
             );
             if (!response.ok || !response.body)
@@ -416,8 +530,9 @@ export class WorkflowVmRuntime {
         JSON.stringify(location),
         { mode: 0o600 },
       );
-      await this.launch(location, run, directory);
-      return { accepted: true, runId: run.id };
+      this.requireOpen();
+      const accepted = await this.launch(location, run, directory, run.preparationId);
+      return { accepted, runId: run.id };
     }
     if (operation === "control") {
       const runId = z.string().uuid().parse(value.runId),
@@ -425,6 +540,21 @@ export class WorkflowVmRuntime {
       const running = this.runs.get(runId);
       if (running && running.location.workspaceId !== location.workspaceId)
         throw new Error("Run belongs to another workspace");
+      const directory = path.join(
+        this.config.workspaceRoot,
+        ".processing",
+        location.workspaceId,
+        runId,
+      );
+      const preparationId = control === "resume"
+        ? z.string().uuid().optional().parse(value.preparationId)
+        : undefined;
+      const recorded = !running && await this.pathExists(path.join(directory, "active.json"));
+      if (running || recorded) {
+        const attemptId = control === "resume" ? preparationId : value.controlId;
+        if (!await this.ownsCommand(location, runId, control, attemptId))
+          return { runId, operation: control, accepted: false };
+      }
       // A budget pause can arrive while Docker --rm is removing the old container.
       // Wait for its receipt and cleanup before a new execution can reuse this directory.
       if (running) {
@@ -435,24 +565,32 @@ export class WorkflowVmRuntime {
             () => this.docker(["stop", "--time", "5", running.container]),
             running.done,
           );
+          await this.clearExecutionMarker(directory);
         } catch (error) {
-          running.stopped = previous;
+          if (!running.stoppingForShutdown) running.stopped = previous;
           throw error;
         }
+      } else if (recorded) {
+        // A restart loses the child handle. Retry any unfinished cleanup
+        // before acknowledging a stop or reusing the checkpoint directory.
+        await this.removeRecordedContainer(runId);
+        await unlink(path.join(directory, "active.json"));
       }
       if (control === "resume") {
-        const directory = path.join(
-          this.config.workspaceRoot,
-          ".processing",
-          location.workspaceId,
-          runId,
-        );
         const run = JSON.parse(
           await readFile(path.join(directory, "data/run.json"), "utf8"),
         ) as YpWorkflowRun;
-        await this.launch(location, run, directory);
+        this.requireOpen();
+        // The saved run.json describes the original preparation, not this resume.
+        const accepted = await this.launch(location, run, directory, preparationId);
+        // Only this path has finished cleanup and knows no replacement was
+        // launched. The ownership refusal above cannot attest to either stop.
+        return { runId, operation: control, accepted, ...(!accepted && { pauseConfirmed: true }) };
       }
-      return { runId, operation: control };
+      // Only this serialized handler can attest that earlier launches have
+      // finished preparing and any previous execution has stopped.
+      if (control === "pause") return { runId, operation: control, pauseConfirmed: true };
+      return { runId, operation: control, cancelConfirmed: true };
     }
     throw new Error("Unknown workflow operation");
   }
@@ -476,15 +614,19 @@ export class WorkflowVmRuntime {
       )
       .parse(value);
   }
-  private async inputs(location: Location, assets: YpWorkflowAsset[]) {
+  private async inputs(
+    location: Location,
+    assets: YpWorkflowAsset[],
+    image: string,
+  ) {
     const output: Record<string, YpWorkflowJson>[] = [];
     const directory = path.join(location.rootPath, "workspace", "data");
     await this.safeDirectory(directory);
     const dataDirectory = await this.directoryHandle(directory);
     let parsedBytes = 0;
-    const image = await this.imageId();
     try {
       for (const asset of assets) {
+        this.requireOpen();
         const capture = path.join(
           this.config.workspaceRoot,
           ".input-capture",
@@ -506,7 +648,7 @@ export class WorkflowVmRuntime {
             `${this.config.apiBaseUrl}/api/live-workflows/vm/groups/${location.groupId}/assets/${asset.id}`,
             {
               headers: { authorization: `Bearer ${this.config.token}` },
-              signal: AbortSignal.timeout(300_000),
+              signal: AbortSignal.any([this.shutdown.signal, AbortSignal.timeout(workflowInputTimeoutMs)]),
             },
           );
           if (!response.ok || !response.body)
@@ -536,6 +678,7 @@ export class WorkflowVmRuntime {
             JSON.stringify({ id: asset.id, name: asset.name }),
             { mode: 0o600 },
           );
+          this.requireOpen();
           await this.docker([
             "run",
             "--rm",
@@ -634,20 +777,14 @@ export class WorkflowVmRuntime {
       );
   }
   private async imageId() {
-    return z
-      .string()
-      .regex(/^sha256:[a-f0-9]{64}$/)
-      .parse(
-        (
-          await this.docker([
-            "image",
-            "inspect",
-            "--format",
-            "{{.Id}}",
-            this.image(),
-          ])
-        ).trim(),
-      );
+    const id = await this.docker([
+      "image",
+      "inspect",
+      "--format",
+      "{{.Id}}",
+      this.image(),
+    ]);
+    return runtimeImageDigest.parse(id.trim());
   }
   private processingIsolation() {
     return [
@@ -782,6 +919,7 @@ export class WorkflowVmRuntime {
     location: Location,
     run: YpWorkflowRun,
     directory: string,
+    preparationId?: string,
   ) {
     const output = path.join(directory, "output"),
       gateway = path.join(directory, "gateway");
@@ -812,58 +950,92 @@ export class WorkflowVmRuntime {
       },
     );
     const container = `yp-workflow-run-${run.id}`;
+    const pending = pendingLaunch(location, run.id, preparationId, executionId);
+    let child: ChildProcess;
     try {
-      await this.api(`/vm/groups/${location.groupId}/runs/${run.id}/events`, {
-        type: "run.started",
-        key: `run:${run.id}:started:${executionId}`,
-        data: { executionId },
-      });
+      this.requireOpen();
+      this.pendingLaunches.set(pending.key, pending);
+      const decision = await this.api(
+        `/vm/groups/${location.groupId}/runs/${run.id}/events`,
+        {
+          type: "run.started",
+          key: `run:${run.id}:started:${executionId}`,
+          data: { executionId, preparationId },
+        },
+        this.shutdown.signal,
+      );
+      // A pause or cancellation may have reached the API before this command
+      // arrived here. Keep prepared inputs for resume without spawning Docker.
+      if (decision.launch === false || this.shutdown.signal.aborted) {
+        socket.close();
+        return false;
+      }
       await writeFile(
         path.join(directory, "active.json"),
         JSON.stringify({ executionId }),
         { mode: 0o600, flush: true },
       );
+      // Shutdown owns the pending recovery receipt. No await separates this
+      // last check from spawning and registering the processing container.
+      if (this.shutdown.signal.aborted) {
+        await unlink(path.join(directory, "active.json"));
+        socket.close();
+        return false;
+      }
+      const args = [
+        "run",
+        "--rm",
+        "--name",
+        container,
+        ...this.processingIsolation(),
+        "--memory",
+        "4g",
+        "--cpus",
+        "2",
+        "--pids-limit",
+        "256",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=256m",
+        "--mount",
+        `type=bind,source=${directory}/package,target=/package,readonly`,
+        "--mount",
+        `type=bind,source=${directory}/data,target=/run-data,readonly`,
+        "--mount",
+        `type=bind,source=${output},target=/output`,
+        "--mount",
+        `type=bind,source=${gateway},target=/gateway`,
+        run.runtimeImage!,
+        "node",
+        "--import",
+        "/opt/yp-workflow/node_modules/tsx/dist/loader.mjs",
+        "/opt/yp-workflow/runner/run.js",
+      ];
+      child = spawn(this.config.dockerBin, args, {
+        env: { PATH: process.env.PATH },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
     } catch (error) {
       socket.close();
+      // The checkpoint is ready, but Docker has not started. The API may
+      // have committed run.started even if its response never reached us.
+      if (this.pendingLaunches.get(pending.key) === pending) {
+        await this.reportPendingRecovery(pending);
+        // Keep the marker until the recovery is durable. Only remove our
+        // own marker if Docker failed synchronously before creating a child.
+        if (await this.recordedExecutionId(directory) === executionId)
+          await unlink(path.join(directory, "active.json")).catch(() => undefined);
+      }
       throw error;
+    } finally {
+      if (this.pendingLaunches.get(pending.key) === pending)
+        this.pendingLaunches.delete(pending.key);
     }
-    const args = [
-      "run",
-      "--rm",
-      "--name",
-      container,
-      ...this.processingIsolation(),
-      "--memory",
-      "4g",
-      "--cpus",
-      "2",
-      "--pids-limit",
-      "256",
-      "--tmpfs",
-      "/tmp:rw,noexec,nosuid,size=256m",
-      "--mount",
-      `type=bind,source=${directory}/package,target=/package,readonly`,
-      "--mount",
-      `type=bind,source=${directory}/data,target=/run-data,readonly`,
-      "--mount",
-      `type=bind,source=${output},target=/output`,
-      "--mount",
-      `type=bind,source=${gateway},target=/gateway`,
-      run.runtimeImage!,
-      "node",
-      "--import",
-      "/opt/yp-workflow/node_modules/tsx/dist/loader.mjs",
-      "/opt/yp-workflow/runner/run.js",
-    ];
-    const child = spawn(this.config.dockerBin, args, {
-      env: { PATH: process.env.PATH },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
     let resolveDone!: () => void;
     const done = new Promise<void>((resolve) => {
       resolveDone = resolve;
     });
     const running: Running = {
+      executionId,
       child,
       socket,
       directory,
@@ -897,6 +1069,17 @@ export class WorkflowVmRuntime {
         }
       }
       try {
+        // A failed docker run client can leave its container running. The
+        // named container must be removed or confirmed absent before the
+        // failure can also serve as proof of a stop.
+        let pauseUnconfirmed = false;
+        if (!complete && !running.stopped) {
+          try {
+            await this.removeRecordedContainer(run.id, 10_000);
+          } catch {
+            pauseUnconfirmed = true;
+          }
+        }
         if (!running.stopped)
           await this.outbox.enqueue(
             complete ? "run.completed" : "run.failed",
@@ -909,6 +1092,7 @@ export class WorkflowVmRuntime {
                 ? { executionId }
                 : {
                     executionId,
+                    pauseUnconfirmed,
                     error:
                       error?.message ||
                       errorOutput ||
@@ -917,9 +1101,9 @@ export class WorkflowVmRuntime {
             },
             `${run.id}:exit:${executionId}`,
           );
-        await unlink(path.join(directory, "active.json")).catch(
-          () => undefined,
-        );
+        // Operator and shutdown stops own their markers until Docker replies.
+        if (!running.stopped && !pauseUnconfirmed)
+          await this.clearExecutionMarker(directory);
       } catch (error) {
         // Keep active.json for restart recovery if the durable receipt could not
         // be written. An event-listener rejection must not crash other workflows.
@@ -935,8 +1119,9 @@ export class WorkflowVmRuntime {
     child.once("exit", (code) => {
       void finish(code);
     });
+    return true;
   }
-  private async docker(args: string[]): Promise<string> {
+  private async docker(args: string[], timeoutMs = 120_000): Promise<string> {
     return new Promise<string>((resolve, reject) => {
       const process = spawn(this.config.dockerBin, args, {
         stdio: ["ignore", "pipe", "pipe"],
@@ -946,7 +1131,7 @@ export class WorkflowVmRuntime {
       const timeout = setTimeout(() => {
         process.kill("SIGKILL");
         reject(new Error("Docker command timed out"));
-      }, 120_000);
+      }, timeoutMs);
       process.stderr?.on("data", (chunk: Buffer) => {
         output = (output + chunk.toString()).slice(-8000);
       });
@@ -963,6 +1148,76 @@ export class WorkflowVmRuntime {
         else reject(new Error(output || `Docker exited ${code}`));
       });
     });
+  }
+  private async pathExists(file: string) {
+    try {
+      await lstat(file);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }
+  private async recordedExecutionId(
+    directory: string,
+  ): Promise<string | undefined> {
+    try {
+      const marker = JSON.parse(
+        await readFile(path.join(directory, "active.json"), {
+          encoding: "utf8",
+          flag: constants.O_RDONLY | constants.O_NOFOLLOW,
+        }),
+      );
+      return typeof marker?.executionId === "string"
+        ? marker.executionId
+        : undefined;
+    } catch {
+      // A legacy or interrupted marker write must not prevent container cleanup.
+      return undefined;
+    }
+  }
+  private async clearExecutionMarker(directory: string) {
+    await unlink(path.join(directory, "active.json")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  }
+  private removeRecordedContainer(runId: string, timeoutMs?: number) {
+    return stopProcessingExecution(() =>
+      this.docker(["rm", "-f", `yp-workflow-run-${runId}`], timeoutMs),
+    );
+  }
+  private reportPendingRecovery(pending: PendingLaunch) {
+    // Shutdown can race a failed launch while the outbox write is pending.
+    return pending.recovery ??= this.reportRecovery(
+      pending.location, pending.runId, pending.executionId ?? randomUUID(), false, pending,
+    );
+  }
+  private reportRecovery(
+    location: Location,
+    runId: string,
+    executionId: string | undefined,
+    pauseUnconfirmed: boolean,
+    pending?: PendingLaunch,
+  ) {
+    const key = `recovered:${runId}:${randomUUID()}`;
+    return this.outbox.enqueue(
+      "run.recovered",
+      {
+        groupId: location.groupId,
+        runId,
+        type: "run.recovered",
+        key,
+        data: {
+          executionId,
+          pauseUnconfirmed,
+          ...(pending ? {
+            ...(pending.executionId ? { launchFailed: true } : { preparationInterrupted: true }),
+            preparationId: pending.preparationId,
+          } : {}),
+        },
+      },
+      key,
+    );
   }
   async recover() {
     await mkdir(this.config.workspaceRoot, {
@@ -992,51 +1247,76 @@ export class WorkflowVmRuntime {
       for (const runId of await readdir(root).catch(() => [])) {
         if (!z.string().uuid().safeParse(runId).success) continue;
         const directory = path.join(root, runId);
-        try {
-          await lstat(path.join(directory, "active.json"));
-        } catch {
-          continue;
-        }
+        if (!(await this.pathExists(path.join(directory, "active.json")))) continue;
+        const executionId = await this.recordedExecutionId(directory);
         // Stop only a container recorded by this host. Never restart spending automatically.
-        await this.docker(["rm", "-f", `yp-workflow-run-${runId}`]).catch(
-          () => undefined,
-        );
-        await this.outbox.enqueue(
-          "run.recovered",
-          {
-            groupId: location.groupId,
-            runId,
-            type: "run.recovered",
-            key: `recovered:${runId}:${randomUUID()}`,
-            data: {},
-          },
-          `recovered:${runId}:${randomUUID()}`,
-        );
-        await unlink(path.join(directory, "active.json"));
+        let pauseUnconfirmed = false;
+        try {
+          await this.removeRecordedContainer(runId);
+        } catch {
+          // Still pause spending at the API. Keep the marker for a retry
+          // even if this host restarts again before Docker is available.
+          pauseUnconfirmed = true;
+        }
+        await this.reportRecovery(location, runId, executionId, pauseUnconfirmed);
+        if (!pauseUnconfirmed) await unlink(path.join(directory, "active.json"));
       }
     }
     await this.outbox.drain().catch(() => undefined);
   }
-  async close() {
+  close() {
+    return this.closing ??= this.closeProcessing();
+  }
+  private async closeProcessing() {
+    this.shutdown.abort(new Error("The workflow VM is shutting down"));
     clearInterval(this.timer);
     for (const server of this.sockets.values()) server.close();
-    for (const run of [...this.runs.values()]) {
-      run.stopped = true;
-      await this.docker(["stop", "--time", "5", run.container]).catch(
-        () => undefined,
-      );
-      await run.done;
-      await this.outbox.enqueue(
-        "run.recovered",
-        {
-          groupId: run.location.groupId,
-          runId: run.run.id,
-          type: "run.recovered",
-          key: `stopped:${run.run.id}:${randomUUID()}`,
-          data: {},
-        },
-        `stopped:${run.run.id}:${randomUUID()}`,
-      );
+    // Never drain another workspace's queue before stopping a live container.
+    // Pending requests cannot spawn after abort, even if their HTTP replies
+    // arrive late. Persist their outcomes without waiting for those replies.
+    const tasks = [...this.runs.values()].map((run) => this.stopForShutdown(run));
+    for (const pending of this.pendingLaunches.values())
+      tasks.push(this.reportPendingRecovery(pending));
+    const results = await Promise.allSettled(tasks);
+    for (const result of results)
+      if (result.status === "rejected") throw result.reason;
+  }
+  private async stopForShutdown(run: Running) {
+    const command = this.processingCommands.get(run.location.workspaceId);
+    if (command) {
+      // Give a concurrent operator stop a moment to finish, then take over.
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          command,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, 2_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (this.runs.get(run.run.id) !== run) return;
     }
+    run.stopped = true;
+    run.stoppingForShutdown = true;
+    let pauseUnconfirmed = false;
+    try {
+      // Allow 15s for the Docker CLI and 15s for its child exit callback.
+      // All containers stop in parallel within the service's 90s deadline.
+      await stopProcessingExecution(
+        () => this.docker(["stop", "--time", "5", run.container], 15_000),
+        run.done,
+      );
+    } catch {
+      pauseUnconfirmed = true;
+    }
+    await this.reportRecovery(
+      run.location,
+      run.run.id,
+      run.executionId,
+      pauseUnconfirmed,
+    );
+    if (!pauseUnconfirmed) await this.clearExecutionMarker(run.directory);
   }
 }

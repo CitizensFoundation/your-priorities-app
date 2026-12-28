@@ -1,3 +1,5 @@
+// Preserve Node's fetch dispatcher before controllers import Undici for URL previews.
+import "./liveWorkflows/workflowDispatcher.js";
 import express, { NextFunction } from "express";
 import session from "express-session";
 import path from "path";

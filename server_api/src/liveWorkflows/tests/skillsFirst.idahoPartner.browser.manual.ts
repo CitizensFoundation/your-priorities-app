@@ -36,11 +36,7 @@ import { decodeStage } from "../runner/stageOutput.js";
 import { connectorFixtures } from "./regression/connectorFixtures.js";
 import type { UsageReservation } from "../budget.js";
 
-import {
-  idaho100Codex,
-  idaho100Models,
-  idaho100Roles,
-} from "./manual/idaho100Models.js";
+import { idahoModelProfile } from "./manual/idaho100Models.js";
 
 const { values } = parseArgs({
   options: {
@@ -49,6 +45,7 @@ const { values } = parseArgs({
     "simulate-document-timeout": { type: "boolean" },
     "first-100": { type: "boolean" },
     "model-pilot": { type: "boolean" },
+    profile: { type: "string" },
     "app-server-only": { type: "boolean" },
     "total-cap-usd": { type: "string" },
     "processing-cap-usd": { type: "string" },
@@ -126,23 +123,24 @@ assert.ok(
 const firecrawlLimit = batch
   ? partnerFirecrawlLimit * (count / 10 + 1)
   : partnerFirecrawlLimit;
-const profile = profiled ? idaho100Models() : [];
+assert.ok(profiled || values.profile === undefined, "Use --profile with a model pilot or a batch");
+const profile = profiled ? idahoModelProfile(values.profile) : undefined;
 if (values.live) requireLiveOptIn(process.env);
 await mkdir(path.resolve(outputRoot), { recursive: true, mode: 0o700 });
 const mode = values.live ? "api-key" : values.offline ? "offline" : "prepare";
 const output = await mkdtemp(
-  path.join(path.resolve(outputRoot), `${mode === "api-key" ? "live" : mode}-`),
+  path.join(path.resolve(outputRoot), [mode === "api-key" ? "live" : mode, profile?.name].filter(Boolean).join("-") + "-"),
 );
 const data = await preparePartnerData(
   path.join(output, "input"),
   values.source ? path.resolve(values.source) : undefined,
   count,
 );
-if (profiled)
+if (profile)
   await writeFile(
     path.join(output, "model-profile.json"),
     JSON.stringify(
-      { codex: idaho100Codex, roles: idaho100Roles, models: profile },
+      { name: profile.name, codex: profile.codex, roles: profile.roles, models: profile.models },
       null,
       2,
     ),
@@ -153,6 +151,7 @@ if (mode === "prepare") {
       {
         status: "prepared",
         output,
+        profile: profile?.name,
         selection: data.selection,
         credentialsRead: false,
         providerCalls: 0,
@@ -181,18 +180,18 @@ if (mode === "prepare") {
   const config = resolveManualConfig(
     {
       trialBudgetMicros: 5_000_000,
-      ...(profiled
+      ...(profile
         ? {
-            codexModel: idaho100Codex.model,
-            codexReasoningEffort: idaho100Codex.effort,
-            processingModel: "gpt-6.2-sol",
-            processingReasoningEffort: "xhigh",
+            codexModel: profile.codex.model,
+            codexReasoningEffort: profile.codex.effort,
+            processingModel: profile.processing.id,
+            processingReasoningEffort: profile.processing.reasoningEffort,
           }
         : {}),
       codexServiceTier: values.live && !profiled ? "fast" : "regular",
       processingServiceTier: values.live && !profiled ? "fast" : "regular",
     },
-    profiled ? profile : undefined,
+    profile?.models,
   );
   config.trialBudgetMicros = pilotCap;
   let openAiCredentialSource: Awaited<ReturnType<typeof importManualKey>> | undefined;
@@ -238,7 +237,7 @@ if (mode === "prepare") {
     codexRuntime: values["app-server-only"]
       ? "runc-app-server-only"
       : "sysbox-runc",
-    ...(profiled ? { processingProfile: "model-profile.json" } : {}),
+    ...(profile ? { profile: profile.name, processingProfile: "model-profile.json" } : {}),
     processingModel: config.processingModel.id,
     codexReasoningEffort: config.codexReasoningEffort,
     processingReasoningEffort: config.processingReasoningEffort,
@@ -256,7 +255,7 @@ if (mode === "prepare") {
     );
   await save();
   if (values.live) {
-    const models = profile.length ? profile : [config.processingModel];
+    const models = profile?.models ?? [config.processingModel];
     const access = await checkOpenAiModelAccess(process.env[manualKeyName]!, [
       config.codexModel,
       ...models.map(model => model.apiModel ?? model.id),
@@ -301,10 +300,10 @@ if (mode === "prepare") {
       offlineTurn: offlinePartnerOperator,
       offlineProcessingDelayMs: profiled ? 0 : 300,
       workspaceBudgetMicros: totalCap,
-      ...(profiled
+      ...(profile
         ? {
             quotaBytes: 1024 ** 3,
-            additionalModels: profile.filter(
+            additionalModels: profile.models.filter(
               (model) => model.id !== config.processingModel.id,
             ),
           }
@@ -339,7 +338,7 @@ if (mode === "prepare") {
         firecrawlLimit * idahoMaximumCreditsPerRequest,
       "Insufficient Firecrawl credits for the configured request ceiling",
     );
-    await configurePartnerGraph(harness, profiled, count === 50);
+    await configurePartnerGraph(harness, profile, count === 50);
     evidence.requests.length = 0;
     report.url = harness.baseUrl;
     report.status = "driving_browser";
@@ -359,7 +358,7 @@ if (mode === "prepare") {
         output,
         Boolean(values.headed),
         interruption.signal,
-        profiled,
+        profile,
         combinedCap,
       ),
     );
@@ -532,6 +531,8 @@ if (mode === "prepare") {
         records,
         costs,
         processingCapMicros: totalCap,
+        profile,
+        combinedCap,
         executionPassed: report.passed === true,
         error:
           report.error || report.diagnosticsError || report.cleanupError

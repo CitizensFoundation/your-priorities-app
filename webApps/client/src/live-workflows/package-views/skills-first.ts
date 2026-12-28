@@ -19,13 +19,23 @@ export class YpSkillsFirstRecords extends LitElement {
       flex-wrap: wrap;
       gap: 0.5rem 1rem;
       align-items: center;
-      margin: 0.6rem 0;
+      margin: 6px 0;
       font: inherit;
     }
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
     select {
-      margin-left: 0.4rem;
+      min-width: 0;
       font: inherit;
-      max-width: 100%;
+      background: var(--md-sys-color-surface, #fff);
+      color: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--md-sys-color-outline, #bcb4c9);
+      padding: 4px 7px;
     }
     a {
       margin-inline-start: auto;
@@ -40,6 +50,7 @@ export class YpSkillsFirstRecords extends LitElement {
       height: 85vh;
       min-height: 520px;
       border: 1px solid #d6d4cc;
+      border-radius: 10px;
       box-sizing: border-box;
     }
   `;

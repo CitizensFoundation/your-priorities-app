@@ -104,6 +104,11 @@ export function idahoCosts(
   calls: Pick<ManualHarness["processingCalls"][number], "id" | "role">[] = [],
 ) {
   const observedRoles = new Map(calls.map((call) => [call.id, call.role]));
+  for (const entry of usage) {
+    if (entry.creditUsage || !entry.replacesRequestId) continue;
+    const role = observedRoles.get(entry.replacesRequestId);
+    if (role) observedRoles.set(entry.id, role);
+  }
   assert.equal(
     new Set(usage.map((item) => item.id)).size,
     usage.length,
@@ -192,7 +197,8 @@ export function idahoCosts(
             (item) =>
               item.runId === run.id &&
               item.nodeId === "analyze" &&
-              (observedRoles.get(item.id) === task || ids.has(item.id)),
+              (observedRoles.get(item.id) === task ||
+                ids.has(item.replacesRequestId ?? item.id)),
           ),
         ),
       };

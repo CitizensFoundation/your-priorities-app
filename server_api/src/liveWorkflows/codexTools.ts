@@ -117,7 +117,6 @@ export class CodexWorkflowTools {
           rootPath: this.service.root(state),
           assets: inputs,
         },
-        300_000,
       );
       return {
         files: inputs.map((a) => ({

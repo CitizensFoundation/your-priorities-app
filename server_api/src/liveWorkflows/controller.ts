@@ -129,6 +129,7 @@ export class LiveWorkflowsController {
       void this.ready
         .then(async () => {
           for (const groupId of await this.store.groups()) {
+            await this.service.recoverRunControl(groupId);
             await this.models.budget.recover(groupId);
             await this.assets.recover(groupId);
           }
@@ -340,7 +341,11 @@ export class LiveWorkflowsController {
     );
     this.route("post", "/groups/:groupId/chat", async (req) => {
       const body = z
-        .object({ text: z.string(), steer: z.boolean().default(false) })
+        .object({
+          text: z.string(),
+          steer: z.boolean().default(false),
+          expectedTurnId: z.string().min(1).optional(),
+        })
         .strict()
         .parse(req.body);
       return this.service.chat(
@@ -348,6 +353,7 @@ export class LiveWorkflowsController {
         await this.actor(req),
         body.text,
         body.steer,
+        body.expectedTurnId,
       );
     });
     this.route("post", "/groups/:groupId/session/:operation", async (req) => {
@@ -499,7 +505,6 @@ export class LiveWorkflowsController {
               rootPath: this.service.root(state),
               assets: [asset],
             },
-            300_000,
           ),
         );
       return response.data;
@@ -777,6 +782,8 @@ export class LiveWorkflowsController {
         );
       else if (body.messageType === "vm.register")
         await this.service.hostRestarted(host.id);
+      else if (body.messageType === "vm.heartbeat" && body.data.status === "offline")
+        await this.service.hostOffline(host.id);
       else if (
         !["vm.register", "vm.heartbeat", "vm.telemetry"].includes(
           body.messageType,
@@ -827,9 +834,23 @@ export class LiveWorkflowsController {
               "progress",
               "artifact",
               "status",
+              "resume-check",
+              "command-check",
               "events",
             ])
             .parse(req.params.operation);
+        if (operation === "resume-check" || operation === "command-check") {
+          // Retain the original resume-check request for already deployed VMs.
+          const command = operation === "resume-check"
+            ? { operation: "resume" as const, attemptId: z.string().uuid().parse(req.body.preparationId) }
+            : z.object({
+                operation: z.enum(["prepare", "resume", "pause", "cancel"]),
+                attemptId: z.string().uuid(),
+              }).parse(req.body);
+          return {
+            current: await this.service.isCurrentRunCommand(groupId, runId, command.operation, command.attemptId),
+          };
+        }
         const run = await this.store.transact(groupId, (tx) =>
           requireRun(tx, runId),
         );
@@ -851,7 +872,7 @@ export class LiveWorkflowsController {
               key: z.string().max(240),
             })
             .parse(req.body);
-          await this.service.runnerEvent(
+          const decision = await this.service.runnerEvent(
             groupId,
             host.id,
             runId,
@@ -859,7 +880,7 @@ export class LiveWorkflowsController {
             event.data,
             event.key,
           );
-          return { ok: true };
+          return { ok: true, ...decision };
         }
         if (!run.nodeIds.includes(req.body.nodeId))
           throw new ForbiddenError("Unknown processing node");
@@ -962,7 +983,7 @@ export class LiveWorkflowsController {
             ? await renderWorkbook(body.content)
             : Buffer.from(body.content),
           asset = await this.assets.upload(groupId, Readable.from(contents), {
-            name: `${runId}-${body.name}`,
+            name: body.name,
             contentType: isWorkbook ? XLSX_CONTENT_TYPE : body.contentType,
             length: contents.length,
             source: "artifact",
@@ -1017,6 +1038,8 @@ export class LiveWorkflowsController {
             vmHostId: host.id,
             connectionId,
             socket,
+            workflowCancelConfirmation: hello.data.capabilities.workflowCancelConfirmation === true,
+            workflowSerializedPreparations: hello.data.capabilities.workflowSerializedPreparations === true,
           });
           clearTimeout(timer);
           socket.send(

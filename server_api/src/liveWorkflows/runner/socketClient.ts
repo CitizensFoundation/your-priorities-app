@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import { createHash } from "node:crypto";
-import { workflowSocketTimeoutMs } from "./modelLimits.js";
+import { workflowSocketTimeoutMs, workflowTrialSocketTimeoutMs } from "./modelLimits.js";
 export function stableRequestId(key: string): string {
   const hex = createHash("sha256").update(key).digest("hex");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
@@ -21,7 +21,7 @@ export async function socketRequest<T>(
           "content-type": "application/json",
           "content-length": Buffer.byteLength(body),
         },
-        timeout: workflowSocketTimeoutMs,
+        timeout: route === "/trial" ? workflowTrialSocketTimeoutMs : workflowSocketTimeoutMs,
       },
       (res) => {
         const chunks: Buffer[] = [];

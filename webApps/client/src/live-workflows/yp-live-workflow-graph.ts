@@ -11,6 +11,7 @@ export class YpLiveWorkflowGraph extends LitElement {
   @property({ attribute: false }) selectedNode?: string;
   @property({ type: Boolean }) readonly = false;
   @state() private zoom = 0.85;
+  private fitting = false;
   private contentWidth = 1200;
   private contentHeight = 700;
   private diagram?: dia.Graph;
@@ -23,7 +24,8 @@ export class YpLiveWorkflowGraph extends LitElement {
       min-width: 0;
     }
     .canvas {
-      height: 480px;
+      display: flex;
+      height: clamp(320px, 47dvh, 480px);
       width: 100%;
       max-width: 100%;
       box-sizing: border-box;
@@ -38,6 +40,11 @@ export class YpLiveWorkflowGraph extends LitElement {
       scrollbar-width: thin;
       scrollbar-color: #c5bcd8 transparent;
     }
+    /* JointJS replaces the placeholder's class when mounting the paper. */
+    .canvas > div {
+      flex: none;
+      margin: auto;
+    }
     .tools {
       display: flex;
       gap: 8px;
@@ -48,11 +55,6 @@ export class YpLiveWorkflowGraph extends LitElement {
     .tools strong {
       font-size: 13px;
       margin-right: auto;
-    }
-    .tools .legend {
-      width: 100%;
-      margin: 0 0 6px;
-      font-size: 11px;
     }
     .zoom-value {
       font-size: 12px;
@@ -112,15 +114,29 @@ export class YpLiveWorkflowGraph extends LitElement {
       font: inherit;
       font-size: 12px;
     }
+    button:not(.agent-name):hover {
+      border-color: var(--md-sys-color-primary, #7663a8);
+    }
+    .zoom {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .zoom button {
+      min-width: 34px;
+      min-height: 34px;
+      font-size: 14px;
+      padding: 5px 9px;
+    }
     .legend {
       font-size: 12px;
-      opacity: 0.8;
-      margin-left: auto;
+      color: var(--md-sys-color-on-surface-variant, #655c75);
+      margin-inline-end: auto;
     }
     .activity {
       border: 1px solid var(--md-sys-color-outline-variant, #ddd);
       border-radius: 14px;
-      padding: 14px;
+      padding: 12px 14px;
       margin-bottom: 12px;
       overflow-wrap: anywhere;
       background: linear-gradient(
@@ -155,18 +171,29 @@ export class YpLiveWorkflowGraph extends LitElement {
       opacity: 0.8;
     }
     .hint {
-      margin: 8px 0;
+      margin: 6px 0;
     }
     .latest-item {
-      margin: 12px 0;
+      margin: 8px 0;
     }
     .latest-item p {
-      margin: 6px 0;
+      margin: 4px 0;
       white-space: pre-wrap;
+    }
+    .latest-heading time {
+      margin-inline-start: auto;
+    }
+    .agent-progress {
+      display: block;
+      width: 100%;
+      height: 6px;
+      margin: 6px 0;
+      accent-color: var(--md-sys-color-primary, #7663a8);
     }
     .agent-name {
       padding: 0;
       border: none;
+      background: transparent;
       text-align: left;
       text-decoration: none;
       font-weight: 600;
@@ -214,20 +241,36 @@ export class YpLiveWorkflowGraph extends LitElement {
       outline: 2px solid #1673b8;
       outline-offset: 3px;
     }
+    @container (max-width: 620px) {
+      .activity {
+        padding: 10px 12px;
+      }
+      .legend {
+        display: none;
+      }
+      .tools {
+        gap: 4px;
+      }
+      .network-legend {
+        gap: 6px 12px;
+      }
+    }
   `;
   override render() {
-    return html`<div class="tools">
+    return html`${this.renderActivity()}
+      <div class="tools">
         <strong>Agent network</strong>
-        <button aria-label="Zoom out" @click=${() => this.scale(-0.1)}>−</button
-        ><button aria-label="Zoom in" @click=${() => this.scale(0.1)}>+</button
-        ><span class="zoom-value">${Math.round(this.zoom * 100)}%</span
-        ><button @click=${this.fit}>Fit</button
-        ><span class="legend"
-          >${this.run ? `Run revision ${this.run.revision}` : "Draft graph"} ·
-          select an agent to ${this.run ? "inspect" : "configure"}</span
+        <span class="legend"
+          >${this.run ? `Run revision ${this.run.revision}` : "Draft graph"} · select
+          an agent to ${this.run ? "inspect" : "configure"}</span
         >
+        <div class="zoom">
+          <button aria-label="Zoom out" @click=${() => this.scale(-0.1)}>−</button
+          ><button aria-label="Zoom in" @click=${() => this.scale(0.1)}>+</button
+          ><span class="zoom-value">${Math.round(this.zoom * 100)}%</span
+          ><button @click=${this.fit}>Fit</button>
+        </div>
       </div>
-      ${this.renderActivity()}
       <div
         class="canvas"
         role="group"
@@ -318,11 +361,13 @@ export class YpLiveWorkflowGraph extends LitElement {
         ${run.status === "running"
           ? "Updates live as agents report progress. Long model calls may take several minutes between messages."
           : run.status === "paused"
-            ? "Processing is paused. Last reported messages are shown below."
+            ? run.pauseUnconfirmed === false
+              ? "Processing is paused. Last reported messages are shown below."
+              : "Spending is paused. The VM may still be processing records."
             : run.status === "completed"
               ? "Run completed. Saved agent messages are shown below."
               : run.status === "cancelled" || run.status === "failed"
-                ? "Processing has stopped. Last reported messages are shown below."
+                ? "Last reported messages are shown below."
                 : "Waiting for processing to start."}
       </p>
       <div class="latest" role="status" aria-live="polite">
@@ -341,9 +386,10 @@ export class YpLiveWorkflowGraph extends LitElement {
               >
                 ${node.label}
               </button>
-              <span class="status" data-status=${this.nodeStatus(node)}
-                >${this.statusLabel(this.nodeStatus(node))}</span
-              >
+              ${this.nodeStatus(node) !== run.status
+                ? html`<span class="status" data-status=${this.nodeStatus(node)}
+                    >${this.statusLabel(this.nodeStatus(node))}</span>`
+                : nothing}
               ${state
                 ? html`<span class="counts"
                     >${state.processed}/${state.total} records
@@ -352,9 +398,15 @@ export class YpLiveWorkflowGraph extends LitElement {
                       : ""}</span
                   >`
                 : nothing}
+              ${this.timestamp(state?.updatedAt)}
+              <button @click=${() => this.locate(node)}
+                aria-label=${`Locate ${node.label} in graph`}>Locate</button>
             </div>
+            ${state?.total && run.status === "running" && state.status === "running"
+              ? html`<progress class="agent-progress" aria-label=${node.label}
+                  max=${state.total} value=${state.processed}></progress>`
+              : nothing}
             <p>${message}</p>
-            ${this.timestamp(state?.updatedAt)}
           </div>`;
         })}
         ${!shown.length ? html`<p>No agent messages yet.</p>` : nothing}
@@ -423,17 +475,26 @@ export class YpLiveWorkflowGraph extends LitElement {
       background: { color: "transparent" },
     });
     this.observer = new ResizeObserver(() => this.applyScale());
-    this.observer.observe(this);
+    this.observer.observe(this.renderRoot.querySelector(".canvas")!);
     this.draw();
   }
   override updated(changed: PropertyValues) {
     if (this.hasUpdated && !this.paper) this.firstUpdated();
-    if (
-      changed.has("graph") ||
-      changed.has("run") ||
-      changed.has("selectedNode")
-    )
+    if (changed.has("graph") || changed.has("run") || changed.has("selectedNode"))
       this.draw();
+    // Show active work on first entry, without taking over the user's pan on updates.
+    const previous = changed.get("run") as YpWorkflowRun | undefined;
+    if (
+      changed.has("run") &&
+      this.run &&
+      this.run.id !== previous?.id &&
+      !this.fitting
+    ) {
+      const active = this.graph.nodes.find(
+        (node) => this.nodeStatus(node) === "running",
+      );
+      if (active) this.centerNode(active, true);
+    }
   }
   override connectedCallback() {
     super.connectedCallback();
@@ -449,24 +510,69 @@ export class YpLiveWorkflowGraph extends LitElement {
     this.paper = undefined;
   }
   private scale(delta: number) {
-    this.zoom = Math.max(0.3, Math.min(1.5, this.zoom + delta));
-    this.applyScale();
-  }
-  private fit() {
-    const canvas = this.renderRoot.querySelector(".canvas");
-    if (!canvas) return;
+    const canvas = this.renderRoot.querySelector<HTMLElement>(".canvas")!;
+    const centerX =
+      canvas.scrollWidth <= canvas.clientWidth
+        ? this.contentWidth / 2
+        : (canvas.scrollLeft + canvas.clientWidth / 2) / this.zoom;
+    const centerY =
+      canvas.scrollHeight <= canvas.clientHeight
+        ? this.contentHeight / 2
+        : (canvas.scrollTop + canvas.clientHeight / 2) / this.zoom;
+    this.fitting = false;
     this.zoom = Math.max(
-      0.3,
-      Math.min(
-        1,
-        (canvas.clientWidth - 16) / this.contentWidth,
-        (canvas.clientHeight - 16) / this.contentHeight,
-      ),
+      Math.min(0.3, this.fitZoom(canvas)),
+      Math.min(1.5, this.zoom + delta),
     );
     this.applyScale();
-    canvas.scrollTo(0, 0);
+    canvas.scrollTo(
+      centerX * this.zoom - canvas.clientWidth / 2,
+      centerY * this.zoom - canvas.clientHeight / 2,
+    );
+  }
+  private locate(node: YpWorkflowNode) {
+    this.fitting = false;
+    this.zoom = Math.max(1, this.zoom);
+    this.applyScale();
+    this.centerNode(node);
+    this.chooseNode(node.id);
+    this.renderRoot.querySelector(".canvas")?.scrollIntoView({ block: "nearest" });
+  }
+  private centerNode(node: YpWorkflowNode, onlyIfClipped = false) {
+    const canvas = this.renderRoot.querySelector<HTMLElement>(".canvas")!;
+    const cell = this.diagram?.getCell(node.id);
+    if (!cell?.isElement()) return;
+    const box = cell.getBBox();
+    if (
+      onlyIfClipped &&
+      box.x * this.zoom >= canvas.scrollLeft &&
+      box.y * this.zoom >= canvas.scrollTop &&
+      (box.x + box.width) * this.zoom <= canvas.scrollLeft + canvas.clientWidth &&
+      (box.y + box.height) * this.zoom <= canvas.scrollTop + canvas.clientHeight
+    )
+      return;
+    const center = box.center();
+    canvas.scrollTo(
+      center.x * this.zoom - canvas.clientWidth / 2,
+      center.y * this.zoom - canvas.clientHeight / 2,
+    );
+  }
+  private fitZoom(canvas: Element) {
+    return Math.min(
+      1,
+      Math.max(1, canvas.clientWidth - 8) / this.contentWidth,
+      Math.max(1, canvas.clientHeight - 8) / this.contentHeight,
+    );
+  }
+  private fit() {
+    this.fitting = true;
+    this.applyScale();
+    this.renderRoot.querySelector(".canvas")?.scrollTo(0, 0);
   }
   private applyScale() {
+    const canvas = this.renderRoot.querySelector(".canvas");
+    if (this.fitting && canvas?.clientWidth && canvas.clientHeight)
+      this.zoom = this.fitZoom(canvas);
     this.paper?.scale(this.zoom);
     this.paper?.setDimensions(
       this.contentWidth * this.zoom,
@@ -495,6 +601,8 @@ export class YpLiveWorkflowGraph extends LitElement {
             : complete
               ? "#458775"
               : "#9890a9";
+      const labelColor = "var(--md-sys-color-on-surface-variant, #5d566c)";
+      const statusColor = `color-mix(in srgb, ${accent} 55%, var(--md-sys-color-on-surface, #282332))`;
       const tint =
         status?.failedRecords || state === "paused" || state === "failed"
           ? "#fff4df"
@@ -536,12 +644,16 @@ export class YpLiveWorkflowGraph extends LitElement {
             "aria-pressed": selected ? "true" : "false",
             "aria-haspopup": isAgent ? "dialog" : undefined,
             cursor: "pointer",
-            opacity: node.enabled ? 1 : 0.6,
+            opacity: node.enabled ? 1 : 0.74,
           },
           body: {
             class: "node-body",
             fill: "var(--md-sys-color-surface, #fff)",
-            stroke: selected ? "#7762ad" : running ? "#b8a9d9" : "#dcd6e6",
+            stroke: selected
+              ? "var(--md-sys-color-primary, #7762ad)"
+              : running
+                ? "#b8a9d9"
+                : "var(--md-sys-color-outline-variant, #dcd6e6)",
             strokeWidth: selected ? 2.5 : 1.2,
             rx: 14,
             ry: 14,
@@ -585,18 +697,18 @@ export class YpLiveWorkflowGraph extends LitElement {
               : node.enabled
                 ? "Data connection"
                 : "Disabled",
-            fontSize: 11,
+            fontSize: 12,
             fontFamily: "system-ui",
-            fill: accent,
+            fill: statusColor,
           },
           counts: {
             x: width - 16,
             y: 66,
             textAnchor: "end",
             text: status ? `${status.processed}/${status.total}` : "",
-            fontSize: 10,
+            fontSize: 11,
             fontFamily: "system-ui",
-            fill: "#837990",
+            fill: labelColor,
           },
           progressTrack: {
             x: 16,
@@ -604,7 +716,7 @@ export class YpLiveWorkflowGraph extends LitElement {
             width: width - 32,
             height: 4,
             rx: 2,
-            fill: tint,
+            fill: `color-mix(in srgb, ${accent} 16%, var(--md-sys-color-surface, #fff))`,
             display: isAgent ? "block" : "none",
           },
           progressBar: {
@@ -633,10 +745,10 @@ export class YpLiveWorkflowGraph extends LitElement {
                         ? "Ready for the next run"
                         : "Disabled for this workflow"))
               : "",
-            fontSize: 11,
+            fontSize: 12,
             fontFamily: "system-ui",
-            fill: "var(--md-sys-color-on-surface-variant, #746b82)",
-            textWrap: { width: width - 32, height: 28, ellipsis: true },
+            fill: labelColor,
+            textWrap: { width: width - 32, height: 30, ellipsis: true },
           },
           model: {
             x: 16,
@@ -644,9 +756,9 @@ export class YpLiveWorkflowGraph extends LitElement {
             text: isAgent
               ? `Model: ${node.models.default ?? "Not selected"}`
               : "",
-            fontSize: 10,
+            fontSize: 11,
             fontFamily: "system-ui",
-            fill: accent,
+            fill: labelColor,
             textWrap: { width: width - 32, height: 14, ellipsis: true },
           },
           footer: {
@@ -657,9 +769,9 @@ export class YpLiveWorkflowGraph extends LitElement {
                 ? `${status.failedRecords} records need review`
                 : `${cost ? `${dollars(cost.spentMicros)} spent` : "Models & settings ↗"}${status?.outputCount !== undefined && status.outputCount !== status.total ? ` · ${status.outputCount} outputs` : ""}`
               : "",
-            fontSize: 10,
+            fontSize: 11,
             fontFamily: "system-ui",
-            fill: accent,
+            fill: statusColor,
             textWrap: { width: width - 32, height: 14, ellipsis: true },
           },
         },
@@ -679,7 +791,7 @@ export class YpLiveWorkflowGraph extends LitElement {
         attrs: {
           line: {
             class: active ? "flowing" : "",
-            stroke: active ? "#9279c4" : "#c8c0d5",
+            stroke: active ? "#9279c4" : "var(--md-sys-color-outline, #c8c0d5)",
             strokeWidth: active ? 2.5 : 1.5,
             strokeDasharray: active ? "6 4" : "none",
             targetMarker: { type: "path", d: "M 8 -4 0 0 8 4 z" },
@@ -694,11 +806,11 @@ export class YpLiveWorkflowGraph extends LitElement {
                 text: `${flow.records} records`,
                 fontSize: 10,
                 fontFamily: "system-ui",
-                fill: "#756985",
+                fill: "var(--md-sys-color-on-surface-variant, #60546f)",
               },
               rect: {
                 fill: "var(--md-sys-color-surface, #fff)",
-                stroke: "#e2dbe9",
+                stroke: "var(--md-sys-color-outline-variant, #e2dbe9)",
                 rx: 5,
                 ry: 5,
               },
@@ -786,6 +898,6 @@ export class YpLiveWorkflowGraph extends LitElement {
     if (focused)
       this.renderRoot
         .querySelector<SVGElement>(`[model-id="${CSS.escape(focused)}"]`)
-        ?.focus();
+        ?.focus({ preventScroll: true });
   }
 }

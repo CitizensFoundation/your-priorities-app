@@ -90,6 +90,8 @@ export class HostRegistrar {
   ): Record<string, Json> {
     return {
       hostTelemetry: true,
+      workflowCancelConfirmation: true,
+      workflowSerializedPreparations: true,
       workspacePreparation: Boolean(controlBaseUrl),
       workspaceFileRead: Boolean(controlBaseUrl),
       docker: runtimeCapabilities.docker,

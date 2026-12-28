@@ -29,6 +29,8 @@ type VmBrokerConnection = {
   vmHostId: string;
   connectionId: string;
   socket: WebSocket;
+  workflowCancelConfirmation: boolean;
+  workflowSerializedPreparations: boolean;
   connectedAt: string;
   pending: Map<string, PendingVmBrokerCommand>;
 };
@@ -54,6 +56,8 @@ export class VmBrokerRegistry {
     vmHostId: string;
     connectionId: string;
     socket: WebSocket;
+    workflowCancelConfirmation?: boolean;
+    workflowSerializedPreparations?: boolean;
     now?: () => Date;
   }): { supersededConnectionId?: string } {
     const existing = this.connectionsByHost.get(input.vmHostId);
@@ -76,6 +80,8 @@ export class VmBrokerRegistry {
       vmHostId: input.vmHostId,
       connectionId: input.connectionId,
       socket: input.socket,
+      workflowCancelConfirmation: input.workflowCancelConfirmation === true,
+      workflowSerializedPreparations: input.workflowSerializedPreparations === true,
       connectedAt: now().toISOString(),
       pending: new Map(),
     };
@@ -113,6 +119,16 @@ export class VmBrokerRegistry {
   isConnected(vmHostId: string): boolean {
     const connection = this.connectionsByHost.get(vmHostId);
     return Boolean(connection && connection.socket.readyState === WebSocketOpenReadyState);
+  }
+
+  supportsConfirmedCancellation(vmHostId: string): boolean {
+    const connection = this.connectionsByHost.get(vmHostId);
+    return connection?.workflowCancelConfirmation === true && connection.socket.readyState === WebSocketOpenReadyState;
+  }
+
+  supportsSerializedPreparations(vmHostId: string): boolean {
+    const connection = this.connectionsByHost.get(vmHostId);
+    return connection?.workflowSerializedPreparations === true && connection.socket.readyState === WebSocketOpenReadyState;
   }
 
   snapshot(vmHostId: string): VmBrokerConnectionSnapshot | null {

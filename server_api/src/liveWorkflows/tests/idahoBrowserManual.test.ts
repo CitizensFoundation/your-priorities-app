@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { parse } from "csv-parse/sync";
+import { workflowTrialSocketTimeoutMs } from "../runner/modelLimits.js";
 import {
   idahoHeaders,
   idahoSelection,
@@ -12,10 +13,13 @@ import {
   idahoText,
 } from "./manual/idahoData.js";
 import {
+  expectedIdahoResultFields,
+  idahoTrialTurnTimeoutMs,
   verifyIdahoActions,
   verifyIdahoResults,
 } from "./manual/interactiveBrowserIdaho.js";
 import { allAnalysisNames } from "./manual/verification.js";
+import { partnerStageCoverage } from "./manual/idahoPartner.js";
 import {
   idahoCosts,
   idahoQuality,
@@ -29,12 +33,73 @@ import { resolveManualConfig } from "./manual/environment.js";
 import { fixture as workflowFixture } from "./memoryStore.js";
 import { stableRequestId } from "../runner/socketClient.js";
 import type { UsageReservation } from "../budget.js";
+import { fingerprint } from "../schemas.js";
 import type { BrowserObservation } from "./manual/interactiveBrowser.js";
 import {
   boundedIdahoFirecrawl,
   idahoMaximumFirecrawlRequests,
   verifyIdahoResearch,
 } from "./manual/idahoResearch.js";
+
+test("the Idaho trial turn leaves time for the assistant around a full trial request", () => {
+  assert.ok(idahoTrialTurnTimeoutMs > workflowTrialSocketTimeoutMs);
+});
+
+test("Idaho browser checks distinguish unverified proposals, unknowns and supported decisions", () => {
+  const row = {
+    degreeAnalysis: {
+      degreeRequirementStatus: {
+        isDegreeMandatory: true,
+        hasAlternativeQualifications: false,
+        isDegreeDesirable: null,
+      },
+      professionalLicenseRequirement: { isLicenseRequired: false },
+    },
+    readingLevelGradeAnalysis: { readingLevelMatchesDegreeRequirement: true },
+  };
+  const unverified = { status: "unknown" };
+  const fields = new Map(
+    expectedIdahoResultFields({
+      ...row,
+      analysis: {
+        mandatory: unverified,
+        desirable: unverified,
+        licenses: unverified,
+      },
+    }),
+  );
+  assert.equal(fields.get("Degree mandatory"), "Unverified (proposed Yes)");
+  assert.equal(
+    fields.get("Alternative qualifications"),
+    "Unverified (proposed No)",
+  );
+  assert.equal(fields.get("Degree desirable"), "Unknown");
+  assert.equal(fields.get("License required"), "Unverified (proposed No)");
+  assert.equal(fields.get("Reading level matches education"), "Yes");
+  const known = new Map(
+    expectedIdahoResultFields({
+      ...row,
+      analysis: { licenses: { status: "known" } },
+    }),
+  );
+  assert.equal(known.get("License required"), "No");
+  assert.equal(known.get("Degree mandatory"), "Yes");
+  const preference = new Map(
+    expectedIdahoResultFields({
+      ...row,
+      degreeAnalysis: {
+        ...row.degreeAnalysis,
+        degreeRequirementStatus: {
+          isDegreeMandatory: false,
+          isDegreeDesirable: true,
+        },
+      },
+      analysis: { mandatory: { status: "known" }, desirable: unverified },
+    }),
+  );
+  assert.equal(preference.get("Degree desirable"), "Unverified (proposed Yes)");
+  assert.equal(preference.get("Degree mandatory"), "No");
+});
 
 const fixture = () => {
   const rows = Array.from({ length: 101 }, (_, index) =>
@@ -160,9 +225,29 @@ test("Idaho research evidence must belong to the same run, record and agent; inc
   assert.equal(quality.unresolvedResearchChecks, 1);
   assert.equal(quality.recordsWithResearchGaps, 1);
 
+  const scrapeIdentity = (jobId: string, sourceRequestId: string) => {
+    const id = stableRequestId(`${run.id}:licenses:${jobId}:document:0`);
+    return {
+      id,
+      fingerprint: fingerprint({
+        id,
+        runId: run.id,
+        nodeId: "licenses",
+        recordId: "job-1",
+        binding: "firecrawl",
+        operation: "scrape",
+        input: { url: source.url, sourceRequestId, maxPages: 10, maxChars: 1000 },
+        bindingConfig: {
+          id: "firecrawl", kind: "firecrawl", label: "Idaho web research",
+          resourceId: "web", writeEnabled: false,
+          settings: { creditMicros: 1000, maxCreditsPerRequest: 10 },
+        },
+      }),
+    };
+  };
   const receipt: UsageReservation = {
     ...usage[0],
-    id: "unavailable",
+    ...scrapeIdentity("job-1", usage[0].id),
     status: "unknown",
     description: "firecrawl:scrape",
     creditUsage: { ...usage[0].creditUsage!, operation: "scrape" },
@@ -180,6 +265,8 @@ test("Idaho research evidence must belong to the same run, record and agent; inc
   Object.assign(records[0].analysis.research.licenses.sources[0], {
     truncated: true, coverage,
   });
+  const limits = { maxDocumentChars: 1000, maxDocumentPages: 10 };
+  Object.assign(records[0].analysis.research.licenses, { limits });
   const verify = () => verifyIdahoResearch(records, [...usage, receipt], run.id);
   assert.deepEqual(verify().issues, []);
   coverage.recoveryReason = "supplemental_document_timeout";
@@ -189,6 +276,100 @@ test("Idaho research evidence must belong to the same run, record and agent; inc
   assert.equal(verify().passed, false);
   receipt.creditUsage!.bindingId = "firecrawl";
   coverage.sourceRequestId = usage[1].id;
+  assert.equal(verify().passed, false);
+  coverage.sourceRequestId = usage[0].id;
+  receipt.evidenceGap = "supplemental_document_http_500";
+  coverage.recoveryReason = coverage.evidenceGap = receipt.evidenceGap;
+  assert.equal(verify().passed, false);
+  Object.assign(coverage, { statusCode: 500, textSource: "earlier-search" });
+  assert.equal(verify().passed, true);
+  // Siblings are billed to one parent. Each level still owns its own document
+  // request, even when it cites the very same URL as the other level.
+  const siblingsUsage = [usage[1]];
+  const siblings = ["junior", "senior"].map((level) => {
+    const id = `job-1:${level}`;
+    const searchId = stableRequestId(`${run.id}:licenses:${id}:search:0:0`);
+    const quote = `License required for ${level} applicants.`;
+    const scrape = { ...receipt, ...scrapeIdentity(id, searchId) };
+    siblingsUsage.push({
+      ...usage[0],
+      id: searchId,
+      result: { binding: "firecrawl", pages: [{ url: source.url, markdown: quote }], creditsUsed: 2 },
+    }, scrape);
+    const job = { ...structuredClone(records[0]), id, parentId: "job-1" };
+    const licenses = job.analysis.research.licenses;
+    licenses.citations[0].quote = quote;
+    Object.assign(licenses.sources[0], {
+      coverage: { ...coverage, requestId: scrape.id, sourceRequestId: searchId },
+    });
+    return job;
+  });
+  const verifyLevels = () => verifyIdahoResearch(siblings, siblingsUsage, run.id);
+  assert.deepEqual(verifyLevels().issues, []);
+  const [junior, senior] = siblings.map((job) => job.analysis.research);
+  [junior.licenses, senior.licenses] = [senior.licenses, junior.licenses];
+  const swapped = verifyLevels();
+  assert.equal(swapped.passed, false, "a sibling's scrape cannot verify this level");
+  assert.equal(swapped.quotesVerified, 2, "only the two education citations remain");
+  Object.assign(coverage, {
+    evidenceGap: "supplemental_document_timeout",
+    recoveryReason: undefined,
+  });
+  assert.equal(verify().passed, true);
+  const licenses = partnerStageCoverage(run, records).find(
+    (stage) => stage.nodeId === "licenses",
+  )!;
+  assert.equal(
+    licenses.records[0].unavailableDocuments[0].reason,
+    receipt.evidenceGap,
+  );
+  const cited = records[0].analysis.research.licenses.citations[0];
+  const alternate = { url: source.url, markdown: "A different search excerpt." };
+  const otherSearch: UsageReservation = {
+    ...usage[0],
+    id: "another-search",
+    result: { binding: "firecrawl", pages: [alternate], creditsUsed: 2 },
+  };
+  usage.push(otherSearch);
+  cited.quote = alternate.markdown;
+  assert.equal(verify().passed, false, "another receipt for the URL cannot supply the quote");
+  assert.equal(verify().quotesVerified, 1);
+  coverage.sourceRequestId = otherSearch.id;
+  assert.equal(verify().passed, false, "changing the search reference cannot change the original receipt");
+  assert.equal(verify().quotesVerified, 1);
+  coverage.sourceRequestId = usage[0].id;
+  cited.quote = source.markdown;
+  const originalSearch = usage[0].result;
+  usage[0].result = {
+    binding: "firecrawl", creditsUsed: 2,
+    pages: [{ ...source, markdown: "x".repeat(1000) + cited.quote }],
+  };
+  assert.equal(verify().passed, false, "the excerpt ends before the quote");
+  limits.maxDocumentChars = 2000;
+  assert.equal(verify().passed, false, "raising the reported limit cannot extend the paid request");
+  limits.maxDocumentChars = 1000;
+  usage[0].result = originalSearch;
+  receipt.status = "reserved";
+  assert.equal(verify().passed, false);
+  receipt.status = "settled";
+  receipt.actualMicros = 1000;
+  receipt.result = { creditsUsed: 1 };
+  assert.equal(verify().passed, true);
+  cited.quote = alternate.markdown;
+  assert.equal(verify().passed, false, "reconciling the scrape does not change its source");
+  coverage.sourceRequestId = otherSearch.id;
+  assert.equal(verify().passed, false, "settlement keeps the original search reference");
+  coverage.sourceRequestId = usage[0].id;
+  usage.pop();
+  // Reconciliation records billing only. It cannot supply missing evidence.
+  cited.quote = "Absent from the original search.";
+  receipt.result = { creditsUsed: 1, url: source.url, markdown: cited.quote };
+  assert.equal(verify().passed, false);
+  cited.quote = source.markdown;
+  records[0].analysis.research.licenses.status = "known";
+  assert.equal(verify().passed, false);
+  records[0].analysis.research.licenses.status = "unknown";
+  Object.assign(coverage, { statusCode: 502 });
   assert.equal(verify().passed, false);
 });
 

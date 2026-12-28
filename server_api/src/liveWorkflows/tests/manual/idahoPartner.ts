@@ -18,8 +18,9 @@ import { analysisNames } from "./verification.js";
 import type { ManualHarness } from "./harness.js";
 import type { BrowserObservation } from "./interactiveBrowser.js";
 import { profileIdahoInput } from "./idahoInputReport.js";
+import { supplementalDocumentReason } from "./idahoResearch.js";
 
-import { configureIdaho100Nodes } from "./idaho100Models.js";
+import { configureIdaho100Nodes, type IdahoModelProfile } from "./idaho100Models.js";
 
 export const partnerRecords = 10;
 export const partnerFirecrawlLimit = 160;
@@ -88,7 +89,7 @@ export type PartnerData = Awaited<ReturnType<typeof preparePartnerData>>;
 /** Fixture settings only. The live assistant still writes its own adapter and starts the trial. */
 export async function configurePartnerGraph(
   harness: ManualHarness,
-  profiled = false,
+  profile?: IdahoModelProfile,
   idaho50 = false,
 ) {
   const { workspace } = await harness.request<YpWorkflowSnapshot>("");
@@ -103,7 +104,7 @@ export async function configurePartnerGraph(
       node.configuration.onSupplementalDocumentTimeout = "record_gap";
     }
   }
-  if (profiled) configureIdaho100Nodes(workspace.graph.nodes);
+  if (profile) configureIdaho100Nodes(workspace.graph.nodes, profile);
   await harness.request("/graph", "PUT", {
     graph: workspace.graph,
     revision: workspace.revision,
@@ -258,12 +259,13 @@ export function partnerStageCoverage(
                 (s) =>
                   object(s.coverage).evidenceGap ===
                   "supplemental_document_timeout" ||
-                  object(s.coverage).evidenceGap === "supplemental_document_bad_gateway",
+                  object(s.coverage).evidenceGap === "supplemental_document_bad_gateway" ||
+                  object(s.coverage).evidenceGap === "supplemental_document_http_500",
               )
               .map((s) => ({
                 url: s.url,
                 requestId: object(s.coverage).requestId,
-                reason: object(s.coverage).recoveryReason ?? object(s.coverage).evidenceGap,
+                reason: supplementalDocumentReason(object(s.coverage)),
               }))
           : [],
         status: result.status ?? null,

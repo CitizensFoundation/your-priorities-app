@@ -252,9 +252,13 @@ export function connectorsScenario(
       assert.ok(cells.includes(researchUrl));
       const provenance = workbook.getWorksheet("Review and provenance")!;
       assert.ok(provenance);
-      const exportedAnalysis = JSON.parse(
-        provenance.getRow(2).getCell(9).text,
-      ) as {
+      let details = "";
+      provenance.getRow(1).eachCell((cell, column) => {
+        if (cell.text === "Analysis and review details")
+          details = provenance.getRow(2).getCell(column).text;
+      });
+      assert.ok(details, "Missing analysis and review details in the workbook");
+      const exportedAnalysis = JSON.parse(details) as {
         research: Record<
           string,
           { citations: { url: string; quote: string }[] }

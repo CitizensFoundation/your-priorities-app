@@ -1,5 +1,6 @@
 import { LitElement, html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import { LiveWorkflowApi, dollars } from "./api.js";
 import {
   modelReasoning,
@@ -11,10 +12,12 @@ import {
 export class YpLiveWorkflowResults extends LitElement {
   @property({ type: Number }) groupId!: number;
   @property({ attribute: false }) runs: YpWorkflowRun[] = [];
+  @property({ attribute: false }) assets: YpWorkflowAsset[] = [];
   @property({ type: Number }) revision = 0;
   @property({ attribute: false }) runId = "";
   @state() private compare = "";
-  @state() private search = "";
+  private searchDraft = "";
+  private appliedSearch = "";
   @state() private filter = "all";
   @state() private offset = 0;
   @state() private page?: YpWorkflowResultPage;
@@ -24,16 +27,44 @@ export class YpLiveWorkflowResults extends LitElement {
   static override styles = css`
     :host {
       display: block;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    h3 {
+      margin: 0 0 12px;
     }
     .controls {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px;
+      gap: 10px;
       align-items: end;
+    }
+    .matches {
+      scroll-margin-top: 5rem;
+    }
+    form.controls {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .run-pickers {
+      grid-column: 1 / -1;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr));
+      gap: 10px;
+    }
+    @container (max-width: 400px) {
+      form.controls {
+        grid-template-columns: minmax(0, 1fr) auto;
+      }
+      .search {
+        grid-column: 1 / -1;
+      }
     }
     label {
       display: flex;
       flex-direction: column;
+      min-width: 0;
+      font-size: 13px;
       gap: 4px;
     }
     select,
@@ -41,6 +72,51 @@ export class YpLiveWorkflowResults extends LitElement {
     button {
       font: inherit;
       padding: 8px;
+      min-width: 0;
+      box-sizing: border-box;
+      max-width: 100%;
+      border-radius: 8px;
+      color: inherit;
+      border: 1px solid var(--md-sys-color-outline, #bcb4c9);
+      background: var(--md-sys-color-surface, white);
+    }
+    button {
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:disabled {
+      cursor: default;
+      opacity: 0.55;
+    }
+    form button {
+      background: var(--md-sys-color-primary, #65558f);
+      color: var(--md-sys-color-on-primary, white);
+      padding-inline: 16px;
+      border-color: transparent;
+    }
+    .downloads {
+      margin: 12px 0;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--md-sys-color-surface-container, #f4f1f8);
+    }
+    .downloads summary {
+      font-weight: 600;
+    }
+    .downloads a {
+      color: var(--md-sys-color-primary, #65558f);
+      display: block;
+      padding-block: 6px;
+    }
+    .download-list {
+      margin-top: 8px;
+      max-height: 240px;
+      overflow: auto;
+    }
+    .review {
+      border-inline-start: 3px solid #bd883c;
+      padding-inline-start: 12px;
+      margin-block: 12px;
     }
     article {
       border: 1px solid #8886;
@@ -50,8 +126,23 @@ export class YpLiveWorkflowResults extends LitElement {
     }
     .compare {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
       gap: 16px;
+    }
+    .compare > div {
+      min-width: 0;
+    }
+    .reuse {
+      margin: 0 0 12px;
+      padding: 10px 12px;
+      border-inline-start: 3px solid var(--md-sys-color-primary, #65558f);
+      background: var(--md-sys-color-surface-container, #f4f1f8);
+      border-radius: 6px;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    .reuse code {
+      user-select: all;
     }
     pre {
       white-space: pre-wrap;
@@ -63,7 +154,7 @@ export class YpLiveWorkflowResults extends LitElement {
       opacity: 0.75;
     }
     [role="alert"] {
-      color: #b3261e;
+      color: var(--md-sys-color-error, #b3261e);
     }
     h4 {
       margin: 4px 0 12px;
@@ -97,7 +188,7 @@ export class YpLiveWorkflowResults extends LitElement {
     }
     .findings dl {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
       gap: 14px;
       margin: 12px 0;
     }
@@ -131,16 +222,20 @@ export class YpLiveWorkflowResults extends LitElement {
       this.generation++;
       if (changed.get("groupId") !== undefined) this.runId = "";
       this.compare = "";
+      this.searchDraft = "";
+      this.appliedSearch = "";
       this.page = undefined;
       this.offset = 0;
     }
-    if (!this.runId && this.runs.length)
-      this.runId =
-        this.runs.find((r) => r.status === "completed")?.id ?? this.runs[0].id;
+    if (!this.runId && this.runs.length) {
+      const newest = [...this.runs].sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt),
+      );
+      this.runId = newest.find((r) => r.status === "completed")?.id ?? newest[0].id;
+      return;
+    }
     if (changed.has("runId") && this.runId) {
-      this.page = undefined;
       if (this.compare === this.runId) this.compare = "";
-      this.offset = 0;
       this.dispatchEvent(
         new CustomEvent("workflow-run-selected", {
           detail: this.runId,
@@ -149,17 +244,32 @@ export class YpLiveWorkflowResults extends LitElement {
         }),
       );
     }
-    if (
-      changed.has("groupId") ||
-      changed.has("revision") ||
-      changed.has("runId") ||
-      changed.has("compare")
-    )
+    if (changed.has("runId") || changed.has("compare")) {
+      this.page = undefined;
+      this.applySearch();
+    } else if (changed.has("groupId") || changed.has("revision")) {
       void this.load();
+    }
   }
   override disconnectedCallback() {
     super.disconnectedCallback();
     this.generation++;
+  }
+  private applySearch() {
+    this.appliedSearch = this.searchDraft;
+    this.offset = 0;
+    void this.load();
+  }
+  private async changePage(offset: number) {
+    this.offset = offset;
+    const generation = await this.load();
+    await this.updateComplete;
+    if (generation !== this.generation) return;
+    const heading = this.renderRoot.querySelector<HTMLElement>(
+      ".matches, [role=alert]",
+    );
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "start" });
   }
   private async load() {
     if (!this.runId) return;
@@ -170,7 +280,7 @@ export class YpLiveWorkflowResults extends LitElement {
       const query = new URLSearchParams({
         offset: String(this.offset),
         limit: "20",
-        search: this.search,
+        search: this.appliedSearch,
         filter: this.filter,
       });
       if (this.compare) query.set("compare", this.compare);
@@ -186,10 +296,57 @@ export class YpLiveWorkflowResults extends LitElement {
     } finally {
       if (generation === this.generation) this.busy = false;
     }
+    return generation;
+  }
+  private downloads() {
+    if (!this.runId) return nothing;
+    // Historical basenames can contain another run's ID. Strip the prefix
+    // only for display and leave files without recorded ownership in Data.
+    const prefix = this.runId + "-";
+    const files = this.assets
+      .filter(
+        (asset) =>
+          asset.source === "artifact" &&
+          !asset.stagePart &&
+          !asset.resultSet &&
+          asset.artifactRunId === this.runId,
+      )
+      .map((asset) => ({
+        asset,
+        name: asset.name.startsWith(prefix) ? asset.name.slice(prefix.length) : asset.name,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!files.length) return nothing;
+    const api = new LiveWorkflowApi(this.groupId);
+    const hasWorkbook = files.some(({ name }) =>
+      /^skills-first(?:-\d+)?\.xlsx$/.test(name),
+    );
+    return html`<details class="downloads">
+      <summary>Download files from this run (${files.length})</summary>
+      ${
+        hasWorkbook
+          ? html`<p>
+              Open the Excel workbook’s <strong>Documents</strong> sheet to compare
+              each original with its <strong>Accepted rewrite</strong>. Numbered
+              workbooks contain separate parts of the run.
+            </p>`
+          : nothing
+      }
+      <div class="download-list">
+        ${files.map(
+          ({ asset, name }) => html`
+            <a href=${`${api.base}/assets/${asset.id}`} download>${name}</a>
+          `,
+        )}
+      </div>
+    </details>`;
   }
   private runSummary(id: string) {
     const run = this.runs.find((r) => r.id === id);
     if (!run) return nothing;
+    const reused = run.reuse?.nodeIds.map(
+      (nodeId) => run.graph.nodes.find((node) => node.id === nodeId)?.label ?? nodeId,
+    );
     const models = [
       ...new Set(
         run.graph.nodes
@@ -198,13 +355,24 @@ export class YpLiveWorkflowResults extends LitElement {
       ),
     ];
     return html`<p>
-        ${run.mode} · ${run.inputCount} sampled/input parents ·
-        ${dollars(run.spentMicros)} settled · ${dollars(run.reservedMicros)}
+        ${run.mode === "trial" ? "Trial" : "Bulk"} · ${run.inputCount} input records ·
+        ${run.reuse ? "New spending · " : nothing}${dollars(run.spentMicros)} settled · ${dollars(run.reservedMicros)}
         reserved<br />Models: ${models.join(", ") || "none"}<br /><span
           class="muted"
           >Source ${run.sourceHash.slice(0, 12)} · ${run.status}</span
         >
       </p>
+      ${run.reuse
+        ? html`<aside class="reuse" aria-label="Reused analysis">
+            <strong>Reused stages</strong> · ${reused?.join(", ")}
+            <div>Source run <code>${run.reuse.runId}</code></div>
+            <div>
+              Historical processing cost of
+              <strong>${dollars(run.reuse.historicalMicros)}</strong> is
+              excluded from this run’s spending.
+            </div>
+          </aside>`
+        : nothing}
       <details>
         <summary>Models by agent</summary>
         <div class="table-scroll">
@@ -225,7 +393,11 @@ export class YpLiveWorkflowResults extends LitElement {
                   Object.entries(node.models).map(
                     ([role, id]) =>
                       html`<tr>
-                        <td>${node.label}</td>
+                        <td>
+                          ${node.label}${run.reuse?.nodeIds.includes(node.id)
+                            ? html`<span class="muted"> (reused)</span>`
+                            : nothing}
+                        </td>
                         <td>${modelRoleLabel(role)}</td>
                         <td>${id}</td>
                         <td>
@@ -252,24 +424,60 @@ export class YpLiveWorkflowResults extends LitElement {
       </details>`;
   }
   private record(row: Record<string, YpWorkflowJson>) {
+    const original = row.originalText || (row.parentId ? undefined : row.text);
+    const analysis = row.analysis as
+      | {
+          rewriteDisposition?: string;
+          rewriteValidation?: { feedback?: string };
+        }
+      | undefined;
     return html`<h4>${String(row.name ?? row.id ?? "Result")}</h4>
       <p>
-        ${String(row.status ?? "")}${row.parentId
-          ? html` · Parent: ${String(row.parentName ?? row.parentId)} · Level:
-            ${String(
-              (row.level as Record<string, YpWorkflowJson> | undefined)?.name ??
-                "",
-            )}`
-          : nothing}
+        ${String(row.status ?? "")}${
+          row.parentId
+            ? html` · Parent: ${String(row.parentName ?? row.parentId)} · Level:
+              ${String(
+                (row.level as Record<string, YpWorkflowJson> | undefined)?.name ?? "",
+              )}`
+            : nothing
+        }
       </p>
+      ${
+        analysis?.rewriteDisposition === "original_for_review"
+          ? html`<div class="review">
+              <strong>Original retained for review</strong>
+              <p>${analysis.rewriteValidation?.feedback}</p>
+              ${
+                original
+                  ? html`<details>
+                      <summary>Read original description</summary>
+                      <pre>${String(original)}</pre>
+                    </details>`
+                  : nothing
+              }
+              ${
+                row.parentId && row.text && row.text !== original
+                  ? html`<details>
+                      <summary>Read level text</summary>
+                      <pre>${String(row.text)}</pre>
+                    </details>`
+                  : nothing
+              }
+            </div>`
+          : nothing
+      }
       ${this.skillsFirst(row)}
-      ${row.rewrittenText
-        ? html`<p><strong>Proposed rewrite</strong></p>
-            <pre>${String(row.rewrittenText)}</pre>`
-        : nothing}
-      ${row.errors && Array.isArray(row.errors) && row.errors.length
-        ? html`<p role="alert">${row.errors.join("; ")}</p>`
-        : nothing}
+      ${
+        row.rewrittenText
+          ? html`<p><strong>Proposed rewrite</strong></p>
+              <pre>${String(row.rewrittenText)}</pre>`
+          : nothing
+      }
+      ${
+        row.errors && Array.isArray(row.errors) && row.errors.length
+          ? html`<p role="alert">${row.errors.join("; ")}</p>`
+          : nothing
+      }
       <details>
         <summary>Original, evidence and full record</summary>
         <pre>${JSON.stringify(row, null, 2)}</pre>
@@ -407,8 +615,13 @@ export class YpLiveWorkflowResults extends LitElement {
     const degree = job.degreeAnalysis!,
       status = degree.degreeRequirementStatus;
     const license = degree.professionalLicenseRequirement;
-    const preference = (row.analysis as { desirable?: { evidence?: unknown } } | undefined)
-      ?.desirable?.evidence;
+    const analysis = row.analysis as {
+      desirable?: { evidence?: unknown; status?: string };
+      degrees?: { status?: string };
+      mandatory?: { status?: string };
+      licenses?: { status?: string };
+    } | undefined;
+    const preference = analysis?.desirable?.evidence;
     const preferencePassages = Array.isArray(preference)
       ? preference.filter((item): item is string => typeof item === "string")
       : degree.degreePreferenceQuote ? [degree.degreePreferenceQuote] : [];
@@ -451,6 +664,10 @@ export class YpLiveWorkflowResults extends LitElement {
             </div>`,
         )}
       </dl>`;
+    const decision = (item: unknown, assessment?: { status?: string }) =>
+      assessment?.status === "unknown" && typeof item === "boolean"
+        ? `Unverified (proposed ${value(item)})`
+        : item;
     const source = (url: string) =>
       /^https?:\/\//i.test(url)
         ? html`<a href=${url} target="_blank" rel="noopener noreferrer"
@@ -464,19 +681,19 @@ export class YpLiveWorkflowResults extends LitElement {
         ["Unique ID", job.uniqueId],
         ["Title code", job.titleCode],
         ["Highest stated education", degree.maximumDegreeRequirement],
-        ["Degree mandatory", status?.isDegreeMandatory],
-        ["Degree desirable", status?.isDegreeDesirable],
-        ["Alternative qualifications", status?.hasAlternativeQualifications],
-        ["License required", license?.isLicenseRequired],
+        ["Degree mandatory", decision(status?.isDegreeMandatory, analysis?.mandatory)],
+        ["Degree desirable", decision(status?.isDegreeDesirable, analysis?.desirable)],
+        ["Alternative qualifications", decision(status?.hasAlternativeQualifications, analysis?.mandatory)],
+        ["License required", decision(license?.isLicenseRequired, analysis?.licenses)],
         ["Consistency checks", validationSummary],
       ])}
       <details>
         <summary>Degree paths and evidence</summary>
         ${fields([
-          ["Needs college degree", degree.needsCollegeDegree],
-          ["Multiple qualification paths", status?.multipleQualificationPaths],
-          ["Degree absolutely required", status?.isDegreeAbsolutelyRequired],
-          ["Substitution possible", status?.substitutionPossible],
+          ["Needs college degree", decision(degree.needsCollegeDegree, analysis?.degrees)],
+          ["Multiple qualification paths", decision(status?.multipleQualificationPaths, analysis?.mandatory)],
+          ["Degree absolutely required", decision(status?.isDegreeAbsolutelyRequired, analysis?.mandatory)],
+          ["Substitution possible", decision(status?.substitutionPossible, analysis?.mandatory)],
         ])}
         ${degree.educationRequirements?.map(
           (requirement) =>
@@ -553,7 +770,7 @@ export class YpLiveWorkflowResults extends LitElement {
         ${fields([
           ["License type", license?.licenseType],
           ["Issuing authority", license?.issuingAuthority],
-          ["License requires a degree", license?.includesDegreeRequirement],
+          ["License requires a degree", decision(license?.includesDegreeRequirement, analysis?.licenses)],
         ])}
         <p>${license?.licenseDescription ?? "License details unavailable."}</p>
         ${job.licenseComparisons?.length
@@ -605,65 +822,69 @@ export class YpLiveWorkflowResults extends LitElement {
     </section>`;
   }
   override render() {
+    if (!this.runs.length)
+      return html`<h3>Review results</h3>
+        <p>No runs yet. Select inputs in Data and start a trial to see results here.</p>`;
     return html`<h3>Review results</h3>
       <form
         class="controls"
         @submit=${(e: Event) => {
           e.preventDefault();
-          this.offset = 0;
-          void this.load();
+          this.applySearch();
         }}
       >
-        <label
-          >Result run<select
-            .value=${this.runId}
-            @change=${(e: Event) => {
-              this.runId = (e.target as HTMLSelectElement).value;
-              this.offset = 0;
-            }}
-          >
-            ${this.runs.map(
-              (r) =>
-                html`<option value=${r.id} ?selected=${r.id === this.runId}>
-                  ${r.mode} · ${r.status} · ${r.createdAt.slice(0, 16)} ·
-                  ${r.id.slice(0, 8)}
-                </option>`,
-            )}
-          </select></label
-        >
-        <label
-          >Compare with<select
-            .value=${this.compare}
-            @change=${(e: Event) => {
-              this.compare = (e.target as HTMLSelectElement).value;
-            }}
-          >
-            <option value="" ?selected=${!this.compare}>No comparison</option>
-            ${this.runs
-              .filter((r) => r.id !== this.runId)
-              .map(
+        <div class="run-pickers">
+          <label
+            >Result run<select
+              .value=${this.runId}
+              @change=${(e: Event) => {
+                this.runId = (e.target as HTMLSelectElement).value;
+              }}
+            >
+              ${this.runs.map(
                 (r) =>
-                  html`<option value=${r.id} ?selected=${r.id === this.compare}>
-                    ${r.mode} · ${r.createdAt.slice(0, 16)} ·
+                  html`<option value=${r.id} ?selected=${r.id === this.runId}>
+                    ${r.mode} · ${r.status} · ${r.createdAt.slice(0, 16)} ·
                     ${r.id.slice(0, 8)}
                   </option>`,
               )}
-          </select></label
-        >
-        <label
-          >Search results<input
-            .value=${this.search}
+            </select></label
+          >
+          <label
+            >Compare with<select
+              .value=${this.compare}
+              @change=${(e: Event) => {
+                this.compare = (e.target as HTMLSelectElement).value;
+              }}
+            >
+              <option value="" ?selected=${!this.compare}>No comparison</option>
+              ${this.runs
+                .filter((r) => r.id !== this.runId)
+                .map(
+                  (r) =>
+                    html`<option value=${r.id} ?selected=${r.id === this.compare}>
+                      ${r.mode} · ${r.createdAt.slice(0, 16)} ·
+                      ${r.id.slice(0, 8)}
+                    </option>`,
+                )}
+            </select></label
+          >
+        </div>
+        <label class="search">
+          Search results<input
             maxlength="200"
-            @input=${(e: Event) =>
-              (this.search = (e.target as HTMLInputElement).value)}
-        /></label>
+            .value=${this.searchDraft}
+            @input=${(e: Event) => {
+              this.searchDraft = (e.target as HTMLInputElement).value;
+            }}
+          />
+        </label>
         <label
           >Show<select
             .value=${this.filter}
             @change=${(e: Event) => {
               this.filter = (e.target as HTMLSelectElement).value;
-              this.offset = 0;
-              void this.load();
+              this.applySearch();
             }}
           >
             ${["all", "failed", "unknown", "children", "parents"].map(
@@ -673,6 +894,7 @@ export class YpLiveWorkflowResults extends LitElement {
         >
         <button ?disabled=${this.busy}>Search</button>
       </form>
+      ${this.downloads()}
       <div class="compare">
         <div>${this.runSummary(this.runId)}</div>
         ${this.compare
@@ -686,17 +908,18 @@ export class YpLiveWorkflowResults extends LitElement {
             to the comparison.
           </p>`
         : nothing}
-      ${this.error ? html`<p role="alert">${this.error}</p>` : nothing}
+      ${this.error ? html`<p role="alert" tabindex="-1">${this.error}</p>
+        <button @click=${this.load}>Retry results</button>` : nothing}
       ${this.busy ? html`<p role="status">Loading results…</p>` : nothing}
       ${this.page
-        ? html`<p role="status">
+        ? html`<p role="status" class="matches" tabindex="-1">
               ${this.page.available
                 ? `${this.page.total} matching results`
                 : "No review results yet. Older runs still have downloadable artifacts in Data."}
             </p>
             ${this.page.rows.map(
               (row) =>
-                html`<article class="compare">
+                keyed(row.key, html`<article class="compare">
                   <div>${this.record(row.value)}</div>
                   ${this.compare
                     ? html`<div>
@@ -705,15 +928,12 @@ export class YpLiveWorkflowResults extends LitElement {
                           : html`<p>No matching record in comparison run.</p>`}
                       </div>`
                     : nothing}
-                </article>`,
+                </article>`),
             )}
             <div class="controls">
               <button
                 ?disabled=${this.busy || !this.offset}
-                @click=${() => {
-                  this.offset = Math.max(0, this.offset - 20);
-                  void this.load();
-                }}
+                @click=${() => this.changePage(Math.max(0, this.offset - 20))}
               >
                 Previous results</button
               ><span
@@ -724,10 +944,7 @@ export class YpLiveWorkflowResults extends LitElement {
                 of ${this.page.total}</span
               ><button
                 ?disabled=${this.busy || this.offset + 20 >= this.page.total}
-                @click=${() => {
-                  this.offset += 20;
-                  void this.load();
-                }}
+                @click=${() => this.changePage(this.offset + 20)}
               >
                 Next results
               </button>

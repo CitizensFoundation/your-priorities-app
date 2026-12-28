@@ -255,7 +255,7 @@ export async function driveGroupCreation(
     );
 
     await button("Take operator control").click();
-    await expect(button("Take operator control")).toBeDisabled();
+    await expect(workflow.getByText(/You’re the operator/)).toBeVisible();
     await workflow.getByText("Use an OpenAI API key", { exact: true }).click();
     await workflow
       .getByRole("textbox", { name: "OpenAI API key", exact: true })

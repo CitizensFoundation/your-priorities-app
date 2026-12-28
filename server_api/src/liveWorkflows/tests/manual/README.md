@@ -145,6 +145,23 @@ npm run test:live-workflows:package-view -- .live-workflow-manual/results/idaho-
 
 ### Start a new 50-job run
 
+Use the same input file and compare the `fixtureSha256` values in `input/selection.json` across runs. Each profile starts a fresh workflow. The browser uses standard service, the same selection rule, research limits and all processing stages. Two live searches may return different evidence. Compare matching source rows, citations and missing evidence alongside outcomes and cost.
+
+| Profile | Codex | Processing |
+| --- | --- | --- |
+| `--profile luna-max` | GPT-6 Luna max | Only GPT-6 Luna max, including all checks, research, follow-ups and revisions |
+| `--profile mixed` (default for profiled runs) | GPT-6.2 Sol high | The role map below with GPT-6.3 Astra xhigh for drafting and both research reviews |
+| `--profile mixed-6.2` | GPT-6.2 Sol high | The previous model assignments with GPT-6.2 Astra xhigh in the three Astra roles |
+
+From `server_api/`, prepare both inputs and model maps without importing credentials or requesting inference.
+
+```sh
+npm run test:live-workflows:browser-idaho-50 -- --profile luna-max --prepare
+npm run test:live-workflows:browser-idaho-50 -- --profile mixed --prepare
+```
+
+Set `YP_WORKFLOW_MANUAL_PROCESSING_IMAGE` to use a separately tagged local processing runtime built from the current runner. This leaves older runtime tags available for restoring snapshots. Use `--offline --drive` in place of `--prepare` for a fully simulated browser rehearsal. Each execution creates a separate directory. Successful 50-job runs also create a tested ZIP beside `for-partners/` using the local `zip` and `unzip` commands. Only the partner files and their checksum manifest go into the archive. Rehearsal archives include `SIMULATED` in their filename. Keep private progress snapshots, ledgers and recovery archives outside the delivery.
+
 Run `npm run test:live-workflows:browser-idaho-50 -- --offline --drive` from `server_api` to rehearse. The live command accepts `--live --drive --pilot-cap-usd AMOUNT --total-cap-usd AMOUNT` with `YP_WORKFLOW_MANUAL_LIVE=1`. Use `--app-server-only` on the local runc host.
 
 Chromium uploads the first 50 records, requests a ten-record trial across input lengths, and checks the trial output before requesting the full estimate. The total cap covers both processing runs, including Firecrawl and the estimated cost of the completed Codex setup turn. Bulk approval requires the expected cost to fit the remaining balance. The browser rounds the available balance down to whole cents and submits it as a hard ledger limit. The upper forecast and submitted allowance are recorded in `bulk-estimate.json`; reservations can pause a run at its limit. The processing-only option `--processing-cap-usd` retains the upper-forecast check and accounts for Codex separately.
@@ -156,6 +173,22 @@ Live 50-job runs save their output under `server_api/.live-workflow-manual/resul
 Passing `--env PATH` to the Idaho partner test selects the file’s `OPENAI_API_KEY` for Codex and the OpenAI processing agents. The private run report records the credential source and a read-only check of the configured model IDs. A confirmed missing model stops the live test before the pilot or Firecrawl requests begin. When the key restricts catalog reads, inference access is marked unverified.
 
 The Idaho 50 development rehearsal records a timed-out Firecrawl follow-up as an evidence gap on the affected job. The partner README lists the job and query. On the same research nodes, `onSupplementalDocumentTimeout: "record_gap"` applies to every observed supplemental document in either round. The output lists the URL, request ID and any earlier search evidence. Unanswered documents leave an explicit gap. A confirmed provider receipt settles its reported credits. An ambiguous timeout retains its full reservation. The ledger holds the maximum possible charge until the provider charge can be reconciled. To exercise both the pilot and bulk paths with local provider fixtures, run `npm run test:live-workflows:browser-idaho-50 -- --offline --drive --simulate-followup-timeout`. This uses the connector’s 90-second deadline once in each run. Use `--simulate-document-timeout` for an HTTP 408 on the same supplemental PDF in the pilot and bulk runs.
+
+### Reviewing a supplemental document HTTP 500
+
+A Firecrawl HTTP 500 pauses processing and holds the maximum charge. For an eligible supplemental scrape with a nonempty excerpt from a settled search, an operator can review the failed request and authorize use of that excerpt. From the recovery harness, call `BudgetService.authorizeSupplementalDocumentRecovery` with the group ID, paused run ID, request ID and original receipt fingerprint. It records the evidence gap and retained charge together. Resume the same checkpoint with the original total cap. Replay reuses only the earlier excerpt and never resends the scrape.
+
+The research result stays unknown. Frozen agents may describe the gap as a timeout. The receipt, coverage status and Idaho report identify HTTP 500. Settle the original hold once verified credit usage is available, either before or after replay.
+
+### Recovering an uncertain model response
+
+The provider waits up to 12 minutes and the host gateway waits up to 13 minutes. A timeout leaves the maximum cost reserved. The browser test stops and does not resubmit the request. Keep the private archive and any per-record checkpoints together. Verify the frozen source, input hashes, runtime image, model catalog, connector bindings and ledger before restoring a paused run.
+
+If the operator explicitly approves a single replacement, the recovery harness can call `BudgetService.authorizeModelReplacement` with the group, paused run ID, original request ID and original receipt fingerprint. Replay the original request from the checkpoint. The gateway checks the request and price bound before replay.
+
+If you recover the original response before the replacement is reserved, reconcile it with the verified charge and the response JSON containing the `content` string. Keep the model's output as text even if the text contains JSON. Replay then uses that response without another call. Empty content requires an `incompleteReason` string. If validation fails, the charge stays reserved and you can correct the response. A result of `null` settles only the charge and leaves the replacement authorized.
+
+Once a replacement has its own reservation, replay follows that receipt even if the original response arrives later. The replacement is metered separately against the same limits. If the replacement also has an ambiguous outcome, recover its response before settling it to continue from the checkpoint. Settling the replacement with `null` records the charge and permanently blocks replay of that request. To retry, review the charges and start a new run. Count any outstanding original hold against the remaining allowance before approving bulk processing.
 
 ## Idaho first 100 with per-call model selection
 
@@ -185,8 +218,8 @@ If Sysbox cannot start on the test host, the pricing pilot also supports `--app-
 | Classify reading level; shorten overlong search queries when needed | GPT-6 Luna **max** | Both are bounded transformations. The Flesch–Kincaid grade itself is calculated locally. |
 | Plan research, choose follow-up or gap queries, synthesize the findings | GPT-6.2 Sol **xhigh** | For both license and education/statute research, job and jurisdiction matching determine what conclusions the evidence supports. |
 | Rank sources; extract exact passages from each retrieved source | GPT-6.1 Terra **high** | These calls repeat per round or page. Retain citation checks and escalate this role if the pilot misses relevant official sources or exceptions. |
-| Independently review license and education/statute findings | GPT-6.2 Astra **xhigh** | Spend the highest rate at the decision most exposed to indirect title matches, proposed laws and unofficial summaries. Preserve uncertainty where evidence is incomplete. |
-| Draft or revise a skills-first rewrite; independently verify each attempt | GPT-6.2 Astra **xhigh** for drafting and revisions, GPT-6.2 Sol **xhigh** for independent review | Compare the candidate with the original duties, exceptions and cited requirements each time. A rejected candidate includes its review feedback in the next attempt. |
+| Independently review license and education/statute findings | GPT-6.3 Astra **xhigh** | Spend the highest rate at the decision most exposed to indirect title matches, proposed laws and unofficial summaries. Preserve uncertainty where evidence is incomplete. |
+| Draft or revise a skills-first rewrite and independently verify each attempt | GPT-6.3 Astra **xhigh** for drafting and revisions, GPT-6.2 Sol **xhigh** for independent review | Compare the candidate with the original duties, exceptions and cited requirements each time. A rejected candidate includes its review feedback in the next attempt. |
 | Compare with reference data; compare license and education research | GPT-6.2 Sol **xhigh** | Resolve disagreements across sources while retaining the underlying evidence. Each comparison runs only when its required evidence is present. |
 
 The processing profile uses standard service and prices from the shared database seed. At ordinary context lengths the configured input/output dollars per million tokens are Luna $0.10/$0.50, Terra $1/$5, Sol $2/$10 and Astra $8/$40. Reasoning tokens share the output allowance. Different models can use different token counts, so a rate multiplier alone does not predict cost per job. Adapter execution, normalization, arithmetic scoring, export and spreadsheet joins are deterministic. Firecrawl has a separate credit ledger.
@@ -255,7 +288,7 @@ Review and search the final results, inspect quoted evidence and unknown finding
 
 Use `--case ui-features` for two short trials on the same fictional job description. Codex greets you, reads the upload, selects only evidence analysis (including its degree prerequisite), and starts the first trial. The browser operator then changes **Analyze requirements** from Luna to Sol in **Models & settings**, saves, refreshes, and starts the second trial using the UI. Only normalize, level detection, degrees and evidence run: **six processing calls total**, with no retries or bulk approval.
 
-After the greeting, open the compact **Settings** button beside the chat composer to load the assistant model catalog and change model, reasoning effort and Standard/Fast speed. Saving closes the dialog. Refresh, reopen Settings, verify persistence, and restore the original values before sending the experiment prompt. The conversation keeps its session and this check adds no model calls. During an active turn, these controls save choices for the next turn; steering retains the current turn's settings. Chat messages keep their requested settings in replayable history. Processing agent selections and trial evidence are independent.
+After the greeting, open the compact **Settings** button beside the chat composer to load the assistant model catalog and change model, reasoning effort and Standard/Fast speed. Saving closes the dialog. Refresh, reopen Settings, verify persistence, and restore the original values before sending the experiment prompt. The conversation keeps its session and this check adds no model calls. During an active turn, these controls save choices for the next turn. Steering retains the current turn's settings. If that turn ends while you are composing, the message stays in the editor. Select **Use draft for new turn** to enable a separate **Send** action. Chat messages keep their requested settings in replayable history. Processing agent selections and trial evidence are independent.
 
 ```sh
 npm run test:live-workflows:browser-manual -- --prepare --case ui-features

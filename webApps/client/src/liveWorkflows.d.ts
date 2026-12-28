@@ -32,8 +32,8 @@ interface YpWorkflowUsage {
   maximumMicros: number;
   actualMicros?: number;
   creditUsage?: YpWorkflowCreditUsage;
-  evidenceGap?: "followup_search_timeout" | "supplemental_document_timeout" | "supplemental_document_bad_gateway";
-  /** Separately metered replacement for an explicitly authorized Firecrawl search. */
+  evidenceGap?: "followup_search_timeout" | "supplemental_document_timeout" | "supplemental_document_bad_gateway" | "supplemental_document_http_500";
+  /** Separately metered replacement for an explicitly authorized search or model call. */
   replacementRequestId?: string;
   replacesRequestId?: string;
 }
@@ -137,6 +137,8 @@ interface YpWorkflowEvent {
   data: Record<string, YpWorkflowJson>;
 }
 interface YpWorkflowAsset {
+  /** Set by the server for VM artifacts. Older files may only have a run-prefixed name. */
+  artifactRunId?: string;
   /** Internal, durable stage snapshot chunk; never an uploaded input or final result. */
   stagePart?: { runId: string; nodeId: string; part: number; parts: number };
   id: string;
@@ -210,6 +212,9 @@ interface YpWorkflowRun {
   id: string;
   mode: "trial" | "bulk";
   status: YpWorkflowStatus;
+  /** While paused, true means a stop is unconfirmed, false records a VM
+   * acknowledgement or exit. An automatic spending pause has no value yet. */
+  pauseUnconfirmed?: boolean;
   ownerId: number;
   revision: number;
   sourceHash: string;
@@ -236,6 +241,17 @@ interface YpWorkflowRun {
   concurrency?: number;
   runtimeImage?: string;
   executionId?: string;
+  /** Identifies the current launch attempt until the VM registers its execution. */
+  preparationId?: string;
+  /** Initial preparation stopped before the VM confirmed a complete checkpoint. */
+  preparationInterrupted?: boolean;
+  /** After a replacement launch, untagged recovery also needs a confirmed host restart or shutdown. */
+  requiresRecoveryExecutionId?: boolean;
+  /** Null while awaiting a launch decision. A declined start can
+   * still run on a legacy host, so retain its ID until a confirmed stop. */
+  pendingResumeExecutionId?: string | null;
+  /** The previous execution succeeded while its replacement could still launch. */
+  completionPendingStop?: boolean;
   budgetMicros: number;
   spentMicros: number;
   reservedMicros: number;
@@ -243,6 +259,8 @@ interface YpWorkflowRun {
   followupTimeoutReservedMicros?: number;
   /** Original search holds retained after a replacement has been authorized. */
   replacedSearchReservedMicros?: number;
+  /** Original model holds retained after a specific replacement has been authorized. */
+  replacedModelReservedMicros?: number;
   nodeStates: Record<
     string,
     {
@@ -338,6 +356,8 @@ interface YpWorkflowSnapshot {
   modelRoles?: string[];
   assistantSession?: {
     active: boolean;
+    /** Available once the assistant acknowledges the active turn. */
+    turnId?: string;
     /** Settings requested when the current/last turn started, not next-turn defaults. */
     turnSettings?: YpWorkflowAssistantSettings;
   };

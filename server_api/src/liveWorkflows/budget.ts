@@ -1,5 +1,5 @@
 import type { WorkflowStore, WorkflowTransaction } from "./store.js";
-import { ConflictError, NotFoundError } from "./services/errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "./services/errors.js";
 import { fingerprint, safeMicros } from "./schemas.js";
 import { workflowSocketTimeoutMs } from "./runner/modelLimits.js";
 import { stableRequestId } from "./runner/socketClient.js";
@@ -7,14 +7,55 @@ import { stableRequestId } from "./runner/socketClient.js";
 export interface UsageReservation extends YpWorkflowUsage {
   recordId?: string;
   fingerprint: string;
+  /** An eligible supplemental scrape actually returned HTTP 500. Not approval to resume. */
+  supplementalDocumentHttpStatus?: 500;
   result?: YpWorkflowJson;
   createdAt: string;
 }
+
+type ModelResponse = { content: string; incompleteReason?: string };
+
+/** Replay the gateway envelope verbatim. Even empty provider text must reach
+ * the runner's record-level JSON validation, just as it did on first use. */
+function isModelResponse(result: UsageReservation["result"]): result is ModelResponse {
+  if (
+    !result ||
+    typeof result !== "object" ||
+    Array.isArray(result) ||
+    typeof result.content !== "string"
+  ) return false;
+  return result.incompleteReason === undefined ||
+    (typeof result.incompleteReason === "string" && !!result.incompleteReason.trim());
+}
+
+export function hasSettledModelResponse(
+  item: UsageReservation,
+): item is UsageReservation & { result: ModelResponse } {
+  return item.status === "settled" && !item.creditUsage && isModelResponse(item.result);
+}
+
+function isModelRequest(item: UsageReservation) {
+  return !item.creditUsage && item.description.startsWith("Model ");
+}
+
 export function hasBlockingReservations(run: YpWorkflowRun) {
   const retained = (run.followupTimeoutReservedMicros ?? 0) +
-    (run.replacedSearchReservedMicros ?? 0);
+    (run.replacedSearchReservedMicros ?? 0) +
+    (run.replacedModelReservedMicros ?? 0);
   return run.reservedMicros !== retained;
 }
+
+// The original charge remains reserved. Only its classification changes.
+function retainEvidenceGap(
+  run: YpWorkflowRun,
+  item: UsageReservation,
+  reason: NonNullable<YpWorkflowUsage["evidenceGap"]>,
+) {
+  item.evidenceGap = reason;
+  run.followupTimeoutReservedMicros =
+    (run.followupTimeoutReservedMicros ?? 0) + item.maximumMicros;
+}
+
 export class BudgetService {
   constructor(private readonly store: WorkflowStore) {}
   async reserve(
@@ -34,7 +75,33 @@ export class BudgetService {
     safeMicros(input.maximumMicros);
     const outcome = await this.store.transact(groupId, async (tx) => {
       const hash = fingerprint(input.request);
-      const existing = await tx.get<UsageReservation>("usage", input.id);
+      let reservationId = input.id;
+      let existing = await tx.get<UsageReservation>("usage", reservationId);
+      // Only a replay of the identical original request can use its authorized
+      // replacement. Retain the original fingerprint and bill the new ID once.
+      let replacesRequestId: string | undefined;
+      if (existing?.replacementRequestId && !existing.creditUsage) {
+        if (
+          existing.fingerprint !== hash || existing.runId !== input.runId ||
+          existing.nodeId !== input.nodeId || existing.recordId !== input.recordId ||
+          existing.description !== input.description || existing.maximumMicros !== input.maximumMicros
+        ) throw new ConflictError("Model replacement does not match the original request");
+        const replacement = await tx.get<UsageReservation>("usage", existing.replacementRequestId);
+        // Authorization alone does not mean the second call was made. Once
+        // reserved, that call owns replay even if the original later settles.
+        if (!replacement && existing.status === "settled" && existing.result !== null) {
+          // Older ledgers could settle malformed data. Only explicit null is
+          // a charge-only settlement that leaves a new paid call authorized.
+          if (!hasSettledModelResponse(existing))
+            throw new ConflictError("The reconciled model response is malformed. Replacement blocked.");
+          return { reservation: existing, cached: true };
+        }
+        if (replacement && replacement.replacesRequestId !== existing.id)
+          throw new ConflictError("Model replacement ID already in use");
+        replacesRequestId = existing.id;
+        reservationId = existing.replacementRequestId;
+        existing = replacement;
+      }
       if (existing) {
         if (
           existing.fingerprint !== hash ||
@@ -51,6 +118,13 @@ export class BudgetService {
           throw new ConflictError(
             "Request outcome is pending or unknown; reconcile it before retrying",
             "usage_unknown",
+          );
+        // Once dispatched, the replacement owns replay. A charge alone cannot
+        // supply a runner result or authorize another provider call.
+        if (isModelRequest(existing) && !hasSettledModelResponse(existing))
+          throw new ConflictError(
+            `The model ${existing.replacesRequestId ? "replacement" : "request"} was settled without a usable response. Review the charge and start a new run to retry.`,
+            "model_response_unavailable",
           );
         return { reservation: existing, cached: true };
       }
@@ -138,7 +212,7 @@ export class BudgetService {
       if (run.mode === "trial")
         state.trialReservedMicros += input.maximumMicros;
       const reservation: UsageReservation = {
-        id: input.id,
+        id: reservationId,
         runId: run.id,
         nodeId: input.nodeId,
         ...(input.recordId ? { recordId: input.recordId } : {}),
@@ -147,6 +221,7 @@ export class BudgetService {
         status: "reserved",
         description: input.description,
         createdAt: new Date().toISOString(),
+        ...(replacesRequestId ? { replacesRequestId } : {}),
         ...(input.creditUsage?.operation === "search" && {
           replacesRequestId: await tx.get<string>("firecrawl-replaces", input.id),
         }),
@@ -186,6 +261,18 @@ export class BudgetService {
           "Only requests with an unknown outcome can be reconciled",
         );
       if (item.status === "settled") return;
+      if (
+        reconcile &&
+        isModelRequest(item) &&
+        result !== null &&
+        // Operators must provide the recovered text, an explicit incomplete
+        // outcome, or null for a charge-only settlement.
+        (!isModelResponse(result) ||
+          (result.incompleteReason === undefined && !result.content.trim()))
+      )
+        throw new ValidationError(
+          "A recovered model response requires a content string. Empty content requires a nonempty incompleteReason string. Use null to record only the charge.",
+        );
       if (item.creditUsage) {
         const credits =
           result && typeof result === "object" && !Array.isArray(result)
@@ -210,7 +297,10 @@ export class BudgetService {
       if (item.evidenceGap)
         run.followupTimeoutReservedMicros =
           (run.followupTimeoutReservedMicros ?? 0) - item.maximumMicros;
-      if (item.replacementRequestId)
+      if (item.replacementRequestId && !item.creditUsage)
+        run.replacedModelReservedMicros =
+          (run.replacedModelReservedMicros ?? 0) - item.maximumMicros;
+      else if (item.replacementRequestId)
         run.replacedSearchReservedMicros =
           (run.replacedSearchReservedMicros ?? 0) - item.maximumMicros;
       run.spentMicros += actualMicros;
@@ -235,6 +325,10 @@ export class BudgetService {
         nodeCost.reservedMicros -= item.maximumMicros;
         nodeCost.spentMicros += actualMicros;
       }
+      // A retained charge can settle after the runner saved the stage for reuse.
+      const output = run.stageOutputs?.[item.nodeId];
+      if (output?.originRunId === run.id)
+        output.spentMicros = nodeCost?.spentMicros ?? (output.spentMicros ?? 0) + actualMicros;
       tx.state.reservedMicros -= item.maximumMicros;
       tx.state.spentMicros += actualMicros;
       if (run.mode === "trial") {
@@ -274,10 +368,13 @@ export class BudgetService {
           evidenceGap === "supplemental_document_bad_gateway") &&
           item.creditUsage?.operation === "scrape")
       ) {
-        item.evidenceGap = evidenceGap;
-        run.followupTimeoutReservedMicros =
-          (run.followupTimeoutReservedMicros ?? 0) + item.maximumMicros;
+        retainEvidenceGap(run, item, evidenceGap);
       } else {
+        if (
+          evidenceGap === "supplemental_document_http_500" &&
+          item.creditUsage?.operation === "scrape"
+        )
+          item.supplementalDocumentHttpStatus = 500;
         if (run.status === "running") run.status = "paused";
         run.error =
           "A paid request has an unknown outcome. Its reservation is retained until reconciled.";
@@ -293,6 +390,80 @@ export class BudgetService {
           : {}),
       });
       return item.evidenceGap;
+    });
+  }
+  /** Explicit review of one failed scrape. Keep its charge held, without another dispatch. */
+  async authorizeSupplementalDocumentRecovery(
+    groupId: number,
+    runId: string,
+    id: string,
+    requestFingerprint: string,
+  ) {
+    return this.store.transact(groupId, async (tx) => {
+      const item = await tx.get<UsageReservation>("usage", id);
+      const run = await tx.get<YpWorkflowRun>("run", runId);
+      if (
+        !run ||
+        run.status !== "paused" ||
+        tx.state.activeRunId !== runId ||
+        !item ||
+        item.runId !== runId ||
+        item.fingerprint !== requestFingerprint ||
+        item.status !== "unknown" ||
+        item.supplementalDocumentHttpStatus !== 500 ||
+        item.creditUsage?.provider !== "firecrawl" ||
+        item.creditUsage.operation !== "scrape" ||
+        !item.recordId ||
+        item.replacementRequestId ||
+        item.replacesRequestId
+      )
+        throw new ConflictError("Scrape is ineligible for reviewed recovery");
+      const evidenceGap = "supplemental_document_http_500";
+      if (item.evidenceGap === evidenceGap) return;
+      if (item.evidenceGap)
+        throw new ConflictError("Scrape has a different recovery outcome");
+
+      retainEvidenceGap(run, item, evidenceGap);
+      await tx.put("usage", id, item);
+      await tx.put("run", runId, run);
+      await tx.emit("usage.document_recovery_authorized", {
+        runId,
+        requestId: id,
+        nodeId: item.nodeId,
+        evidenceGap,
+        reservedMicros: item.maximumMicros,
+      });
+    });
+  }
+  /** Operator-only recovery of one specific ambiguous model call. Never retry a replacement. */
+  async authorizeModelReplacement(
+    groupId: number,
+    runId: string,
+    id: string,
+    requestFingerprint: string,
+  ) {
+    return this.store.transact(groupId, async (tx) => {
+      const original = await tx.get<UsageReservation>("usage", id);
+      const run = await tx.get<YpWorkflowRun>("run", runId);
+      if (
+        !run || run.status !== "paused" || !original || original.runId !== runId ||
+        original.fingerprint !== requestFingerprint || original.status !== "unknown" ||
+        !isModelRequest(original) ||
+        original.replacesRequestId || original.evidenceGap
+      ) throw new ConflictError("Model call is ineligible for replacement");
+      if (original.replacementRequestId) return original.replacementRequestId;
+      const replacementId = stableRequestId("model-replacement:" + original.id);
+      if (await tx.get("usage", replacementId))
+        throw new ConflictError("Model replacement ID already in use");
+      original.replacementRequestId = replacementId;
+      run.replacedModelReservedMicros =
+        (run.replacedModelReservedMicros ?? 0) + original.maximumMicros;
+      await tx.put("run", runId, run);
+      await tx.put("usage", id, original);
+      await tx.emit("usage.model_replacement_authorized", {
+        runId, requestId: id, replacementId, reservedMicros: original.maximumMicros,
+      });
+      return replacementId;
     });
   }
   /** The original charge stays reserved while the authorized replacement gets its own receipt. */
@@ -444,7 +615,7 @@ export function estimateFromTrial(
     notes: [
       ...(trial.reservedMicros
         ? [
-            "The estimate includes the maximum reserved cost for timed-out follow-up searches. Their final charges are unknown.",
+            "The estimate includes the full reservations for requests with unknown final charges.",
           ]
         : []),
       "Stratified sample by input length; web fanout and retries can vary.",
@@ -541,6 +712,7 @@ export function estimateRemainingStages(
   );
   evidence.followupTimeoutReservedMicros = evidence.reservedMicros;
   evidence.replacedSearchReservedMicros = 0;
+  evidence.replacedModelReservedMicros = 0;
   evidence.recordCosts = Object.fromEntries(
     (trial.sample?.recordIds ?? []).map((recordId) => [
       recordId,

@@ -24,28 +24,46 @@ export class YpLiveWorkflowAdmin extends LitElement {
   static override styles = css`
     :host {
       display: block;
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
     form {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 14px;
       max-width: 680px;
     }
     label {
       display: grid;
+      min-width: 0;
+      grid-template-columns: minmax(0, 1fr);
       gap: 6px;
     }
     input,
     select,
     button {
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
       font: inherit;
       padding: 10px;
-      border: 1px solid #aaa;
+      border: 1px solid var(--md-sys-color-outline, #bcb4c9);
       border-radius: 8px;
       background: transparent;
       color: inherit;
     }
     button {
       cursor: pointer;
+    }
+    button[type="submit"] {
+      background: var(--md-sys-color-primary, #65558f);
+      color: var(--md-sys-color-on-primary, white);
+      border-color: transparent;
+      font-weight: 600;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
     }
     p {
       line-height: 1.5;
@@ -54,11 +72,10 @@ export class YpLiveWorkflowAdmin extends LitElement {
       color: var(--md-sys-color-error, #a22);
     }
     .row {
-      display: flex;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
       gap: 12px;
-    }
-    .row > * {
-      flex: 1;
+      align-items: end;
     }
   `;
   override updated(changed: PropertyValues) {
@@ -176,7 +193,7 @@ export class YpLiveWorkflowAdmin extends LitElement {
     const config = this.snapshot?.workspace.config;
     return html` <p>
         Each workflow package runs in a private group workspace on a registered
-        VM host. Operators connect their own ChatGPT accounts. Processing agents
+        VM host. Operators connect ChatGPT or an OpenAI API key. Processing agents
         use separately budgeted provider models.
       </p>
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : ""}
@@ -224,7 +241,7 @@ export class YpLiveWorkflowAdmin extends LitElement {
             list="codex-models"
             required
             .value=${config?.codexModel ?? this.defaultCodexModel}
-            placeholder="Select a model available to your ChatGPT account"
+            placeholder="Select an available model"
           /><datalist id="codex-models">
             ${this.codexModels.map(
               (m) =>
@@ -278,8 +295,7 @@ export class YpLiveWorkflowAdmin extends LitElement {
               >
                 Load models from connected Codex</button
               ><small
-                >Connect ChatGPT and take operator control in the workflow
-                first.</small
+                >Connect ChatGPT or an API key and take operator control in the workflow first.</small
               >`
           : ""}
         <div class="row">

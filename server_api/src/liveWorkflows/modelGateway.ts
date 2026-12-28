@@ -184,10 +184,10 @@ export class ModelGateway {
           ? { incompleteReason: reply.incompleteReason }
           : {}),
       };
-      await this.budget.settle(groupId, request.id, actualMicros, result);
+      await this.budget.settle(groupId, reservation.id, actualMicros, result);
       return requireCompleteResult(result);
     } catch (error) {
-      await this.budget.unknown(groupId, request.id);
+      await this.budget.unknown(groupId, reservation.id);
       throw error;
     }
   }

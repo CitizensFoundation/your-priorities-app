@@ -1,6 +1,6 @@
 /** On-command real browser trial. Mutations use visible UI controls; API reads only verify state. */
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect as playwrightExpect } from "@playwright/test";
@@ -15,7 +15,11 @@ import {
   verifyPartnerBrowserActions,
   type PartnerData,
 } from "./idahoPartner.js";
-import { idahoResearchStages } from "./interactiveBrowserIdaho.js";
+import {
+  expectedIdahoResultFields,
+  idahoResearchStages,
+  idahoTrialTurnTimeoutMs,
+} from "./interactiveBrowserIdaho.js";
 import { verifyDownload } from "./verification.js";
 import type { BrowserEvidence } from "./interactiveBrowser.js";
 import { saveIdahoCosts, idahoQuality } from "./idahoReport.js";
@@ -27,7 +31,7 @@ import {
   verifyIdahoResearch,
 } from "./idahoResearch.js";
 
-import { idaho100Roles } from "./idaho100Models.js";
+import { verifyIdahoCodexUsage, type IdahoModelProfile } from "./idaho100Models.js";
 
 const expect = playwrightExpect.configure({ timeout: 30_000 });
 export async function driveBrowserIdahoPartner(
@@ -38,7 +42,7 @@ export async function driveBrowserIdahoPartner(
   output: string,
   headed: boolean,
   signal: AbortSignal,
-  profiled: boolean,
+  profile: IdahoModelProfile | undefined,
   combinedCap: boolean,
 ) {
   const research = true;
@@ -135,8 +139,12 @@ export async function driveBrowserIdahoPartner(
       }
     }
     if (Date.now() - lastProgress > 30_000) {
+      const stage = active && run.nodeStates[active];
+      const file = path.join(output, run.mode + "-progress.json");
+      await writeFile(file + ".tmp", JSON.stringify(run, null, 2), { mode: 0o600 });
+      await rename(file + ".tmp", file);
       console.info(
-        `[idaho-partner] ${run.status} · ${active ?? "waiting"} · $${(run.spentMicros / 1e6).toFixed(4)} settled · $${(run.reservedMicros / 1e6).toFixed(4)} reserved`,
+        `[idaho-partner] ${run.mode} ${run.status} · ${active ?? "waiting"}${stage ? ` ${stage.processed}/${stage.total}` : ""} · $${(run.spentMicros / 1e6).toFixed(4)} settled · $${(run.reservedMicros / 1e6).toFixed(4)} reserved`,
       );
       lastProgress = Date.now();
     }
@@ -203,7 +211,16 @@ export async function driveBrowserIdahoPartner(
       page.getByText("OpenAI API key connected", { exact: true }),
     ).toBeVisible();
     await button("Agents").click();
-    let cursor = (await state()).workspace.nextEvent;
+    const initial = await state();
+    if (profile) {
+      assert.equal(initial.workspace.config.codexModel, profile.codex.model);
+      assert.equal(initial.workspace.config.codexReasoningEffort, profile.codex.effort);
+      for (const model of profile.models) {
+        const selected = initial.models.find((m) => m.id === model.id);
+        assert.equal(selected?.reasoningEffort, model.reasoningEffort, model.id);
+      }
+    }
+    let cursor = initial.workspace.nextEvent;
     let finished = false,
       items = 0;
     const replies: string[] = [];
@@ -250,7 +267,7 @@ export async function driveBrowserIdahoPartner(
         if (run) await progress(run);
         return finished && harness.codexUsage.report().usageComplete;
       },
-      20 * 60_000,
+      idahoTrialTurnTimeoutMs,
       signal,
     );
     await writeFile(
@@ -272,7 +289,9 @@ export async function driveBrowserIdahoPartner(
         await progress(run);
         return run.status === "completed" && run;
       },
-      110 * 60_000,
+      // Max reasoning on every role includes both research passes and up to
+      // three rewrite reviews per job. The session deadline and caps still apply.
+      (profile?.name === "luna-max" && batch ? 4 * 60 : 110) * 60_000,
       signal,
     );
     assert.equal(pilot.inputCount, partnerRecords);
@@ -286,14 +305,15 @@ export async function driveBrowserIdahoPartner(
     for (const node of pilot.graph.nodes.filter(
       (n) => n.kind === "agent" && n.id !== "adapt-import",
     )) {
-      if (profiled && idaho100Roles[node.id]) {
-        assert.deepEqual(node.models, idaho100Roles[node.id]);
+      if (profile?.roles[node.id]) {
+        assert.deepEqual(node.models, profile.roles[node.id]);
         assert.equal(node.reasoningEffort, undefined);
       } else {
         assert.equal(node.models.default, config.processingModel.id);
         assert.equal(node.reasoningEffort, config.processingReasoningEffort);
       }
     }
+    if (profile) verifyIdahoCodexUsage(profile, harness.codexUsage.report());
     let run = pilot;
     if (batch) {
       const pilotRows: Record<string, YpWorkflowJson>[] = [];
@@ -640,49 +660,7 @@ export async function driveBrowserIdahoPartner(
         seen.add(actual.id);
         assert.deepEqual(actual, row, "Results UI lost saved fields");
         await details.locator("summary").click();
-        const job = row as unknown as YpSkillsFirstJobDescription;
-        const fields: [string, unknown][] = [
-          ["Unique ID", job.uniqueId],
-          ["Title code", job.titleCode],
-          [
-            "Highest stated education",
-            job.degreeAnalysis.maximumDegreeRequirement,
-          ],
-          [
-            "Degree mandatory",
-            job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
-          ],
-          [
-            "Degree desirable",
-            job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,
-          ],
-          [
-            "Alternative qualifications",
-            job.degreeAnalysis.degreeRequirementStatus
-              .hasAlternativeQualifications,
-          ],
-          [
-            "License required",
-            job.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired,
-          ],
-          [
-            "Estimated reading level",
-            job.readingLevelGradeAnalysis.readabilityLevel,
-          ],
-          [
-            "Reading level matches education",
-            job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
-          ],
-        ];
-        for (const [label, value] of fields) {
-          const displayed =
-            value === null || value === undefined || value === ""
-              ? "Unknown"
-              : typeof value === "boolean"
-                ? value
-                  ? "Yes"
-                  : "No"
-                : String(value);
+        for (const [label, displayed] of expectedIdahoResultFields(row)) {
           await expect(
             card.getByText(label, { exact: true }).locator("..").locator("dd"),
           ).toHaveText(displayed);
@@ -782,7 +760,10 @@ export async function driveBrowserIdahoPartner(
         (entry) =>
           data.rows.length === 50 &&
           entry.status === "unknown" &&
-          (entry.evidenceGap === "followup_search_timeout" || entry.evidenceGap === "supplemental_document_timeout"),
+          (entry.evidenceGap === "followup_search_timeout" ||
+            entry.evidenceGap === "supplemental_document_timeout" ||
+            entry.evidenceGap === "supplemental_document_bad_gateway" ||
+            entry.evidenceGap === "supplemental_document_http_500"),
       ),
     );
     assert.equal(costs.unmatchedAnalysisRequests, 0);
@@ -794,11 +775,12 @@ export async function driveBrowserIdahoPartner(
         "Reconciled processing and estimated Codex charges exceed the total allowance",
       );
     }
-    if (profiled) {
+    if (profile) {
+      verifyIdahoCodexUsage(profile, costs.codex);
       for (const call of costs.modelCalls) {
         assert.equal(
           call.model,
-          idaho100Roles[call.nodeId]?.[call.role],
+          profile.roles[call.nodeId]?.[call.role],
           `Unexpected model on ${call.nodeId} / ${call.role}`,
         );
       }

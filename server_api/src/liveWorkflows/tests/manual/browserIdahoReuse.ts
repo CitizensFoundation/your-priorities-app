@@ -136,10 +136,12 @@ export async function driveBrowserIdahoReuse(
         .locator("yp-live-workflow-graph")
         .getByRole("region", { name: "Agent activity" }),
     ).toContainText("Run completed.");
-    await page
-      .locator("yp-live-workflow-graph")
-      .getByRole("button", { name: "Show all agents", exact: true })
-      .click();
+    // Changing Display clears the selected agent and shows the entire run.
+    await expect(
+      page
+        .locator("yp-live-workflow-graph")
+        .getByRole("button", { name: "Show all agents", exact: true }),
+    ).toHaveCount(0);
     await page
       .locator("yp-live-workflow-graph")
       .getByRole("button", { name: "Fit", exact: true })
@@ -242,6 +244,14 @@ export async function driveBrowserIdahoReuse(
       "Research evidence and reused analysis preserved through the browser-downloaded workbook",
     );
     await button("Results").click();
+    const reuse = page.locator("yp-live-workflow-results").getByRole("complementary", {
+      name: "Reused analysis",
+    });
+    await expect(reuse).toContainText(source.id);
+    await expect(reuse).toContainText("Historical processing cost");
+    for (const id of run.reuse!.nodeIds)
+      await expect(reuse).toContainText(run.graph.nodes.find((n) => n.id === id)?.label ?? id);
+    await screenshot("12-reuse-results");
     await expect(page.locator("yp-live-workflow-results article")).toHaveCount(
       5,
     );

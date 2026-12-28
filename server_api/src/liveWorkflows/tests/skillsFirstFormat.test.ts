@@ -233,6 +233,91 @@ test("analysis populates the original nested memory and validates extended respo
     JSON.stringify(verified.missingOrChangedValues),
   );
   assert.equal(verified.rawResponses, 7);
+  const [first, ...others] = usage;
+  const replacement = { ...first, id: "replacement", replacesRequestId: first.id };
+  const original = {
+    ...first, status: "unknown" as const, result: undefined,
+    actualMicros: undefined, replacementRequestId: replacement.id,
+  };
+  // A cancelled trial, a different export part and a rewrite can all leave
+  // authorized replacements that were never dispatched.
+  const unrelated = [
+    ["cancelled", "analyze", base.id, first.description],
+    [first.runId, "analyze", "other-row", first.description],
+    [first.runId, "rewrite", base.id, "rewrite"],
+  ].map(([runId, nodeId, recordId, task]) => ({
+    ...original,
+    id: stableRequestId(`${runId}:${nodeId}:${recordId}:${task}`),
+    runId,
+    nodeId,
+    recordId,
+    replacementRequestId: `undispatched-${runId}-${nodeId}`,
+  }));
+  const scoped = await verifySkillsFirstValues({
+    ...verificationInput, usage: [...unrelated, ...usage],
+  });
+  assert.deepEqual(scoped.missingOrChangedValues, []);
+  assert.equal(scoped.rawResponses, 7);
+  const reconciled = { ...first, replacementRequestId: replacement.id };
+  const recovered = await verifySkillsFirstValues({
+    ...verificationInput,
+    usage: [reconciled, ...others],
+  });
+  assert.deepEqual(recovered.missingOrChangedValues, []);
+  assert.equal(recovered.rawResponses, 7);
+  const late = await verifySkillsFirstValues({
+    ...verificationInput,
+    usage: [{ ...reconciled, result: { content: "{}" } }, replacement, ...others],
+  });
+  assert.deepEqual(late.missingOrChangedValues, []);
+  assert.equal(late.rawResponses, 7);
+  const replay = await verifySkillsFirstValues({
+    ...verificationInput,
+    runId: "rerun",
+    analysisRunId: first.runId,
+    usage: [original, replacement, ...others, ...unrelated],
+  });
+  assert.equal(replay.passed, true);
+  assert.equal(replay.rawResponses, 7);
+  const incomplete = {
+    ...(first.result as { content: string }),
+    incompleteReason: "max_output_tokens",
+  };
+  // Even syntactically complete JSON cannot support findings when the gateway
+  // rejected that response. An older original cannot supersede a replacement.
+  for (const receipts of [
+    [{ ...first, result: incomplete }],
+    [reconciled, { ...replacement, result: incomplete }],
+    [original, { ...replacement, result: null }],
+  ]) {
+    const rejected = await verifySkillsFirstValues({
+      ...verificationInput,
+      runId: "rerun",
+      analysisRunId: first.runId,
+      usage: [...receipts, ...others],
+    });
+    assert.equal(rejected.passed, false);
+    assert.equal(rejected.rawResponses, 6);
+    assert.ok(rejected.missingOrChangedValues.some(
+      (issue) => issue.field === (receipts.length > 1
+        ? "modelReplacement.verified"
+        : `analysis.${first.description}.completedResponse`),
+    ));
+  }
+  const missing = await verifySkillsFirstValues({
+    ...verificationInput,
+    runId: "rerun",
+    analysisRunId: first.runId,
+    usage: [original, ...others],
+  });
+  assert.ok(missing.missingOrChangedValues.some(
+    (issue) => issue.field === "modelReplacement.verified",
+  ));
+  const mismatch = await verifySkillsFirstValues({
+    ...verificationInput,
+    usage: [original, { ...replacement, fingerprint: "changed" }, ...others],
+  });
+  assert.equal(mismatch.passed, false);
   assert.match(
     artifacts.get("skills-first.md")!,
     /7 passed · 1 failed · 1 not applicable/,

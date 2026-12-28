@@ -46,24 +46,29 @@ export const connectorRequestSchema = z
 class FirecrawlDeadlineError extends Error {}
 class FirecrawlHttpTimeout extends Error {}
 class FirecrawlBadGateway extends Error {}
-function badGatewayDocument(
+class FirecrawlDocumentHttp500 extends Error {}
+function unavailableHttpDocument(
   fallback: Record<string, YpWorkflowJson>,
-  legacy: boolean,
+  statusCode: 500 | 502,
+  legacy = false,
 ) {
-  // Frozen agents check both the response and its nested coverage for the old
-  // signal. Keep the real failure on coverage and on the metered receipt.
-  const evidenceGap = legacy
-    ? "supplemental_document_timeout"
-    : "supplemental_document_bad_gateway";
+  // Frozen agents recognize the timeout signal. Some read recoveryReason first,
+  // so never override that signal with an unrecognized 500 classification.
+  const evidenceGap =
+    legacy || statusCode === 500
+      ? "supplemental_document_timeout"
+      : "supplemental_document_bad_gateway";
   return {
     ...fallback,
     evidenceGap,
     coverage: {
       ...(fallback.coverage as Record<string, YpWorkflowJson>),
       evidenceGap,
-      recoveryReason: "supplemental_document_bad_gateway",
-      reasons: ["firecrawl-http-502"],
-      statusCode: 502,
+      ...(statusCode === 502
+        ? { recoveryReason: "supplemental_document_bad_gateway" }
+        : {}),
+      reasons: [`firecrawl-http-${statusCode}`],
+      statusCode,
     },
   };
 }
@@ -302,7 +307,8 @@ export class ConnectorService {
           "A follow-up needs an earlier completed search for this record and binding",
         );
     }
-    let supplementalDocument: Record<string, YpWorkflowJson> | undefined;
+    let documentFallback: Record<string, YpWorkflowJson> | undefined;
+    let allowDocumentGaps = false;
     let requestLimit: { key: string; maximum: number } | undefined;
     if (
       connector.binding.kind === "firecrawl" &&
@@ -323,23 +329,27 @@ export class ConnectorService {
       const configuration = run.graph.nodes.find(
         (n) => n.id === request.nodeId,
       )!.configuration;
-      if (
-        request.recordId &&
-        (configuration.onSupplementalDocumentTimeout === "record_gap" ||
-          run.id === this.restoredDocumentTimeoutRun)
-      ) {
-        // The separately settled search excerpt may remain usable if the full document times out.
+      if (request.recordId) {
+        allowDocumentGaps =
+          configuration.onSupplementalDocumentTimeout === "record_gap" ||
+          run.id === this.restoredDocumentTimeoutRun;
+        // Only a settled search can supply the earlier excerpt for this URL.
         const result = source!.result as Record<string, YpWorkflowJson>;
-        const excerpt = Array.isArray(result.pages)
-          ? result.pages.find(
-              (p): p is Record<string, YpWorkflowJson> =>
-                !!p &&
-                typeof p === "object" &&
-                !Array.isArray(p) &&
-                p.url === input.url,
-            )
-          : undefined;
-        supplementalDocument = {
+        const excerpt =
+          source?.creditUsage?.operation === "search" &&
+          source.creditUsage.bindingId === request.binding &&
+          !source.evidenceGap &&
+          !result.evidenceGap &&
+          Array.isArray(result.pages)
+            ? result.pages.find(
+                (p): p is Record<string, YpWorkflowJson> =>
+                  !!p &&
+                  typeof p === "object" &&
+                  !Array.isArray(p) &&
+                  p.url === input.url,
+              )
+            : undefined;
+        documentFallback = {
           url: input.url,
           requestId: request.id,
           evidenceGap: "supplemental_document_timeout",
@@ -443,12 +453,27 @@ export class ConnectorService {
       const legacy =
         manifest?.id === "skills-first" &&
         ["1.4.1", "1.5.0", "1.6.0", "1.7.0"].includes(manifest.version);
-      return badGatewayDocument(fallback, legacy);
+      return unavailableHttpDocument(fallback, 502, legacy);
     };
     const timeoutGap = {
       evidenceGap: "followup_search_timeout",
       requestId: request.id,
     };
+    const hasPriorExcerpt =
+      typeof documentFallback?.markdown === "string" &&
+      Boolean(documentFallback.markdown.trim());
+    // The reviewed receipt survives both a restart and billing reconciliation.
+    if (
+      cached &&
+      reservation.evidenceGap === "supplemental_document_http_500"
+    ) {
+      if (!documentFallback || !hasPriorExcerpt)
+        throw new ConflictError(
+          "The held scrape needs a verified prior search excerpt",
+        );
+      return unavailableHttpDocument(documentFallback, 500);
+    }
+    const supplementalDocument = allowDocumentGaps ? documentFallback : undefined;
     if (
       cached &&
       (reservation.evidenceGap === "supplemental_document_timeout" ||
@@ -558,8 +583,16 @@ export class ConnectorService {
         if (recordedGap) return timeoutGap;
         throw error;
       }
-      // Even a free external write can have an ambiguous outcome. Do not duplicate it.
-      await this.budget.unknown(groupId, request.id);
+      // Fresh 500s always pause. Only a scrape with an earlier excerpt can be reviewed.
+      await this.budget.unknown(
+        groupId,
+        request.id,
+        error instanceof FirecrawlDocumentHttp500 &&
+          allowDocumentGaps &&
+          hasPriorExcerpt
+          ? "supplemental_document_http_500"
+          : undefined,
+      );
       throw error;
     }
   }
@@ -851,6 +884,10 @@ export class ConnectorService {
       if ((operation === "scrape" || operation === "search") && response.status === 502) {
         await response.body?.cancel().catch(() => {});
         throw new FirecrawlBadGateway("Firecrawl request failed (502)");
+      }
+      if (operation === "scrape" && response.status === 500) {
+        await response.body?.cancel().catch(() => {});
+        throw new FirecrawlDocumentHttp500("Firecrawl document request failed (HTTP 500)");
       }
       if (
         operation === "scrape" &&

@@ -32,8 +32,13 @@ export function lifecycleScenario(
       const download = async (
         asset: YpWorkflowAsset,
         filename = asset.name,
+        view: "Data" | "Results" = "Data",
       ) => {
-        await button("Data").click();
+        await button(view).click();
+        if (view === "Results") {
+          await workflow.getByText(/Download files from this run/).click();
+          await expect(workflow.getByRole("link", { name: "skills-first.xlsx" })).toBeVisible();
+        }
         const pending = page.waitForEvent("download");
         await workflow.locator(`a[href$="/assets/${asset.id}"]`).click();
         const received = await pending;
@@ -231,7 +236,7 @@ export function lifecycleScenario(
         (a) => a.name === `${run.id}-skills-first.xlsx`,
       )!;
       assert.deepEqual(
-        await download(workbook, "skills-first-after-reload.xlsx"),
+        await download(workbook, "skills-first-after-reload.xlsx", "Results"),
         downloads.xlsx,
       );
       await screenshot("11-reloaded-downloads.png");

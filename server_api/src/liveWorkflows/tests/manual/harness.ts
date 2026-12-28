@@ -55,7 +55,8 @@ import { ManualRequestDrain } from "./requestDrain.js";
 
 const execute = promisify(execFile);
 const codexImage = "yp-live-workflow/codex-runtime:1";
-const processingImage = "yp-live-workflow/processing-runtime:1";
+const processingImage = process.env.YP_WORKFLOW_MANUAL_PROCESSING_IMAGE ??
+  "yp-live-workflow/processing-runtime:1";
 const postgresImage = "postgres:16-alpine";
 export const actor = { userId: 10, admin: true };
 

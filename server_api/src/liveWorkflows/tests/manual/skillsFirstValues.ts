@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { parse } from "csv-parse/sync";
 import { stableRequestId } from "../../runner/socketClient.js";
 import { modelJson } from "../../runner/modelJson.js";
-import type { UsageReservation } from "../../budget.js";
+import { hasSettledModelResponse, type UsageReservation } from "../../budget.js";
 import { allAnalysisNames, hasAcceptedRewrite, predatesQ2a } from "./verification.js";
 
 const object = (value: unknown): Record<string, any> =>
@@ -183,7 +183,10 @@ export async function verifySkillsFirstValues(input: {
     accepted,
   );
 
-  const ledger = new Map(input.usage.map((entry) => [entry.id, entry]));
+  const analysisRunId = input.analysisRunId ?? input.runId;
+  const ledger = new Map<string, UsageReservation>();
+  for (const entry of input.usage)
+    if (entry.runId === analysisRunId) ledger.set(entry.id, entry);
   for (const job of jobs) {
     const id = String(job.id),
       analysis = object(job.analysis);
@@ -229,12 +232,10 @@ export async function verifySkillsFirstValues(input: {
     for (const task of allAnalysisNames) {
       if (legacy && task === "desirable") continue;
       const nodeId = task === "desirable" ? "desirable" : "analyze";
-      const entry = ledger.get(
-        stableRequestId(
-          `${input.analysisRunId ?? input.runId}:${nodeId}:${id}:${task}`,
-        ),
+      const original = ledger.get(
+        stableRequestId(`${analysisRunId}:${nodeId}:${id}:${task}`),
       );
-      if (!entry) {
+      if (!original) {
         equal(
           id,
           `analysis.${task}.providerResponse`,
@@ -249,15 +250,47 @@ export async function verifySkillsFirstValues(input: {
         });
         continue;
       }
-      equal(id, `analysis.${task}.settled`, entry.status, "settled");
+      // Resolve only this export part's analysis requests. The original can
+      // still be on hold while its replacement supplied the verified result.
+      let entry = original;
+      const replacement = original.replacementRequestId
+        ? ledger.get(original.replacementRequestId)
+        : undefined;
+      if (
+        !original.creditUsage && original.replacementRequestId &&
+        (replacement || !hasSettledModelResponse(original))
+      ) {
+        if (
+          !replacement ||
+          replacement.replacesRequestId !== original.id ||
+          replacement.fingerprint !== original.fingerprint ||
+          replacement.nodeId !== original.nodeId ||
+          replacement.recordId !== original.recordId
+        ) {
+          equal(id, "modelReplacement.verified", false, true);
+          continue;
+        }
+        entry = replacement;
+      }
+      // The gateway rejects incomplete replies even when their text happens
+      // to parse as JSON. Check the selected receipt before reading findings.
+      if (!hasSettledModelResponse(entry) || entry.result.incompleteReason !== undefined) {
+        equal(
+          id,
+          entry === original ? `analysis.${task}.completedResponse` : "modelReplacement.verified",
+          false,
+          true,
+        );
+        continue;
+      }
       let raw: Record<string, any>;
       try {
-        raw = object(modelJson(String(object(entry.result).content)));
+        raw = object(modelJson(entry.result.content));
       } catch {
         equal(
           id,
           `analysis.${task}.invalidJsonIsFlagged`,
-          (job.errors as string[]).length > 0,
+          !analysis[task] && (job.errors as string[]).length > 0,
           true,
         );
         continue;

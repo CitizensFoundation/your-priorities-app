@@ -39,12 +39,14 @@ export class AssetService {
       request?: { id: string; fingerprint: string; runId: string };
     },
   ): Promise<YpWorkflowAsset> {
-    const name = path
+    const artifactRunId = input.source === "artifact" ? input.request?.runId : undefined;
+    const basename = (artifactRunId ? path.win32 : path)
       .basename(input.name)
-      .replace(/[\x00-\x1f]/g, "")
-      .slice(0, 200);
-    if (!name || name === "." || name === "..")
+      .replace(/[\x00-\x1f]/g, "");
+    if (!basename || basename === "." || basename === "..")
       throw new ValidationError("File name is required");
+    // Keep the historical filename convention after stripping directory components.
+    const name = (artifactRunId ? `${artifactRunId}-${basename}` : basename).slice(0, 200);
     const reservation = input.length ?? maximumUploadBytes;
     if (reservation === 0)
       throw new ValidationError("Empty files cannot be uploaded");
@@ -138,6 +140,7 @@ export class AssetService {
           bytes,
           contentType: input.contentType.slice(0, 120),
           source: input.source ?? "upload",
+          ...(artifactRunId ? { artifactRunId } : {}),
           ...(input.resultSet ? { resultSet: input.resultSet } : {}),
           ...(input.stagePart ? { stagePart: input.stagePart } : {}),
           createdAt: new Date().toISOString(),

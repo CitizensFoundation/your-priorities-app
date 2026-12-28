@@ -18,9 +18,10 @@ import {
   recoverPartnerExports,
 } from "./manual/idahoPartnerExports.js";
 import {
-  idaho100Codex,
   idaho100Models,
+  idahoModelProfile,
   idaho100Roles,
+  verifyIdahoCodexUsage,
 } from "./manual/idaho100Models.js";
 import { analysisNames } from "./manual/verification.js";
 import { loadAgent } from "./skillsFirstFixture.js";
@@ -210,9 +211,9 @@ test("first-50 and first-100 cohorts retain source order, repeated codes and quo
   }
 });
 
-test("first-100 call roles resolve to seeded standard models at high or above", () => {
-  const models = idaho100Models();
-  assert.equal(idaho100Codex.effort, "high");
+test("mixed Idaho calls use the upgraded Astra for research reviews and rewriting", () => {
+  const { models, codex } = idahoModelProfile();
+  assert.deepEqual(codex, { model: "gpt-6.2-sol", effort: "high" });
   for (const name of analysisNames) assert.ok(idaho100Roles.analyze[name]);
   assert.equal(idaho100Roles.desirable.default, "gpt-6.1-terra");
   for (const roles of Object.values(idaho100Roles)) {
@@ -226,11 +227,54 @@ test("first-100 call roles resolve to seeded standard models at high or above", 
     }
   }
   assert.deepEqual(idaho100Roles.rewrite, {
-    default: "gpt-6.2-astra",
+    default: "gpt-6.3-astra",
     review: "gpt-6.2-sol",
   });
-  assert.equal(idaho100Roles.licenses.review, "gpt-6.2-astra");
+  assert.equal(idaho100Roles.licenses.review, "gpt-6.3-astra");
+  assert.equal(idaho100Roles.education.review, "gpt-6.3-astra");
   assert.equal(idaho100Roles.education.extract, "gpt-6.1-terra");
+});
+
+test("profiled Idaho pilots require matching live Codex billing entries", () => {
+  for (const name of ["luna-max", "mixed", "mixed-6.2"]) {
+    const profile = idahoModelProfile(name);
+    const matching = { model: profile.codex.model };
+    verifyIdahoCodexUsage(profile, { simulated: true, entries: [] });
+    verifyIdahoCodexUsage(profile, { simulated: false, entries: [matching] });
+    assert.throws(
+      () => verifyIdahoCodexUsage(profile, { simulated: false, entries: [] }),
+      /Missing live Codex usage/,
+    );
+    assert.throws(
+      () => verifyIdahoCodexUsage(profile, {
+        simulated: false, entries: [matching, { model: "unexpected" }],
+      }),
+      /Codex usage does not match/,
+    );
+  }
+});
+
+test("Luna max covers Codex and every processing role without changing the saved mixed profiles", () => {
+  const original = idahoModelProfile("mixed-6.2");
+  const luna = idahoModelProfile("luna-max");
+  const mixed = idahoModelProfile("mixed");
+  assert.deepEqual(idaho100Models().map(m => m.id),
+    ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"]);
+  assert.deepEqual(luna.codex, { model: "gpt-6-luna", effort: "max" });
+  assert.deepEqual(luna.models.map(m => [m.id, m.reasoningEffort]), [["gpt-6-luna", "max"]]);
+  assert.equal(luna.processing, luna.models[0]);
+  assert.deepEqual(Object.keys(luna.roles), Object.keys(original.roles));
+  for (const [stage, roles] of Object.entries(original.roles)) {
+    assert.deepEqual(Object.keys(luna.roles[stage]), Object.keys(roles));
+    for (const [role, model] of Object.entries(roles)) {
+      assert.equal(luna.roles[stage][role], "gpt-6-luna");
+      assert.equal(mixed.roles[stage][role], model === "gpt-6.2-astra" ? "gpt-6.3-astra" : model);
+    }
+  }
+  assert.equal(original.roles.rewrite.default, "gpt-6.2-astra");
+  assert.deepEqual(original.codex, mixed.codex);
+  assert.deepEqual(original.models.map(m => m.reasoningEffort), mixed.models.map(m => m.reasoningEffort));
+  assert.throws(() => idahoModelProfile("luna"), /Choose --profile/);
 });
 
 test("contract audit distinguishes false/zero/conditional blanks from missing required decisions", () => {

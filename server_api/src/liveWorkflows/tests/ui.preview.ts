@@ -368,6 +368,7 @@ const server = createServer(async (req, res) => {
       result = { ok: true };
       if (url.pathname === "/__fixture/reset") {
         run.status = "running";
+        delete run.pauseUnconfirmed;
         run.mode = "bulk";
         run.id = "33333333-3333-4333-8333-333333333333";
         run.nodeStates = structuredClone(initialNodeStates);
@@ -383,6 +384,7 @@ const server = createServer(async (req, res) => {
         member = false;
         proposalStatus = "pending";
         history.splice(2);
+        state.nextEvent = history.length;
         requests.length = 0;
       }
       if (url.pathname === "/__fixture/complete") {
@@ -396,6 +398,11 @@ const server = createServer(async (req, res) => {
         };
         state.activeRunId = null;
         emit("run.completed", { runId: run.id });
+      }
+      if (url.pathname === "/__fixture/queued") {
+        run.status = "queued";
+        state.activeRunId = run.id;
+        emit("run.queued", { runId: run.id });
       }
       if (url.pathname === "/__fixture/agent-message") {
         const at = new Date().toISOString();
@@ -418,12 +425,14 @@ const server = createServer(async (req, res) => {
       if (url.pathname === "/__fixture/assistant-active") {
         assistantSession = {
           active: true,
+          turnId: randomUUID(),
           turnSettings: assistantSettings(state.config),
         };
         emit("session.event", { eventType: "turn.started", payload: {} });
       }
       if (url.pathname === "/__fixture/assistant-complete") {
         assistantSession.active = false;
+        delete assistantSession.turnId;
         emit("session.event", { eventType: "turn.completed", payload: {} });
       }
       if (url.pathname === "/__fixture/assistant-settings") {
@@ -474,11 +483,12 @@ const server = createServer(async (req, res) => {
         url.pathname.endsWith("/assets") ||
         url.pathname.endsWith("/pilot/import")
       ) {
+        const name = body.name ?? "pilot-import.json";
         const asset: YpWorkflowAsset = {
           id: randomUUID(),
-          name: body.name ?? "pilot-import.json",
+          name,
           bytes: body.bytes ?? 100,
-          version: 1,
+          version: 1 + Math.max(0, ...snapshot().assets.filter((a) => a.name === name).map((a) => a.version)),
           checksum: "b".repeat(64),
           source: body.name ? "upload" : "connector",
           contentType: "application/json",
@@ -505,12 +515,15 @@ const server = createServer(async (req, res) => {
       }
       if (url.pathname.endsWith("/start")) {
         run.status = "running";
+        delete run.pauseUnconfirmed;
         state.activeRunId = run.id;
         if (body.budgetMicros) run.budgetMicros = body.budgetMicros;
       }
       if (url.pathname.endsWith("/chat")) {
-        if (!body.steer)
+        if (!body.steer) {
+          assistantSession.turnId = randomUUID();
           assistantSession.turnSettings = assistantSettings(state.config);
+        }
         assistantSession.active = true;
         emit("chat.user", {
           text: body.text,
@@ -606,11 +619,22 @@ const server = createServer(async (req, res) => {
           settings: { ...assistantSettings(state.config) },
         });
       }
-      if (url.pathname.endsWith("/pause")) run.status = "paused";
+      if (url.pathname.endsWith("/pause")) {
+        run.status = "paused";
+        run.pauseUnconfirmed = false;
+        emit("run.pause.confirmed", { runId: run.id });
+      }
+      if (url.pathname.endsWith("/cancel")) {
+        run.status = "cancelled";
+        state.activeRunId = null;
+        emit("run.cancel.confirmed", { runId: run.id });
+      }
       if (url.pathname.endsWith("/resume")) {
         run.status = "running";
+        delete run.pauseUnconfirmed;
         run.budgetMicros = body.budgetMicros;
         run.nodeBudgets = body.nodeBudgets;
+        emit("run.resume", { runId: run.id });
       }
     } else if (url.pathname === "/__fixture")
       result = { requests, snapshot: snapshot() };

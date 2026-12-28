@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import {
   copyFile,
   mkdir,
@@ -13,6 +15,7 @@ import { sha256, type IdahoRow } from "./idahoData.js";
 import { partnerStageCoverage, type PartnerData } from "./idahoPartner.js";
 import { idahoQuality, type saveIdahoCosts } from "./idahoReport.js";
 import { idahoInputReport } from "./idahoInputReport.js";
+import type { IdahoModelProfile } from "./idaho100Models.js";
 
 const columns = JSON.parse(
   await readFile(
@@ -219,6 +222,8 @@ export async function writePartnerBundle(options: {
   records: Record<string, unknown>[];
   costs?: Awaited<ReturnType<typeof saveIdahoCosts>>;
   processingCapMicros?: number;
+  profile?: IdahoModelProfile;
+  combinedCap?: boolean;
   executionPassed: boolean;
   error?: unknown;
 }) {
@@ -342,6 +347,7 @@ export async function writePartnerBundle(options: {
   );
   const summary = {
     mode: options.mode,
+    profile: options.profile?.name,
     simulated: options.mode === "offline",
     runId: run?.id ?? null,
     executionPassed: options.executionPassed,
@@ -386,7 +392,7 @@ export async function writePartnerBundle(options: {
   const unavailableDocuments = coverage.flatMap((stage) =>
     stage.records.flatMap((row) =>
       row.unavailableDocuments.map(
-        (doc) => `- ${row.name} (${stage.nodeId}) · ${doc.reason === "supplemental_document_bad_gateway" ? "HTTP 502" : "timeout"} · ${doc.url}`,
+        (doc) => `- ${row.name} (${stage.nodeId}) · ${doc.reason === "supplemental_document_bad_gateway" ? "HTTP 502" : doc.reason === "supplemental_document_http_500" ? "HTTP 500" : "timeout"} · ${doc.url}`,
       ),
     ),
   );
@@ -463,7 +469,12 @@ export async function writePartnerBundle(options: {
     (run?.mode === "trial" && run.inputCount < data.rows.length
       ? `PILOT RESULTS ONLY. The upload contains ${data.rows.length} jobs. These results cover the ${run.inputCount} sampled jobs. The full batch was not approved.\n\n`
       : "") +
-      clarifiedReadme +
+      (options.profile
+        ? `Model profile ${options.profile.name}. Codex uses ${options.profile.codex.model} at ${options.profile.codex.effort} reasoning. See model-profile.json for all processing roles and task-model-costs.csv for their usage.\n\n`
+        : "") +
+      (options.combinedCap
+        ? clarifiedReadme.replace("Processing cap ", "Total allowance including pilot, bulk, Firecrawl and estimated Codex ")
+        : clarifiedReadme) +
       (unavailableDocuments.length ? "\nUnavailable supplemental documents\n" + unavailableDocuments.join("\n") + "\n" : "") +
       (unansweredSearches.length
         ? "\nUnanswered follow-up searches\nThe following searches timed out. Earlier evidence remains available for each job.\n" +
@@ -487,8 +498,20 @@ export async function writePartnerBundle(options: {
       checksums[name] = sha256(await readFile(path.join(directory, name)));
   }
   await save("SHA256SUMS.json", checksums);
+  // Archive only the files selected above. The run directory also contains
+  // private usage receipts, diagnostics and the frozen workspace.
+  let archive: string | undefined;
+  if (options.executionPassed && data.rows.length === 50 && options.profile &&
+      summary.bulkRun && summary.allAgentsCompleted) {
+    const label = options.mode === "offline" ? "SIMULATED" : "live";
+    archive = path.resolve(output, `idaho-50-${options.profile.name}-${label}.zip`);
+    await promisify(execFile)("zip", [
+      "-q", "-X", "-T", archive, "SHA256SUMS.json", ...Object.keys(checksums),
+    ], { cwd: directory });
+  }
   return {
     directory,
+    archive,
     filterReady: audit?.filterReady ?? false,
     issues: audit?.issues.length ?? null,
   };

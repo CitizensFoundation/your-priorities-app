@@ -1,7 +1,7 @@
 /** Docker --rm may remove the container before `stop`; the execution receipt must still finish. */
 export async function stopProcessingExecution(
   stop: () => Promise<unknown>,
-  done: Promise<void>,
+  done?: Promise<void>,
 ) {
   try {
     await stop();
@@ -9,6 +9,8 @@ export async function stopProcessingExecution(
     if (!(error instanceof Error) || !/No such container:/i.test(error.message))
       throw error;
   }
+  // A container recovered from disk has no local child or exit callback.
+  if (!done) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([

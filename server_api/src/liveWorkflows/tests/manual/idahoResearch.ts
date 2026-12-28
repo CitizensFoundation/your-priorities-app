@@ -3,6 +3,8 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { UsageReservation } from "../../budget.js";
 import { requireObservedDocument } from "../../firecrawl.js";
+import { stableRequestId } from "../../runner/socketClient.js";
+import { fingerprint } from "../../schemas.js";
 import type { ManualHarness } from "./harness.js";
 
 export const idahoResearchNodes = ["licenses", "education"];
@@ -112,22 +114,26 @@ export function boundedIdahoFirecrawl(request: typeof fetch = fetch) {
   return { firecrawlFetch, paidRequests: () => paidRequests };
 }
 
-/** Fixture setup only: credentials go directly to the service, never through Playwright. */
-export async function prepareIdahoResearch(
-  harness: ManualHarness,
-  apiKey: string,
-) {
-  const binding: YpWorkflowConnector = {
+function idahoFirecrawlBinding(
+  creditMicros: number,
+  maxCreditsPerRequest = idahoMaximumCreditsPerRequest,
+): YpWorkflowConnector {
+  return {
     id: "firecrawl",
     kind: "firecrawl",
     label: "Idaho web research",
     resourceId: "web",
     writeEnabled: false,
-    settings: {
-      creditMicros: 1000,
-      maxCreditsPerRequest: idahoMaximumCreditsPerRequest,
-    },
+    settings: { creditMicros, maxCreditsPerRequest },
   };
+}
+
+/** Fixture setup only: credentials go directly to the service, never through Playwright. */
+export async function prepareIdahoResearch(
+  harness: ManualHarness,
+  apiKey: string,
+) {
+  const binding = idahoFirecrawlBinding(1000);
   await harness.connectors.bind(1, 10, binding, { apiKey });
   const before = await harness.connectors.creditUsage(1, binding.id);
   assert.ok(
@@ -161,6 +167,54 @@ const object = (value: unknown): Record<string, unknown> =>
     : {};
 const array = (value: unknown): unknown[] =>
   Array.isArray(value) ? value : [];
+
+export function supplementalDocumentReason(coverage: Record<string, unknown>) {
+  const reason = coverage.recoveryReason ?? coverage.evidenceGap;
+  // Frozen agents need the timeout signal even for a reviewed HTTP 500.
+  return reason === "supplemental_document_timeout" && coverage.statusCode === 500
+    ? "supplemental_document_http_500"
+    : reason;
+}
+
+function searchExcerpt(prior: UsageReservation, url: unknown, maxChars: number) {
+  const result = object(prior.result);
+  if (
+    prior.creditUsage?.operation !== "search" ||
+    prior.evidenceGap ||
+    result.evidenceGap
+  )
+    return;
+  // The connector uses only the first exact URL match, bounded by the scrape limit.
+  const page = array(result.pages).map(object).find((page) => page.url === url);
+  if (typeof page?.markdown !== "string") return;
+  const excerpt = page.markdown.slice(0, maxChars);
+  return excerpt.trim() ? excerpt : undefined;
+}
+
+/** Rebuild the exact metered request. Result coverage alone cannot authorize a search or a larger excerpt. */
+function matchesScrapeReceipt(
+  entry: UsageReservation,
+  prior: UsageReservation,
+  url: unknown,
+  maxPages: number,
+  maxChars: number,
+) {
+  const credit = entry.creditUsage;
+  if (credit?.operation !== "scrape" || credit.provider !== "firecrawl")
+    return false;
+  const bindingConfig = idahoFirecrawlBinding(credit.creditMicros, credit.maximumCredits);
+  if (credit.bindingId !== bindingConfig.id) return false;
+  return entry.fingerprint === fingerprint({
+    id: entry.id,
+    runId: entry.runId,
+    recordId: entry.recordId,
+    nodeId: entry.nodeId,
+    binding: credit.bindingId,
+    operation: "scrape",
+    input: { url, sourceRequestId: prior.id, maxPages, maxChars },
+    bindingConfig,
+  });
+}
 
 /** Follow exact citations back to this record/stage's settled retrieval, not just another model response. */
 export function verifyIdahoResearch(
@@ -199,32 +253,58 @@ export function verifyIdahoResearch(
           entry.creditUsage,
       );
       const sources = array(stage.sources).map(object);
-      for (const source of sources) {
+      const limits = object(stage.limits);
+      const maxChars = typeof limits.maxDocumentChars === "number"
+        ? limits.maxDocumentChars : idahoResearchLimits.maxDocumentChars;
+      const maxPages = typeof limits.maxDocumentPages === "number"
+        ? limits.maxDocumentPages : idahoResearchLimits.maxDocumentPages;
+      const recoveredExcerpts = new Map<unknown, string | undefined>();
+      for (const [index, source] of sources.entries()) {
         const coverage = object(source.coverage);
-        // Archived agents receive the timeout signal for either failure.
-        // Compare receipts with the actual retrieval outcome when recorded.
-        const reason = coverage.recoveryReason ?? coverage.evidenceGap;
+        const reason = supplementalDocumentReason(coverage);
         if (
           reason !== "supplemental_document_timeout" &&
+          reason !== "supplemental_document_http_500" &&
           reason !== "supplemental_document_bad_gateway"
         ) continue;
-        const entry = usage.find((u) => u.id === coverage.requestId);
+        // Fail closed even if the recovery receipt or its binding is invalid.
+        recoveredExcerpts.set(source.url, undefined);
+        // Research numbers every selected source, including those it doesn't
+        // scrape. The ledger's recordId is the parent used for cost limits.
+        const scrapeId = stableRequestId(`${runId}:${nodeId}:${job.id}:document:${index}`);
+        const entry = usage.find((u) => u.id === scrapeId);
         const prior = requests.find((u) => u.id === coverage.sourceRequestId);
+        const excerpt =
+          prior && coverage.textSource !== "none"
+            ? searchExcerpt(prior, source.url, maxChars)
+            : undefined;
+        // A settled target-site timeout may be reported by the result itself.
+        // A reviewed Firecrawl 500 must be recorded on the receipt.
+        const recordedReason =
+          entry?.evidenceGap ??
+          (entry?.status === "settled" &&
+          reason !== "supplemental_document_http_500"
+            ? object(entry.result).evidenceGap
+            : undefined);
         if (
+          coverage.requestId !== scrapeId ||
           !entry ||
-          (entry.evidenceGap !== reason &&
-            !(
-              entry.status === "settled" &&
-              object(entry.result).evidenceGap === reason
-            )) ||
+          !prior ||
+          recordedReason !== reason ||
+          (entry.status !== "unknown" && entry.status !== "settled") ||
+          (reason === "supplemental_document_http_500" &&
+            (coverage.statusCode !== 500 ||
+              coverage.textSource !== "earlier-search" ||
+              stage.status !== "unknown" ||
+              !excerpt)) ||
           entry.runId !== runId ||
           entry.nodeId !== nodeId ||
           entry.recordId !== (job.parentId ?? job.id) ||
-          entry.creditUsage?.operation !== "scrape" ||
-          !prior ||
+          !entry.creditUsage ||
           prior.creditUsage?.bindingId !== entry.creditUsage.bindingId ||
           !source.truncated ||
-          coverage.url !== source.url
+          coverage.url !== source.url ||
+          !matchesScrapeReceipt(entry, prior, source.url, maxPages, maxChars)
         )
           issues.push(
             `${job.id}: unavailable supplemental document lacks matching retrieval provenance`,
@@ -239,6 +319,7 @@ export function verifyIdahoResearch(
               String(source.url),
               entry.recordId,
             );
+            recoveredExcerpts.set(source.url, excerpt);
             reportedGaps.add(entry.id);
           } catch {
             issues.push(
@@ -270,26 +351,28 @@ export function verifyIdahoResearch(
         else reportedGaps.add(entry.id);
       }
       const citations = array(stage.citations).map(object);
+      const retrieved = requests.flatMap((entry) => {
+        const result = object(entry.result);
+        if (entry.evidenceGap || result.evidenceGap) return [];
+        return entry.creditUsage!.operation === "search"
+          ? array(result.pages).map(object)
+          : [result];
+      });
       for (const citation of citations) {
         const source = sources.find((source) => source.url === citation.url);
-        const retrieved = requests.flatMap((entry) => {
-          const result = object(entry.result);
-          if (result.evidenceGap) return [];
-          return entry.creditUsage!.operation === "search"
-            ? array(result.pages).map(object)
-            : [result];
-        });
-        if (
-          !source ||
-          typeof citation.quote !== "string" ||
-          !citation.quote.length ||
-          !retrieved.some(
-            (page) =>
-              page.url === citation.url &&
-              typeof page.markdown === "string" &&
-              page.markdown.includes(String(citation.quote)),
-          )
-        )
+        const { quote, url } = citation;
+        const exactQuote =
+          typeof quote === "string" &&
+          quote.length > 0 &&
+          (recoveredExcerpts.has(url)
+            ? recoveredExcerpts.get(url)?.includes(quote)
+            : retrieved.some(
+                (page) =>
+                  page.url === url &&
+                  typeof page.markdown === "string" &&
+                  page.markdown.includes(quote),
+              ));
+        if (!source || !exactQuote)
           issues.push(
             `${job.id}: ${nodeId} citation is not an exact quote from its settled retrieval: ${citation.url}`,
           );

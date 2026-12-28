@@ -434,12 +434,18 @@ export const run: Agent = async (context, input) => {
             const coverage = object(document.coverage ?? {});
             const failure =
               coverage.recoveryReason ?? document.evidenceGap ?? coverage.evidenceGap;
+            // The host also signals a timeout to keep frozen agents conservative.
+            const http500 =
+              failure === "supplemental_document_http_500" ||
+              (failure === "supplemental_document_timeout" && coverage.statusCode === 500);
             unavailable =
+              http500 ||
               failure === "supplemental_document_timeout" ||
               failure === "supplemental_document_bad_gateway";
             if (unavailable) {
-              const reason =
-                failure === "supplemental_document_bad_gateway"
+              const reason = http500
+                ? "returned HTTP 500"
+                : failure === "supplemental_document_bad_gateway"
                   ? "returned HTTP 502"
                   : "timed out";
               const gap = `Supplemental document ${reason}: ${source.url}. Full document evidence is unavailable.`;

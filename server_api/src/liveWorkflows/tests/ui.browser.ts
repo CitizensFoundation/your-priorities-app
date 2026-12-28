@@ -1,4 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page, type Request } from "@playwright/test";
+import { expectedIdahoResultFields } from "./manual/interactiveBrowserIdaho.js";
+
+// Let a delayed response handler and Lit's update finish before checking the UI.
+async function finishResponse(page: Page, request: Request) {
+  await page.waitForEvent("requestfinished", (item) => item === request);
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const frame = Reflect.get(globalThis, "requestAnimationFrame");
+    frame(() => frame(() => resolve()));
+  }));
+}
 
 test("Firecrawl usage keeps unknown credits visible and account balances admin-only", async ({
   page,
@@ -410,6 +420,46 @@ test("assistant controls discover capabilities, save independently, and persist 
     admin.getByRole("combobox", { name: "Codex model", exact: true }),
   ).toHaveValue("test-codex");
 });
+test("model reconciliation explains original and replacement charge-only outcomes", async ({ page }) => {
+  const receipt = {
+    runId: "first-run",
+    nodeId: "analyze",
+    description: "Model test",
+    status: "unknown",
+    maximumMicros: 1000,
+  };
+  await page.route("**/api/live-workflows/groups/1/usage", (route) =>
+    route.fulfill({
+      json: [
+        { ...receipt, id: "ordinary" },
+        { ...receipt, id: "authorized", replacementRequestId: "not-started" },
+        { ...receipt, id: "original", replacementRequestId: "dispatched" },
+        { ...receipt, id: "dispatched", replacesRequestId: "original" },
+      ],
+    }),
+  );
+  await page.getByRole("button", { name: "Usage", exact: true }).click();
+  const open = async (id: string) => {
+    const row = page.locator(".requests tr").filter({ has: page.getByText(id, { exact: true }) });
+    await row.getByText("Reconcile", { exact: true }).click();
+    return row;
+  };
+  const ordinary = await open("ordinary");
+  await expect(ordinary).toContainText("permanently blocks replay and replacement");
+  const result = ordinary.getByRole("textbox", { name: "Verified result (JSON)" });
+  await expect(result).toHaveValue("");
+  await expect(result).toHaveJSProperty("required", true);
+  await expect(result).toHaveAccessibleDescription(/null.*permanently blocks/);
+  const notice = await open("authorized");
+  await expect(notice).toContainText("A replacement is authorized");
+  await expect(notice).toContainText("content");
+  await expect(notice).toContainText("null records only the charge");
+  await expect(notice).toContainText("another paid call");
+  await expect(await open("original")).toContainText("already has its own receipt");
+  await expect(await open("dispatched")).toContainText(
+    "null settles the charge and permanently blocks replay",
+  );
+});
 test("assistant settings change during a live turn without relabeling steering or previous messages", async ({
   page,
   request,
@@ -459,10 +509,17 @@ test("assistant settings change during a live turn without relabeling steering o
     exact: true,
   });
   await message.fill("Steer with the original settings.");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
   await page
     .getByRole("checkbox", { name: "Steer current turn", exact: true })
     .check();
+  const { snapshot } = await (await request.get("/__fixture")).json();
+  const sent = page.waitForRequest("**/groups/1/chat");
   await page.getByRole("button", { name: "Send", exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    steer: true,
+    expectedTurnId: snapshot.assistantSession.turnId,
+  });
   await expect(
     page.getByText("Steering: test-codex · max reasoning · Standard", {
       exact: true,
@@ -491,6 +548,92 @@ test("assistant settings change during a live turn without relabeling steering o
       exact: true,
     }),
   ).toBeVisible();
+});
+test("a chat draft survives operator takeover only for its original user and workspace", async ({
+  page,
+  request,
+}) => {
+  const workflow = page.locator("yp-live-workflow");
+  const refresh = () => workflow.evaluate((el) =>
+    (el as unknown as { refresh(): Promise<void> }).refresh(),
+  );
+  let operator = 10, user = 10, workspaceId = "one";
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const state = (await response.json()) as YpWorkflowSnapshot;
+    state.workspace.id = workspaceId;
+    state.workspace.operator!.userId = operator;
+    state.permissions.userId = user;
+    await route.fulfill({ response, json: state });
+  });
+  const posts: string[] = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/chat")) posts.push(req.url());
+  });
+  await refresh();
+  const composer = workflow.locator(".composer textarea");
+  await composer.fill("Preserve this draft");
+  operator = 20;
+  await refresh();
+  await expect(page.getByText("Take operator control to send a message.")).toBeVisible();
+  await expect(composer).toBeDisabled();
+  await workflow.locator("form.composer").evaluate((form) =>
+    (form as unknown as { requestSubmit(): void }).requestSubmit(),
+  );
+  operator = 10;
+  await refresh();
+  await expect(composer).toHaveValue("Preserve this draft");
+  await expect(composer).toBeEnabled();
+  expect(posts).toEqual([]);
+
+  await request.post("/__fixture/assistant-active");
+  await page.getByRole("checkbox", { name: "Steer current turn" }).check();
+  operator = 20;
+  await refresh();
+  await request.post("/__fixture/assistant-complete");
+  operator = 10;
+  await refresh();
+  await expect(composer).toHaveValue("Preserve this draft");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Use draft for new turn" })).toBeVisible();
+
+  user = operator = 20;
+  await refresh();
+  await expect(composer).toHaveValue("");
+  await composer.fill("Only workspace one");
+  workspaceId = "two";
+  await refresh();
+  await expect(composer).toHaveValue("");
+});
+test("a steering draft cannot start a new turn when its target finishes", async ({
+  page,
+  request,
+}) => {
+  const posts: unknown[] = [];
+  page.on("request", (req) => {
+    if (req.method() === "POST" && req.url().endsWith("/chat"))
+      posts.push(req.postDataJSON());
+  });
+  const message = page.getByLabel("Message Skills First Assistant");
+  const send = page.getByRole("button", { name: "Send", exact: true });
+  const draft = "Only inspect the first job.";
+  await request.post("/__fixture/assistant-active");
+  await page.getByRole("checkbox", { name: "Steer current turn" }).check();
+  await message.fill(draft);
+  await expect(send).toBeEnabled();
+  await request.post("/__fixture/assistant-complete");
+  await expect(page.getByText("Working on your request…")).toBeHidden();
+  await expect(send).toBeDisabled();
+  await expect(page.getByText(/The turn you were steering has ended/)).toBeVisible();
+  await message.press("Control+Enter");
+  await expect(message).toHaveValue(draft);
+  await page.getByRole("button", { name: "Use draft for new turn" }).click();
+  await expect(send).toBeEnabled();
+  await expect(message).toHaveValue(draft);
+  expect(posts).toEqual([]);
+  await send.click();
+  await expect(message).toHaveValue("");
+  expect(posts).toEqual([{ text: draft, steer: false }]);
 });
 test("assistant settings preserve edits on failure, detect competing changes and support cancel", async ({
   page,
@@ -656,6 +799,74 @@ test("research coverage explains empty findings, limits and source quality witho
   await expect(card.locator("pre").last()).toBeHidden();
   await card.screenshot({ path: "/tmp/skills-first-research-coverage.png" });
 });
+test("rejected rewrites distinguish the full original from split level passages", async ({ page }) => {
+  const original = "Junior qualifications.\nSenior qualifications.";
+  await page.route("**/runs/*/results?*", async (route) => {
+    const response = await route.fetch();
+    const results = (await response.json()) as YpWorkflowResultPage;
+    for (const [index, { value }] of results.rows.slice(0, 3).entries()) {
+      value.analysis = { rewriteDisposition: "original_for_review" };
+      delete value.rewrittenText;
+      delete value.originalText;
+      if (index === 0) value.originalText = original;
+      value.text = ["Junior qualifications.", "Senior qualifications.", "Unsplit description."][index];
+    }
+    await route.fulfill({ response, json: results });
+  });
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const cards = page.locator("yp-live-workflow-results article");
+  const originalLabel = "Read original description";
+  const levelLabel = "Read level text";
+  const read = async (index: number, label: string, text: string) => {
+    const summary = cards.nth(index).getByText(label, { exact: true });
+    await summary.click();
+    await expect(summary.locator("..").locator("pre")).toHaveJSProperty("textContent", text);
+  };
+  await read(0, originalLabel, original);
+  await read(0, levelLabel, "Junior qualifications.");
+  await expect(cards.nth(1).getByText(originalLabel)).toHaveCount(0);
+  await read(1, levelLabel, "Senior qualifications.");
+  await read(2, originalLabel, "Unsplit description.");
+  await expect(cards.nth(2).getByText(levelLabel)).toHaveCount(0);
+});
+test("Idaho browser checks match unverified Yes and No proposals on the same job", async ({
+  page,
+}) => {
+  await page.route("**/runs/*/results?*", async (route) => {
+    const response = await route.fetch();
+    const results = (await response.json()) as YpWorkflowResultPage;
+    const row = results.rows[0].value;
+    const job = row as unknown as YpSkillsFirstJobDescription;
+    const degree = job.degreeAnalysis;
+    degree.degreeRequirementStatus.isDegreeMandatory = false;
+    degree.degreeRequirementStatus.hasAlternativeQualifications = true;
+    degree.degreeRequirementStatus.isDegreeDesirable = true;
+    degree.professionalLicenseRequirement.isLicenseRequired = true;
+    row.analysis = {
+      mandatory: { status: "unknown" },
+      desirable: { status: "known" },
+      licenses: { status: "unknown" },
+    };
+    await route.fulfill({ response, json: results });
+  });
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const panel = page.locator("yp-live-workflow-results");
+  await panel
+    .getByRole("combobox", { name: "Result run", exact: true })
+    .selectOption("33333333-3333-4333-8333-333333333333");
+  const card = panel.locator("article").first();
+  const details = card.locator("details").filter({
+    has: page.getByText("Original, evidence and full record", { exact: true }),
+  });
+  await details.locator("summary").click();
+  const row = JSON.parse(await details.locator("pre").innerText());
+  for (const [label, displayed] of expectedIdahoResultFields(row)) {
+    await expect(
+      card.getByText(label, { exact: true }).locator("..").locator("dd"),
+    ).toHaveText(displayed);
+  }
+});
+
 test("review results: pagination, search, unknowns, children and trial comparison", async ({
   page,
 }) => {
@@ -676,7 +887,7 @@ test("review results: pagination, search, unknowns, children and trial compariso
   await expect(findings).toContainText("Not checked");
   await expect(
     findings.getByText("Degree mandatory", { exact: true }).locator(".."),
-  ).toContainText("No");
+  ).toContainText("Unverified (proposed No)");
   await expect(
     findings.getByText("Degree desirable", { exact: true }).locator(".."),
   ).toContainText("Yes");
@@ -699,6 +910,9 @@ test("review results: pagination, search, unknowns, children and trial compariso
   });
   await panel.getByRole("button", { name: "Next results" }).click();
   await expect(panel.locator("article")).toHaveCount(5);
+  await expect(panel.getByText("25 matching results")).toBeInViewport();
+  await expect(panel.getByText("25 matching results")).toBeFocused();
+  await expect(panel.locator("article details[open]")).toHaveCount(0);
   await panel
     .getByRole("textbox", { name: "Search results", exact: true })
     .fill("Technician 24");
@@ -758,6 +972,103 @@ test("review results: pagination, search, unknowns, children and trial compariso
     fullPage: true,
   });
 });
+test("an obsolete results page cannot steal focus from a newer filter", async ({ page }) => {
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const panel = page.locator("yp-live-workflow-results");
+  await expect(panel.getByText("25 matching results")).toBeVisible();
+
+  const release = Promise.withResolvers<void>();
+  const nextPage = "**/runs/*/results?offset=20&*";
+  await page.route(nextPage, async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const pending = page.waitForRequest(nextPage);
+  await panel.getByRole("button", { name: "Next results" }).click();
+  const request = await pending;
+  const filter = panel.getByRole("combobox", { name: "Show", exact: true });
+  await filter.selectOption("failed");
+  await expect(panel.locator("article")).toHaveCount(1);
+  await filter.focus();
+
+  const finished = finishResponse(page, request);
+  release.resolve();
+  await finished;
+  await expect(filter).toBeFocused();
+  await expect(filter).toBeInViewport();
+  await expect(panel.locator("article")).toHaveCount(1);
+});
+test("Results applies the visible search when switching runs and comparisons", async ({ page }) => {
+  const first = "33333333-3333-4333-8333-333333333333";
+  const second = "77777777-7777-4777-8777-777777777777";
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const panel = page.locator("yp-live-workflow-results");
+  const run = panel.getByRole("combobox", { name: "Result run" });
+  const compare = panel.getByRole("combobox", { name: "Compare with" });
+  const search = panel.getByRole("textbox", { name: "Search results" });
+  await run.selectOption(first);
+  await expect(panel.getByText("25 matching results")).toBeVisible();
+  await search.fill("Technician 24");
+  await search.press("Enter");
+  await expect(panel.locator("article")).toHaveCount(1);
+
+  await search.clear();
+  await run.selectOption(second);
+  await expect(search).toHaveValue("");
+  await expect(panel.getByText("25 matching results")).toBeVisible();
+  await panel.getByRole("button", { name: "Next results" }).click();
+  await expect(panel.locator("article")).toHaveCount(5);
+
+  await search.fill("Technician 17");
+  await compare.selectOption(first);
+  await expect(search).toHaveValue("Technician 17");
+  await expect(panel.locator("article")).toHaveCount(1);
+  await expect(panel.getByRole("heading", { name: "Technician 17", exact: true })).toHaveCount(2);
+  await search.clear();
+  await compare.selectOption("");
+  await expect(panel.getByText("25 matching results")).toBeVisible();
+});
+test("Results keeps reused stages and historical cost with the correct side of a comparison", async ({ page }) => {
+  const rerunId = "33333333-3333-4333-8333-333333333333";
+  const sourceId = "77777777-7777-4777-8777-777777777777";
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const rerun = snapshot.runs.find((run) => run.id === rerunId)!;
+    rerun.reuse = {
+      runId: sourceId,
+      fromNodeId: "analyze",
+      nodeIds: ["normalize", "levels"],
+      historicalMicros: 150_000,
+    };
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const panel = page.locator("yp-live-workflow-results");
+  const selection = panel.getByRole("combobox", { name: "Result run" });
+  const compare = panel.getByRole("combobox", { name: "Compare with" });
+  const summaries = panel.locator("div.compare > div");
+  const disclosure = panel.getByRole("complementary", { name: "Reused analysis" });
+  await selection.selectOption(rerunId);
+  await compare.selectOption(sourceId);
+  await expect(summaries).toHaveCount(2);
+  await expect(disclosure).toHaveCount(1);
+  await expect(disclosure).toContainText("Normalize records, Split and verify job levels");
+  await expect(disclosure).toContainText(sourceId);
+  await expect(disclosure).toContainText("Historical processing cost of $0.15");
+  await expect(summaries.first()).toContainText("New spending · $0.12 settled");
+  await expect(summaries.last()).not.toContainText("Reused stages");
+  await summaries.first().getByText("Models by agent").click();
+  await expect(summaries.first().locator("table")).toContainText("Normalize records (reused)");
+  await selection.selectOption(sourceId);
+  await expect(disclosure).toHaveCount(0);
+  await compare.selectOption(rerunId);
+  await expect(summaries).toHaveCount(2);
+  await expect(summaries.first()).not.toContainText("Reused stages");
+  await expect(summaries.last()).toContainText("Historical processing cost of $0.15");
+});
+
 test("opening Results preserves the run selected in Agents, including after remount", async ({
   page,
 }) => {
@@ -1419,6 +1730,16 @@ test("graph can fit and zoom while chat and controls fit a narrow screen", async
     path: "/tmp/yp-workflow-mobile.png",
     fullPage: true,
   });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(() => canvas.evaluate((el) =>
+      el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+    )).toBe(true);
+  }
+  await graph.getByRole("button", { name: "Locate Analyze requirements in graph" }).click();
+  await expect(graph.locator(".zoom-value")).toHaveText("100%");
+  await expect(canvas.getByRole("button", { name: "Analyze requirements", exact: true }))
+    .toBeInViewport({ ratio: 0.98 });
   await graph
     .getByRole("group", { name: "Live workflow agents and data connections" })
     .getByRole("button", { name: "Analyze requirements", exact: true })
@@ -1482,6 +1803,638 @@ test("connections, binary uploads and targeted trials", async ({
     },
   );
 });
+test("Usage loads during a pending preview and retains its ledger when the preview fails", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  // Keep the event stream's background refresh from satisfying the tab read.
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const path = "**/assets/*/preview";
+  await page.route(path, async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 409, json: { error: "Preview unavailable" } });
+  });
+  try {
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    const preview = page.waitForRequest(path);
+    await page.getByRole("button", { name: "Preview", exact: true }).first().click();
+    await preview;
+    await page.getByRole("button", { name: "Usage", exact: true }).click();
+    const ledger = page.locator(".requests");
+    await expect(ledger).toContainText("Fixture model request");
+    release.resolve();
+    await expect(page.getByRole("alert")).toContainText("Preview unavailable");
+    await expect(ledger).toContainText("Fixture model request");
+  } finally {
+    release.resolve();
+  }
+});
+
+test("Usage coalesces live refreshes and displays each slow ledger response", async ({ page, request }) => {
+  const replies = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+  let reads = 0;
+  await page.route("**/groups/1/usage", async (route) => {
+    const index = reads++;
+    await replies[index]?.promise;
+    await route.fulfill({ json: [{
+      id: `request-${index}`, description: `Ledger update ${index + 1}`,
+      status: "settled", maximumMicros: 100000, actualMicros: 12000,
+    }] });
+  });
+  const progress = async (message: string) => {
+    await request.post("/__fixture/agent-message", { data: { message } });
+    // Wait for the real event stream, its timer, and the resulting snapshot.
+    await expect.poll(() => page.locator("yp-live-workflow").evaluate((element) =>
+      (element as unknown as { snapshot: YpWorkflowSnapshot }).snapshot.runs[0].nodeStates.analyze.message,
+    )).toBe(message);
+  };
+  const ledger = page.locator(".requests");
+  try {
+    await page.getByRole("button", { name: "Usage", exact: true }).click();
+    await expect.poll(() => reads).toBe(1);
+    await progress("First update while reading usage");
+    await progress("Second update while reading usage");
+    expect(reads).toBe(1);
+
+    replies[0].resolve();
+    await expect(ledger).toContainText("Ledger update 1");
+    await expect.poll(() => reads).toBe(2);
+    await expect(page.getByText("Loading usage…")).toHaveCount(0);
+    await progress("Another update during the follow-up");
+    expect(reads).toBe(2);
+
+    replies[1].resolve();
+    await expect(ledger).toContainText("Ledger update 2");
+    await expect.poll(() => reads).toBe(3);
+    replies[2].resolve();
+    await expect(ledger).toContainText("Ledger update 3");
+    expect(reads).toBe(3);
+  } finally {
+    for (const reply of replies) reply.resolve();
+  }
+});
+
+test("Usage retries an unavailable ledger without showing stale charges", async ({ page }) => {
+  const usage = page.getByRole("button", { name: "Usage", exact: true });
+  await usage.click();
+  await expect(page.locator(".requests")).toContainText("Fixture model request");
+  let unavailable = true;
+  await page.route("**/groups/1/usage", (route) => unavailable
+    ? route.fulfill({ status: 502, json: { error: "Ledger unavailable" } })
+    : route.continue());
+  await usage.click();
+  await expect(page.getByRole("alert")).toContainText("Ledger unavailable");
+  await expect(page.locator(".requests")).toHaveCount(0);
+  unavailable = false;
+  await page.getByRole("button", { name: "Retry usage" }).click();
+  await expect(page.locator(".requests")).toContainText("Fixture model request");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("Usage ignores an earlier read that fails after the ledger is refreshed", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  const path = "**/groups/1/usage";
+  await page.route(path, async (route) => {
+    await release.promise;
+    await route.fulfill({ status: 502, json: { error: "Outdated ledger error" } });
+  }, { times: 1 });
+  try {
+    const first = page.waitForRequest(path);
+    const usage = page.getByRole("button", { name: "Usage", exact: true });
+    await usage.click();
+    const pending = await first;
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    await usage.click();
+    await expect(page.locator(".requests")).toContainText("Fixture model request");
+    const finished = finishResponse(page, pending);
+    release.resolve();
+    await finished;
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.locator(".requests")).toContainText("Fixture model request");
+  } finally {
+    release.resolve();
+  }
+});
+
+for (const step of ["draft", "start"] as const) {
+  test(`opening Usage while the trial ${step} is pending preserves its failure`, async ({ page, request }) => {
+    await request.post("/__fixture/complete");
+    await page.reload();
+    await page.getByRole("button", { name: "Data", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Select jobs.csv" }).check();
+    const path = step === "draft" ? "**/groups/1/runs" : "**/runs/*/start";
+    const release = Promise.withResolvers<void>();
+    const error = `The trial ${step} failed.`;
+    await page.route(path, async (route) => {
+      await release.promise;
+      await route.fulfill({ status: 409, json: { error } });
+    });
+    try {
+      const pending = page.waitForRequest(path);
+      await page.getByRole("button", { name: /Run \d+-record trial/ }).click();
+      await pending;
+      const usage = page.waitForResponse("**/groups/1/usage");
+      await page.getByRole("button", { name: "Usage", exact: true }).click();
+      await usage;
+      release.resolve();
+      await expect(page.getByRole("alert")).toContainText(error);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+
+for (const [launch, stop] of [
+  ["trial", "pause"],
+  ["bulk", "cancel"],
+  ["resume", "cancel"],
+] as const) {
+  test(`${stop} stays available during ${launch} preparation on the initiating page`, async ({ page, request }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const pause = bar.getByRole("button", { name: "pause", exact: true });
+    const cancel = bar.getByRole("button", { name: "cancel", exact: true });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    if (launch === "resume") {
+      await pause.click();
+      await expect(resume).toBeEnabled();
+    } else {
+      await request.post("/__fixture/complete");
+      await page.reload();
+      // A prior selection must not hide the newly queued run.
+      await page.getByRole("combobox", { name: "Display" }).selectOption("77777777-7777-4777-8777-777777777777");
+      await page.getByRole("button", { name: "Data", exact: true }).click();
+      await page.getByRole("checkbox", { name: "Select jobs.csv" }).check();
+      if (launch === "bulk") {
+        await page.getByRole("button", { name: "Estimate full run" }).click();
+        await page.getByLabel("Maximum approved spend (USD)", { exact: true }).fill("1.25");
+      }
+    }
+    const releaseLaunch = Promise.withResolvers<void>();
+    const releaseStop = Promise.withResolvers<void>();
+    const launchPath = `**/runs/*/${launch === "resume" ? "resume" : "start"}`;
+    await page.route(launchPath, async (route) => {
+      if (launch === "resume") await route.fetch();
+      else await request.post("/__fixture/queued");
+      await releaseLaunch.promise;
+      await route.fulfill(launch === "resume"
+        ? { status: 409, json: { error: "Superseded resume" } }
+        : { json: { ok: true } });
+    });
+    const stopPath = `**/runs/*/${stop}`;
+    await page.route(stopPath, async (route) => {
+      await releaseStop.promise;
+      await route.continue();
+    });
+    try {
+      if (launch === "resume") await resume.click();
+      else await page.getByRole("button", {
+        name: launch === "trial" ? /Run \d+-record trial/ : "Approve and start this revision",
+      }).click();
+      await expect(bar).toContainText(launch === "resume" ? "running" : "queued");
+      await expect(pause).toBeEnabled();
+      await expect(cancel).toBeEnabled();
+      const sent = page.waitForRequest(stopPath);
+      if (stop === "cancel") page.once("dialog", (dialog) => dialog.accept());
+      await (stop === "cancel" ? cancel : pause).click();
+      await sent;
+      await expect(pause).toBeDisabled();
+      await expect(cancel).toBeDisabled();
+      const refresh = page.waitForResponse("**/api/live-workflows/groups/1");
+      releaseLaunch.resolve();
+      await refresh;
+      await expect(cancel).toBeDisabled();
+      releaseStop.resolve();
+      await expect(bar).toContainText(stop === "cancel" ? "cancelled" : "paused");
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    } finally {
+      releaseLaunch.resolve();
+      releaseStop.resolve();
+    }
+  });
+}
+for (const [operation, immediate] of [["pause", false], ["cancel", false], ["pause", true]] as const) {
+  test(`an external ${operation} releases a hanging launch ${immediate ? "before the first refresh" : "in the initiating tab"}`, async ({ page, request }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    const validate = page.getByRole("button", { name: /^Validate .* changes$/ });
+    await bar.getByRole("button", { name: "pause", exact: true }).click();
+    await expect(resume).toBeEnabled();
+    const dispatch = Promise.withResolvers<void>();
+    const committed = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const path = "**/runs/*/resume";
+    await page.route(path, async (route) => {
+      await dispatch.promise;
+      await route.fetch();
+      committed.resolve();
+      await reply.promise;
+      await route.fulfill({ status: 409, json: { error: "Superseded resume" } });
+    });
+    try {
+      const original = page.waitForRequest(path);
+      await resume.click();
+      const pending = await original;
+      // A fresh snapshot of the previous pause can arrive before resume is committed.
+      await request.post("/__fixture/agent-message", { data: { message: "Previous activity" } });
+      await page.locator("yp-live-workflow").evaluate((element) =>
+        (element as unknown as { refresh(): Promise<void> }).refresh());
+      await expect(resume).toBeDisabled();
+      dispatch.resolve();
+      await committed.promise;
+      if (!immediate) await expect(bar).toContainText("running");
+      await expect(validate).toBeDisabled();
+      // Another client issues the control while this tab's POST remains pending.
+      const stop = await request.post(pending.url().replace(/resume$/, operation));
+      expect(stop.ok()).toBe(true);
+      await expect(bar).toContainText(operation === "pause" ? "paused" : "cancelled");
+      await expect(validate).toBeEnabled();
+      if (operation === "pause") await expect(resume).toBeEnabled();
+      else {
+        await page.getByRole("button", { name: "Data", exact: true }).click();
+        await page.getByRole("checkbox", { name: "Select jobs.csv" }).check();
+        await expect(page.getByRole("button", { name: /Run \d+-record trial/ })).toBeEnabled();
+      }
+      const finished = finishResponse(page, pending);
+      reply.resolve();
+      await finished;
+      await expect(page.getByRole("alert")).toHaveCount(0);
+    } finally {
+      dispatch.resolve();
+      reply.resolve();
+    }
+  });
+}
+// Simulate a response already in flight when navigation cancels the old
+// group's requests. The reply can still reach the handler after the switch.
+async function holdGroupRequest(page: Page, path: string, release: Promise<void>) {
+  await page.evaluate(() => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => fetch(input, { ...init, signal: undefined });
+  });
+  await page.route(path, async (route) => {
+    await release;
+    await route.fulfill(path.endsWith("/runs")
+      ? { json: { id: "old-trial" } }
+      : { status: 409, json: { error: "Previous group error" } });
+  });
+}
+
+async function switchWorkflowGroup(page: Page) {
+  await page.route("**/api/live-workflows/groups/2", async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json() as YpWorkflowSnapshot;
+    snapshot.workspace.groupId = 2;
+    snapshot.workspace.id = "22222222-2222-4222-8222-222222222222";
+    snapshot.assistantName = "Group Two";
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.locator("yp-live-workflow").evaluate((element) => {
+    (element as unknown as { groupId: number }).groupId = 2;
+  });
+  await expect(page.getByRole("button", { name: "Validate Group Two changes" })).toBeVisible();
+}
+
+for (const operation of ["pause", "validate"] as const) {
+  test(`switching workflow groups isolates a pending ${operation} and its late error`, async ({ page }) => {
+    const button = operation === "pause"
+      ? page.getByRole("region", { name: "Run status" }).getByRole("button", { name: "pause", exact: true })
+      : page.getByRole("button", { name: /^Validate .* changes$/ });
+    const path = operation === "pause" ? "runs/*/pause" : "validate";
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const oldPath = `**/groups/1/${path}`;
+    const newPath = `**/groups/2/${path}`;
+    await holdGroupRequest(page, oldPath, first.promise);
+    await page.route(newPath, async (route) => {
+      await second.promise;
+      await route.fulfill({ json: {} });
+    });
+    try {
+      const original = page.waitForRequest(oldPath);
+      await button.click();
+      const pending = await original;
+      await expect(button).toBeDisabled();
+      await switchWorkflowGroup(page);
+      await expect(button).toBeEnabled();
+      const next = page.waitForRequest(newPath);
+      await button.click();
+      await next;
+      const finished = finishResponse(page, pending);
+      first.resolve();
+      await finished;
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(button).toBeDisabled();
+      second.resolve();
+      await expect(button).toBeEnabled();
+    } finally {
+      first.resolve();
+      second.resolve();
+    }
+  });
+}
+
+test("switching workflow groups discards a pending trial draft before it can start", async ({ page, request }) => {
+  await request.post("/__fixture/complete");
+  await page.reload();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select jobs.csv" }).check();
+  const path = "**/groups/1/runs";
+  const reply = Promise.withResolvers<void>();
+  const starts: string[] = [];
+  await holdGroupRequest(page, path, reply.promise);
+  await page.route("**/runs/*/start", async (route) => {
+    starts.push(route.request().url());
+    await route.fulfill({ json: {} });
+  });
+  try {
+    const original = page.waitForRequest(path);
+    await page.getByRole("button", { name: /Run \d+-record trial/ }).click();
+    const pending = await original;
+    await switchWorkflowGroup(page);
+    await expect(page.getByRole("button", { name: "Validate Group Two changes" })).toBeEnabled();
+    const finished = finishResponse(page, pending);
+    reply.resolve();
+    await finished;
+    expect(starts).toEqual([]);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  } finally {
+    reply.resolve();
+  }
+});
+
+test("a confirmed pause frees a hanging resume without its reply clearing the next launch", async ({ page }) => {
+  const bar = page.getByRole("region", { name: "Run status" });
+  const pause = bar.getByRole("button", { name: "pause", exact: true });
+  const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+  const validate = page.getByRole("button", { name: /^Validate .* changes$/ });
+  await pause.click();
+  await expect(resume).toBeEnabled();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  let calls = 0;
+  const path = "**/runs/*/resume";
+  await page.route(path, async (route) => {
+    const attempt = ++calls;
+    const response = await route.fetch();
+    if (attempt === 1) {
+      await first.promise;
+      await route.fulfill({ status: 409, json: { error: "Superseded resume" } });
+    } else {
+      await second.promise;
+      await route.fulfill({ response });
+    }
+  });
+  try {
+    const original = page.waitForRequest(path);
+    await resume.click();
+    await expect(bar).toContainText("running");
+    await pause.click();
+    await expect(bar).toContainText("paused");
+    await expect(resume).toBeEnabled();
+    await resume.click();
+    await expect(bar).toContainText("running");
+    await expect(validate).toBeDisabled();
+    const rejected = finishResponse(page, await original);
+    first.resolve();
+    await rejected;
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(validate).toBeDisabled();
+    second.resolve();
+    await expect(validate).toBeEnabled();
+    await expect(bar).toContainText("running");
+    expect(calls).toBe(2);
+  } finally {
+    first.resolve();
+    second.resolve();
+  }
+});
+for (const stop of ["pause", "cancel"] as const) {
+  test(`a stale launch snapshot cannot overwrite a successful ${stop}`, async ({ page }) => {
+    const bar = page.getByRole("region", { name: "Run status" });
+    const pause = bar.getByRole("button", { name: "pause", exact: true });
+    const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+    await pause.click();
+    await expect(resume).toBeEnabled();
+    const captured = Promise.withResolvers<Request>();
+    const release = Promise.withResolvers<void>();
+    let held = false;
+    await page.route("**/api/live-workflows/groups/1", async (route) => {
+      const response = await route.fetch();
+      const snapshot = (await response.json()) as YpWorkflowSnapshot;
+      const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId);
+      if (!held && active?.status === "running") {
+        held = true;
+        captured.resolve(route.request());
+        await release.promise;
+      }
+      await route.fulfill({ response });
+    });
+    try {
+      await resume.click();
+      const request = await captured.promise;
+      // The live event refresh exposes the stop controls while the launch GET is delayed.
+      await expect(pause).toBeEnabled();
+      if (stop === "cancel") page.once("dialog", (dialog) => dialog.accept());
+      await bar.getByRole("button", { name: stop, exact: true }).click();
+      const expected = stop === "pause" ? "paused" : "cancelled";
+      await expect(bar).toContainText(expected);
+      await expect(page.getByRole("button", { name: /^Validate .* changes$/ })).toBeEnabled();
+      const stale = finishResponse(page, request);
+      release.resolve();
+      await stale;
+      await expect(bar).toContainText(expected);
+      await expect(pause).toHaveCount(0);
+    } finally {
+      release.resolve();
+    }
+  });
+}
+test("a deferred completion allows a stop retry and prevents a second resume", async ({ page }) => {
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId)!;
+    if (active.pauseUnconfirmed === false) {
+      active.status = "completed";
+      snapshot.workspace.activeRunId = null;
+    } else {
+      active.status = "paused";
+      active.pauseUnconfirmed = true;
+      active.completionPendingStop = true;
+    }
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
+  const bar = page.getByRole("region", { name: "Run status" });
+  const retry = bar.getByRole("button", { name: "Retry pause" });
+  await expect(retry).toBeEnabled();
+  await expect(bar.getByRole("button", { name: "Review allowance" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Approve allowance and resume" })).toHaveCount(0);
+  await retry.click();
+  await expect(bar).toContainText("completed");
+  await expect(retry).toHaveCount(0);
+});
+test("a spending pause keeps the VM stop available until confirmed", async ({ page, request }) => {
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId)!;
+    // A cap, unknown charge or revoked connector pauses spending without a VM command.
+    active.status = "paused";
+    active.error = "The next request would exceed a spending limit.";
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
+  const bar = page.getByRole("region", { name: "Run status" });
+  const stop = bar.getByRole("button", { name: "Stop processing", exact: true });
+  const activity = page.getByRole("region", { name: "Agent activity" });
+  await expect(stop).toBeEnabled();
+  await expect(activity).toContainText("Spending is paused");
+  await expect(activity).not.toContainText("Processing is paused.");
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+  await expect(activity).toContainText("Processing is paused.");
+  await page.reload();
+  await expect(bar.getByRole("button", { name: "Review allowance" })).toBeVisible();
+  await expect(stop).toHaveCount(0);
+  const { requests } = await (await request.get("/__fixture")).json();
+  expect(requests.filter((r: { url: string }) => /\/(pause|resume|cancel)$/.test(r.url))
+    .map((r: { url: string }) => r.url.split("/").pop())).toEqual(["pause"]);
+});
+test("operators can retry an unconfirmed pause after reload without resuming", async ({ page, request }) => {
+  let attempts = 0;
+  await page.route("**/runs/*/pause", async (route) => {
+    attempts++;
+    const response = await route.fetch();
+    if (attempts === 1)
+      return route.fulfill({ status: 503, json: { error: "No VM acknowledgement" } });
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId)!;
+    if (attempts === 1) active.pauseUnconfirmed = true;
+    await route.fulfill({ response, json: snapshot });
+  });
+  const bar = page.getByRole("region", { name: "Run status" });
+  const retry = bar.getByRole("button", { name: "Retry pause" });
+  await bar.getByRole("button", { name: "pause", exact: true }).click();
+  await expect(retry).toBeEnabled();
+  await page.reload();
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  await expect(bar.getByRole("button", { name: "Review allowance" })).toBeVisible();
+  const { requests } = await (await request.get("/__fixture")).json();
+  expect(requests.filter((r: { url: string }) => /\/(pause|resume|cancel)$/.test(r.url))
+    .map((r: { url: string }) => r.url.split("/").pop())).toEqual(["pause", "pause"]);
+});
+test("a declined resume shows the latest exit reason and waits for an explicit retry", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/runs/*/resume", async (route) => {
+    if (++attempts > 1) return route.fallback();
+    await route.fulfill({
+      status: 409,
+      json: { code: "resume_declined", error: "The run did not resume." },
+    });
+  });
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId)!;
+    if (attempts === 1) active.error = "Previous execution failed";
+    await route.fulfill({ response, json: snapshot });
+  });
+  const bar = page.getByRole("region", { name: "Run status" });
+  const resume = page.getByRole("button", { name: "Approve allowance and resume" });
+  await bar.getByRole("button", { name: "pause", exact: true }).click();
+  await resume.click();
+  await expect(page.getByRole("alert")).toContainText("The run did not resume.");
+  await expect(page.getByText("Previous execution failed", { exact: true })).toBeVisible();
+  await expect(bar).toContainText("paused");
+  expect(attempts).toBe(1);
+  await resume.click();
+  await expect(bar).toContainText("running");
+  await expect(page.getByText("Previous execution failed", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(attempts).toBe(2);
+});
+test("only the operator can retry a timed-out cancellation until the run releases the workspace", async ({ page }) => {
+  let attempts = 0;
+  let member = false;
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const active = snapshot.runs.find((run) => run.id === snapshot.workspace.activeRunId)!;
+    active.status = attempts ? "cancelled" : "queued";
+    if (attempts > 1) snapshot.workspace.activeRunId = null;
+    if (member) snapshot.permissions = { userId: 20, admin: false, operate: false };
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.route("**/runs/*/cancel", async (route) => {
+    attempts++;
+    await route.fulfill(attempts === 1
+      ? { status: 504, json: { error: "VM command timed out" } }
+      : { json: { ok: true } });
+  });
+  await page.reload();
+  const bar = page.getByRole("region", { name: "Run status" });
+  const retry = bar.getByRole("button", { name: "Retry cancellation" });
+  await expect(bar).toContainText("queued");
+  page.once("dialog", (dialog) => dialog.accept());
+  await bar.getByRole("button", { name: "cancel", exact: true }).click();
+  await expect(retry).toBeEnabled();
+  await expect(bar.getByRole("button")).toHaveCount(1);
+  const waiting = page.getByText("Waiting for the VM to confirm cancellation", { exact: false });
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole("region", { name: "Agent activity" }))
+    .not.toContainText("Processing has stopped");
+  member = true;
+  await page.reload();
+  await expect(bar).toContainText("cancelled");
+  await expect(retry).toHaveCount(0);
+  member = false;
+  await page.reload();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Select jobs.csv" }).check();
+  const estimate = page.getByRole("button", { name: "Estimate full run" });
+  await expect(estimate).toBeDisabled();
+  await retry.click();
+  await expect(estimate).toBeEnabled();
+  await expect(bar).toContainText("cancelled");
+  await expect(waiting).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  expect(attempts).toBe(2);
+});
+test("reopening a bulk estimate shows the frozen version despite a newer file selection", async ({
+  page, request,
+}) => {
+  await request.post("/__fixture/complete");
+  await page.reload();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  const files = page.locator(".files tbody tr").filter({ hasText: "jobs.csv" });
+  await files.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Estimate full run" }).click();
+  const summary = page.locator(".estimate");
+  await expect(summary).toContainText("jobs.csv");
+  await page.locator("input[type=file]").setInputFiles({
+    name: "jobs.csv", mimeType: "text/csv", buffer: Buffer.from("title\nEngineer\n"),
+  });
+  await expect(files).toHaveCount(2);
+  const version = (v: number) => files.filter({
+    has: page.getByRole("cell", { name: String(v), exact: true }),
+  }).getByRole("checkbox");
+  await version(1).uncheck();
+  await expect(version(2)).toBeChecked();
+  await expect(summary).toHaveCount(0);
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("combobox", { name: "Display", exact: true })
+    .selectOption("33333333-3333-4333-8333-333333333333");
+  await expect(summary).toContainText("jobs.csv (version 1)");
+  await expect(summary).not.toContainText("jobs.csv (version 2)");
+});
 test("explicit bulk approval, pause and allowance-controlled resume", async ({
   page,
   request,
@@ -1495,21 +2448,36 @@ test("explicit bulk approval, pause and allowance-controlled resume", async ({
     buffer: Buffer.from('[{"id":"one"}]'),
   });
   await page.getByRole("button", { name: "Estimate full run" }).click();
+  await expect(page.locator(".estimate")).toContainText("bulk.json");
+  const input = page.getByRole("checkbox", { name: "Select bulk.json" });
+  await input.uncheck();
+  await expect(page.locator(".estimate")).toHaveCount(0);
+  await input.check();
+  await page.getByRole("button", { name: "Estimate full run" }).click();
   await page
     .getByLabel("Maximum approved spend (USD)", { exact: true })
     .fill("1.25");
   await page
     .getByRole("button", { name: "Approve and start this revision" })
     .click();
-  await page.getByRole("button", { name: "pause", exact: true }).click();
-  await page
-    .getByLabel("Approved total run cap (USD)", { exact: true })
-    .fill("2.50");
+  const bar = page.getByRole("region", { name: "Run status" });
+  const confirmation = page.waitForEvent("dialog");
+  const cancel = bar.getByRole("button", { name: "cancel", exact: true }).click();
+  const dialog = await confirmation;
+  expect(dialog.message()).toContain("cannot be resumed");
+  await dialog.dismiss();
+  await cancel;
+  await bar.getByRole("button", { name: "pause", exact: true }).click();
+  await bar.getByRole("button", { name: "Review allowance" }).click();
+  const cap = page.getByLabel("Approved total run cap (USD)", { exact: true });
+  await expect(cap).toBeFocused();
+  await cap.fill("2.50");
   await page
     .getByRole("button", { name: "Approve allowance and resume" })
     .click();
   await expect(page.getByText("bulk · running", { exact: true })).toBeVisible();
   const { requests } = await (await request.get("/__fixture")).json();
+  expect(requests.some((r: { url: string }) => r.url.endsWith("/cancel"))).toBe(false);
   expect(
     requests.find((r: any) => r.url.endsWith("/start")).body.budgetMicros,
   ).toBe(1_250_000);
@@ -1596,4 +2564,134 @@ test("members can review results but cannot operate or approve connections", asy
   await expect(
     page.locator("yp-live-workflow-results").getByText("25 matching results"),
   ).toBeVisible();
+});
+
+test("phone navigation, draft messages and workspace panels fit the viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const views = page.getByRole("navigation", { name: "Workflow views" });
+  await expect(views).toBeInViewport({ ratio: 1 });
+  const composer = page.getByLabel("Message Skills First Assistant");
+  await expect(composer).toBeHidden();
+  await page.getByRole("button", { name: "Show chat" }).click();
+  await composer.fill("Unsent draft");
+  await page.getByRole("button", { name: "Hide chat" }).click();
+  for (const name of ["Agents", "Data", "Results", "Usage", "Settings"]) {
+    const button = views.getByRole("button", { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute("aria-current", "page");
+    if (name === "Results") {
+      await page.getByLabel("Compare with").selectOption({ index: 1 });
+      await expect(page.getByText("25 matching results")).toBeVisible();
+    }
+    if (name === "Settings")
+      await expect(page.getByText("Save workflow settings")).toBeVisible();
+    expect(
+      await page
+        .locator("html")
+        .evaluate((el) => el.scrollWidth - el.clientWidth),
+      name,
+    ).toBeLessThanOrEqual(0);
+  }
+  await page.getByRole("button", { name: "Show chat" }).click();
+  await expect(composer).toHaveValue("Unsent draft");
+});
+
+test("chat follows new replies unless reading history and preserves the next draft on send", async ({
+  page,
+  request,
+}) => {
+  const history = page.getByRole("log", { name: "Conversation" });
+  const reply = Array.from({ length: 42 }, (_, i) => `Paragraph ${i}`).join(
+    "\n\n",
+  );
+  await request.post("/__fixture/chat-message", { data: { text: reply } });
+  await expect(
+    history.getByText("Paragraph 41", { exact: true }),
+  ).toBeInViewport();
+  await history.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const jump = page.getByRole("button", { name: /Jump to latest/ });
+  await expect(jump).toBeVisible();
+  await request.post("/__fixture/chat-message", {
+    data: { text: reply + "\n\nUpdated reply" },
+  });
+  await expect(history).toContainText("Updated reply");
+  await expect(history.getByText("Updated reply")).not.toBeInViewport();
+  await jump.click();
+  await expect(history.getByText("Updated reply")).toBeInViewport();
+  const composer = page.getByLabel("Message Skills First Assistant");
+  await page.route("**/groups/1/chat", async (route) => {
+    await composer.fill("Next message");
+    await route.continue();
+  });
+  await composer.fill("Check qualifications");
+  await composer.press("Control+Enter");
+  await expect(
+    history.getByText("Check qualifications", { exact: true }),
+  ).toBeVisible();
+  await expect(composer).toHaveValue("Next message");
+});
+
+test("results offer only the selected run's output files and identify the rewrite sheet", async ({
+  page,
+}) => {
+  await page.route("**/api/live-workflows/groups/1", async (route) => {
+    const response = await route.fetch();
+    const snapshot = (await response.json()) as YpWorkflowSnapshot;
+    const [run, other] = snapshot.runs;
+    const output = (
+      id: string,
+      name: string,
+      runId = run.id,
+    ): YpWorkflowAsset => ({
+      ...snapshot.assets[0],
+      id,
+      name: runId + "-" + name,
+      source: "artifact",
+      artifactRunId: runId,
+    });
+    const part = { runId: run.id, nodeId: "export", part: 0 };
+    snapshot.assets.push(
+      output("sheet", "skills-first-0001.xlsx"),
+      output("report", "skills-first-0001.md"),
+      { ...output("summary", ""), name: "summary.csv" },
+      { ...output("misleading", "nested.csv"), artifactRunId: other.id },
+      // An old nested path may have retained another run's prefix after basename().
+      { ...output("legacy", "unverified.csv"), artifactRunId: undefined },
+      output("other", "other-run.csv", other.id),
+      { ...output("upload", "upload.csv"), source: "upload" },
+      { ...output("internal", "stage.json"), stagePart: { ...part, parts: 1 } },
+      { ...output("rows", "results.json"), resultSet: { ...part, count: 1 } },
+    );
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Results", exact: true }).click();
+  const panel = page.locator("yp-live-workflow-results");
+  await panel.getByText("Download files from this run (3)").click();
+  await expect(panel.getByText("Documents", { exact: true })).toBeVisible();
+  const links = panel.locator("a[download]");
+  await expect(links).toHaveText([
+    "skills-first-0001.md",
+    "skills-first-0001.xlsx",
+    "summary.csv",
+  ]);
+  await expect(links.nth(1)).toHaveAttribute(
+    "href",
+    "/api/live-workflows/groups/1/assets/sheet",
+  );
+  await panel.getByLabel("Result run").selectOption({ index: 1 });
+  await expect(links).toHaveCount(2);
+  await expect(links.filter({ hasText: "other-run.csv" })).toHaveCount(1);
+  await expect(links.filter({ hasText: "nested.csv" })).toHaveAttribute(
+    "href", "/api/live-workflows/groups/1/assets/misleading",
+  );
+  await expect(
+    page.getByRole("button", { name: "View active run" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Data", exact: true }).click();
+  await expect(page.locator('.files a[download][href$="/assets/legacy"]')).toHaveText(/-unverified\.csv$/);
 });

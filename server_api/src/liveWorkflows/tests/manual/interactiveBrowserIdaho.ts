@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { workflowTrialSocketTimeoutMs } from "../../runner/modelLimits.js";
 import { offlineWorkflowCli } from "./headlessRehearsal.js";
 import {
   idahoHeaders,
@@ -16,6 +17,55 @@ import {
 } from "./headlessVerification.js";
 import type { BrowserObservation } from "./interactiveBrowser.js";
 import { idahoResearchNodes } from "./idahoResearch.js";
+
+// The assistant adapts the upload before calling the trial CLI and then
+// finishes its reply and reports usage after the socket request returns.
+export const idahoTrialTurnTimeoutMs = workflowTrialSocketTimeoutMs + 10 * 60_000;
+
+/** Expected labels from the saved record, shared by both Idaho browser checks. */
+export function expectedIdahoResultFields(
+  row: Record<string, unknown>,
+): [string, string][] {
+  const job = row as unknown as YpSkillsFirstJobDescription;
+  const analysis = row.analysis as
+    Record<string, { status?: string }> | undefined;
+  const degree = job.degreeAnalysis;
+  const status = degree.degreeRequirementStatus;
+  const fields: [string, unknown, string?][] = [
+    ["Unique ID", job.uniqueId],
+    ["Title code", job.titleCode],
+    ["Highest stated education", degree.maximumDegreeRequirement],
+    ["Degree mandatory", status.isDegreeMandatory, "mandatory"],
+    ["Degree desirable", status.isDegreeDesirable, "desirable"],
+    [
+      "Alternative qualifications",
+      status.hasAlternativeQualifications,
+      "mandatory",
+    ],
+    [
+      "License required",
+      degree.professionalLicenseRequirement.isLicenseRequired,
+      "licenses",
+    ],
+    ["Estimated reading level", job.readingLevelGradeAnalysis.readabilityLevel],
+    [
+      "Reading level matches education",
+      job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
+    ],
+  ];
+  return fields.map(([label, value, task]) => {
+    if (value === null || value === undefined || value === "")
+      return [label, "Unknown"];
+    if (typeof value !== "boolean") return [label, String(value)];
+    const answer = value ? "Yes" : "No";
+    return [
+      label,
+      task && analysis?.[task]?.status === "unknown"
+        ? `Unverified (proposed ${answer})`
+        : answer,
+    ];
+  });
+}
 
 export const idahoStages = [
   "adapt-import",

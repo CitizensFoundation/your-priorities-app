@@ -464,9 +464,76 @@ test("a supplemental timeout records the URL and preserves only evidence from th
   assert.equal(result.citations[0].retrievedAt, "2026-10-01");
 });
 
-for (const reason of [
-  "supplemental_document_timeout",
-  "supplemental_document_bad_gateway",
+test("a reviewed HTTP 500 leaves a gap even if every citation comes from a healthy source", async () => {
+  const stage = await load("research");
+  const healthy = "https://example.gov/rule";
+  const failed = "https://example.gov/supplement";
+  const markdown = "A license is required.";
+  const [result] = (await stage(
+    context({
+      nodeId: "education",
+      configuration: {
+        maxDocuments: 2,
+        maxSources: 2,
+        maxFollowupRounds: 0,
+        queriesPerRound: 1,
+      },
+      model: async (_key, system, input) => researchResponse(system, input),
+      connector: async (
+        _key,
+        _binding,
+        operation,
+        input,
+      ): Promise<YpWorkflowJson> => {
+        if (operation === "search")
+          return {
+            requestId: "search",
+            pages: [
+              { url: healthy, markdown },
+              { url: failed, markdown },
+            ],
+          };
+        if (input.url === healthy) return { markdown, truncated: false };
+        assert.equal(input.url, failed);
+        return {
+          markdown,
+          truncated: true,
+          evidenceGap: "supplemental_document_timeout",
+          coverage: {
+            requestId: "doc2",
+            sourceRequestId: "search",
+            url: failed,
+            statusCode: 500,
+            textSource: "earlier-search",
+            evidenceGap: "supplemental_document_timeout",
+          },
+        };
+      },
+    }),
+    [job],
+  )) as any[];
+  assert.deepEqual(result.errors, []);
+  const found = result.analysis.research.education;
+  assert.ok(found.citations.length > 0);
+  assert.ok(
+    found.citations.every(
+      (citation: { url: string }) => citation.url === healthy,
+    ),
+  );
+  assert.equal(found.status, "unknown");
+  assert.ok(
+    found.gaps.some(
+      (gap: string) => gap.includes(failed) && gap.includes("HTTP 500"),
+    ),
+  );
+  assert.equal(found.sources[1].retrievalKey, `${job.id}:search:0:0`);
+  assert.equal(found.sources[1].coverage.statusCode, 500);
+});
+
+for (const [reason, expectedMessage] of [
+  ["supplemental_document_timeout", "timed out"],
+  ["supplemental_document_bad_gateway", "HTTP 502"],
+  ["supplemental_document_http_500", "HTTP 500"],
 ])
   test(`an unavailable linked document (${reason}) with no excerpt contributes no extraction or citation`, async () => {
     const stage = await load("research");
@@ -512,7 +579,7 @@ for (const reason of [
               sourceRequestId: "doc1",
               requestId: "doc2",
               textSource: "none",
-              ...(reason.endsWith("timeout") ? { evidenceGap: reason } : {}),
+              ...(!reason.endsWith("gateway") ? { evidenceGap: reason } : {}),
             },
           };
         },
@@ -539,8 +606,7 @@ for (const reason of [
     assert.ok(
       found.gaps.some(
         (gap: string) =>
-          gap.includes(linked) &&
-          gap.includes(reason.endsWith("gateway") ? "502" : "timed out"),
+          gap.includes(linked) && gap.includes(expectedMessage),
       ),
     );
     assert.ok(

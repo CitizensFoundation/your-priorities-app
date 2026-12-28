@@ -9,10 +9,12 @@ import { redactManualText } from "./environment.js";
 import { waitFor, type ManualHarness } from "./harness.js";
 import { idahoSample, type prepareIdahoData } from "./idahoData.js";
 import {
+  expectedIdahoResultFields,
   idahoExperiment,
   idahoStages,
   idahoResearchExperiment,
   idahoResearchStages,
+  idahoTrialTurnTimeoutMs,
   verifyIdahoActions,
   verifyIdahoResults,
 } from "./interactiveBrowserIdaho.js";
@@ -233,7 +235,7 @@ export async function driveBrowserIdaho(
         if (run) await progress(run);
         return finished && harness.codexUsage.report().usageComplete;
       },
-      20 * 60_000,
+      idahoTrialTurnTimeoutMs,
       signal,
     );
     await writeFile(
@@ -483,49 +485,7 @@ export async function driveBrowserIdaho(
         "Results UI lost saved fields",
       );
       await details.locator("summary").click();
-      const job = row as unknown as YpSkillsFirstJobDescription;
-      const fields: [string, unknown][] = [
-        ["Unique ID", job.uniqueId],
-        ["Title code", job.titleCode],
-        [
-          "Highest stated education",
-          job.degreeAnalysis.maximumDegreeRequirement,
-        ],
-        [
-          "Degree mandatory",
-          job.degreeAnalysis.degreeRequirementStatus.isDegreeMandatory,
-        ],
-        [
-          "Degree desirable",
-          job.degreeAnalysis.degreeRequirementStatus.isDegreeDesirable,
-        ],
-        [
-          "Alternative qualifications",
-          job.degreeAnalysis.degreeRequirementStatus
-            .hasAlternativeQualifications,
-        ],
-        [
-          "License required",
-          job.degreeAnalysis.professionalLicenseRequirement.isLicenseRequired,
-        ],
-        [
-          "Estimated reading level",
-          job.readingLevelGradeAnalysis.readabilityLevel,
-        ],
-        [
-          "Reading level matches education",
-          job.readingLevelGradeAnalysis.readingLevelMatchesDegreeRequirement,
-        ],
-      ];
-      for (const [label, value] of fields) {
-        const displayed =
-          value === null || value === undefined || value === ""
-            ? "Unknown"
-            : typeof value === "boolean"
-              ? value
-                ? "Yes"
-                : "No"
-              : String(value);
+      for (const [label, displayed] of expectedIdahoResultFields(row)) {
         await expect(
           card.getByText(label, { exact: true }).locator("..").locator("dd"),
         ).toHaveText(displayed);

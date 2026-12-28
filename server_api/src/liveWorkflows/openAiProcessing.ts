@@ -4,6 +4,7 @@ import { getOpenAiCacheWriteInTokens } from "@policysynth/agents/aiModels/openAi
 import type { ModelDefinition } from "./modelCatalog.js";
 import type { ProviderReply } from "./modelGateway.js";
 import { workflowProviderTimeoutMs } from "./runner/modelLimits.js";
+import { workflowDispatcher } from "./workflowDispatcher.js";
 
 const count = z.number().int().nonnegative().safe();
 const responseSchema = z.object({
@@ -81,6 +82,8 @@ export async function generateOpenAiProcessing(
     baseURL: "https://api.openai.com/v1",
     maxRetries: 0,
     timeout: workflowProviderTimeoutMs,
+    fetch: globalThis.fetch,
+    fetchOptions: { dispatcher: workflowDispatcher(workflowProviderTimeoutMs) },
   });
   const response = await client.responses
     .create({
