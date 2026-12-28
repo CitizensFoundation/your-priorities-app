@@ -245,6 +245,11 @@ describe("votes started before signing in", () => {
 });
 
 describe("confirmed votes", () => {
+  function currentGroupVotes(limit: number) {
+    window.serverApi.isloggedin = async () => window.appUser.user!;
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: limit });
+  }
+
   it("keeps totals private and permits retry after 503, a network error and an unexpected response", async () => {
     const el = await actions();
     const up = el.shadowRoot!.querySelector<HTMLElement>(".up-vote-icon")!;
@@ -303,6 +308,7 @@ describe("confirmed votes", () => {
 
   for (const success of [true, false]) {
     it(`shows a limited group's pending vote on all its controls until ${success ? "confirmation" : "failure"}`, async () => {
+      currentGroupVotes(2);
       const limited = (id: number) => {
         const post = idea(id);
         post.Group.configuration.maxNumberOfGroupVotes = 2;
@@ -344,6 +350,7 @@ describe("confirmed votes", () => {
   }
 
   it("serializes a limited group's last vote and synchronizes duplicate views and cached records", async () => {
+    currentGroupVotes(1);
     const one = idea();
     const two = idea(44);
     const cached = idea();
@@ -377,7 +384,62 @@ describe("confirmed votes", () => {
     expect(requests).to.equal(3);
   });
 
+  it("uses current permissions, session and allowance for online votes and releases failed checks", async () => {
+    const post = idea();
+    post.Group.configuration.maxNumberOfGroupVotes = 2;
+    const el = await actions(post);
+    let session = user();
+    let settings: YpGroupConfiguration = { canVote: false };
+    window.serverApi.isloggedin = async () => session;
+    window.serverApi.getGroupConfiguration = async () => settings;
+    const writes: string[] = [];
+    window.fetch = async (_, options) => {
+      writes.push(options!.method!);
+      return Response.json(vote());
+    };
+    await el.generateEndorsement(1);
+    settings = { canVote: true, hideDownVoteForPost: true };
+    await el.generateEndorsement(-1);
+    settings = { canVote: true, maxNumberOfGroupVotes: "1" };
+    session = user(account + 1);
+    await el.generateEndorsement(1);
+    session = { id: account } as YpUserData;
+    await el.generateEndorsement(1);
+    session = user();
+    session.Endorsements = [{ ...vote(44).endorsement, group_id: 8 }];
+    await el.generateEndorsement(1);
+    expect(writes).to.eql([]);
+    expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(1);
+    expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("pendingLimit");
+    // A confirmed online vote should also remove the matching saved revision.
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    settings = { canVote: true, maxNumberOfGroupVotes: null };
+    await el.generateEndorsement(1);
+    expect(writes).to.eql(["POST"]);
+    expect(offline.pending()).to.be.empty;
+    expect(el.isEndorsed).to.be.true;
+  });
+
+  it("does not repeat an online vote or undo another tab's new selection", async () => {
+    const post = idea();
+    post.Group.configuration.maxNumberOfGroupVotes = 1;
+    const el = await actions(post);
+    const session = user();
+    window.serverApi.isloggedin = async () => session;
+    window.serverApi.getGroupConfiguration = async () => post.Group.configuration;
+    let writes = 0;
+    window.fetch = async () => { writes++; return Response.json(vote()); };
+    session.Endorsements = [{ ...vote().endorsement, group_id: 8 }];
+    await el.generateEndorsement(1);
+    expect(el.isEndorsed).to.equal(true);
+    session.Endorsements = [{ ...vote(43, -1).endorsement, group_id: 8 }];
+    await el.generateEndorsement(1);
+    expect(el.isOpposed).to.equal(true);
+    expect(writes).to.equal(0);
+  });
+
   it("lets voters remove an existing negative vote when positive votes are exhausted", async () => {
+    currentGroupVotes(1);
     const post = idea();
     post.Group.configuration.maxNumberOfGroupVotes = 1;
     window.appUser.updateEndorsementForPost(44, { ...vote(44).endorsement, group_id: 8 });

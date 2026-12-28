@@ -4,6 +4,7 @@ import {
   groupVoteLimit, isConfirmedVote, voteBlockedByLimit, votePending,
 } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
+import { checkVote, withOnlineGroupVote } from "../yp-app/YpOffline.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -103,7 +104,7 @@ export class YpPostActions extends YpBaseElement {
   private get pending() {
     const userId = window.appUser?.user?.id;
     return !!userId && !!this.post && votePending(userId, this.post.id,
-      this.maxNumberOfGroupVotes ? this.post.group_id : undefined);
+      this.maxNumberOfGroupVotes !== 0 ? this.post.group_id : undefined);
   }
 
   private votePendingChanged = ({ detail }: CustomEvent<PendingVoteChange>) => {
@@ -598,14 +599,17 @@ export class YpPostActions extends YpBaseElement {
       return;
     }
     const ownerId = user.user.id;
-    const release = claimVote(ownerId, post.id, this.maxNumberOfGroupVotes ? post.group_id : undefined);
+    const signal = this.connectionSignal;
+    const groupId = post.group_id;
+    const limited = this.maxNumberOfGroupVotes !== 0;
+    const release = claimVote(ownerId, post.id, limited ? groupId : undefined);
     if (!release) return;
-    const current = () => user.user?.id === ownerId && post === this.post;
+    const current = () => user.user?.id === ownerId && post === this.post && post.group_id === groupId;
     const method = this.endorseValue === value ? "DELETE" : "POST";
     this.voteMessage = undefined;
     try {
       const fingerprint = loginFingerprint ?? await user.getBrowserFingerprintData("endorsement");
-      if (!current() || !this.isConnected) return;
+      if (signal.aborted || !current() || !this.isConnected) return;
       const body = { post_id: post.id, value, ...fingerprint };
       const offline = window.appGlobals.offline;
       if (!navigator.onLine) {
@@ -621,14 +625,33 @@ export class YpPostActions extends YpBaseElement {
       const earlier = offline?.pending().find(
         item => item.kind === "vote" && item.targetId === post.id
       );
-      const result = await window.serverApi.endorsePost(post.id, method, body);
-      if (user.user?.id !== ownerId) return;
-      if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
-        if (current()) this.voteMessage = "voteFailed";
-        return;
-      }
-      confirmVote(result, post);
-      if (earlier) await offline.discard(earlier);
+      const send = async (settings?: YpGroupConfiguration) => {
+        if (settings) {
+          const reason = checkVote({ targetId: post.id, groupId, method }, value, settings);
+          // Never toggle a vote that another tab already made or changed.
+          if (reason === "recorded") return true;
+          if (reason) {
+            this.voteMessage = reason === "limit" ? "pendingLimit" : "voteFailed";
+            return false;
+          }
+        }
+        const result = await window.serverApi.endorsePost(post.id, method, body);
+        if (user.user?.id !== ownerId) return false;
+        if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
+          if (current()) this.voteMessage = "voteFailed";
+          return false;
+        }
+        confirmVote(result, post);
+        return true;
+      };
+      const confirmed = limited
+        ? await withOnlineGroupVote({
+            ownerId, groupId, postId: post.id, signal,
+            current: () => current() && this.isConnected && !this.allDisabled && !this.votingDisabled,
+          }, send)
+        : await send();
+      // Discard acquires the group lock itself and checks the exact revision.
+      if (confirmed && earlier) await offline.discard(earlier);
     } catch {
       if (current()) this.voteMessage = "voteFailed";
     } finally {

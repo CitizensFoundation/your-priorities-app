@@ -19,7 +19,7 @@ import { LazyViews } from "../common/LazyViews.js";
 import "../common/yp-emoji-selector.js";
 
 import { claimVote, groupVoteLimit, type PendingVoteChange, registerAuthorEndorsement, votePending } from "./endorsement.js";
-import { checkIdeaSubmission, groupVoteLockName } from "../yp-app/YpOffline.js";
+import { checkIdeaSubmission, withOnlineGroupVote } from "../yp-app/YpOffline.js";
 import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
@@ -1328,45 +1328,18 @@ export class YpPostEdit extends YpEditBase {
   private async submitWithAuthorVote(form: YpForm, ownerId: number, groupId: number) {
     const release = claimVote(ownerId, undefined, groupId);
     if (!release) return false;
-    const appUser = window.appUser;
-    const account = appUser.user;
-    const signal = this.connectionSignal;
-    const current = () => !signal.aborted && this.isConnected && this.new && this.group?.id === groupId &&
-      this.activeUploads === 0 && this.formElement === form && appUser.user === account &&
-      window.appUser === appUser && account?.id === ownerId && navigator.onLine;
-    const send = async () => {
-      if (!current()) return false;
-      // Another tab may have used the last vote while we waited for the lock.
-      const check = appUser.trackEndorsementChanges();
-      try {
-        const [session, settings] = await Promise.all([
-          window.serverApi.isloggedin(),
-          window.serverApi.getGroupConfiguration(groupId, true),
-        ]);
-        if (!current()) return false;
-        if (session?.id !== ownerId || !Array.isArray(session.Endorsements)) {
-          this._showErrorDialog(this.t("submissionFailed"));
-          return false;
-        }
-        appUser.reconcileEndorsements(session, undefined, undefined, check.changed);
+    const current = () => this.isConnected && this.new && this.group?.id === groupId &&
+      this.activeUploads === 0 && this.formElement === form;
+    try {
+      return await withOnlineGroupVote({ ownerId, groupId, signal: this.connectionSignal, current }, async settings => {
         const reason = checkIdeaSubmission(groupId, settings);
         if (reason) {
           this._showErrorDialog(this.t(reason === "limit" ? "pendingIdeaLimit" :
             reason === "closed" ? "pendingRestricted" : "submissionFailed"));
           return false;
         }
-      } finally {
-        check.stop();
-      }
-      return current() && form.submit();
-    };
-    try {
-      return navigator.locks
-        ? await navigator.locks.request(groupVoteLockName(ownerId, groupId), { signal }, send)
-        : await send();
-    } catch (error) {
-      if (signal.aborted) return false;
-      throw error;
+        return form.submit();
+      });
     } finally {
       release();
     }

@@ -1872,6 +1872,53 @@ for (const first of ["post", "vote"] as const) {
   });
 }
 
+for (const ideaFirst of [true, false]) {
+  test(`online votes and pending ideas share the last vote across tabs with the ${ideaFirst ? "idea" : "vote"} first`, async t => {
+    const site = await fixture(t);
+    const { page, state } = site;
+    state.userId = 7;
+    state.group.configuration.maxNumberOfGroupVotes = "1";
+    await site.go("/group/1", ".up-vote-icon");
+    await signedIn(page);
+    const other = await site.newPage();
+    await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
+    await signedIn(other);
+    const draft = await other.evaluate(() => {
+      const queue = window.appGlobals.offline;
+      queue.save({ kind: "post", method: "POST", targetId: 1, summary: "Draft", body: "name=Draft" }, 7);
+      return queue.pending()[0];
+    });
+    await page.bringToFront();
+    const postPath = "/api/pending/posts/1";
+    const votePath = "/api/posts/41/endorse";
+    const path = ideaFirst ? postPath : votePath;
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const send = () => other.evaluate(item => window.appGlobals.offline.send(item), draft);
+    const vote = () => page.evaluate(() => window.findYP<YpPostActions>("yp-post-actions")
+      .find(control => control.post.id === 41 && !control.onlyShowDebate)!.generateEndorsement(1));
+    const issued = (ideaFirst ? other : page).waitForRequest(req => new URL(req.url()).pathname === path);
+    const first = ideaFirst ? send() : vote();
+    let second!: ReturnType<typeof send> | ReturnType<typeof vote>;
+    try {
+      await issued;
+      second = ideaFirst ? vote() : send();
+      await page.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
+        lock => lock.name?.startsWith("yp-pending-")), { timeout: 4000 });
+    } finally {
+      hold.resolve();
+    }
+    assert.deepEqual(await Promise.all([first, second]), ideaFirst ? ["sent", undefined] : [undefined, "limit"]);
+    assert.equal(state.votes.size, 1);
+    assert.deepEqual(state.requests.filter(r => [postPath, votePath].includes(r.url)).map(r => r.url), [path]);
+    assert.deepEqual(await other.evaluate(() => window.appGlobals.offline.pending()), ideaFirst ? [] : [draft]);
+    assert.deepEqual(await page.evaluate(() => {
+      const control = window.findYP<YpPostActions>("yp-post-actions").find(item => item.post.id === 41)!;
+      return [window.appUser.groupCurrentVoteCountIndex[1], control.isEndorsed, control.votingStateDisabled];
+    }), [1, !ideaFirst, ideaFirst]);
+  });
+}
+
 test("two tabs cannot spend the last group vote twice while reviewing offline work", async t => {
   const site = await fixture(t);
   const { page, state } = site;

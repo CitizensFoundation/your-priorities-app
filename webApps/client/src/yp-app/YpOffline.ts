@@ -49,9 +49,50 @@ function validSettings(settings: unknown): settings is YpGroupConfiguration {
     !("error" in settings && settings.error) && !("isError" in settings && settings.isError);
 }
 
-// Online creation and replay must use the same per-account group lock.
 export function groupVoteLockName(ownerId: number, groupId: number) {
   return `${prefix}${ownerId}-group-${groupId}`;
+}
+
+// Hold the same lock as pending submissions from the fresh allowance read
+// through the confirmed write. A queued action may outlive its view or account.
+export async function withOnlineGroupVote(
+  { ownerId, groupId, postId, signal, current }: {
+    ownerId: number; groupId: number; postId?: number; signal: AbortSignal; current: () => boolean;
+  },
+  submit: (settings: YpGroupConfiguration, active: () => boolean) => Promise<boolean>
+) {
+  const appUser = window.appUser;
+  const account = appUser.user;
+  const active = () => !signal.aborted && navigator.onLine && window.appUser === appUser &&
+    appUser.user === account && account?.id === ownerId && current();
+  const send = async () => {
+    if (!active()) return false;
+    const check = appUser.trackEndorsementChanges();
+    let settings: YpGroupConfiguration;
+    try {
+      const [session, configuration] = await Promise.all([
+        window.serverApi.isloggedin(),
+        window.serverApi.getGroupConfiguration(groupId, true),
+      ]);
+      if (!active()) return false;
+      if (session?.id !== ownerId || !Array.isArray(session.Endorsements) || !validSettings(configuration)) {
+        throw new Error("Could not verify group vote allowance");
+      }
+      settings = configuration;
+      appUser.reconcileEndorsements(session, postId, groupId, check.changed);
+    } finally {
+      check.stop();
+    }
+    return active() && submit(settings, active);
+  };
+  try {
+    return navigator.locks
+      ? await navigator.locks.request(groupVoteLockName(ownerId, groupId), { signal }, send)
+      : await send();
+  } catch (error) {
+    if (signal.aborted) return false;
+    throw error;
+  }
 }
 
 export function checkIdeaSubmission(groupId: number, settings: unknown) {
@@ -72,11 +113,13 @@ function checkPoint(item: YpPendingSubmission, settings: unknown): SendResult | 
   return undefined;
 }
 
-function checkVote(item: YpPendingSubmission, user: YpUserData, settings: unknown): SendResult | undefined {
-  const value = JSON.parse(item.body).value;
+export function checkVote(
+  item: Pick<YpPendingAction, "targetId" | "groupId" | "method">,
+  value: number, settings: unknown, hasSnapshot = true
+): SendResult | undefined {
   const existing = window.appUser.endorsementPostsIndex[item.targetId];
   if (item.method === "DELETE") {
-    if (user.Endorsements && !existing?.value) return "recorded";
+    if (hasSnapshot && !existing?.value) return "recorded";
     if (existing && existing.value !== value) return "changed";
   } else if (existing?.value === value) return "recorded";
 
@@ -260,7 +303,8 @@ export class YpOffline extends YpCodeBase {
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
       }
       const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
-        : item.kind === "point" ? checkPoint(item, settings) : checkVote(item, user, settings);
+        : item.kind === "point" ? checkPoint(item, settings)
+        : checkVote(item, JSON.parse(item.body).value, settings, !!user.Endorsements);
       if (restriction) return restriction;
     } finally {
       check?.stop();
