@@ -97,6 +97,22 @@ export async function startFixture() {
       }
       if (path === "/api/notifications") return json(res, { notifications: [], unseenCount: 0 });
       if (path.endsWith("/pages") || path.endsWith("/my_domains")) return json(res, []);
+      if (path === "/api/allOurIdeas/1") return json(res, {
+        question: { id: 17, name: "Which improvement comes first?", appearance_id: "pair-101",
+          votes_count: 12, visitor_votes: 2 },
+        prompt: { id: 101, left_choice_id: 1, right_choice_id: 2,
+          left_choice_text: "Add a crossing", right_choice_text: "Plant trees" },
+      });
+      if (path === "/api/allOurIdeas/1/choices/17/throughGroup") return json(res, []);
+      const comparison = path.match(/^\/api\/allOurIdeas\/1\/questions\/17\/prompts\/(\d+)\/(votes|skips)$/);
+      if (comparison && req.method === "POST") {
+        const next = Number(comparison[1]) + 1;
+        return json(res, {
+          prompt_id: next, appearance_lookup: next + 1000,
+          newleft: JSON.stringify({ content: "Better lighting" }), left_choice_id: 3,
+          newright: "Build a cycle lane", right_choice_id: 4,
+        });
+      }
       if (path === "/api/groups/1") return json(res, { group, hasNonOpenPosts: false });
       if (path === "/api/groups/1/configuration") return json(res, group.configuration);
       if (path === "/api/groups/1/post_locations") return json(res, [{

@@ -114,6 +114,9 @@ export class AoiSurvey extends YpBaseElement {
 
   private surveyRequest = 0;
   @state() private surveyFailed = false;
+  @state() private votePending = false;
+  @state() private voteFailed = false;
+  @state() private showVoteSpinner = false;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -125,6 +128,8 @@ export class AoiSurvey extends YpBaseElement {
   async getEarl() {
     const request = ++this.surveyRequest;
     const id = this.collectionId;
+    this.earl = undefined;
+    this.votePending = this.voteFailed = this.showVoteSpinner = false;
     this.surveyFailed = false;
     window.aoiAppGlobals.activity("Survey - fetch start");
     try {
@@ -249,7 +254,6 @@ export class AoiSurvey extends YpBaseElement {
   ): void {
     super.updated(changedProperties);
     if (changedProperties.has("collectionId") && this.collectionId) {
-      this.earl = undefined;
       this.pageIndex = PagesTypes.Introduction;
       this.totalNumberOfVotes = 0;
       void this.getEarl();
@@ -448,17 +452,57 @@ export class AoiSurvey extends YpBaseElement {
     }
   }
 
-  updateappearanceLookup(event: CustomEvent) {
-    this.appearanceLookup = event.detail.appearanceLookup;
-    this.currentPromptId = event.detail.promptId;
-    this.currentLeftAnswer = event.detail.leftAnswer;
-    this.currentRightAnswer = event.detail.rightAnswer;
+  private async submitVote(event: CustomEvent<AoiVoteData>) {
+    const { direction, prompt_id, appearance_lookup, time_viewed } = event.detail;
+    if (!this.isConnected || this.pageIndex !== PagesTypes.Voting || this.surveyClosed ||
+        this.votePending || prompt_id == null || prompt_id !== this.currentPromptId ||
+        appearance_lookup !== this.appearanceLookup || !direction) return;
 
-    if (event.detail.direction === "skip") return;
-    this.totalNumberOfVotes++;
-    this.question.votes_count++;
-
-    this.sendVoteAnalytics();
+    // The Voting tab can be removed and recreated while this write is pending.
+    // Only a different survey or prompt can make the confirmation obsolete.
+    const { surveyRequest, collectionId, question } = this;
+    const current = () => this.isConnected && surveyRequest === this.surveyRequest &&
+      this.collectionId === collectionId && this.question === question &&
+      this.currentPromptId === prompt_id && this.appearanceLookup === appearance_lookup;
+    this.votePending = true;
+    this.voteFailed = false;
+    const spinner = setTimeout(() => {
+      if (current()) this.showVoteSpinner = true;
+    }, 1000);
+    try {
+      const result = await window.aoiServerApi.postVote(
+        collectionId, question.id, prompt_id, this.language,
+        { direction, prompt_id, appearance_lookup, time_viewed }, direction
+      );
+      if (!current()) return;
+      if (result?.prompt_id == null || typeof result.newleft !== "string" ||
+          typeof result.newright !== "string" ||
+          (result.question_id != null && Number(result.question_id) !== question.id)) {
+        this.voteFailed = true;
+        return;
+      }
+      this.currentLeftAnswer = surveyAnswer(result.newleft, result.left_choice_id);
+      this.currentRightAnswer = surveyAnswer(result.newright, result.right_choice_id);
+      this.appearanceLookup = result.appearance_lookup;
+      this.currentPromptId = result.prompt_id;
+      if (direction !== "skip") {
+        this.question = {
+          ...question,
+          visitor_votes: (question.visitor_votes || 0) + 1,
+          votes_count: (question.votes_count || 0) + 1,
+        };
+        this.totalNumberOfVotes++;
+        this.sendVoteAnalytics();
+      }
+    } catch {
+      if (current()) this.voteFailed = true;
+    } finally {
+      clearTimeout(spinner);
+      if (surveyRequest === this.surveyRequest) {
+        this.votePending = false;
+        this.showVoteSpinner = false;
+      }
+    }
   }
 
   renderIntroduction() {
@@ -530,7 +574,10 @@ export class AoiSurvey extends YpBaseElement {
             .rightAnswer="${this.currentRightAnswer}"
             .promptId="${this.currentPromptId}"
             .appearanceLookup="${this.appearanceLookup}"
-            @update-appearance-lookup="${this.updateappearanceLookup}"
+            .votePending=${this.votePending}
+            .voteFailed=${this.voteFailed}
+            .spinnersActive=${this.showVoteSpinner}
+            @survey-vote=${this.submitVote}
           ></aoi-survey-voting>`);
         case PagesTypes.Results:
           return html`<aoi-survey-results

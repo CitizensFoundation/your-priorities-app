@@ -1,7 +1,6 @@
 import { css, html, nothing, PropertyValueMap } from "lit";
-import { surveyAnswer } from "./survey-answer.js";
 import "../../yp-magic-text/yp-magic-text.js";
-import { property, customElement, state } from "lit/decorators.js";
+import { property, customElement } from "lit/decorators.js";
 
 import { YpBaseElement } from "../../common/yp-base-element.js";
 import { YpMediaHelpers } from "../../common/YpMediaHelpers.js";
@@ -48,6 +47,12 @@ export class AoiSurveyVoting extends YpBaseElement {
   voteCount = 0;
 
   @property({ type: Boolean })
+  votePending = false;
+
+  @property({ type: Boolean })
+  voteFailed = false;
+
+  @property({ type: Boolean })
   spinnersActive = false;
 
   @property({ type: Object })
@@ -78,8 +83,9 @@ export class AoiSurveyVoting extends YpBaseElement {
   override async connectedCallback() {
     super.connectedCallback();
     this.setupBootListener();
-    this.spinnersActive = false;
-    this.fire("needs-new-earl");
+    if (this.hasUpdated) {
+      this.fireGlobal("set-ids", { questionId: this.question?.id, promptId: this.promptId });
+    }
     window.appGlobals.activity("Voting - open");
     this.resetTimer();
     this.installMediaQueryWatcher(`(max-width: 800px)`, (matches) => {
@@ -93,8 +99,6 @@ export class AoiSurveyVoting extends YpBaseElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
-    ++this.voteRequest;
-    this.votePending = this.spinnersActive = false;
     window.appGlobals.activity("Voting - close");
     this.fireGlobal("set-ids", {
       questionId: this.question?.id,
@@ -140,60 +144,24 @@ export class AoiSurveyVoting extends YpBaseElement {
     );
   }
 
-  private voteRequest = 0;
-  @state() private votePending = false;
-  @state() private voteFailed = false;
-
-  async voteForAnswer(direction: "left" | "right" | "skip") {
+  voteForAnswer(direction: "left" | "right" | "skip") {
     if (this.votePending || !this.isConnected || this.promptId == null) return;
-    const { question, promptId, groupId } = this;
-    const request = ++this.voteRequest;
-    const isCurrent = () => request === this.voteRequest && this.isConnected &&
-      this.groupId === groupId && this.question === question && this.promptId === promptId;
-    this.votePending = true;
-    this.voteFailed = false;
     window.appGlobals.activity(`Voting - ${direction}`);
-    const data: AoiVoteData = {
+    void this.animateButtons(direction);
+    this.fire("survey-vote", {
       time_viewed: Date.now() - (this.timer || 0),
-      prompt_id: promptId, direction,
-      appearance_lookup: this.appearanceLookup,
-    };
-    const spinner = setTimeout(() => {
-      if (isCurrent()) this.spinnersActive = true;
-    }, 1000);
-    try {
-      void this.animateButtons(direction);
-      const result = await window.aoiServerApi.postVote(
-        groupId, question.id, promptId, this.language, data, direction
-      );
-      if (!isCurrent()) return;
-      if (result?.prompt_id == null || typeof result.newleft !== "string" ||
-          typeof result.newright !== "string") {
-        this.voteFailed = true;
-        return;
-      }
-      this.leftAnswer = surveyAnswer(result.newleft, result.left_choice_id);
-      this.rightAnswer = surveyAnswer(result.newright, result.right_choice_id);
-      this.promptId = result.prompt_id;
-      this.appearanceLookup = result.appearance_lookup;
+      prompt_id: this.promptId, direction, appearance_lookup: this.appearanceLookup,
+    } satisfies AoiVoteData);
+  }
 
-      if (direction !== "skip") question.visitor_votes = (question.visitor_votes || 0) + 1;
-      this.fire("update-appearance-lookup", {
-        direction, appearanceLookup: this.appearanceLookup, promptId: this.promptId,
-        leftAnswer: this.leftAnswer, rightAnswer: this.rightAnswer,
-      });
-      this.fireGlobal("set-ids", { questionId: question.id, promptId: this.promptId });
+  override updated(changed: Map<PropertyKey, unknown>) {
+    super.updated(changed);
+    if (!this.isConnected) return;
+    if (changed.has("promptId") || changed.has("appearanceLookup")) {
+      this.fireGlobal("set-ids", { questionId: this.question.id, promptId: this.promptId });
       this.resetTimer();
-    } catch {
-      if (isCurrent()) this.voteFailed = true;
-    } finally {
-      clearTimeout(spinner);
-      if (request === this.voteRequest) {
-        this.votePending = false;
-        this.spinnersActive = false;
-        this.removeAndInsertFromLeft();
-      }
     }
+    if (changed.get("votePending") && !this.votePending) this.removeAndInsertFromLeft();
   }
 
   async setLabelOnMdButton() {

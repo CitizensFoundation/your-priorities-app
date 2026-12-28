@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { after, before, test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Browser, Page } from "puppeteer-core";
+import type { AoiSurvey } from "../../src/allOurIdeas/aoi-survey.js";
+import type { AoiSurveyVoting } from "../../src/allOurIdeas/survey/aoi-survey-voting.js";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
 import type { YpMediaRecorder } from "../../src/yp-media-recorder/yp-media-recorder.js";
 import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
@@ -539,6 +541,56 @@ test("rating an idea keeps both debate drafts through adding and removing the sc
     return [cache.getPostFromCache(41).counter_points, cache.currentPostListForGroup[1][0].counter_points];
   }), [1, 1]);
 });
+
+for (const returnEarly of [false, true]) {
+  const timing = returnEarly ? "before" : "after";
+  test(`a survey vote survives Results when returning to Voting ${timing} confirmation`, async t => {
+    const { page, state, go } = await fixture(t, 1280, 920);
+    state.userId = 7;
+    Object.assign(state.group.configuration, {
+      groupType: 1, allOurIdeas: { earl: { active: true, configuration: { hide_analysis: true } } },
+    });
+    await go("/group/1", "aoi-survey-intro");
+    await signedIn(page);
+    await click(page, "#votingTab");
+    await waitFor(page, "#leftAnswerButton");
+    const path = "/api/allOurIdeas/1/questions/17/prompts/101/votes";
+    const release = Promise.withResolvers<void>();
+    state.holdResponses.set(path, release.promise);
+    const vote = page.waitForRequest(request => new URL(request.url()).pathname === path, { timeout: 5000 });
+    try {
+      await click(page, "#leftAnswerButton");
+      await vote;
+      await click(page, "#resultsTab");
+      await waitFor(page, "aoi-survey-results");
+      assert.equal(await page.evaluate(() => window.findYP("aoi-survey-voting").length), 0);
+      if (returnEarly) {
+        await click(page, "#votingTab");
+        await waitFor(page, "#leftAnswerButton");
+        assert.equal(await page.evaluate(() => window.findYP("#leftAnswerButton, #rightAnswerButton")
+          .every(button => button.hasAttribute("disabled"))), true);
+      }
+    } finally {
+      release.resolve();
+    }
+    await page.waitForFunction(() => window.findYP<AoiSurvey>("aoi-survey")[0].currentPromptId === 102,
+      { timeout: 5000 });
+    if (!returnEarly) await click(page, "#votingTab");
+    await waitFor(page, "#leftAnswerButton:not([disabled])");
+    assert.deepEqual(await page.evaluate(() => {
+      const survey = window.findYP<AoiSurvey>("aoi-survey")[0];
+      const voting = window.findYP<AoiSurveyVoting>("aoi-survey-voting")[0];
+      return [survey.totalNumberOfVotes, survey.question.votes_count, survey.question.visitor_votes,
+        voting.promptId, voting.appearanceLookup, voting.leftAnswer?.content, voting.rightAnswer?.content];
+    }), [1, 13, 3, 102, 1102, "Better lighting", "Build a cycle lane"]);
+    await click(page, "#rightAnswerButton");
+    await page.waitForFunction(() => window.findYP<AoiSurvey>("aoi-survey")[0].currentPromptId === 103);
+    assert.deepEqual(state.requests.filter(row => row.url.includes("/prompts/")).map(row => {
+      const { prompt_id, appearance_lookup, direction } = JSON.parse(row.body);
+      return [prompt_id, appearance_lookup, direction];
+    }), [[101, "pair-101", "left"], [102, 1102, "right"]]);
+  });
+}
 
 for (const fromList of [true, false]) {
   const route = fromList ? "opening the idea" : "returning to the group";
