@@ -85,6 +85,7 @@ export class AcActivities extends YpBaseElementWithLogin {
 
   _moreToLoad = false;
   private feedGeneration = 0;
+  private fillOnConnect = false;
   private latestRequest = 0;
   private readonly feedLayout = flow();
   @state() private loadFailed?: "older" | "newer";
@@ -386,6 +387,13 @@ export class AcActivities extends YpBaseElementWithLogin {
         this.userId = this.collectionId;
         break;
     }
+    if (this.fillOnConnect) {
+      this.fillOnConnect = false;
+      const generation = this.feedGeneration;
+      void this.updateComplete.then(() => {
+        if (generation === this.feedGeneration) void this._loadMoreData();
+      });
+    }
   }
 
   override disconnectedCallback() {
@@ -530,6 +538,11 @@ export class AcActivities extends YpBaseElementWithLogin {
 
   async _loadMoreData() {
     if (!this.url || !this._moreToLoad) return;
+    if (!this.isConnected) {
+      // A short page may need more items. Wait for the cached feed to reopen.
+      this.fillOnConnect = true;
+      return;
+    }
     this._moreToLoad = false;
     await this.fetchActivities(false);
   }
@@ -544,7 +557,8 @@ export class AcActivities extends YpBaseElementWithLogin {
     const query = newData ? "afterDate" : "beforeDate";
     const url = previous ? `${this.url}?${query}=${encodeURIComponent(previous)}` : this.url!;
     const request = newData ? ++this.latestRequest : undefined;
-    const isCurrent = () => this.isConnected && generation === this.feedGeneration &&
+    // A cached page still owns this cursor and its retry state while detached.
+    const isCurrent = () => generation === this.feedGeneration &&
       (!newData || request === this.latestRequest);
     try {
       const result = await window.serverApi.getAcActivities(url) as AcActivitiesResponse | null;
@@ -630,7 +644,7 @@ export class AcActivities extends YpBaseElementWithLogin {
     if (allowRecommendations) {
       const generation = this.feedGeneration;
       const results = await window.serverApi.getRecommendations(typeName, typeId);
-      if (generation !== this.feedGeneration || !this.isConnected) return;
+      if (generation !== this.feedGeneration) return;
       this.recommendedPosts = Array.isArray(results) ? results : [];
       this.noRecommendedPosts = !this.recommendedPosts?.length;
     } else {
@@ -670,7 +684,7 @@ export class AcActivities extends YpBaseElementWithLogin {
         void this._loadMoreData();
       }
     }
-    this.fireGlobal("yp-refresh-activities-scroll-threshold", {});
+    if (this.isConnected) this.fireGlobal("yp-refresh-activities-scroll-threshold", {});
   }
 
   scrollToItem(item: AcActivityData) {
