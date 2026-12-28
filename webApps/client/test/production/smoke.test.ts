@@ -318,6 +318,32 @@ test("a notification still downloading at sign-out never shows the previous acco
   assert.equal(await page.evaluate(() => window.findYP("ac-notification-toast").length), 0);
 });
 
+test("a failed SAML check leaves the login dialog open and defers the action until retry", async t => {
+  const { state, page, go } = await fixture(t);
+  await go("/group/1", ".up-vote-icon");
+  await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+  await page.evaluate(() => window.appUser.loginForNewPost(1, undefined));
+  await waitFor(page, "#loginDialog[open]");
+  await page.setOfflineMode(true);
+  try {
+    await page.waitForFunction(() => !navigator.onLine);
+    await page.evaluate(() => window.appUser.loginFromSaml());
+    assert.deepEqual(await page.evaluate(() => [
+      window.appUser.loggedIn(), window.appUser.loginForNewPostGroupId,
+      window.findYP("#loginDialog[open]").length, location.pathname,
+    ]), [false, 1, 1, "/group/1"]);
+  } finally {
+    await page.setOfflineMode(false);
+  }
+  await page.waitForFunction(() => navigator.onLine);
+  state.userId = 7;
+  await page.evaluate(() => window.appUser.loginFromSaml());
+  await signedIn(page);
+  await waitFor(page, "yp-post-edit");
+  assert.equal(new URL(page.url()).pathname, "/group/1/new_post");
+  assert.equal(await page.evaluate(() => window.appUser.loginForNewPostGroupId), null);
+});
+
 test("login and ratings dialogs load when requested and release the loading status", async t => {
   const site = await fixture(t);
   const { page, state } = site;

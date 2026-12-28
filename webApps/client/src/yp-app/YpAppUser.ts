@@ -12,6 +12,12 @@ import { YpPostRatingsInfo } from "../yp-rating/yp-post-ratings-info.js";
 import { YpPointActions } from "../yp-point/yp-point-actions.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 
+function isSessionUser(user: YpUserData | void): user is YpUserData {
+  return !!user && typeof user === "object" && !user.notLoggedIn &&
+    Number.isSafeInteger(user.id) && user.id > 0 && typeof user.name === "string" && !!user.name.trim() &&
+    !("error" in user && user.error) && !("isError" in user && user.isError);
+}
+
 export class YpAppUser extends YpCodeBase {
   serverApi: YpServerApi;
 
@@ -472,7 +478,7 @@ export class YpAppUser extends YpCodeBase {
     });
   }
 
-  setLoggedInUser(user: YpUserData) {
+  setLoggedInUser(user: YpUserData, loginMethod = this.lastLoginMethod) {
     this.loginCheckToken++;
     this.user = user;
     this.fireGlobal("yp-logged-in", this.user);
@@ -485,7 +491,7 @@ export class YpAppUser extends YpCodeBase {
     window.appGlobals.analytics.sendLoginAndSignup(
       user.id,
       "Login Success",
-      this.lastLoginMethod ? this.lastLoginMethod : "Email"
+      loginMethod || "Email"
     );
     this.lastLoginMethod = undefined;
     if (user && user.profile_data && user.profile_data.isAnonymousUser) {
@@ -567,8 +573,10 @@ export class YpAppUser extends YpCodeBase {
 
   async pollForLogin() {
     if (this.pollingStartedAt) {
+      const startedAt = this.pollingStartedAt;
       const user = (await this.serverApi.isloggedin()) as YpUserData | void;
-      if (user && user.notLoggedIn === true && this.pollingStartedAt) {
+      if (this.pollingStartedAt !== startedAt) return;
+      if (user && user.notLoggedIn === true) {
         const timeSpent = Date.now() - this.pollingStartedAt;
         if (timeSpent < 5 * 60 * 1000) {
           setTimeout(() => {
@@ -577,15 +585,20 @@ export class YpAppUser extends YpCodeBase {
         } else {
           this.pollingStartedAt = undefined;
         }
-      } else if (user && user.name) {
-        this.fireGlobal("yp-logged-in-via-polling", user);
+      } else if (isSessionUser(user) && !user.profile_data?.isAnonymousUser) {
         this.cancelLoginPolling();
-        if (this.facebookPopupWindow) {
-          this.loginFromFacebook();
-        } else if (this.samlPopupWindow) {
-          this.loginFromSaml();
-        }
+        const verification = this.facebookPopupWindow ? this.loginFromFacebook()
+          : this.samlPopupWindow ? this.loginFromSaml() : undefined;
         this._closeAllPopups();
+        // The login dialog closes on this event. A popup still needs its
+        // final session check, which can fail after a successful poll.
+        const confirmed = verification ? await verification : user;
+        if (confirmed && (!verification || (confirmed === this.user && this.loggedIn()))) {
+          this.fireGlobal("yp-logged-in-via-polling", confirmed);
+        }
+      } else {
+        this.cancelLoginPolling();
+        this._setUserLoginSpinner();
       }
     } else {
       console.error("Unkown state in polling...");
@@ -604,19 +617,20 @@ export class YpAppUser extends YpCodeBase {
   loginFromFacebook() {
     this.cancelLoginPolling();
     this.lastLoginMethod = "Facebook";
-    this._completeExternalLogin(this.t("user.loggedInWithFacebook"));
+    return this._completeExternalLogin(this.t("user.loggedInWithFacebook"));
   }
 
   loginFromSaml() {
     this.cancelLoginPolling();
     this.lastLoginMethod = "Saml2";
-    this._completeExternalLogin(this.t("user.loggedInWithSaml"));
+    return this._completeExternalLogin(this.t("user.loggedInWithSaml"));
   }
 
   _completeExternalLogin(fromString: string) {
     this.completeExternalLoginText = fromString;
-    this.checkLogin(true);
+    const verification = this.checkLogin(true);
     this._setUserLoginSpinner();
+    return verification;
   }
 
   checkLogin(forceRefresh = false) {
@@ -925,20 +939,19 @@ export class YpAppUser extends YpCodeBase {
   }
 
   async isloggedin(loginCheckToken = this.loginCheckToken) {
+    // A failed or superseded callback must not complete on a later refresh.
+    const externalLoginText = this.completeExternalLoginText;
+    const loginMethod = this.lastLoginMethod;
+    this.completeExternalLoginText = this.lastLoginMethod = undefined;
     const user = (await this.serverApi.isloggedin()) as YpUserData | void;
-
-    if (loginCheckToken !== this.loginCheckToken) {
-      return user;
-    }
+    if (loginCheckToken !== this.loginCheckToken) return;
 
     if (user && user.notLoggedIn === true) {
       this.removeUserSession();
-    } else if (
-      user &&
-      user.name &&
-      user.profile_data &&
-      user.profile_data.isAnonymousUser
-    ) {
+    } else if (!isSessionUser(user)) {
+      return;
+    } else if (user.profile_data?.isAnonymousUser) {
+      if (externalLoginText) return;
       setTimeout(() => {
         if (loginCheckToken !== this.loginCheckToken) return;
         if (window.appGlobals.currentAnonymousGroup) {
@@ -947,67 +960,36 @@ export class YpAppUser extends YpCodeBase {
           window.appGlobals.setAnonymousUser(user);
         }
       }, 500);
-    } else if (user && user.name) {
-      this.setLoggedInUser(user);
+    } else {
+      this.setLoggedInUser(user, loginMethod);
     }
 
-    if (user && user.missingEmail) {
+    if (user.missingEmail) {
       // TODO: Remove any
       window.appDialogs.getDialogAsync("missingEmail", (dialog: any) => {
         dialog.open(user.loginProvider);
       });
-    } else if (
-      user &&
-      user.profile_data &&
-      user.profile_data.saml_show_confirm_email_completed === false
-    ) {
+    } else if (user.profile_data?.saml_show_confirm_email_completed === false) {
       // TODO: Remove any
       window.appDialogs.getDialogAsync("missingEmail", (dialog: any) => {
         dialog.open(user.loginProvider, true, user.email);
       });
     }
 
-    setTimeout(() => {
-      if (
-        this.lastLoginMethod === "Saml2" ||
-        this.lastLoginMethod === "Facebook"
-      ) {
-        this._checkRegistrationAnswers((user as YpUserData)!);
-      }
-    }, 250);
+    window.appGlobals.currentSamlDeniedMessage = user.customSamlDeniedMessage || undefined;
+    window.appGlobals.currentSamlLoginMessage = user.customSamlLoginMessage || undefined;
+    window.appGlobals.currentForceSaml = !!user.forceSecureSamlLogin;
 
-    if (user) {
-      if (user.customSamlDeniedMessage) {
-        window.appGlobals.currentSamlDeniedMessage =
-          user.customSamlDeniedMessage;
-      } else {
-        window.appGlobals.currentSamlDeniedMessage = undefined;
-      }
-
-      if (user.customSamlLoginMessage) {
-        window.appGlobals.currentSamlLoginMessage = user.customSamlLoginMessage;
-      } else {
-        window.appGlobals.currentSamlLoginMessage = undefined;
-      }
-
-      if (user.forceSecureSamlLogin) {
-        window.appGlobals.currentForceSaml = true;
-      } else {
-        window.appGlobals.currentForceSaml = false;
-      }
-    }
-
-    if (this.completeExternalLoginText) {
-      const completeExternalLoginText =
-        this.completeExternalLoginText === this.t("user.loggedInWithSaml") &&
-        user &&
-        (user as YpUserData).name
-          ? this.t("user.loginCompleteFor") + " " + (user as YpUserData).name
-          : this.completeExternalLoginText;
-      window.appGlobals.notifyUserViaToast(completeExternalLoginText);
+    if (externalLoginText && user === this.user && this.loggedIn()) {
+      const text = loginMethod === "Saml2"
+        ? this.t("user.loginCompleteFor") + " " + user.name
+        : externalLoginText;
+      window.appGlobals.notifyUserViaToast(text);
       this._closeUserLogin();
-      this.completeExternalLoginText = undefined;
       this._checkLoginForParameters();
+      setTimeout(() => {
+        if (this.user === user && this.loggedIn()) this._checkRegistrationAnswers(user);
+      }, 250);
     }
 
     return user;

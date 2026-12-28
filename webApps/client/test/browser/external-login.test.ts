@@ -1,0 +1,129 @@
+import { expect, waitUntil } from "@open-wc/testing/pure";
+import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
+import { YpServerApi } from "../../src/common/YpServerApi.js";
+
+class LoginProbe extends YpAppUser {
+  override _setupBrowserFingerprint() {}
+  override _setUserLoginSpinner() {}
+  override _closeUserLogin() { this.closed++; }
+  override _checkRegistrationAnswers(user: YpUserData) { this.registrations.push(user); }
+  closed = 0;
+  registrations: YpUserData[] = [];
+}
+
+const originalFetch = window.fetch;
+const identity = { id: 7, name: "Alex", profile_data: {} };
+const lost = async () => { throw new TypeError("Connection lost"); };
+
+describe("external login verification", () => {
+  let app: LoginProbe;
+  let notices: string[];
+  let resumed: number[];
+  let methods: string[];
+  let session: () => Promise<Response>;
+
+  beforeEach(() => {
+    notices = [];
+    resumed = [];
+    methods = [];
+    window.appGlobals = {
+      locale: "en", i18nTranslation: { t: (key: string) => key },
+      analytics: { sendLoginAndSignup(_id: number, _event: string, method: string) { methods.push(method); } },
+      setAnonymousUser() {},
+      notifyUserViaToast(text: string) { notices.push(text); },
+    } as unknown as typeof window.appGlobals;
+    window.serverApi = new YpServerApi();
+    window.appUser = app = new LoginProbe(window.serverApi, true);
+    app.loginForEndorseParams = {
+      postActionElement: Object.assign(document.createElement("div"), {
+        generateEndorsementFromLogin(value: number) { resumed.push(value); },
+      }),
+      params: { value: 1 },
+    };
+    session = lost;
+    window.fetch = async url => String(url).endsWith("/isloggedin")
+      ? session() : Response.json({ GroupUsers: [], CommunityUsers: [], DomainUsers: [] });
+  });
+
+  afterEach(() => {
+    window.fetch = originalFetch;
+    app.removeUserSession();
+  });
+
+  for (const method of ["loginFromFacebook", "loginFromSaml"] as const) {
+    it(method + " keeps the dialog and action on a transport failure and completes once on retry", async () => {
+      app[method]();
+      await app.ensureLoginChecked();
+      expect(notices).to.eql([]);
+      expect(app.closed).to.equal(0);
+      expect(resumed).to.eql([]);
+      expect(app.loginForEndorseParams).to.exist;
+      expect(app.loggedIn()).to.equal(false);
+      session = async () => Response.json(identity);
+      app[method]();
+      await app.ensureLoginChecked();
+      expect(app.user?.id).to.equal(7);
+      expect(notices).to.eql([method === "loginFromSaml" ? "user.loginCompleteFor Alex" : "user.loggedInWithFacebook"]);
+      expect(app.closed).to.equal(1);
+      expect(resumed).to.eql([1]);
+      await waitUntil(() => app.registrations.length > 0);
+      expect(app.registrations).to.eql([identity]);
+      expect(methods).to.eql([method === "loginFromSaml" ? "Saml2" : "Facebook"]);
+    });
+  }
+
+  it("does not complete a failed attempt on an unrelated session refresh", async () => {
+    for (const reply of [new Response("Login page"), new Response(null, { status: 503 }),
+      Response.json({ notLoggedIn: true }), Response.json({ name: "Missing ID" }),
+      Response.json({ ...identity, isError: true }), Response.json({ ...identity, profile_data: { isAnonymousUser: true } })]) {
+      session = async () => reply;
+      app.loginFromSaml();
+      await app.checkLogin();
+      expect(app.loggedIn()).to.equal(false);
+    }
+    session = async () => Response.json(identity);
+    await app.checkLogin(true);
+    expect(app.user?.id).to.equal(7);
+    expect(methods).to.eql(["Email"]);
+    expect(resumed).to.eql([]);
+    expect(notices).to.eql([]);
+    expect(app.closed).to.equal(0);
+  });
+
+  it("ignores a delayed callback after a newer login check takes over", async () => {
+    let finish!: (response: Response) => void;
+    session = () => new Promise(resolve => { finish = resolve; });
+    const verifying = app.loginFromFacebook();
+    session = async () => Response.json({ notLoggedIn: true, forceSecureSamlLogin: true });
+    await app.checkLogin(true);
+    finish(Response.json(identity));
+    await verifying;
+    expect(app.loggedIn()).to.equal(false);
+    expect(window.appGlobals.currentForceSaml).to.equal(true);
+    expect(app.closed).to.equal(0);
+    expect(notices).to.eql([]);
+    expect(resumed).to.eql([]);
+  });
+
+  it("does not let a popup poll close the dialog before the final session check", async () => {
+    const completed: number[] = [];
+    const onLogin = (event: Event) => completed.push((event as CustomEvent<YpUserData>).detail.id);
+    document.addEventListener("yp-logged-in-via-polling", onLogin);
+    try {
+      let polls = 0;
+      session = async () => ++polls === 2 ? lost() : Response.json(identity);
+      for (const attempt of [1, 2]) {
+        app.pollingStartedAt = Date.now();
+        app.facebookPopupWindow = { close() {} } as Window;
+        await app.pollForLogin();
+        await app.ensureLoginChecked();
+        expect(polls).to.equal(attempt * 2);
+        expect(completed).to.eql(attempt === 1 ? [] : [7]);
+        expect(app.closed).to.equal(attempt - 1);
+        expect(resumed).to.have.length(attempt - 1);
+      }
+    } finally {
+      document.removeEventListener("yp-logged-in-via-polling", onLogin);
+    }
+  });
+});
