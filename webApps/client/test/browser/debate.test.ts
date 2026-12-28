@@ -53,6 +53,7 @@ function attach(el: YpPostPoints, type: "Up" | "Down" | "Mobile", kind: "audio" 
   const control = el.$$("#" + kind + "FileUpload" + type) as YpFileUpload;
   control.fire("file-upload-starting");
   control.fire("success", { [kind + "Id"]: id });
+  control.fire("file-upload-complete");
   return control;
 }
 
@@ -88,6 +89,93 @@ describe("independent argument composers", () => {
       }
     });
   }
+
+  for (const side of ["Up", "Down", "Mobile"] as const) {
+    for (const kind of ["audio", "video"] as const) {
+      it(`blocks text submission until the ${side} ${kind} upload settles`, async () => {
+        const el = await debate(side !== "Mobile");
+        if (side === "Mobile") el.pointUpOrDownSelected = "pointFor";
+        const direction = side === "Down" ? -1 : 1;
+        const field = el.$$("#" + side.toLowerCase() + "_point") as HTMLInputElement;
+        const button = el.$$(side === "Mobile" ? ".submitButton" : ".submitButton[is-" + side.toLowerCase() + "]") as HTMLButtonElement;
+        const upload = el.$$("#" + kind + "FileUpload" + side) as YpFileUpload;
+        const sent: unknown[] = [];
+        window.serverApi.addPoint = async (_, body) => { sent.push(body); return newPoint(73, direction); };
+        upload.fire("file-upload-starting");
+        field.value = "Text for this recording";
+        field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        await el.updateComplete;
+        expect(button.disabled).to.be.true;
+        expect(field.hidden).to.be.false;
+        expect(mediaHidden(el, side)).to.eql([kind === "video", kind === "audio"]);
+        await el.addPoint(field.value, direction, undefined, undefined);
+        online(false);
+        await el.addPoint(field.value, direction, undefined, undefined);
+        expect(offline.pending()).to.be.empty;
+        expect(sent).to.be.empty;
+        expect(field.value).to.equal("Text for this recording");
+        online(true);
+        upload.fire("success", { [kind + "Id"]: 99 });
+        upload.fire("file-upload-complete");
+        await el.updateComplete;
+        expect(button.disabled).to.be.false;
+        button.click();
+        await waitUntil(() => sent.length === 1 && !el.addPointDisabled);
+        expect(sent[0]).to.include({ content: "Text for this recording", value: direction, [kind + "Id"]: 99 });
+        expect(field.value).to.equal("");
+        expect(el[`uploaded${kind === "audio" ? "Audio" : "Video"}${side}Id`]).to.equal(undefined);
+      });
+    }
+  }
+
+  it("does not submit stale text if a recording is selected while the fingerprint loads", async () => {
+    const el = await debate();
+    const user = window.appUser;
+    const fingerprint = user.getBrowserFingerprintData;
+    let resume!: () => void;
+    let sent = 0;
+    window.serverApi.addPoint = async () => { sent++; return newPoint(75, 1); };
+    const field = el.$$("#up_point") as HTMLInputElement;
+    field.value = "Wait for this recording";
+    try {
+      for (const complete of [false, true]) {
+        user.getBrowserFingerprintData = () => new Promise(resolve => { resume = () => resolve({}); });
+        const writing = el.addPoint(field.value, 1, undefined, undefined);
+        const upload = el.$$("#audioFileUploadUp") as YpFileUpload;
+        upload.fire("file-upload-starting");
+        if (complete) {
+          upload.fire("success", { audioId: 41 });
+          upload.fire("file-upload-complete");
+        }
+        resume();
+        await writing;
+        expect(sent).to.equal(0);
+        expect(field.value).to.equal("Wait for this recording");
+        expect(el.addPointDisabled).to.be.false;
+        if (!complete) upload.fire("file-upload-complete");
+      }
+    } finally {
+      user.getBrowserFingerprintData = fingerprint;
+    }
+  });
+
+  it("keeps the opposite composer usable during an active upload", async () => {
+    const el = await debate();
+    const upload = el.$$("#audioFileUploadUp") as YpFileUpload;
+    upload.fire("file-upload-starting");
+    const opposing = el.$$("#down_point") as HTMLInputElement;
+    opposing.value = "Different argument";
+    opposing.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await el.updateComplete;
+    expect(el.$$(".submitButton[is-down]")!.hasAttribute("disabled")).to.be.false;
+    online(false);
+    await el.addPoint(opposing.value, -1, undefined, undefined);
+    expect(offline.pending()).to.have.length(1);
+    expect(JSON.parse(offline.pending()[0].body)).to.include({ content: "Different argument", value: -1 });
+    expect(el.audioUploadStartedUp).to.be.true;
+    expect(mediaHidden(el, "Up")).to.eql([false, true]);
+    upload.fire("file-upload-complete");
+  });
 
   it("keeps the recording controls hidden for replacement text typed during a save", async () => {
     const el = await debate();
@@ -125,7 +213,7 @@ describe("independent argument composers", () => {
       expect(submitted.value).to.equal("");
       expect(draft.value).to.equal("Keep this draft");
       expect(el[`uploadedAudio${other}Id`]).to.equal(17);
-      expect(el[`audioUploadStarted${other}`]).to.equal(true);
+      expect(el[`audioUploadStarted${other}`]).to.equal(false);
       expect(cleared).to.equal(false);
     });
   }
@@ -168,7 +256,7 @@ describe("independent argument composers", () => {
     expect(el.uploadedAudioUpId).to.equal(undefined);
     expect(el.audioUploadStartedUp).to.equal(false);
     expect(el.uploadedVideoDownId).to.equal(21);
-    expect(el.videoUploadStartedDown).to.equal(true);
+    expect(el.videoUploadStartedDown).to.equal(false);
     expect(cleared).to.equal(false);
     el.wide = false;
     await el.updateComplete;
@@ -299,7 +387,7 @@ describe("independent argument composers", () => {
       online(false);
       await el.addPoint("", 1, 34, undefined);
       expect(el.uploadedVideoUpId).to.equal(34);
-      expect(el.videoUploadStartedUp).to.equal(true);
+      expect(el.videoUploadStartedUp).to.equal(false);
       expect(el.addPointDisabled).to.equal(false);
     } finally {
       offline.save = save;

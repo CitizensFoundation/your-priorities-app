@@ -2082,6 +2082,64 @@ test("authors can record after posting text and switch media after cancelling an
   assert.equal(state.uploads.length, 0);
 });
 
+test("a typed argument waits for its recording and can still cancel or submit it", async t => {
+  const { state, page, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  Object.assign(state.group.configuration, { allowPointAudioUploads: true, allowPointVideoUploads: true });
+  await go("/post/41", "#up_point");
+  await signedIn(page);
+  const writes = () => state.requests.filter(row => row.method === "POST" && row.url === "/api/points/1");
+  for (const kind of ["video", "audio"]) {
+    const host = "#" + kind + "FileUploadUp";
+    const hold = Promise.withResolvers<void>();
+    const path = "/api/" + kind + "s/9/startTranscodingLoggedIn";
+    state.holdResponses.set(path, hold.promise);
+    try {
+      const processing = page.waitForRequest(req => new URL(req.url()).pathname === path);
+      await page.evaluate((selector, kind) => {
+        const upload = window.findYP<YpFileUpload>(selector)[0];
+        upload._dataFromMediaRecorder(new File(["recording"], "clip.mp4", { type: kind + "/mp4" }));
+      }, host, kind);
+      await processing;
+      await page.evaluate(() => window.findYP("#up_point")[0].shadowRoot!.querySelector("textarea")!.focus());
+      await page.keyboard.type("New crossing");
+      await settle(page);
+      const status = await page.evaluate(selector => {
+        const upload = window.findYP(selector)[0].shadowRoot!;
+        const button = window.findYP<HTMLButtonElement>(".submitButton[is-up]")[0];
+        button.click();
+        const field = window.findYP("#up_point")[0].getBoundingClientRect();
+        const row = upload.querySelector(".statusRow")!.getBoundingClientRect();
+        return [button.disabled, upload.querySelector("md-linear-progress")!.checkVisibility(),
+          upload.querySelector(".statusRow > md-icon-button")!.checkVisibility(), row.top >= field.bottom];
+      }, host);
+      assert.deepEqual(status, [true, true, true, true]);
+      assert.equal(writes().length, 0);
+      if (kind === "video") {
+        const cancel = await page.evaluateHandle(selector =>
+          window.findYP(selector)[0].shadowRoot!.querySelector<HTMLElement>(".statusRow > md-icon-button")!, host);
+        await cancel.click();
+        await cancel.dispose();
+        await page.waitForFunction(() => !window.findYP<YpPostPoints>("yp-post-points")[0].videoUploadStartedUp);
+        assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#up_point")[0].value), "New crossing");
+        await page.evaluate(() => {
+          const field = window.findYP<HTMLInputElement>("#up_point")[0];
+          field.value = "";
+          field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        });
+      }
+    } finally {
+      hold.resolve();
+    }
+  }
+  await click(page, ".submitButton[is-up]", "yp-post-points");
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 1);
+  assert.equal(writes().length, 1);
+  const { content, audioId, videoId } = JSON.parse(writes()[0].body);
+  assert.deepEqual([content, audioId, videoId], ["New crossing", 9, undefined]);
+  assert.equal(await page.evaluate(() => window.findYP<YpPostPoints>("yp-post-points")[0].uploadedAudioUpId), undefined);
+});
+
 test("a group recording limit stored as a string stops the argument camera automatically", async t => {
   const { state, page, go } = await fixture(t, 1280, 920);
   state.userId = 7;

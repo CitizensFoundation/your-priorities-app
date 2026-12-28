@@ -7,7 +7,8 @@ import { customElement, property } from "lit/decorators.js";
 
 import "@material/web/progress/linear-progress.js";
 //import { Radio } from '@material/md-radio';
-import "@material/web/textfield/outlined-text-field.js";
+import "@material/web/button/filled-button.js";
+import "@material/web/textfield/filled-text-field.js";
 import "@material/web/radio/radio.js";
 
 import "../yp-file-upload/yp-file-upload.js";
@@ -25,7 +26,7 @@ import { LitVirtualizer } from "@lit-labs/virtualizer";
 import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { MdOutlinedTextField } from "@material/web/textfield/outlined-text-field.js";
+import type { MdFilledTextField } from "@material/web/textfield/filled-text-field.js";
 
 //import { YpAutoTranslateDialog } from '../yp-dialog-container/yp-autotranslate-dialog.js';
 
@@ -173,19 +174,19 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   get textValueUp() {
     if (this.$$("#up_point"))
-      return (this.$$("#up_point") as MdOutlinedTextField).value;
+      return (this.$$("#up_point") as MdFilledTextField).value;
     else return "";
   }
 
   get textValueDown() {
     if (this.$$("#down_point"))
-      return (this.$$("#down_point") as MdOutlinedTextField).value;
+      return (this.$$("#down_point") as MdFilledTextField).value;
     else return "";
   }
 
   get textValueMobileUpOrDown() {
     if (this.$$("#mobile_point"))
-      return (this.$$("#mobile_point") as MdOutlinedTextField).value;
+      return (this.$$("#mobile_point") as MdFilledTextField).value;
     else return "";
   }
 
@@ -317,7 +318,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           width: 100%;
           margin-top: 16px;
           margin-bottom: 32px;
-          margin-left: 24px;
         }
 
         md-filled-text-field[is-up] {
@@ -514,12 +514,32 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           margin-bottom: 32px;
         }
 
-        .uploadSection {
-          justify-content: space-evenly;
-          width: 50%;
-          margin-left: 8px;
-          margin-right: 8px;
-          vertical-align: top;
+        .recordingControls {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+          gap: 4px;
+        }
+
+        .uploadSection,
+        .uploadSection yp-file-upload-icon {
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .uploadSection yp-file-upload-icon {
+          display: flex;
+          align-items: center;
+        }
+
+        .uploadSection yp-file-upload-icon::part(status) {
+          position: static;
+          margin-top: 0;
+          flex-flow: row wrap;
+          align-items: center;
+          justify-content: flex-end;
+          white-space: normal;
+          overflow-wrap: anywhere;
         }
 
         .videoUploadDisclamer {
@@ -744,6 +764,10 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   private readonly pointLayout = flow();
   private readonly pointKey = (point: YpPointData) => point.id;
 
+  private uploadInProgress(type: PointComposer) {
+    return this[`audioUploadStarted${type}`] || this[`videoUploadStarted${type}`];
+  }
+
   renderPointList(
     type: PointComposer,
     header: string,
@@ -767,10 +791,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const hasText = !!textValue?.trim();
     const hasVideo = uploadedVideoId != null || !!hasCurrentVideo;
     const hasAudio = uploadedAudioId != null || !!hasCurrentAudio;
-    const hideText = hasVideo || hasAudio;
-    const hideVideo = hasAudio || hasText || this[`audioUploadStarted${type}`];
-    const hideAudio = hasVideo || hasText || this[`videoUploadStarted${type}`];
-    const canSubmit = hasText || uploadedVideoId != null || uploadedAudioId != null;
+    // Keep progress and cancellation accessible even after the user starts typing.
+    const uploading = this.uploadInProgress(type);
+    const hideText = !uploading && !hasText && (hasVideo || hasAudio);
+    const hideVideo = uploading ? !this[`videoUploadStarted${type}`] : hasAudio || (hasText && !hasVideo);
+    const hideAudio = uploading ? !this[`audioUploadStarted${type}`] : hasVideo || (hasText && !hasAudio);
+    const hasContent = hasText || uploadedVideoId != null || uploadedAudioId != null;
     const missingMobilePointDirection = mobile && !this.hasMobilePointDirectionSelected;
 
       return html`
@@ -814,28 +840,17 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 ?hidden="${hideText}"
                 maxrows="6"
                 .maxLength="${this.pointMaxLength}"
-                ><div class="layout vertical" slot="trailing-icon">
-                  <yp-emoji-selector
-                    id="point${type}EmojiSelector"
-                    ?hidden="${hideText ||
-                    this.post.Group.configuration?.hideEmoji}"
-                  ></yp-emoji-selector>
-
-                  ${this.renderVideoUpload(
-                    type,
-                    hideVideo,
-                    hasCurrentVideo,
-                    uploadVideoHeader,
-                    uploadedVideoId
-                  )}
-                  ${this.renderAudioUpload(
-                    type,
-                    hideAudio,
-                    hasCurrentAudio,
-                    uploadAudioPointHeader
-                  )}
-                </div>
+              >
+                <yp-emoji-selector
+                  slot="trailing-icon"
+                  id="point${type}EmojiSelector"
+                  ?hidden="${hideText || this.post.Group.configuration?.hideEmoji}"
+                ></yp-emoji-selector>
               </md-filled-text-field>
+              <div class="recordingControls">
+                ${this.renderVideoUpload(type, hideVideo, hasCurrentVideo, uploadVideoHeader, uploadedVideoId)}
+                ${this.renderAudioUpload(type, hideAudio, hasCurrentAudio, uploadAudioPointHeader)}
+              </div>
               ${uploadedVideoId
                 ? html`<yp-set-video-cover
                     expanded
@@ -854,10 +869,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="submitButton"
                 ?is-up="${type == "Up"}"
                 ?is-down="${type == "Down"}"
-                ?hidden="${!canSubmit}"
-                ?disabled="${this.addPointDisabled ||
-                !canSubmit ||
-                missingMobilePointDirection}"
+                ?hidden="${!hasContent}"
+                ?disabled="${this.addPointDisabled || uploading || !hasContent || missingMobilePointDirection}"
                 @click="${addPointFunc}"
                 >${this.t("postPoint")}</md-filled-button
               >
@@ -1347,7 +1360,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   private clearSubmittedDraft(type: PointComposer, content: string, videoId?: number, audioId?: number) {
-    const field = this.$$(`#${type.toLowerCase()}_point`) as MdOutlinedTextField | null;
+    const field = this.$$(`#${type.toLowerCase()}_point`) as MdFilledTextField | null;
     if (field?.value === content) field.value = "";
     // Leave a new upload alone if the selection changed while saving.
     if ((videoId || audioId) && this[`uploadedVideo${type}Id`] === videoId &&
@@ -1860,7 +1873,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     videoId: number | undefined,
     audioId: number | undefined
   ) {
-    if (this.addPointDisabled) return;
+    const composer = this.wide ? (value > 0 ? "Up" : "Down") : "Mobile";
+    if (this.addPointDisabled || this.uploadInProgress(composer)) return;
     const user = window.appUser;
     if (!user.loggedIn() || !user.user) {
       user.loginForNewPoint(this, { content, value });
@@ -1868,7 +1882,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
     const owner = user.user.id;
     const post = this.post;
-    const composer = this.wide ? (value > 0 ? "Up" : "Down") : "Mobile";
     const current = () => post === this.post && owner === window.appUser.user?.id;
     const error = (key: string) => {
       if (this.isConnected) this.fireGlobal("yp-open-toast", { text: this.t(key) });
@@ -1880,7 +1893,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       const fingerprint = await user.getBrowserFingerprintData("point");
       // Only start a write from the active editor. Once sent, reconcile its
       // confirmation even if navigation has put this same editor in the cache.
-      if (!this.isConnected || !current()) return;
+      if (!this.isConnected || !current() || this.uploadInProgress(composer) ||
+          this[`uploadedVideo${composer}Id`] !== videoId || this[`uploadedAudio${composer}Id`] !== audioId) return;
       const body = {
         postId: post.id, content, value, ...fingerprint,
         videoId, audioId, appLanguage: this.language,

@@ -95,7 +95,7 @@ export class YpFileUploadIcon extends YpFileUpload {
         hidden
         ?multiple="${this.multi}"
       />
-      <div role="status" class="statusRow" ?hidden="${!showStatus}" ?error="${isError}">
+      <div role="status" class="statusRow" part="status" ?hidden="${!showStatus}" ?error="${isError}">
         ${isDone
         ? html`<div class="statusContent"><md-icon>check_circle</md-icon> ${this.t("uploadCompleted")}</div>`
         : isError
