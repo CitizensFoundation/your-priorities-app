@@ -395,8 +395,12 @@ export class YpPostsList extends YpBaseElement {
       this._boundScrollToPostForGroupId
     );
     this.addListener("refresh", this._refreshPost);
-    if (this.hasUpdated && this.group && this.moreToLoad && !this.posts && !this.isUpdatePending) {
-      void this._loadMoreData();
+    if (this.hasUpdated && !this.posts) {
+      // A viewport change can schedule a render without changing the query.
+      // Give willUpdate a chance to start a new query before retrying a cancelled page.
+      await this.updateComplete;
+      if (this.isConnected && !this.posts && this.moreToLoad && !this.request) void this._loadMoreData();
+      return;
     }
     if (this.posts) {
       const cache = window.appGlobals.cache;

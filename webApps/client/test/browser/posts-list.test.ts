@@ -250,6 +250,27 @@ it("cancels on detach and resumes an interrupted first page on reconnect", async
   await waitUntil(() => el.posts?.[0]?.id === 2);
 });
 
+it("resumes an interrupted first page when reconnecting schedules a viewport update", async () => {
+  const el = await list();
+  const parent = el.parentElement!;
+  el.remove();
+  const wide = matchMedia("(min-width: 900px)").matches;
+  // Simulate a breakpoint change while the cached page had no resize listener.
+  el.wide = !wide;
+  await el.updateComplete;
+  parent.append(el);
+  expect(el.isUpdatePending).to.be.true;
+  await el.updateComplete;
+  expect(el.wide).to.equal(wide);
+  expect(requests).to.have.length(2);
+  expect(requests[1].url).to.equal(requests[0].url);
+  requests[1].reply(page([2]));
+  await waitUntil(() => el.posts?.[0]?.id === 2);
+  requests[0].reply(page([5]));
+  await el.updateComplete;
+  expect(el.posts?.map(post => post.id)).to.eql([2]);
+});
+
 it("scopes category counts to the active group and selects by ID without mutating source categories", async () => {
   const data = group(8, [4, 5]);
   const el = await list(group(1, [9]));
