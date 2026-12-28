@@ -230,6 +230,73 @@ function activateEmail(card: YpCampaign) {
   card.reallyActivate();
 }
 
+it("keeps an activation pending through a deletion refresh and carries it into the next change", async () => {
+  const other = { ...activationCampaign(), id: 18 };
+  let rows = [other, activationCampaign()];
+  const writes: YpCampaignConfigurationData[] = [];
+  let finish!: (response: Response) => void;
+  window.fetch = async (url, init) => {
+    if (String(url).endsWith("/get_campaigns")) return Response.json(rows);
+    if (init?.method === "DELETE") {
+      rows = [activationCampaign()];
+      return new Response("OK");
+    }
+    const { configuration } = JSON.parse(String(init?.body));
+    writes.push(configuration);
+    if (writes.length === 1) return new Promise(resolve => { finish = resolve; });
+    return Response.json({ id: 17, configuration });
+  };
+  const { el } = await manager();
+  const card = () => Array.from(el.shadowRoot!.querySelectorAll<YpCampaign>("yp-campaign"))
+    .find(item => item.campaign.id === 17)!;
+  await waitUntil(() => !!card());
+  const original = card().campaign;
+  activateEmail(card());
+  await waitUntil(() => writes.length === 1 && card().inert);
+  el.deleteCampaign(new CustomEvent("deleteCampaign", { detail: 18 }));
+  await el.reallyDeleteCampaign();
+  await el.updateComplete;
+  expect(el.campaigns?.map(row => row.id)).to.eql([17]);
+  expect(card().campaign).not.to.equal(original);
+  expect(card().inert).to.equal(true);
+  expect(card().getAttribute("aria-busy")).to.equal("true");
+  activateEmail(card());
+  expect(writes.length).to.equal(1);
+
+  finish(Response.json(activationCampaign(true)));
+  await waitUntil(() => !card().inert && card().configuration.mediums[0].active);
+  expect(card().configuration.mediums[0].finaUrl).to.include("utm_content=17");
+  card().mediumToActivate = card().configuration.mediums[1];
+  card().confirmedActive = card().haveCopied = true;
+  card().reallyActivate();
+  await waitUntil(() => !card().inert && writes.length === 2);
+  expect(writes[1].mediums.map(medium => medium.active)).to.eql([true, true]);
+});
+
+it("keeps confirmed activations when an older list arrives late and accepts subsequent fresh lists", async () => {
+  window.fetch = async () => Response.json([activationCampaign()]);
+  const { el } = await manager();
+  const card = () => el.$$("yp-campaign") as YpCampaign;
+  await waitUntil(() => !!card());
+  let finish!: (response: Response) => void;
+  window.fetch = async (_, init) => {
+    if (init?.method === "PUT") return Response.json(activationCampaign(true));
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const stale = el.getCampaigns();
+  activateEmail(card());
+  await waitUntil(() => card().configuration.mediums[0].active && !card().inert);
+  finish(Response.json([activationCampaign(), { ...activationCampaign(), id: 18 }]));
+  await stale;
+  await el.updateComplete;
+  expect(el.campaigns?.map(row => row.id)).to.eql([17, 18]);
+  expect(card().configuration.mediums[0].active).to.equal(true);
+  window.fetch = async () => Response.json([activationCampaign()]);
+  await el.getCampaigns();
+  await el.updateComplete;
+  expect(card().configuration.mediums[0].active).to.equal(false);
+});
+
 it("only marks a campaign active on confirmation and keeps failed activations retryable", async () => {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "onLine");
   const online = (value: boolean) => Object.defineProperty(navigator, "onLine", { configurable: true, value });
