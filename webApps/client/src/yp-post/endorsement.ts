@@ -85,10 +85,28 @@ export function countPositiveVotes(votes: YpEndorsement[] | undefined, groupId: 
 // limits votes, wait for the count to settle before accepting another vote.
 const inFlight = new Set<string>();
 
-export function claimVote(userId: number, postId: number, limitedGroupId?: number) {
+export interface PendingVoteChange {
+  userId: number;
+  postId: number;
+  groupId?: number;
+}
+
+export function votePending(userId: number, postId: number, groupId?: number) {
+  return inFlight.has(`${userId}:post:${postId}`) ||
+    (!!groupId && inFlight.has(`${userId}:group:${groupId}`));
+}
+
+export function claimVote(userId: number, postId: number, groupId?: number) {
+  if (votePending(userId, postId, groupId)) return;
   const keys = [`${userId}:post:${postId}`];
-  if (limitedGroupId) keys.push(`${userId}:group:${limitedGroupId}`);
-  if (keys.some(key => inFlight.has(key))) return;
+  if (groupId) keys.push(`${userId}:group:${groupId}`);
+  const notify = () => document.dispatchEvent(new CustomEvent<PendingVoteChange>(
+    "yp-vote-pending-changed", { detail: { userId, postId, groupId } }
+  ));
   for (const key of keys) inFlight.add(key);
-  return () => { for (const key of keys) inFlight.delete(key); };
+  notify();
+  return () => {
+    for (const key of keys) inFlight.delete(key);
+    notify();
+  };
 }

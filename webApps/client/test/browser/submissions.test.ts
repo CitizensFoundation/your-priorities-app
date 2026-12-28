@@ -221,6 +221,48 @@ describe("confirmed votes", () => {
     }
   });
 
+  for (const success of [true, false]) {
+    it(`shows a limited group's pending vote on all its controls until ${success ? "confirmation" : "failure"}`, async () => {
+      const limited = (id: number) => {
+        const post = idea(id);
+        post.Group.configuration.maxNumberOfGroupVotes = 2;
+        return post;
+      };
+      const first = await actions(limited(43));
+      const second = await actions(limited(44));
+      const duplicate = await actions(limited(43));
+      const elsewhere = limited(46);
+      elsewhere.group_id = elsewhere.Group.id = 9;
+      const other = await actions(elsewhere);
+      let finish!: (response: Response) => void;
+      window.fetch = () => new Promise(resolve => { finish = resolve; });
+      const sending = first.generateEndorsement(1);
+      await waitUntil(() => !!finish);
+      const late = await actions(limited(45));
+      const expectBusy = (el: YpPostActions, busy: boolean) => {
+        expect(el.$$(".action-bar")?.getAttribute("aria-busy")).to.equal(String(busy));
+        for (const button of [".up-vote-icon", ".down-vote-icon"]) {
+          expect(el.$$(button)?.hasAttribute("disabled")).to.equal(busy);
+        }
+      };
+      try {
+        for (const el of [first, second, duplicate, late]) expectBusy(el, true);
+        expectBusy(other, false);
+      } finally {
+        finish(success ? Response.json(vote()) : new Response(null, { status: 503 }));
+        await sending;
+      }
+      for (const el of [first, second, duplicate, late, other]) {
+        await el.updateComplete;
+        expectBusy(el, false);
+      }
+      window.fetch = async () => Response.json(vote(44));
+      await second.generateEndorsement(1);
+      expect(second.isEndorsed).to.equal(true);
+      expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(success ? 2 : 1);
+    });
+  }
+
   it("serializes a limited group's last vote and synchronizes duplicate views and cached records", async () => {
     const one = idea();
     const two = idea(44);

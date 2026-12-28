@@ -1,5 +1,8 @@
 import { html, css, PropertyValues } from "lit";
-import { ConfirmedVote, claimVote, confirmVote, countVote, groupVoteLimit, isConfirmedVote, voteBlockedByLimit } from "./endorsement.js";
+import {
+  type ConfirmedVote, type PendingVoteChange, claimVote, confirmVote, countVote,
+  groupVoteLimit, isConfirmedVote, voteBlockedByLimit, votePending,
+} from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
@@ -64,7 +67,6 @@ export class YpPostActions extends YpBaseElement {
   @property({ type: Boolean })
   compact = false;
 
-  @state() private pending = false;
   @state() private voteMessage?: string;
   private loginPostId?: number;
 
@@ -72,16 +74,19 @@ export class YpPostActions extends YpBaseElement {
     super.connectedCallback();
     this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.addGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.addGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.addGlobalListener("yp-debate-info", this.debateUpdated);
     this.addGlobalListener("yp-pending-changed", this.pendingChanged);
     this.addGlobalListener("yp-logged-in", this.onSessionChange);
     this.syncVote();
+    if (this.hasUpdated) this.requestUpdate();
     this.setStaticThemeFromConfig();
   }
 
   override disconnectedCallback() {
     this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
     this.removeGlobalListener("yp-vote-confirmed", this.voteConfirmed);
+    this.removeGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.removeGlobalListener("yp-debate-info", this.debateUpdated);
     this.removeGlobalListener("yp-pending-changed", this.pendingChanged);
     this.removeGlobalListener("yp-logged-in", this.onSessionChange);
@@ -91,6 +96,18 @@ export class YpPostActions extends YpBaseElement {
   private onSessionChange = () => {
     this.voteMessage = undefined;
     this.syncVote();
+    this.requestUpdate();
+  };
+
+  private get pending() {
+    const userId = window.appUser?.user?.id;
+    return !!userId && !!this.post && votePending(userId, this.post.id,
+      this.maxNumberOfGroupVotes ? this.post.group_id : undefined);
+  }
+
+  private votePendingChanged = ({ detail }: CustomEvent<PendingVoteChange>) => {
+    if (window.appUser.user?.id !== detail.userId || !this.post) return;
+    if (detail.postId === this.post.id || detail.groupId === this.post.group_id) this.requestUpdate();
   };
 
   private pendingChanged = () => {
@@ -577,7 +594,6 @@ export class YpPostActions extends YpBaseElement {
     if (!release) return;
     const current = () => user.user?.id === ownerId && post === this.post;
     const method = this.endorseValue === value ? "DELETE" : "POST";
-    this.pending = true;
     this.voteMessage = undefined;
     try {
       const fingerprint = await user.getBrowserFingerprintData("endorsement");
@@ -609,7 +625,6 @@ export class YpPostActions extends YpBaseElement {
       if (current()) this.voteMessage = "voteFailed";
     } finally {
       release();
-      this.pending = false;
     }
   }
 
