@@ -1,5 +1,6 @@
 import { css, html, nothing } from "lit";
 import { customElement, state } from "lit/decorators.js";
+import { join } from "lit/directives/join.js";
 import { repeat } from "lit/directives/repeat.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -83,11 +84,41 @@ export class YpPendingSubmissions extends YpBaseElement {
     this.refresh();
   }
 
-  private actionTitle(item: YpPendingSubmission) {
-    if (item.kind === "post") return this.t("pendingPost");
-    if (item.kind === "point") return this.t("pendingPoint");
-    if (item.method === "DELETE") return this.t("pendingRemoveVote");
-    return this.t(JSON.parse(item.body).value > 0 ? "post.up_vote" : "post.down_vote");
+  private renderDetails(item: YpPendingSubmission) {
+    const groupId = item.kind === "vote" ? item.groupId : item.targetId;
+    const details = [];
+    if (groupId) {
+      const group = item.movedToGroup ?? [item.groupName, "#" + groupId].filter(Boolean).join(" ");
+      details.push(html`${this.t("groupHeader")} <bdi>${group}</bdi>`);
+    }
+
+    let title = this.t("pendingPost");
+    if (item.kind !== "post") {
+      // The queue validates the target and JSON before returning a point or vote.
+      const { value, postId, audioId, videoId } = JSON.parse(item.body);
+      const idea = item.kind === "vote" ? item.targetId : postId;
+      details.push(html`${this.t("post.yourPost")} <bdi dir="ltr">#${idea}</bdi>`);
+      if (item.kind === "point") {
+        title = this.t("pendingPoint");
+        if (value === 1 || value === -1) {
+          title += " · " + this.t(value === 1 ? "pointForShort" : "pointAgainstShort");
+        }
+        if (Number.isSafeInteger(audioId) && audioId > 0) {
+          details.push(html`${this.t("uploadAudio")} <bdi dir="ltr">#${audioId}</bdi>`);
+        }
+        if (Number.isSafeInteger(videoId) && videoId > 0) {
+          details.push(html`${this.t("uploadVideo")} <bdi dir="ltr">#${videoId}</bdi>`);
+        }
+      } else {
+        title = this.t(item.method === "DELETE" ? "pendingRemoveVote" : value > 0 ? "post.up_vote" : "post.down_vote");
+      }
+    }
+
+    return html`
+      <strong>${title}</strong>
+      <p class="destination">${join(details, " · ")}</p>
+      ${item.summary ? html`<p dir="auto">${item.summary}</p>` : nothing}
+    `;
   }
 
   static override get styles() {
@@ -113,6 +144,7 @@ export class YpPendingSubmissions extends YpBaseElement {
       }
       dialog::backdrop { background: rgb(0 0 0 / 44%); }
       h2, p { margin: 0 0 12px; }
+      .destination { color: var(--md-sys-color-on-surface-variant); font-size: 0.9375rem; }
       ul { padding: 0; margin: 0; list-style: none; }
       li { border-top: 1px solid var(--md-sys-color-outline-variant); padding-block: 12px; }
       button {
@@ -147,10 +179,7 @@ export class YpPendingSubmissions extends YpBaseElement {
         <ul>
           ${repeat(this.items, item => item.key, item => html`
             <li>
-              <strong>${this.actionTitle(item)}</strong>
-              <p dir="auto">${item.summary || "#" + item.targetId}</p>
-              ${item.movedToGroup
-                ? html`<p>${this.t("groupHeader")} <bdi>${item.movedToGroup}</bdi></p>` : nothing}
+              ${this.renderDetails(item)}
               ${item.status === "unconfirmed" && this.sending !== item.key
                 ? html`<p class="warning">${this.t("pendingUnconfirmed")}</p>` : nothing}
               <div class="buttons">

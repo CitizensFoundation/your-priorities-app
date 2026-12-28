@@ -1447,6 +1447,8 @@ interface YpBulkStatusUpdateTemplatesData {
 }
 
 interface YpPendingAction {
+  /** Display label captured offline. The IDs determine the destination. */
+  groupName?: string;
   /** Votes target a post. Keep its group for the local vote count. */
   groupId?: number;
   /** The user may come back to review their vote from a different group. */

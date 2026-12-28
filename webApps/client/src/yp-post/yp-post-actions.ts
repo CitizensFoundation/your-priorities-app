@@ -587,6 +587,7 @@ export class YpPostActions extends YpBaseElement {
       if (!navigator.onLine) {
         const saved = offline?.save({
           kind: "vote", targetId: post.id, groupId: post.group_id, method,
+          groupName: post.Group?.id === post.group_id ? post.Group.name : undefined,
           groupVoteLimit: this.maxNumberOfGroupVotes || undefined,
           body: JSON.stringify(body), summary: post.name,
         }, ownerId);

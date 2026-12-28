@@ -1855,6 +1855,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       if (!navigator.onLine) {
         const saved = window.appGlobals.offline.save({
           kind: "point", targetId: post.group_id, method: "POST",
+          groupName: post.Group?.id === post.group_id ? post.Group.name : undefined,
           body: JSON.stringify(body), summary: [post.name, content].filter(Boolean).join(" · "),
         }, owner);
         if (!saved) {

@@ -1593,6 +1593,7 @@ export class YpPostEdit extends YpEditBase {
       const fields = new URLSearchParams(detail.body);
       const saved = window.appGlobals.offline.save({
         kind: "post", targetId: this.group.id, method: "POST", body: detail.body,
+        groupName: this.group.name,
         summary: [fields.get("name"), fields.get("description")].filter(Boolean).join(" · "),
       }, owner);
       if (saved) {

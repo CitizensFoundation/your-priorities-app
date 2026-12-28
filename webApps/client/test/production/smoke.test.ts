@@ -74,6 +74,11 @@ async function waitFor(page: Page, selector: string) {
   await page.waitForFunction(css => !!window.findYP(css).length, {}, selector);
 }
 
+async function pendingPreview(page: Page) {
+  return page.evaluate(() => window.findYP("dialog[open] li", window.findYP("yp-pending-submissions")[0].shadowRoot!)[0]
+    .textContent.replace(/\s+/g, " ").trim());
+}
+
 async function scrollToSearch(page: Page) {
   await page.evaluate(() => window.findYP("#searchInput")[0].scrollIntoView({ block: "start" }));
   await waitFor(page, ".up-vote-icon");
@@ -739,6 +744,7 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   assert.equal(creations().length, 0);
   state.votes.set(42, { id: 8, post_id: 42, value: 1, user_id: 7, Post: { group_id: 1 } });
   await click(page, "button.review");
+  assert.match(await pendingPreview(page), /New idea Group Safer streets #1 Crossing/);
   const draft = await page.evaluate(() => window.appGlobals.offline.pending()[0]);
   state.group.configuration.canAddNewPosts = false;
   await click(page, "li button", "yp-pending-submissions");
@@ -785,6 +791,7 @@ test("a queued argument appears on the open post as soon as its author sends it"
     window.findYP<HTMLInputElement>("#down_point")[0].value = "An unfinished second argument";
   });
   await click(page, "button.review");
+  assert.match(await pendingPreview(page), /New argument · Against Group Safer streets #1 · Idea #41/);
   await click(page, "li button", "yp-pending-submissions");
   await page.waitForFunction(() => !window.appGlobals.offline.pending().length);
   assert.equal(writes().length, 1);
@@ -837,6 +844,7 @@ test("pending work survives failed sign-out and is private to the signed-in acco
   state.rejectLogout = false;
   state.userId = 8;
   await click(page, "button.review");
+  assert.match(await pendingPreview(page), /Vote idea up Group Safer streets #1 · Idea #41/);
   await click(page, ".buttons button", "yp-pending-submissions");
   await page.waitForFunction(() =>
     window.findYP('[role="status"]', window.findYP("yp-pending-submissions")[0].shadowRoot!)[0]?.textContent?.trim()
@@ -961,15 +969,17 @@ test("a moved idea shows the new group for review before sending a saved argumen
   const original = await page.evaluate(() => {
     const queue = window.appGlobals.offline;
     queue.save({
-      kind: "point", targetId: 8, method: "POST", summary: "A safer junction",
+      kind: "point", targetId: 8, groupName: "Old group", method: "POST", summary: "A safer junction",
       body: JSON.stringify({ postId: 41, value: 1, content: "A safer junction" }),
     }, 7);
     return queue.pending()[0];
   });
   await click(page, "button.review");
+  assert.match(await pendingPreview(page), /New argument · For Group Old group #8 · Idea #41/);
   await click(page, "li button", "yp-pending-submissions");
   await page.waitForFunction(() => window.findYP("li bdi", window.findYP("yp-pending-submissions")[0].shadowRoot!)
     .some(element => element.textContent === "Safer streets #1"));
+  assert.doesNotMatch(await pendingPreview(page), /Old group|#8/);
   const writes = () => state.requests.filter(item => item.url.startsWith("/api/points/") && item.method === "POST");
   assert.equal(writes().length, 0);
   assert.equal(await page.evaluate(saved => window.appGlobals.offline.send(saved), original), "changed");

@@ -349,6 +349,45 @@ describe("offline review", () => {
     window.serverApi.getPost = async id => idea(id);
   });
 
+  it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
+    const summary = "Safer crossing";
+    for (const targetId of [8, 9]) {
+      expect(offline.save({
+        kind: "post", targetId, method: "POST", summary, body: "name=Safer+crossing&hidden=private",
+      }, account)).to.be.true;
+    }
+    for (const [value, media] of [[1, { audioId: 62 }], [-1, { videoId: 63 }], [1, { audioId: 64 }]] as const) {
+      expect(offline.save({
+        kind: "point", targetId: 8, method: "POST", summary,
+        body: JSON.stringify({ postId: 43, value, ...media, fingerprint: "private" }),
+      }, account)).to.be.true;
+    }
+    expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+    // Older votes may have only the idea ID, and some have no summary.
+    expect(offline.save({
+      ...pending, method: "DELETE", targetId: 44, summary: "", body: JSON.stringify({ post_id: 44, value: -1 }),
+    }, account)).to.be.true;
+
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    const shadow = ui.shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>(".review")!.click();
+    await ui.updateComplete;
+    const rows = [...shadow.querySelectorAll("dialog[open] li")].map(row => row.textContent!.replace(/\s+/g, " "));
+    expect(rows).to.have.length(7);
+    expect(rows.filter(text => text.includes(summary))).to.have.length(6);
+    for (const labels of [
+      ["pendingPost", "groupHeader #8"], ["pendingPost", "groupHeader #9"],
+      ["pendingPoint", "pointForShort", "groupHeader #8", "post.yourPost #43", "uploadAudio #62"],
+      ["pendingPoint", "pointForShort", "groupHeader #8", "post.yourPost #43", "uploadAudio #64"],
+      ["pendingPoint", "pointAgainstShort", "groupHeader #8", "post.yourPost #43", "uploadVideo #63"],
+      ["post.up_vote", "groupHeader #8", "post.yourPost #43"],
+      ["pendingRemoveVote", "post.yourPost #44"],
+    ]) {
+      expect(rows.filter(row => labels.every(label => row.includes(label))), labels.join(", ")).to.have.length(1);
+    }
+    expect(shadow.textContent).not.to.match(/undefined|private|fingerprint/);
+  });
+
   for (const kind of ["vote", "point"] as const) {
     it(`requires a fresh review before sending a ${kind} for a moved post`, async () => {
       window.serverApi = new YpServerApi();
