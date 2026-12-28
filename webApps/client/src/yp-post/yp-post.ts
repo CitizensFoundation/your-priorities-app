@@ -929,28 +929,30 @@ export class YpPost extends YpCollection {
     if (!this.isConnected) return;
     if (this.collectionId) {
       const source = event?.composedPath()[0];
-      const ratingsOnly = source instanceof YpPostRatingsInfo;
-      const current = this.post;
-      if (ratingsOnly && (source.post !== current || current?.id !== this.collectionId)) return;
+      if (source instanceof YpPostRatingsInfo) {
+        const current = this.post;
+        if (source.post !== current || current?.id !== this.collectionId) return;
+        // A rating save can finish after Back. Keep the shared row current
+        // without turning this into a route load or remounting the debate.
+        const cache = window.appGlobals.cache;
+        await cache.refreshPostRatings(current.id,
+          () => window.serverApi.getCollection(this.collectionType, current.id),
+          post => {
+            if (this.post === current && this.collectionId === current.id &&
+                (!this.isConnected || this._isCurrentCollection(current.id))) {
+              cache.updatePostRatings(current, post);
+            }
+          });
+        return;
+      }
       const request = this._beginCollectionRequest();
-      if (!ratingsOnly) this.post = undefined;
+      this.post = undefined;
       try {
         const post = (await window.serverApi.getCollection(
           request.type,
           request.id
         )) as YpPostData | undefined;
         if (!this._isCurrentCollectionRequest(request) || post?.id !== request.id) return;
-        if (ratingsOnly && current) {
-          if (this.post !== current) return;
-          // Replacing the post resets both debate composers. Only the ratings
-          // summary and cached cards need to render the new aggregates.
-          current.public_data = current.public_data
-            ? { ...current.public_data, ratings: post.public_data?.ratings }
-            : post.public_data;
-          window.appGlobals.cache.updatePostInCache(current);
-          source.requestUpdate();
-          return;
-        }
         this.post = post;
         window.appGlobals.cache.updatePostInCache(post);
         this._collectionAccessChanged = false;

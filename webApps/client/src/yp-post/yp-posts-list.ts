@@ -71,7 +71,6 @@ export class YpPostsList extends YpBaseElement {
   @state() private loadFailed = false;
   private request?: AbortController;
   private activeQuery?: string;
-  private readonly postRefreshes = new Map<number, symbol>();
   private readonly listLayout = flow();
   private readonly gridLayout = grid({
     itemSize: { width: "420px", height: "442px" },
@@ -428,7 +427,6 @@ export class YpPostsList extends YpBaseElement {
 
   override disconnectedCallback() {
     if (this.request) this.moreToLoad = true;
-    this.postRefreshes.clear();
     this.cancelLoading();
     super.disconnectedCallback();
     this.removeListener("yp-filter-category-change", this._categoryChanged);
@@ -450,19 +448,22 @@ export class YpPostsList extends YpBaseElement {
   }
 
   async _refreshPost(event: CustomEvent) {
-    const postId: number = event.detail.id as number;
-    if (!postId || !this.posts?.some(item => item.id === postId)) return;
-    const request = Symbol();
-    this.postRefreshes.set(postId, request);
-    const post = await window.serverApi.getPost(postId).catch(() => undefined) as YpPostData | undefined;
-    // A second rating for this idea supersedes the earlier read, even if the
-    // new read failed. Refreshes for other ideas are independent.
-    if (this.postRefreshes.get(postId) !== request) return;
-    this.postRefreshes.delete(postId);
-    if (this.isConnected && post?.id === postId && this.posts?.some(item => item.id === postId)) {
-      this.posts = this.posts.map(item => item.id === post.id ? post : item);
-      window.appGlobals.cache.updatePostInCache(post);
-    }
+    const postId: number = event.detail.id;
+    const current = this.posts?.find(item => item.id === postId);
+    if (!postId || !current) return;
+    const cache = window.appGlobals.cache;
+    const connection = this.connectionSignal;
+    const query = this.activeQuery;
+    await cache.refreshPostRatings(postId, () => window.serverApi.getPost(postId), post => {
+      if (query !== this.activeQuery || !this.posts?.includes(current)) return;
+      if (connection.aborted || cache.cachedPostItem === current) {
+        // Navigation can hand this exact row to the detail view before the GET finishes.
+        cache.updatePostRatings(current, post);
+      } else {
+        this.posts = this.posts.map(item => item === current ? post : item);
+        cache.updatePostInCache(post);
+      }
+    });
   }
 
   _getPostLink(post: YpPostData) {
@@ -688,7 +689,6 @@ export class YpPostsList extends YpBaseElement {
   refreshGroupFromFilter() {
     this.cancelLoading();
     this.activeQuery = this.queryKey;
-    this.postRefreshes.clear();
     this.posts = undefined;
     this.postsCount = undefined;
     this.nextOffset = 0;

@@ -15,6 +15,9 @@ export class YpPostRatingsInfo extends YpBaseElementWithLogin {
   override connectedCallback() {
     super.connectedCallback();
     this.addGlobalListener("yp-refresh-post-ratings", this.refreshReplacedControl);
+    this.addGlobalListener("yp-post-ratings-updated", (event: CustomEvent<number>) => {
+      if (this.post?.id === event.detail) this.requestUpdate();
+    });
     // The details view can update the shared post while this card is detached.
     if (this.hasUpdated) this.requestUpdate();
   }

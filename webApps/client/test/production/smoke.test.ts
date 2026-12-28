@@ -483,6 +483,72 @@ test("rating an idea keeps both debate drafts through adding and removing the sc
   }), [1, 1]);
 });
 
+for (const fromList of [true, false]) {
+  const route = fromList ? "opening the idea" : "returning to the group";
+  test(`a pending rating refresh survives ${route} and keeps the debate draft`, async t => {
+    const { page, state, go } = await fixture(t, 1280, 920);
+    state.userId = 7;
+    state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+    await go("/group/1", "yp-post-ratings-info");
+    await signedIn(page);
+    const openIdea = async () => {
+      await click(page, "#mainArea");
+      await waitFor(page, "#up_point");
+    };
+    const back = async () => {
+      await page.goBack();
+      await waitFor(page, "yp-posts-list");
+    };
+    const typeDraft = () => page.evaluate(() => {
+      window.findYP<HTMLInputElement>("#up_point")[0].value = "Keep writing";
+    });
+    if (!fromList) {
+      await openIdea();
+      await typeDraft();
+    }
+    await click(page, "button", "yp-post-ratings-info");
+    await waitFor(page, "#ratingsDialog[open]");
+    const score = ".choices button:nth-child(4)";
+    await click(page, score);
+    await waitFor(page, score + '[aria-pressed="true"]');
+    const path = "/api/posts/41";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const result = page.waitForResponse(res => new URL(res.url()).pathname === path);
+    try {
+      const reading = page.waitForRequest(req => new URL(req.url()).pathname === path);
+      await click(page, ".closeButton", "yp-dialog-ratings");
+      await reading;
+      if (fromList) {
+        await openIdea();
+        await typeDraft();
+      } else {
+        await back();
+      }
+    } finally {
+      hold.resolve();
+    }
+    await (await result).json();
+    const checkRating = async () => {
+      await waitFor(page, ".summary yp-rating");
+      const aggregate = await page.evaluate(() =>
+        window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
+          .find(view => view.post.id === 41 && view.checkVisibility())?.post.public_data?.ratings?.[0]);
+      assert.deepEqual(aggregate, { averageRating: 4, count: 1 });
+    };
+    await checkRating();
+    if (!fromList) {
+      await openIdea();
+      await checkRating();
+    }
+    assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#up_point")[0].value), "Keep writing");
+    if (fromList) {
+      await back();
+      await checkRating();
+    }
+  });
+}
+
 test("a rating saved on an idea survives next, previous and returning to the group", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;

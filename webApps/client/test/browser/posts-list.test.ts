@@ -145,6 +145,57 @@ it("adopts updated rating data from an equally long list when the group reconnec
   expect(el.moreToLoad).to.equal(true);
 });
 
+it("updates a rating shared with an open post while its list is detached", async () => {
+  const el = await list();
+  const data = page([1, 2], 4);
+  const current = data.posts[0];
+  Object.assign(current, { group_id: 1, counter_points: 3, public_data: { tags: "keep" } });
+  requests[0].reply(data);
+  await waitUntil(() => el.moreToLoad);
+  const cache = window.appGlobals.cache;
+  const request = cache.getCurrentPostListRequestForGroup(1);
+  let finish!: (post: YpPostData) => void;
+  window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
+  const loading = el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
+  cache.cachedPostItem = current;
+  const parent = el.parentElement!;
+  el.remove();
+  const ratings = [{ count: 2, averageRating: 4 }];
+  finish({ ...current, counter_points: 0, public_data: { ratings } } as YpPostData);
+  await loading;
+  expect(current.public_data).to.eql({ tags: "keep", ratings });
+  expect(current.counter_points).to.equal(3);
+  expect(cache.cachedPostItem).to.equal(current);
+  expect(cache.currentPostListForGroup[1][0]).to.equal(current);
+  expect(cache.getPostFromCache(1)).to.equal(current);
+  expect(cache.getCurrentPostListRequestForGroup(1)).to.equal(request);
+  parent.append(el);
+  await el.updateComplete;
+  expect(el.posts?.[0].public_data?.ratings).to.eql(ratings);
+});
+
+it("ignores a late rating from a previous account while the group is cached", async () => {
+  const el = await list();
+  requests[0].reply(page([1]));
+  await waitUntil(() => !!el.posts?.length);
+  const previous = window.appUser;
+  const current = el.posts![0];
+  try {
+    window.appUser = { user: { id: 1 } } as typeof window.appUser;
+    let finish!: (post: YpPostData) => void;
+    window.serverApi.getPost = () => new Promise(resolve => { finish = resolve; });
+    const loading = el._refreshPost(new CustomEvent("refresh", { detail: { id: 1 } }));
+    el.remove();
+    window.appUser.user = { id: 2 } as YpUserData;
+    finish({ ...current, public_data: { ratings: [{ count: 1, averageRating: 1 }] } } as YpPostData);
+    await loading;
+    expect(current.public_data?.ratings).to.equal(undefined);
+    expect(window.appGlobals.cache.getPostFromCache(1)).to.equal(current);
+  } finally {
+    window.appUser = previous;
+  }
+});
+
 it("applies only the latest rating refresh per idea to the list and both caches", async () => {
   const el = await list();
   requests[0].reply(page([1, 2], 4));

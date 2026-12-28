@@ -136,7 +136,35 @@ export class YpCache extends YpCodeBase {
     return this.postItemsCache[postId];
   }
 
+  // A rating read can start in the list and finish after the idea opens.
+  // Newer reads of the same idea supersede it across both views, even on failure.
+  private readonly ratingReads = new Map<number, symbol>();
+
+  async refreshPostRatings(id: number, read: () => Promise<unknown>, apply: (post: YpPostData) => void) {
+    const request = Symbol();
+    const owner = window.appUser?.user?.id;
+    this.ratingReads.set(id, request);
+    try {
+      const post = await read().catch(() => undefined) as YpPostData | undefined;
+      if (this.ratingReads.get(id) === request && owner === window.appUser?.user?.id &&
+          this === window.appGlobals.cache && post?.id === id) apply(post);
+    } finally {
+      if (this.ratingReads.get(id) === request) this.ratingReads.delete(id);
+    }
+  }
+
+  updatePostRatings(current: YpPostData, refreshed: YpPostData) {
+    // A shared post may have an active debate editor and newer counters.
+    // Preserve that object and notify the rating controls that use it.
+    current.public_data = current.public_data
+      ? { ...current.public_data, ratings: refreshed.public_data?.ratings }
+      : refreshed.public_data;
+    this.updatePostInCache(current);
+    this.fireGlobal("yp-post-ratings-updated", current.id);
+  }
+
   updatePostInCache(post: YpPostData) {
+    this.ratingReads.delete(post.id);
     this.postItemsCache[post.id] = post;
     if (this.cachedPostItem?.id === post.id) this.cachedPostItem = post;
     // Detail pagination checks the list and request identities before merging.

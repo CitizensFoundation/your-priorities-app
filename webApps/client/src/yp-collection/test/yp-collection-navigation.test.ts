@@ -6,6 +6,7 @@ import { YpCommunity } from "../yp-community.js";
 import { YpGroup, GroupTabTypes } from "../yp-group.js";
 import { YpCache } from "../../yp-app/YpCache.js";
 import { YpPost } from "../../yp-post/yp-post.js";
+import { YpPostsList } from "../../yp-post/yp-posts-list.js";
 import { YpPostRatingsInfo } from "../../yp-rating/yp-post-ratings-info.js";
 
 // Real loaders, connection lifecycle and route handlers; no collection UI or
@@ -318,6 +319,37 @@ describe("collection navigation and lifecycle", () => {
     expect(posts[0]).to.equal(refreshed);
     expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
   });
+
+  for (const back of [false, true]) {
+    it(`keeps a newer detail rating ahead of a delayed list read ${back ? "after Back" : "on the post"}`, async () => {
+      const current = data(101) as unknown as YpPostData;
+      const cache = window.appGlobals.cache;
+      cache.cachedPostItem = current;
+      cache.setCurrentPostListForGroup(20, [current]);
+      const list = new YpPostsList();
+      list.posts = [current];
+      const pending = deferRequests();
+      window.serverApi.getPost = id => window.serverApi.getCollection("post", id);
+      const first = list._refreshPost(new CustomEvent("refresh", { detail: { id: 101 } }));
+
+      const detail = await mount("post") as PostNavigationProbe;
+      detail.post = current;
+      const ratings = new YpPostRatingsInfo();
+      ratings.post = current;
+      let second!: Promise<void>;
+      ratings.addEventListener("refresh", event => { second = detail._getPost(event); });
+      ratings.fire("refresh", { id: 101 });
+      if (back) detail.remove();
+      const newer = [{ count: 1, averageRating: 5 }];
+      pending[1].resolve({ ...data(101), public_data: { ratings: newer } });
+      await second;
+      pending[0].resolve({ ...data(101), public_data: { ratings: [{ count: 1, averageRating: 1 }] } });
+      await first;
+      expect(current.public_data?.ratings).to.eql(newer);
+      expect(cache.currentPostListForGroup[20][0]).to.equal(current);
+      expect(cache.getPostFromCache(101)).to.equal(current);
+    });
+  }
 
   it("applies only the latest rating aggregates and keeps the same debate post", async () => {
     const element = await mount("post") as PostNavigationProbe;
