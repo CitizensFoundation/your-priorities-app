@@ -606,42 +606,60 @@ for (const fromList of [true, false]) {
   });
 }
 
-test("a rating saved on an idea survives next, previous and returning to the group", async t => {
-  const { state, page, go } = await fixture(t);
-  state.userId = 7;
-  state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
-  await go("/group/1", "yp-post-ratings-info");
-  await signedIn(page);
-  await click(page, "#mainArea");
-  await waitFor(page, "yp-post-header");
-  await click(page, "button", "yp-post-ratings-info");
-  await waitFor(page, "#ratingsDialog[open]");
-  const score = ".choices button:nth-child(4)";
-  await click(page, score);
-  await waitFor(page, score + '[aria-pressed="true"]');
-  await click(page, ".closeButton", "yp-dialog-ratings");
-  const summary = () => page.evaluate(() => window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
-    .find(view => view.post.id === 41 && view.checkVisibility())?.post.public_data?.ratings?.[0]);
-  await waitFor(page, ".summary yp-rating");
-  assert.deepEqual(await summary(), { count: 1, averageRating: 4 });
-  await click(page, ".rightArrowNavigationButton");
-  await page.waitForFunction(() => location.pathname.startsWith("/post/42"));
-  await click(page, ".leftArrowNavigationButton");
-  await page.waitForFunction(() => location.pathname.startsWith("/post/41") &&
-    window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info").some(view => view.post.id === 41));
-  const expected = { count: 1, averageRating: 4 };
-  assert.deepEqual(await summary(), expected);
-  assert.deepEqual(await page.evaluate(() => {
-    const cache = window.appGlobals.cache;
-    // Copy the shared aggregate so both entries survive browser serialization.
-    return [cache.getPostFromCache(41), cache.currentPostListForGroup[1][0]]
-      .map(post => ({ ...post.public_data?.ratings?.[0] }));
-  }), [expected, expected]);
-  for (let i = 0; i < 3 && new URL(page.url()).pathname.startsWith("/post/"); i++) await page.goBack();
-  await waitFor(page, "yp-posts-list");
-  await waitFor(page, ".summary yp-rating");
-  assert.deepEqual(await summary(), expected);
-});
+for (const timing of ["before", "after"]) {
+  test(`a rating saved on an idea survives navigation ${timing} its totals arrive`, async t => {
+    const { state, page, go } = await fixture(t);
+    state.userId = 7;
+    state.group.configuration.customRatings = [{ name: "Benefit", numberOf: 5, emoji: "⭐" }];
+    await go("/group/1", "yp-post-ratings-info");
+    await signedIn(page);
+    await click(page, "#mainArea");
+    await waitFor(page, "yp-post-header");
+    await click(page, "button", "yp-post-ratings-info");
+    await waitFor(page, "#ratingsDialog[open]");
+    const score = ".choices button:nth-child(4)";
+    await click(page, score);
+    await waitFor(page, score + '[aria-pressed="true"]');
+    const summary = () => page.evaluate(() => window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
+      .find(view => view.post.id === 41 && view.checkVisibility())?.post.public_data?.ratings?.[0]);
+    const path = "/api/posts/41";
+    const release = Promise.withResolvers<void>();
+    if (timing === "before") state.holdResponses.set(path, release.promise);
+    try {
+      const reading = page.waitForRequest(req => new URL(req.url()).pathname === path);
+      await click(page, ".closeButton", "yp-dialog-ratings");
+      await reading;
+      if (timing === "after") {
+        await waitFor(page, ".summary yp-rating");
+        assert.deepEqual(await summary(), { count: 1, averageRating: 4 });
+      }
+      await click(page, ".rightArrowNavigationButton");
+      await page.waitForFunction(() => location.pathname.startsWith("/post/42") &&
+        window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info").some(view => view.post.id === 42));
+    } finally {
+      release.resolve();
+    }
+    await page.waitForFunction(() => window.appGlobals.cache.getPostFromCache(41)
+      ?.public_data?.ratings?.[0]?.averageRating === 4, { timeout: 5000 });
+    assert.equal(await page.evaluate(() => window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info")
+      .find(view => view.post.id === 42 && view.checkVisibility())!.post.public_data?.ratings?.[0]), undefined);
+    await click(page, ".leftArrowNavigationButton");
+    await page.waitForFunction(() => location.pathname.startsWith("/post/41") &&
+      window.findYP<HTMLElement & { post: YpPostData }>("yp-post-ratings-info").some(view => view.post.id === 41));
+    const expected = { count: 1, averageRating: 4 };
+    assert.deepEqual(await summary(), expected);
+    assert.deepEqual(await page.evaluate(() => {
+      const cache = window.appGlobals.cache;
+      // Copy the shared aggregate so both entries survive browser serialization.
+      return [cache.getPostFromCache(41), cache.currentPostListForGroup[1][0]]
+        .map(post => ({ ...post.public_data?.ratings?.[0] }));
+    }), [expected, expected]);
+    for (let i = 0; i < 3 && new URL(page.url()).pathname.startsWith("/post/"); i++) await page.goBack();
+    await waitFor(page, "yp-posts-list");
+    await waitFor(page, ".summary yp-rating");
+    assert.deepEqual(await summary(), expected);
+  });
+}
 
 test("sharing uses the selected idea and reports only completed actions", async t => {
   const { page, go, origin } = await fixture(t);

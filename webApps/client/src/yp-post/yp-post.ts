@@ -932,17 +932,12 @@ export class YpPost extends YpCollection {
       if (source instanceof YpPostRatingsInfo) {
         const current = this.post;
         if (source.post !== current || current?.id !== this.collectionId) return;
-        // A rating save can finish after Back. Keep the shared row current
-        // without turning this into a route load or remounting the debate.
+        // The rating belongs to the original idea even if this view moves
+        // on. The cache checks the account and request order before applying it.
         const cache = window.appGlobals.cache;
         await cache.refreshPostRatings(current.id,
           () => window.serverApi.getCollection(this.collectionType, current.id),
-          post => {
-            if (this.post === current && this.collectionId === current.id &&
-                (!this.isConnected || this._isCurrentCollection(current.id))) {
-              cache.updatePostRatings(current, post);
-            }
-          });
+          post => cache.updatePostRatings(current, post));
         return;
       }
       const request = this._beginCollectionRequest();
