@@ -29,13 +29,19 @@ export async function invalidateGroupPosts(cache: PageCache, groupId: GroupId) {
 export async function countNewPoint(
   post: { group_id: number; increment(key: "counter_points"): Promise<unknown> },
   cache: PageCache,
-  onCacheError: (err: unknown, groupId: number) => void
+  onError: (err: unknown, groupId: number, step: "count" | "invalidate") => void
 ) {
-  await post.increment("counter_points");
+  try {
+    await post.increment("counter_points");
+  } catch (err) {
+    // The database may have applied the increment before losing the reply.
+    // Never repeat the write or leave a cached page on the old count.
+    onError(err, post.group_id, "count");
+  }
   try {
     await invalidateGroupPosts(cache, post.group_id);
   } catch (err) {
-    onCacheError(err, post.group_id);
+    onError(err, post.group_id, "invalidate");
   }
 }
 

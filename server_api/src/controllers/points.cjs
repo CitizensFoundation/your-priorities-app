@@ -1086,15 +1086,21 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
                   "up",
                   "counter_points",
                   function () {
-                    countNewPoint(post, req.redisClient, (err, groupId) => {
-                      log.warn("Could not invalidate group posts", { err, groupId });
+                    countNewPoint(post, req.redisClient, (err, groupId, step) => {
+                      const context = { err, groupId, postId: post.id, pointId: point.id };
+                      if (step === "count") log.error("Could not update argument count", context);
+                      else log.warn("Could not invalidate group posts", context);
                     }).then(() => parallelCallback(), parallelCallback);
                   }
                 );
               } else {
-                parallelCallback("Post not found for point");
+                log.error("Post missing while counting saved argument", { postId: point.post_id, pointId: point.id });
+                parallelCallback();
               }
-            }).catch(parallelCallback);
+            }).catch((err) => {
+              log.error("Could not load post for saved argument count", { err, postId: point.post_id, pointId: point.id });
+              parallelCallback();
+            });
           },
 
           (parallelCallback) => {

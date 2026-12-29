@@ -61,6 +61,24 @@ test("a new argument finishes the post count before invalidating cached rankings
   assert.equal(count, 6);
 });
 
+test("a failed count after saving a point still invalidates all pages and reports the count error separately", async () => {
+  const cache = pageCache();
+  await (await readGroupPostsPage(cache, 3, newest)).save!(original);
+  const failure = new Error("Counter unavailable");
+  const errors: unknown[] = [];
+  let attempts = 0;
+  await countNewPoint({
+    group_id: 3,
+    async increment() {
+      attempts++;
+      throw failure;
+    },
+  }, cache, (error, id, step) => errors.push([error, id, step]));
+  assert.equal(attempts, 1);
+  assert.deepEqual(errors, [[failure, 3, "count"]]);
+  assert.equal((await readGroupPostsPage(cache, 3, newest)).page, undefined);
+});
+
 test("creating an idea invalidates all group pages and counts but leaves other groups cached", async () => {
   const cache = pageCache();
   const variants = [
