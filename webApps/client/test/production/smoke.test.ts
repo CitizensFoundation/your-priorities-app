@@ -1425,6 +1425,53 @@ for (const moderated of [false, true]) {
   });
 }
 
+test("cancelling a replacement attachment removes the previous file from the submitted idea", async t => {
+  const { state, page, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  Object.assign(state.group.configuration, { attachmentsEnabled: true, hideNewPointOnNewIdea: true });
+  await go("/group/1/new_post", "#attachmentFileUpload");
+  await signedIn(page);
+  const select = (filename: string) => page.evaluate(name => {
+    const upload = window.findYP<YpFileUpload>("#attachmentFileUpload")[0];
+    const file = new File(["plan"], name, { type: "application/pdf" }) as YpUploadFileData;
+    upload._fileChange({ target: { files: [file] } });
+  }, filename);
+  await select("first.pdf");
+  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].uploadedDocumentFilename === "first.pdf");
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set("/upload/attachment", hold.promise);
+  try {
+    const writing = page.waitForRequest(request => new URL(request.url()).pathname === "/upload/attachment");
+    await select("replacement.pdf");
+    await writing;
+    await page.evaluate(() => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      const upload = editor.$$("#attachmentFileUpload") as YpFileUpload;
+      upload.cancel(upload.files.find(file => file.name === "replacement.pdf")!);
+      for (const [selector, value] of [["#name", "Crossing"], ["#description", "Without a document"]]) {
+        const field = editor.$$(selector) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+    });
+  } finally {
+    hold.resolve();
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    return [(editor.$$("#attachmentFileUpload") as YpFileUpload).files.length,
+      (editor.$$("[name=uploadedDocumentUrl]") as HTMLInputElement).value,
+      (editor.$$("[name=uploadedDocumentFilename]") as HTMLInputElement).value];
+  }), [0, "", ""]);
+  await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+  await page.waitForFunction(() => location.pathname === "/post/44");
+  const writes = state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST");
+  assert.equal(writes.length, 1);
+  const fields = new URLSearchParams(writes[0].body);
+  assert.equal(fields.get("uploadedDocumentUrl"), "");
+  assert.equal(fields.get("uploadedDocumentFilename"), "");
+});
+
 test("an idea waits for both its image and its document before saving", async t => {
   const { state, page, go, origin } = await fixture(t, 1280, 920);
   state.userId = 7;

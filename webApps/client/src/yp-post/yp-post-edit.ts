@@ -25,6 +25,7 @@ import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
+import type { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
 import "../yp-file-upload/yp-file-upload.js";
 import { YpEditDialog } from "../yp-edit-dialog/yp-edit-dialog.js";
 import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
@@ -946,6 +947,7 @@ export class YpPostEdit extends YpEditBase {
                     @file-upload-starting=${this.uploadStarted}
                     @file-upload-complete=${this.uploadFinished}
                     @success="${this._documentUploaded}"
+                    @attachment-cleared=${this._clearDocument}
                   >
                   </yp-file-upload>
                   <small class="attachmentInfo"
@@ -2069,6 +2071,11 @@ export class YpPostEdit extends YpEditBase {
     });
   }
 
+  private _clearDocument() {
+    this.uploadedDocumentUrl = undefined;
+    this.uploadedDocumentFilename = undefined;
+  }
+
   _documentUploaded(event: CustomEvent) {
     const responseURL = event.detail.xhr.responseURL.split("?")[0];
     this.uploadedDocumentUrl = responseURL;
@@ -2509,8 +2516,8 @@ export class YpPostEdit extends YpEditBase {
       this.selectedCategoryArrayId = undefined;
       this.selectedCategoryId = undefined;
       this.selected = 0;
-      this.uploadedDocumentUrl = undefined;
-      this.uploadedDocumentFilename = undefined;
+      this._clearDocument();
+      (this.$$("#attachmentFileUpload") as YpFileUpload | null)?.clear(true);
       this._clearNewHeaderImageUpload();
       this.uploadedVideoId = undefined;
       this.uploadedVideoUrl = undefined;

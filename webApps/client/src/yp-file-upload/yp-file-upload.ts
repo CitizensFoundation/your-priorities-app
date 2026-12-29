@@ -467,6 +467,7 @@ export class YpFileUpload extends YpBaseElement {
       if (this.videoUpload) this.fire("success", { detail: { videoUrl: undefined }, videoId: null });
       else if (this.audioUpload)
         this.fire("success", { detail: null, audioId: null });
+      else if (this.attachmentUpload && !this.multi) this.fire("attachment-cleared");
     }
   }
 
@@ -587,16 +588,15 @@ export class YpFileUpload extends YpBaseElement {
   }
 
   private _prepareSelectedFiles(files: Array<YpUploadFileData>) {
-    if (this.multi || (!this.replaceFilesOnSelect && !this.audioUpload && !this.videoUpload)) {
+    if (this.multi || (!this.replaceFilesOnSelect && !this.audioUpload && !this.videoUpload && !this.attachmentUpload)) {
       return files;
     }
 
     if (!files.length) return [];
-    // A completed recording has already given the editor a media ID.
-    // Invalidate it before starting the replacement, just as on Cancel.
-    const replacingRecording = (this.audioUpload || this.videoUpload) &&
-      this.files.some(file => file.complete && !file.error);
-    this.clear(!replacingRecording);
+    // Clear any completed selection in the editor before the replacement
+    // starts, including when the replacement later fails or is cancelled.
+    const replacing = this.files.some(file => file.complete && !file.error);
+    this.clear(!replacing);
     return files.slice(0, 1);
   }
 
