@@ -1,5 +1,5 @@
 import { readVoteTotals } from "./endorsement.js";
-import type { YpCurrentPostListRequest } from "../yp-app/YpCache.js";
+import { mergePostRatings, type YpCurrentPostListRequest } from "../yp-app/YpCache.js";
 
 export function postsPageUrl(request: YpCurrentPostListRequest, offset: number) {
   const params = new URLSearchParams({ offset: String(offset) });
@@ -19,7 +19,16 @@ export async function loadPostsPage(
 ) {
   const changed = new Set<number>();
   const confirmed = (event: Event) => changed.add((event as CustomEvent<{ postId: number }>).detail.postId);
+  // A ratings event follows a fresh aggregate read. Keep just that field,
+  // including an explicit removal, while the page and vote reads finish.
+  const ratings = new Map<number, YpPostRatingsData[] | undefined>();
+  const rated = (event: Event) => {
+    const id = (event as CustomEvent<number>).detail;
+    const post = window.appGlobals.cache.getPostFromCache(id);
+    if (post) ratings.set(id, post.public_data?.ratings);
+  };
   document.addEventListener("yp-vote-confirmed", confirmed, { signal });
+  document.addEventListener("yp-post-ratings-updated", rated, { signal });
   try {
     const page = await window.serverApi.getGroupPosts(postsPageUrl(request, offset), signal);
     if (signal?.aborted || !isPostsPage(page)) return;
@@ -39,9 +48,13 @@ export async function loadPostsPage(
       }));
       if (signal?.aborted || valid.includes(false)) return;
     }
+    for (const post of page.posts) {
+      if (ratings.has(post.id)) mergePostRatings(post, ratings.get(post.id));
+    }
     return page;
   } finally {
     document.removeEventListener("yp-vote-confirmed", confirmed);
+    document.removeEventListener("yp-post-ratings-updated", rated);
   }
 }
 

@@ -89,6 +89,40 @@ it("reconciles votes confirmed while list rows are loading without replacing oth
   expect(reads).to.eql([[8, true], [8, true], [11, true]]);
 });
 
+it("keeps rating changes and removals that arrive before a sorted page, including during vote reconciliation", async () => {
+  const el = await list();
+  const original = page([8, 9]);
+  for (const post of original.posts) post.group_id = 1;
+  requests[0].reply(original);
+  await waitUntil(() => el.posts?.length === 2);
+  const cache = window.appGlobals.cache;
+  const [first, second] = original.posts;
+  const rate = (post: YpPostData, score?: number) => cache.updatePostRatings(post, {
+    ...post, public_data: { ratings: score === undefined ? undefined : [{ count: 1, averageRating: score }] },
+  } as YpPostData);
+  el.filter = "top";
+  await el.updateComplete;
+  rate(first, 3);
+  rate(second);
+  const later = page([9, 8, 10]);
+  for (const post of later.posts) Object.assign(post, { group_id: 1, counter_points: 8,
+    public_data: { tags: "latest", ratings: [{ count: 2, averageRating: 1 }] } });
+  window.serverApi.getPost = async id => {
+    rate(first, 5);
+    return { id, group_id: 1, counter_endorsements_up: 7, counter_endorsements_down: 0 };
+  };
+  document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail: { postId: 8 } }));
+  requests[1].reply(later);
+  await waitUntil(() => el.posts?.length === 3);
+  const [cleared, rated, untouched] = el.posts!;
+  expect(cleared.public_data?.ratings).to.equal(undefined);
+  expect(rated.public_data?.ratings).to.eql([{ count: 1, averageRating: 5 }]);
+  expect(untouched.public_data?.ratings).to.eql([{ count: 2, averageRating: 1 }]);
+  expect([rated.counter_endorsements_up, rated.counter_points, rated.public_data?.tags]).to.eql([7, 8, "latest"]);
+  expect(cache.currentPostListForGroup[1][1]).to.equal(rated);
+  expect(cache.getPostFromCache(8).public_data?.ratings).to.eql(rated.public_data?.ratings);
+});
+
 it("offers a page retry instead of installing a stale vote count when reconciliation fails", async () => {
   const el = await list();
   window.serverApi.getPost = async () => null;

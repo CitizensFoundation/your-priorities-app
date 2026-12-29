@@ -6,6 +6,12 @@ export interface YpCurrentPostListRequest {
   nextOffset?: number;
 }
 
+export function mergePostRatings(post: YpPostData, ratings: YpPostRatingsData[] | undefined) {
+  if (post.public_data || ratings) {
+    post.public_data = { ...post.public_data, ratings } as YpPostData["public_data"];
+  }
+}
+
 export class YpCache extends YpCodeBase {
   cachedActivityItem: AcActivityData | undefined;
 
@@ -163,9 +169,7 @@ export class YpCache extends YpCodeBase {
     this.postItemsCache[id] ??= row ?? selected ?? current;
     const ratings = refreshed.public_data?.ratings;
     for (const post of new Set([current, row, selected, this.postItemsCache[id]])) {
-      if (post && (post.public_data || ratings)) {
-        post.public_data = { ...post.public_data, ratings } as YpPostData["public_data"];
-      }
+      if (post) mergePostRatings(post, ratings);
     }
     this.fireGlobal("yp-post-ratings-updated", id);
   }
