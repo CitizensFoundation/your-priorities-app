@@ -1345,7 +1345,7 @@ export class YpPostEdit extends YpEditBase {
         // The lock and permission checks can outlast the answer debounce.
         // Read and validate the live editors again before serializing the form.
         if (!await this.prepareStructuredAnswers() || !active()) return false;
-        return form.submit(undefined, ownerId);
+        return this.submitPostForm(form, ownerId);
       });
     } finally {
       release();
@@ -1401,7 +1401,7 @@ export class YpPostEdit extends YpEditBase {
       spinner.hidden = false;
       const sent = this.needsAuthorVote
         ? await this.submitWithAuthorVote(form, ownerId, id)
-        : await form.submit(undefined, creating ? ownerId : undefined);
+        : await this.submitPostForm(form, ownerId);
       if (!sent) {
         this.submitDisabled = false;
         spinner.hidden = true;
@@ -1441,18 +1441,58 @@ export class YpPostEdit extends YpEditBase {
     `;
   }
 
-  // The form receives its own response even after navigation has detached the
-  // editor. Account for the vote independently of the connected view's redirect.
-  private authorVoteConfirmed(event: CustomEvent<YpPostData>) {
-    if (event.target === event.currentTarget && event.detail?.newEndorsement) {
-      registerAuthorEndorsement(event.detail, this.group?.id);
+  // The form owns the response even if its editor leaves the page. Capture
+  // the recording at serialization, after the allowance and validation checks.
+  private async submitPostForm(form: YpForm, ownerId: number) {
+    const { uploadedVideoId: videoId, uploadedAudioId: audioId, language: appLanguage } = this;
+    const recording = videoId ? { type: "videos", body: { videoId, appLanguage } }
+      : audioId && this.newPost ? { type: "audios", body: { audioId, appLanguage } } : undefined;
+    const creating = this.new;
+    const draft = this.post;
+    const groupId = this.group?.id;
+    const signal = this.connectionSignal;
+    const confirmed = (event: Event) => {
+      if (event.target !== form) return;
+      const post = (event as CustomEvent<YpPostData>).detail;
+      const current = !signal.aborted && form === this.formElement && this.post === draft &&
+        this.group?.id === groupId && window.appUser.user?.id === ownerId;
+      // A cached editor may already be connected again with a different draft.
+      if (!current) event.stopPropagation();
+      if (!post?.id) return;
+      if (post.newEndorsement) registerAuthorEndorsement(post, groupId);
+      if (recording) {
+        const completion = this.attachRecording(post.id, recording.type, recording.body, ownerId);
+        if (current) this.recordingCompletion = completion;
+      }
+    };
+    form.addEventListener("yp-form-response", confirmed);
+    try {
+      return await form.submit(undefined, creating ? ownerId : undefined);
+    } finally {
+      form.removeEventListener("yp-form-response", confirmed);
+      this.recordingCompletion = undefined;
     }
+  }
+
+  private recordingCompletion?: Promise<boolean>;
+
+  private async attachRecording(postId: number, type: string, body: Record<string, unknown>, ownerId: number) {
+    try {
+      const response = await window.serverApi.completeMediaPost(type, "PUT", postId, body);
+      if (type === "audios" ? response === true : Number(response?.videoId) === body.videoId) return true;
+    } catch {
+      // The idea itself is saved. Never turn an attachment failure into a
+      // retry of the original POST.
+    }
+    if (window.appUser.user?.id === ownerId) {
+      this.fireGlobal("yp-open-toast", { text: this.t("recordingAttachmentFailed") });
+    }
+    return false;
   }
 
   override render() {
     return html`
-        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}
-          @yp-form-response=${this.authorVoteConfirmed}>
+        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}>
           <form
             name="ypForm"
             .method="${this.method}"
@@ -2350,36 +2390,6 @@ export class YpPostEdit extends YpEditBase {
     }
   }
 
-  async _redirectAfterVideo(post: YpPostData) {
-    this.post = post;
-
-    await window.serverApi.completeMediaPost("videos", "PUT", this.post.id, {
-      videoId: this.uploadedVideoId,
-      appLanguage: this.language,
-    });
-
-    this._finishRedirect(post);
-
-    setTimeout(() => {
-      window.appGlobals.showSpeechToTextInfoIfNeeded();
-    }, 20);
-  }
-
-  async _redirectAfterAudio(post: YpPostData) {
-    this.post = post;
-
-    await window.serverApi.completeMediaPost("audios", "PUT", this.post.id, {
-      audioId: this.uploadedAudioId,
-      appLanguage: this.language,
-    });
-
-    this._finishRedirect(post);
-
-    setTimeout(() => {
-      window.appGlobals.showSpeechToTextInfoIfNeeded();
-    }, 20);
-  }
-
   get surveyAnswerLocalstorageKey() {
     return `yp-survey-response-v2-for-${this.group!.id}-${
       window.appUser.user!.id
@@ -2416,22 +2426,20 @@ export class YpPostEdit extends YpEditBase {
     }, 10);
   }
 
-  override customRedirect(post: YpPostData) {
-    if (post) {
-      if (this.saveSurveyAnswers && this.structuredAnswersJson) {
-        this.saveSurveyAnswersToLocalStorage();
-      }
+  override async customRedirect(post: YpPostData) {
+    if (!post) return;
+    if (this.saveSurveyAnswers && this.structuredAnswersJson) this.saveSurveyAnswersToLocalStorage();
 
-      if (this.uploadedVideoId) {
-        this._redirectAfterVideo(post);
-      } else if (this.uploadedAudioId && this.newPost) {
-        this._redirectAfterAudio(post);
-      } else {
-        this._finishRedirect(post);
-      }
-    } else {
-      console.warn("No post found on custom redirect");
+    // The form listener started the attachment before this event bubbled.
+    // Only navigation and the informational prompt depend on this connection.
+    if (this.recordingCompletion) {
+      const signal = this.connectionSignal;
+      const owner = window.appUser.user;
+      const attached = await this.recordingCompletion;
+      if (signal.aborted || window.appUser.user !== owner) return;
+      if (attached) window.appGlobals.showSpeechToTextInfoIfNeeded();
     }
+    this._finishRedirect(post);
   }
 
   _finishRedirect(post: YpPostData) {

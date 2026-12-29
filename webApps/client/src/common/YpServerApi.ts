@@ -379,13 +379,15 @@ export class YpServerApi extends YpServerApiBase {
     postId: number,
     body: Record<string, unknown>
   ) {
+    const path = `/${mediaType}/${postId}/completeAndAddToPost`;
+    // Audio returns sendStatus(200), while video returns the attached ID.
+    if (mediaType === "audios" && method === "PUT") {
+      return this.writeWithAcknowledgement(path, method, body);
+    }
     return this.fetchWrapper(
-      this.baseUrlPath + `/${mediaType}/${postId}/completeAndAddToPost`,
-      {
-        method: method,
-        body: JSON.stringify(body),
-      },
-      false
+      this.baseUrlPath + path,
+      { method, body: JSON.stringify(body), redirect: "error" },
+      false, undefined, true
     );
   }
 
@@ -600,7 +602,7 @@ export class YpServerApi extends YpServerApiBase {
   // These endpoints use Express sendStatus(200). A login or proxy page
   // cannot confirm a write, even if its final HTTP status is successful.
   private async writeWithAcknowledgement(
-    path: string, method: "POST" | "DELETE", body: Record<string, unknown>,
+    path: string, method: "POST" | "PUT" | "DELETE", body: Record<string, unknown>,
     headers: Record<string, string> = {}
   ) {
     if (!navigator.onLine) return false;

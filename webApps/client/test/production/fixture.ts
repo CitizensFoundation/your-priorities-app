@@ -172,6 +172,13 @@ export async function startFixture() {
         state.votes.set(id, { ...newEndorsement, Post: { group_id: group.id } });
         return json(res, { ...created, newEndorsement });
       }
+      if (req.method === "PUT" && path.endsWith("/completeAndAddToPost")) {
+        const { videoId } = JSON.parse(body.toString());
+        if (videoId) return json(res, { videoId, videoUrl: "/video.mp4" });
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("OK");
+        return;
+      }
       const post = path.match(/^\/api\/posts?\/(\d+)$/);
       if (post) return json(res, posts.find(row => row.id === Number(post[1])));
       if (path.endsWith("/navigation")) return json(res, {

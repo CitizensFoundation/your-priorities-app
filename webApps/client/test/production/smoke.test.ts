@@ -1176,6 +1176,111 @@ test("an online idea reserves the last vote until the author's endorsement is co
   assert.equal(state.votes.size, 1);
 });
 
+for (const kind of ["video", "audio"] as const) {
+  for (const leaving of [true, false]) {
+    test(`a submitted idea attaches its original ${kind} once when the editor ${leaving ? "leaves" : "stays"}`, async t => {
+      const { page, state, writes } = await ideaDrafts(t);
+      const path = "/api/pending/posts/1";
+      const hold = Promise.withResolvers<void>();
+      state.holdResponses.set(path, hold.promise);
+      const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+      const submission = page.evaluate(async kind => {
+        const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+        if (kind === "video") editor.uploadedVideoId = 91;
+        else editor.uploadedAudioId = 91;
+        const language = editor.language;
+        await editor.customSubmit();
+        return language;
+      }, kind);
+      try {
+        await issued;
+        await page.evaluate(({ kind, leaving }) => {
+          const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+          if (kind === "video") editor.uploadedVideoId = 92;
+          else editor.uploadedAudioId = 92;
+          if (leaving) {
+            history.pushState({}, "", "/group/1");
+            window.dispatchEvent(new CustomEvent("location-changed"));
+          }
+        }, { kind, leaving });
+        if (leaving) {
+          await waitFor(page, ".up-vote-icon");
+          assert.equal(await page.evaluate(() => window.findYP("yp-post-edit").length), 0);
+        }
+      } finally {
+        hold.resolve();
+      }
+      const appLanguage = await submission;
+      await settle(page);
+      assert.deepEqual(writes(), [path]);
+      const attachments = state.requests.filter(row => row.url.endsWith("/completeAndAddToPost"));
+      assert.deepEqual(attachments.map(row => [row.method, row.url, JSON.parse(row.body)]),
+        [["PUT", `/api/${kind}s/44/completeAndAddToPost`, { [kind + "Id"]: 91, appLanguage }]]);
+      if (!leaving) await page.waitForFunction(() => location.pathname === "/post/44");
+      assert.deepEqual(await page.evaluate(() => [
+        location.pathname, window.appUser.groupCurrentVoteCountIndex[1],
+        window.appUser.endorsementPostsIndex[44]?.value,
+      ]), [leaving ? "/group/1" : "/post/44", 1, 1]);
+    });
+  }
+}
+
+test("leaving while the attachment is pending cancels the redirect without repeating either write", async t => {
+  const { page, state, writes } = await ideaDrafts(t);
+  const path = "/api/audios/44/completeAndAddToPost";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  const attached = page.waitForResponse(res => new URL(res.url()).pathname === path);
+  const submission = page.evaluate(async () => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    editor.uploadedAudioId = 91;
+    await editor.customSubmit();
+  });
+  try {
+    await issued;
+    assert.equal(await page.evaluate(() => location.pathname), "/group/1/new_post");
+    await page.evaluate(() => {
+      history.pushState({}, "", "/group/1");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await waitFor(page, ".up-vote-icon");
+  } finally {
+    hold.resolve();
+  }
+  await submission;
+  assert.equal(await (await attached).text(), "OK");
+  await settle(page);
+  assert.equal(await page.evaluate(() => location.pathname), "/group/1");
+  assert.deepEqual(writes(), ["/api/pending/posts/1"]);
+  assert.equal(state.requests.filter(r => r.url === path).length, 1);
+});
+
+test("an unconfirmed recording warns the author without resubmitting an already saved idea", async t => {
+  const { page, writes } = await ideaDrafts(t);
+  const notices = await page.evaluate(async () => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    const original = window.fetch;
+    const messages: string[] = [];
+    const notice = (event: Event) => { messages.push((event as CustomEvent).detail.text); };
+    document.addEventListener("yp-open-toast", notice);
+    window.fetch = (url, init) => String(url).endsWith("/completeAndAddToPost")
+      ? Promise.resolve(new Response("<html>Sign in</html>")) : original(url, init);
+    try {
+      editor.uploadedAudioId = 91;
+      await editor.customSubmit();
+      await new Promise(requestAnimationFrame);
+      return messages;
+    } finally {
+      window.fetch = original;
+      document.removeEventListener("yp-open-toast", notice);
+    }
+  });
+  assert.ok(notices.some(text => text.includes("recording")));
+  await page.waitForFunction(() => location.pathname === "/post/44");
+  assert.deepEqual(writes(), ["/api/pending/posts/1"]);
+});
+
 test("leaving an online idea before confirmation keeps the last vote spent in the group", async t => {
   const { page, state, writes } = await ideaDrafts(t);
   const path = "/api/pending/posts/1";

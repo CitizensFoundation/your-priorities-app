@@ -124,6 +124,7 @@
   "sortIdeas": "Sort by",
   "loadCategoriesFailed": "Couldn’t load categories.",
   "voteFailed": "Vote not confirmed. Try again.",
+  "recordingAttachmentFailed": "Your idea was saved, but we couldn’t confirm the recording was attached. Check the idea before trying again.",
   "submissionFailed": "We couldn’t confirm your submission. Please check before trying again.",
   "pendingReview": "Review pending items",
   "pendingSaved": "Saved on this device for review. You choose when to send it.",
