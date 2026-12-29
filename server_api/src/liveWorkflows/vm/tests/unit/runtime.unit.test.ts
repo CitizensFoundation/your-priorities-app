@@ -1660,6 +1660,86 @@ for (const first of ["chat", "review"] as const) {
   });
 }
 
+for (const result of ["idle", "completed", "active", "original-active"] as const) {
+  test(`Codex adapter resumes a closed primary thread before retrying (${result})`, async (t) => {
+    const transport = new FakeCodexTransport();
+    const adapter = new CodexAdapter({
+      env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+      transportFactory: () => transport,
+    });
+    t.after(() => adapter.closeAll());
+    const chat = await adapter.startSession(vmSessionStartPayload());
+    const threadId = chat.codexThreadId;
+    const activeId = result === "original-active" ? chat.codexTurnId : "still-running";
+    const active = result === "active" || result === "original-active";
+    transport.threadResumeResponse = {
+      thread: {
+        id: threadId, status: { type: active ? "active" : "idle" },
+        turns: result === "completed" ? [{ id: chat.codexTurnId, status: "completed" }]
+          : active ? [{ id: activeId, status: "inProgress" }] : [],
+      },
+    };
+    const offset = transport.requests.length;
+    transport.emit({
+      method: "error",
+      params: { threadId, turnId: chat.codexTurnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+    });
+    transport.emit({ method: "thread/closed", params: { threadId } });
+    transport.emit({
+      method: "thread/tokenUsage/updated",
+      params: { threadId, turnId: chat.codexTurnId, tokenUsage: { total: { totalTokens: 11 } } },
+    });
+    const calls = () => transport.requests.slice(offset)
+      .filter(({ method }) => method === "thread/resume" || method === "turn/start")
+      .map(({ method, params }) => [method, (params as { threadId: string }).threadId]);
+    await waitFor(() => calls().length > 0);
+    assert.deepEqual(calls()[0], ["thread/resume", threadId]);
+    assert.equal(chat.events.find((event) => event.eventType === "thread.closed")?.payload.willRetry, true);
+    if (result !== "idle") {
+      await sleep(30);
+      assert.deepEqual(calls(), [["thread/resume", threadId]]);
+      if (result === "completed") return;
+      transport.emit({
+        method: "turn/completed",
+        params: { threadId, turn: { id: activeId, status: result === "original-active" ? "failed" : "completed" } },
+      });
+    }
+    await waitFor(() => calls().length === 2);
+    assert.deepEqual(calls(), [["thread/resume", threadId], ["turn/start", threadId]]);
+  });
+}
+
+test("Codex adapter resumes a closed primary thread when closure precedes the start response", async (t) => {
+  const transport = new FakeCodexTransport();
+  const adapter = new CodexAdapter({
+    env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload({ initialTurnMode: "deferred" });
+  const started = await adapter.startSession(payload);
+  const threadId = started.codexThreadId;
+  const base = { sessionId: payload.sessionId, codexThreadId: threadId };
+  await adapter.forkThread({ ...base, commandId: "fork" });
+  transport.turnStartResponseHook = (turnId) => {
+    transport.turnStartResponseHook = undefined;
+    transport.emit({
+      method: "error",
+      params: { threadId, turnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+    });
+    transport.emit({ method: "thread/closed", params: { threadId } });
+  };
+  const ack = await adapter.startTurn({
+    ...base, commandId: "original", input: [{ type: "text", text: "Continue here." }],
+  });
+  assert.equal(ack.codexTurnId, null);
+  const calls = () => transport.requests
+    .filter(({ method }) => method === "thread/resume" || method === "turn/start")
+    .map(({ method, params }) => [method, (params as { threadId: string }).threadId]);
+  await waitFor(() => calls().length === 3);
+  assert.deepEqual(calls(), [["turn/start", threadId], ["thread/resume", threadId], ["turn/start", threadId]]);
+});
+
 test("Codex adapter retries after the owning app-server exits without a completion", async (t) => {
   const first = new FakeCodexTransport();
   const next = new FakeCodexTransport();
@@ -3138,6 +3218,72 @@ test("Codex adapter preserves the primary thread for detached review notificatio
     turnId: "worker-review-turn-1",
   });
   await adapter.closeAll();
+});
+
+test("Codex adapter interrupts an inline review on the original thread after a fork", async (t) => {
+  const transport = new FakeCodexTransport();
+  const adapter = new CodexAdapter({ transportFactory: () => transport });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload({ initialTurnMode: "deferred" });
+  const started = await adapter.startSession(payload);
+  const base = { sessionId: payload.sessionId, codexThreadId: started.codexThreadId };
+  const fork = await adapter.forkThread({ ...base, commandId: "fork" });
+  assert.notEqual(fork.codexThreadId, started.codexThreadId);
+  transport.requestHook = (method) => {
+    if (method === "review/start") {
+      transport.emit({
+        method: "turn/started",
+        params: { threadId: "unrelated", turn: { id: "foreign" } },
+      });
+    }
+  };
+  const review = await adapter.startReview({
+    ...base, commandId: "review-original", delivery: "inline",
+    target: { type: "custom", instructions: "Review the original thread." },
+  });
+  await adapter.interruptTurn({ ...base, commandId: "stop-review", codexTurnId: review.codexTurnId });
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params),
+    [{ threadId: started.codexThreadId, turnId: "worker-review-turn-1" }],
+  );
+  assert.deepEqual(
+    started.events.filter((event) => event.eventType === "turn.started").map((event) => event.codexTurnId),
+    [review.codexTurnId],
+  );
+});
+
+test("Codex adapter accepts both early turn events on the original thread after a fork", async (t) => {
+  const transport = new FakeCodexTransport();
+  const adapter = new CodexAdapter({ transportFactory: () => transport });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload({ initialTurnMode: "deferred" });
+  const started = await adapter.startSession(payload);
+  const base = { sessionId: payload.sessionId, codexThreadId: started.codexThreadId };
+  await adapter.forkThread({ ...base, commandId: "fork" });
+  transport.turnStartResponseHook = (id) => {
+    transport.emit({
+      method: "turn/completed",
+      params: { threadId: started.codexThreadId, turn: { id, status: "completed" } },
+    });
+  };
+  const turn = await adapter.startTurn({
+    ...base, commandId: "original", input: [{ type: "text", text: "Continue here." }],
+  });
+  assert.equal(turn.codexTurnId, null);
+  assert.deepEqual(
+    started.events.filter((event) => event.codexTurnId === "turn-1").map((event) => event.eventType),
+    ["turn.started", "turn.completed"],
+  );
+  // A rejected command must not leave its explicit target in the ownership check.
+  transport.requestErrors.set("turn/start", new Error("request rejected"));
+  await assert.rejects(adapter.startTurn({
+    ...base, codexThreadId: "rejected-thread", commandId: "reject", input: [{ type: "text", text: "Reject." }],
+  }), /request rejected/);
+  transport.emit({
+    method: "turn/started",
+    params: { threadId: "rejected-thread", turn: { id: "late-start" } },
+  });
+  assert.ok(!started.events.some((event) => event.codexTurnId === "late-start"));
 });
 
 test("Codex adapter interrupts an inline review when the worker starts during the request", async (t) => {

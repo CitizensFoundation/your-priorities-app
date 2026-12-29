@@ -1263,6 +1263,32 @@ test("Codex session keeps its primary retry active across foreign status and sta
   );
 });
 
+test("Codex session stays ready while a closed primary thread is being retried", async () => {
+  const { store, service } = await setup();
+  const workspaceId = await store.transact(1, async (tx) => {
+    tx.state.sessionId = runId;
+    await tx.put("session", runId, {
+      id: runId, ownerId: 10, status: "ready", active: true, threadId: "primary", turnId: "original",
+    });
+    return tx.state.id;
+  });
+  service.workspaceGroups.set(workspaceId, 1);
+  const base = { sessionId: runId, workspaceId, vmHostId: hostId, codexThreadId: "primary" };
+  await service.ingestSession(hostId, {
+    ...base, seq: 1, eventType: "thread.closed", payload: { willRetry: true },
+  });
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, eventType: "turn.started", codexTurnId: "replacement", payload: {},
+  });
+  const current = await service.ensureSession(1, { userId: 10, admin: false });
+  assert.equal(current.id, runId);
+  assert.equal(current.active, true);
+  assert.equal(current.turnId, "replacement");
+  await service.ingestSession(hostId, { ...base, seq: 3, eventType: "thread.closed", payload: {} });
+  const closed = await store.transact(1, (tx) => tx.get<{ status: string }>("session", runId));
+  assert.equal(closed?.status, "closed");
+});
+
 test("live assistant settings apply on the next turn, preserve steering and reuse the thread", async () => {
   const commands: { messageType: string; data: Record<string, unknown> }[] = [];
   const { store, service } = await setup(async (command) => {

@@ -218,6 +218,7 @@ type CodexAdapterSessionState = {
   codexCwd: string;
   resolvedNetworkMode?: string | null;
   codexThreadId?: string | null;
+  pendingPrimaryThreadId?: string | null;
   codexTurnId?: string | null;
   activeTurnThreadId?: string | null;
   completedTurnKeys: Set<string>;
@@ -1839,6 +1840,11 @@ export class CodexAdapter {
     if (!turnId || hasCompletedTurn(state, threadId, turnId)) {
       return false;
     }
+    // A late start acknowledgement cannot reactivate an unloaded attempt.
+    // Only thread/resume can tell us whether it is still running.
+    if (state.threadResumeRequired && retry?.metadata && retry === state.logicalTurnRetry) {
+      return false;
+    }
 
     if (!retry || !isDetachedReviewRetry(retry)) {
       state.coldThreadRestorePending = false;
@@ -1896,6 +1902,7 @@ export class CodexAdapter {
   private retireThreadAttempt(
     state: CodexAdapterSessionState,
     threadId: string,
+    restoring = false,
   ): void {
     // Idle and closed threads can omit turn/completed. Retire the physical
     // attempt before rearming the retry, keeping its ID for cancellation.
@@ -1903,7 +1910,15 @@ export class CodexAdapter {
       (turn) => turn.metadata && turn.currentThreadId === threadId,
     );
     if (retry?.currentTurnId) {
-      this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
+      // A reloaded primary thread may still report this attempt in progress.
+      if (restoring) {
+        if (isActiveTurn(state, threadId, retry.currentTurnId)) {
+          state.codexTurnId = null;
+          state.activeTurnThreadId = null;
+        }
+      } else {
+        this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
+      }
       retirePhysicalAttempt(retry);
     }
     this.resolvePauseInterrupt(state, threadId);
@@ -2570,13 +2585,14 @@ export class CodexAdapter {
         return;
       }
 
-      // A session owns its primary thread and its subscribed review threads.
-      // Check both ends of the turn before any retry or billing state changes.
+      // A command can target the original thread after a fork. Codex can
+      // deliver both turn notifications before acknowledging that request.
       if (
         (event.eventType === "turn.started" || event.eventType === "turn.completed") &&
         event.codexThreadId &&
         state.codexThreadId &&
         event.codexThreadId !== state.codexThreadId &&
+        event.codexThreadId !== state.pendingPrimaryThreadId &&
         state.detachedReviewThreads.get(event.codexThreadId) !== "subscribed"
       ) {
         return;
@@ -2641,7 +2657,10 @@ export class CodexAdapter {
       const threadId =
         event.codexThreadId ?? eventLogicalTurnRetry?.currentThreadId ?? state.codexThreadId;
       const primaryThread =
-        !threadId || !state.codexThreadId || threadId === state.codexThreadId;
+        !threadId ||
+        !state.codexThreadId ||
+        threadId === state.codexThreadId ||
+        threadId === state.pendingPrimaryThreadId;
       if (event.eventType === "turn.completed" && !eventLogicalTurnRetry) {
         // The latest saved source can still complete before its retry starts.
         // Once replaced, its delayed exit must not end the replacement.
@@ -2726,7 +2745,22 @@ export class CodexAdapter {
         }
       }
 
-      if (event.eventType === "turn.completed") {
+      if (event.eventType === "thread.closed" && event.codexThreadId) {
+        const restoring =
+          primaryThread &&
+          !detachedReviewEvent &&
+          !!state.logicalTurnRetry?.metadata &&
+          state.logicalTurnRetry.params.threadId === event.codexThreadId;
+        if (restoring) {
+          // Block replayed usage until thread/resume establishes which turn,
+          // if any, is still active on the unloaded primary thread.
+          state.threadResumeRequired = true;
+          state.coldThreadRestorePending = true;
+          state.idleThreadRestorePending = true;
+          event.payload = { ...event.payload, willRetry: true };
+        }
+        this.retireThreadAttempt(state, event.codexThreadId, restoring);
+      } else if (event.eventType === "turn.completed") {
         this.rememberCompletedTurn(state, threadId, event.codexTurnId ?? null);
       } else if (event.eventType === "turn.started") {
         this.bindPendingTurnBillingContext(
@@ -2798,8 +2832,6 @@ export class CodexAdapter {
       this.finishLogicalTurnForEvent(state, event);
       if (event.eventType === "turn.completed" && threadId && event.codexTurnId) {
         this.resolvePauseInterrupt(state, threadId, event.codexTurnId);
-      } else if (event.eventType === "thread.closed" && event.codexThreadId) {
-        this.retireThreadAttempt(state, event.codexThreadId);
       }
       if (detachedReviewEvent && event.codexThreadId) {
         if (event.eventType === "turn.completed")
@@ -3987,6 +4019,9 @@ export class CodexAdapter {
       context,
     } satisfies PendingTurnBillingContext;
     state.pendingTurnBillingContexts.push(pending);
+    // Billing can bind at turn/started. Keep the requested thread scoped to
+    // the entire RPC, including an early turn/completed or a rejected start.
+    if (!detachedThreadId) state.pendingPrimaryThreadId = context.threadId;
     try {
       const response = await this.requestWithChatGptAuthInvalidHandling(
         state,
@@ -4012,6 +4047,7 @@ export class CodexAdapter {
         void this.releaseDetachedReviewThread(state, detachedThreadId);
       throw error;
     } finally {
+      if (!detachedThreadId) state.pendingPrimaryThreadId = null;
       const pendingIndex = state.pendingTurnBillingContexts.indexOf(pending);
       if (pendingIndex >= 0) {
         state.pendingTurnBillingContexts.splice(pendingIndex, 1);

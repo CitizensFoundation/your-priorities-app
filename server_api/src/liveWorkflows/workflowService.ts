@@ -52,6 +52,7 @@ import {
   type CodexAuthMaterial,
   type VmSessionEventPayload,
   type VmCodexAuthMaterialUpdatedPayload,
+  codexSessionEventWillRetry,
   VmCodexAuthLoginStartedResponseEnvelopeSchema,
   VmCodexAuthLoginCompletedResponseEnvelopeSchema,
   VmSessionStartedResponseEnvelopeSchema,
@@ -1318,7 +1319,7 @@ export class WorkflowService {
         if (event.eventType === "turn.completed") session.active = false;
         if (event.eventType === "thread.closed") {
           session.active = false;
-          session.status = "closed";
+          if (!codexSessionEventWillRetry(event.payload)) session.status = "closed";
         }
       }
       await tx.put("session", session.id, session);
