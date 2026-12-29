@@ -1,8 +1,9 @@
-// Both a list and the post header can render the same object at the same time.
-export interface ConfirmedVote {
-  result: YpEndorseResponse;
-  counted: WeakSet<YpPostData>;
-}
+// A newly confirmed write supplies a delta. An already recorded vote supplies
+// absolute totals, which some of the mounted or cached copies may already show.
+export type ConfirmedVote = { postId: number } & (
+  { result: YpEndorseResponse; counted: WeakSet<YpPostData> } |
+  { up: number; down: number }
+);
 
 export function isConfirmedVote(
   result: YpEndorseResponse | null | undefined,
@@ -47,7 +48,13 @@ export function voteBlockedByLimit(current: number, requested: number, used?: nu
   return current <= 0 && current !== requested && limit != null && limit > 0 && (used ?? 0) >= limit;
 }
 
-export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) {
+export function countVote(post: YpPostData, detail: ConfirmedVote) {
+  if ("up" in detail) {
+    post.counter_endorsements_up = detail.up;
+    post.counter_endorsements_down = detail.down;
+    return;
+  }
+  const { result, counted } = detail;
   if (counted.has(post)) return;
   counted.add(post);
   const old = result.oldEndorsementValue;
@@ -59,25 +66,43 @@ export function countVote(post: YpPostData, { result, counted }: ConfirmedVote) 
 }
 
 export function confirmVote(result: YpEndorseResponse, post?: YpPostData, savedGroupId?: number) {
-  const vote = result.endorsement;
-  const postId = Number(vote.post_id);
+  publishVote({ postId: Number(result.endorsement.post_id), result, counted: new WeakSet() }, post, savedGroupId);
+}
+
+export function applyVoteTotals(
+  snapshot: YpPostData | null, postId: number, groupId: number, post?: YpPostData
+) {
+  if (!snapshot || snapshot.id !== postId || snapshot.group_id !== groupId ||
+      (snapshot.Group?.id != null && snapshot.Group.id !== groupId) ||
+      ("error" in snapshot && snapshot.error) || ("isError" in snapshot && snapshot.isError)) return false;
+  const { counter_endorsements_up: up, counter_endorsements_down: down } = snapshot;
+  if (!Number.isSafeInteger(up) || up < 0 || !Number.isSafeInteger(down) || down < 0) return false;
+  publishVote({ postId, up, down }, post, groupId);
+  return true;
+}
+
+function publishVote(detail: ConfirmedVote, post?: YpPostData, savedGroupId?: number) {
+  const { postId } = detail;
+  const vote = "result" in detail ? detail.result.endorsement : undefined;
   const cache = window.appGlobals.cache;
   const cached = cache?.postItemsCache?.[postId];
   const selected = cache?.cachedPostItem?.id === postId ? cache.cachedPostItem : undefined;
-  const groupId = vote.Post?.group_id ?? post?.group_id ?? savedGroupId ?? cached?.group_id ?? selected?.group_id;
+  const groupId = vote?.Post?.group_id ?? post?.group_id ?? savedGroupId ?? cached?.group_id ?? selected?.group_id;
   const row = cache?.currentPostListForGroup?.[groupId]?.find(item => item.id === postId);
   // A sorted list can hold a different object from the detail cache. An
   // offscreen row won't receive the event, so update each distinct copy now.
-  const detail: ConfirmedVote = { result, counted: new WeakSet() };
   for (const copy of [post, cached, selected, row]) {
     if (copy) countVote(copy, detail);
   }
 
-  const group = post?.Group ?? row?.Group ?? selected?.Group ?? cached?.Group ?? window.appGlobals.currentGroup;
-  window.appUser.updateEndorsementForPost(
-    postId, { ...vote, post_id: postId, group_id: groupId },
-    group?.id === groupId ? group : undefined
-  );
+  // Reconciliation already installed the selection from the signed-in session.
+  if (vote) {
+    const group = post?.Group ?? row?.Group ?? selected?.Group ?? cached?.Group ?? window.appGlobals.currentGroup;
+    window.appUser.updateEndorsementForPost(
+      postId, { ...vote, post_id: postId, group_id: groupId },
+      group?.id === groupId ? group : undefined
+    );
+  }
   document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail }));
 }
 

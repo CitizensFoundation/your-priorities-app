@@ -454,15 +454,57 @@ describe("confirmed votes", () => {
     const session = user();
     window.serverApi.isloggedin = async () => session;
     window.serverApi.getGroupConfiguration = async () => post.Group.configuration;
+    const cache = window.appGlobals.cache = new YpCache();
+    const cached = idea(), row = idea(), selected = idea(), unrelated = idea(44);
+    const duplicate = await actions(idea());
+    cache.addPostsToCache([cached]);
+    cache.cachedPostItem = selected;
+    cache.setCurrentPostListForGroup(8, [row, unrelated]);
+    row.counter_points = 19;
+    selected.counter_endorsements_up = 12;
+    const reads: unknown[] = [];
+    window.serverApi.getPost = async (id, fresh) => {
+      reads.push([id, fresh]);
+      return { ...idea(), counter_endorsements_up: 12, counter_endorsements_down: 3 };
+    };
     let writes = 0;
     window.fetch = async () => { writes++; return Response.json(vote()); };
     session.Endorsements = [{ ...vote().endorsement, group_id: 8 }];
     await el.generateEndorsement(1);
     expect(el.isEndorsed).to.equal(true);
+    expect(reads).to.eql([[43, true]]);
+    for (const copy of [post, cached, row, selected, duplicate.post]) {
+      expect([copy.counter_endorsements_up, copy.counter_endorsements_down]).to.eql([12, 3]);
+    }
+    expect(row.counter_points).to.equal(19);
+    expect(unrelated.counter_endorsements_up).to.equal(4);
     session.Endorsements = [{ ...vote(43, -1).endorsement, group_id: 8 }];
     await el.generateEndorsement(1);
     expect(el.isOpposed).to.equal(true);
     expect(writes).to.equal(0);
+  });
+
+  it("keeps a recorded selection and its prior totals when the count refresh fails or is mismatched", async () => {
+    for (const result of [null, idea(44), { ...idea(), group_id: 7 }, { ...idea(), counter_endorsements_down: -1 }]) {
+      const post = idea();
+      post.Group.configuration.maxNumberOfGroupVotes = 1;
+      window.appUser.user = user();
+      window.appUser.endorsementPostsIndex = {};
+      window.appUser.groupCurrentVoteCountIndex = {};
+      window.appGlobals.groupNeedsRefresh = false;
+      const el = await actions(post);
+      currentGroupVotes(1);
+      window.serverApi.isloggedin = async () => ({ ...user(), Endorsements: [{ ...vote().endorsement, group_id: 8 }] });
+      window.serverApi.getPost = async () => {
+        if (!result) throw new TypeError("Network error");
+        return { ...result, counter_endorsements_up: 99 };
+      };
+      await el.generateEndorsement(1);
+      expect(el.isEndorsed).to.be.true;
+      expect([post.counter_endorsements_up, post.counter_endorsements_down]).to.eql([4, 1]);
+      expect(window.appGlobals.groupNeedsRefresh).to.be.true;
+      expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).not.to.contain("voteFailed");
+    }
   });
 
   it("lets voters remove an existing negative vote when positive votes are exhausted", async () => {
@@ -1311,6 +1353,7 @@ describe("offline review", () => {
       const other = { ...vote(44).endorsement, Post: { group_id: 8 } };
       // A recorded vote may only identify the post. The reviewed item still knows its group.
       const current = vote().endorsement;
+      window.serverApi.getPost = async id => ({ ...idea(id), counter_endorsements_up: recorded ? 8 : 4 });
       expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 2 }, account)).to.equal(true);
       window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 2 });
       let writes = 0;
@@ -1329,7 +1372,7 @@ describe("offline review", () => {
       expect(appUser.user!.Endorsements?.map(item => item.post_id).sort()).to.eql([43, 44]);
       expect(appUser.ratingPostsIndex).to.equal(previousRatings);
       expect(first.isEndorsed && second.isEndorsed).to.equal(true);
-      expect(first.post.counter_endorsements_up).to.equal(recorded ? 4 : 5);
+      expect(first.post.counter_endorsements_up).to.equal(recorded ? 8 : 5);
       expect(controls.votingStateDisabled).to.equal(true);
       await controls.generateEndorsement(1);
       expect(writes).to.equal(recorded ? 0 : 1);

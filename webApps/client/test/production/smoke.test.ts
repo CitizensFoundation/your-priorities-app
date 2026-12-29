@@ -1982,6 +1982,36 @@ test("reviewing a saved vote on another page respects lowered and removed limits
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 1);
 });
 
+test("two tabs converge on recorded vote totals without repeating a vote or removal", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.group.configuration.maxNumberOfGroupVotes = 2;
+  const post = state.posts[0];
+  post.counter_endorsements_up = post.counter_endorsements_down = 0;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  await waitFor(other, ".up-vote-icon");
+  const cast = (tab: Page, value: number) => tab.evaluate(async value => {
+    const card = window.findYP<YpPostActions>("yp-post-actions").find(row => row.post.id === 41 && !row.onlyShowDebate)!;
+    await card.generateEndorsement(value);
+    await card.updateComplete;
+    return [card.endorseValue, card.post.counter_endorsements_up, card.post.counter_endorsements_down];
+  }, value);
+  for (const value of [1, 1, -1, -1]) {
+    const current = await cast(other, value);
+    assert.deepEqual(current, [state.votes.get(41)!.value, post.counter_endorsements_up, post.counter_endorsements_down]);
+    const writes = state.requests.filter(row => row.url.endsWith("/endorse")).length;
+    assert.deepEqual(await cast(page, value), current);
+    assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, writes);
+  }
+  assert.deepEqual(state.requests.filter(row => row.url.endsWith("/endorse")).map(row => row.method),
+    ["POST", "DELETE", "POST", "DELETE"]);
+});
+
 test("pending votes reconcile the other tab's selection and disable both directions at the limit", async t => {
   const site = await fixture(t);
   const { page, state } = site;

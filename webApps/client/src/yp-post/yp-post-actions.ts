@@ -1,6 +1,6 @@
 import { html, css, PropertyValues } from "lit";
 import {
-  type ConfirmedVote, type PendingVoteChange, claimVote, confirmVote, countVote,
+  type ConfirmedVote, type PendingVoteChange, applyVoteTotals, claimVote, confirmVote, countVote,
   groupVoteLimit, isConfirmedVote, voteBlockedByLimit, votePending,
 } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
@@ -127,10 +127,10 @@ export class YpPostActions extends YpBaseElement {
   };
 
   private voteConfirmed = (event: CustomEvent<ConfirmedVote>) => {
-    if (!this.post || Number(event.detail.result.endorsement.post_id) !== this.post.id) return;
+    if (!this.post || event.detail.postId !== this.post.id) return;
     countVote(this.post, event.detail);
     this.voteMessage = undefined;
-    this.setVote(event.detail.result.endorsement.value);
+    this.syncVote();
     this.requestUpdate();
   };
 
@@ -633,7 +633,14 @@ export class YpPostActions extends YpBaseElement {
         if (reservation) {
           const reason = checkVote({ targetId: post.id, groupId, method }, value, reservation.settings);
           // Never toggle a vote that another tab already made or changed.
-          if (reason === "recorded") return complete();
+          if (reason === "recorded") {
+            // The session already confirmed the choice. A failed totals read
+            // must not invite a retry that would undo that vote.
+            const snapshot = await window.serverApi.getPost(post.id, true).catch(() => null);
+            if (!reservation.active()) return false;
+            if (!applyVoteTotals(snapshot, post.id, groupId, post)) window.appGlobals.groupNeedsRefresh = true;
+            return complete();
+          }
           if (reason) {
             this.voteMessage = reason === "limit" ? "pendingLimit" : "voteFailed";
             return false;

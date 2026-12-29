@@ -1,7 +1,7 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { submissionHeaders } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
-import { claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
+import { applyVoteTotals, claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
 
 type SendResult = "sent" | "account" | "failed" | "changed" | "limit" | "closed" | "recorded";
 
@@ -279,6 +279,7 @@ export class YpOffline extends YpCodeBase {
       return undefined;
     };
     const groupId = destinationGroupId(item);
+    let destinationPost: YpPostData | undefined;
     const checkDestination = async (reviewed: YpPendingSubmission): Promise<SendResult | undefined> => {
       if (!request.postId) return;
       const post = await window.serverApi.getPost(request.postId, true);
@@ -286,6 +287,7 @@ export class YpOffline extends YpCodeBase {
       if (reason) return reason;
       if (post?.id !== request.postId || post.error || post.isError || !validId(post.group_id) ||
           (post.Group?.id != null && post.Group.id !== post.group_id)) return "failed";
+      destinationPost = post;
       if (groupId && groupId !== post.group_id) {
         // The user reviewed the previous destination. Retain the body and
         // any uncertain-delivery warning, and acquire fresh locks on retry.
@@ -315,6 +317,9 @@ export class YpOffline extends YpCodeBase {
       const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
         : item.kind === "point" ? checkPoint(item, settings)
         : checkVote(item, JSON.parse(item.body).value, settings, !!user.Endorsements);
+      if (restriction === "recorded" && destinationPost && groupId) {
+        applyVoteTotals(destinationPost, item.targetId, groupId);
+      }
       if (restriction) return restriction;
     } finally {
       check?.stop();

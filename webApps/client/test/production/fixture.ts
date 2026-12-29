@@ -223,6 +223,9 @@ export async function startFixture() {
         const old = state.votes.get(post_id);
         const endorsement = { id: 7, post_id, value: req.method === "DELETE" ? 0 : value, user_id: state.userId,
           Post: { group_id: group.id } };
+        const target = posts.find(row => row.id === post_id)!;
+        target.counter_endorsements_up += Number(endorsement.value === 1) - Number(old?.value === 1);
+        target.counter_endorsements_down += Number(endorsement.value === -1) - Number(old?.value === -1);
         state.votes.set(post_id, endorsement);
         return json(res, { endorsement, oldEndorsementValue: old?.value });
       }
