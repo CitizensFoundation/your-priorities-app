@@ -1766,12 +1766,7 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
           req.body.location != "" ? JSON.parse(req.body.location) : null,
         cover_media_type: req.body.coverMediaType,
         user_id: req.user.id,
-        status:
-          group &&
-          group.configuration &&
-          group.configuration.allPostsBlockedByDefault === true
-            ? "blocked"
-            : "published",
+        // saveIdeaWithAuthorVote chooses the status from the locked group.
         counter_endorsements_up: 1,
         content_type: models.Post.CONTENT_IDEA,
         user_agent: req.useragent.source,

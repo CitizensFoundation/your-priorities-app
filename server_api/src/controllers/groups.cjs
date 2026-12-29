@@ -3751,7 +3751,8 @@ router.get("/:id/configuration", auth.can("view group"), (req, res) => {
     attributes: ["id", "configuration"],
   })
     .then((group) => {
-      res.send(group.configuration);
+      if (!group) return res.sendStatus(404);
+      res.send(group.configuration ?? {});
     })
     .catch((error) => {
       sendGroupOrError(res, null, "configuration", req.user, error);

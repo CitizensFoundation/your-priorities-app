@@ -427,7 +427,8 @@ export class YpOffline extends YpCodeBase {
       const voteChanged = response.status === 409 && item.kind === "vote" &&
         item.method === "DELETE" && code === "PENDING_VOTE_CHANGED";
       const limitReached = response.status === 409 && item.kind !== "point" && code === "GROUP_VOTE_LIMIT";
-      if (accountChanged || moved || voteChanged || limitReached) {
+      const closed = response.status === 409 && item.kind === "post" && code === "GROUP_POSTS_CLOSED";
+      if (accountChanged || moved || voteChanged || limitReached || closed) {
         // These rejections precede persistence. Restore any earlier uncertainty
         // without overwriting a newer draft or automatically retrying the write.
         const restored = moved ? { ...item, revision: revision() } : item;
@@ -435,6 +436,7 @@ export class YpOffline extends YpCodeBase {
           // Only a fresh, authorized read may supply the new destination.
           await checkDestination(restored).catch(() => undefined);
         }
+        if (closed) return "closed";
         return accountChanged ? "account" : limitReached ? "limit" : "changed";
       }
     }

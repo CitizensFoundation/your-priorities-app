@@ -180,6 +180,56 @@ test("votes on different posts and automatic author votes compete for one group 
   }
 });
 
+test("idea participation and publication use the locked group, including null legacy configuration", async () => {
+  const tx = { LOCK: { SHARE: "SHARE" } } as Transaction;
+  const author = { user_id: 7, user_agent: "browser", ip_address: "127.0.0.1", data: {} };
+  const events: unknown[] = [];
+  let group: { configuration: unknown } | null;
+  const db = {
+    sequelize: {
+      transaction: (run: (transaction: Transaction) => Promise<unknown>) => run(tx),
+      async query() { events.push("reserved"); },
+    },
+    Group: { async findOne({ lock, transaction }: { lock: string; transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      assert.equal(lock, tx.LOCK.SHARE);
+      events.push("settings");
+      return group;
+    } },
+    Endorsement: { build() { return { async save({ transaction }: { transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      events.push("author vote");
+      return this;
+    } }; } },
+  } as unknown as Parameters<typeof saveIdeaWithAuthorVote>[0];
+  const res = {
+    status(code: number) { events.push(code); return this; },
+    sendStatus(code: number) { events.push(code); },
+    json(body: unknown) { events.push(body); },
+  } as unknown as Response;
+  const create = () => {
+    const post = { id: 41, group_id: 3, status: "stale", async save({ transaction }: { transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      events.push(this.status);
+    } };
+    return saveIdeaWithAuthorVote(db, res, post as unknown as Parameters<typeof saveIdeaWithAuthorVote>[2], author);
+  };
+  for (const configuration of [null, {}, { canAddNewPosts: true }, { allPostsBlockedByDefault: true }]) {
+    group = { configuration };
+    assert.ok(await create());
+    assert.deepEqual(events.splice(0), ["reserved", "settings",
+      configuration?.allPostsBlockedByDefault ? "blocked" : "published", "author vote"]);
+  }
+  for (const canAddNewPosts of [false, "false"]) {
+    group = { configuration: { canAddNewPosts } };
+    assert.equal(await create(), null);
+    assert.deepEqual(events.splice(0), ["reserved", "settings", 409, { code: "GROUP_POSTS_CLOSED", isError: true }]);
+  }
+  group = null;
+  assert.equal(await create(), null);
+  assert.deepEqual(events, ["reserved", "settings", 404]);
+});
+
 test("a guarded removal compares the reviewed vote after both locks, before any save", async () => {
   const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   const events: string[] = [];

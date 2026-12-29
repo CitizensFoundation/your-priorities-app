@@ -763,6 +763,29 @@ describe("offline review", () => {
     expect(writes).to.equal(2);
   });
 
+  it("retains an idea when the server closes posting after a successful preflight", async () => {
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({ canAddNewPosts: true });
+    const urls: string[] = [];
+    window.fetch = async url => {
+      urls.push(String(url));
+      return Response.json({ code: "GROUP_POSTS_CLOSED", isError: true }, { status: 409 });
+    };
+    await offline.save({ kind: "post", method: "POST", targetId: 8, body: "name=Keep", summary: "Keep" }, account);
+    const [reviewed] = offline.pending();
+    expect(await offline.send(reviewed)).to.equal("closed");
+    expect(offline.pending()).to.eql([reviewed]);
+    const editor = new YpPostEdit();
+    const form = await fixture<YpForm>(html`
+      <yp-form><form action="/posts/8" method="POST"><input name="name" value="Keep" /></form></yp-form>
+    `);
+    form.addEventListener("yp-form-error", event => editor._formError(event as CustomEvent));
+    expect(await form.submit(undefined, account)).to.be.false;
+    expect(editor.validationErrorMessage).to.equal("pendingRestricted");
+    expect(form.querySelector("input")!.value).to.equal("Keep");
+    expect(urls).to.eql(["/api/pending/posts/8", "/api/pending/posts/8"]);
+  });
+
   it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
     const summary = "Safer crossing";
     for (const targetId of [8, 9]) {
