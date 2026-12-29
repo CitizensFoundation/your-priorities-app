@@ -57,6 +57,64 @@ export function groupVoteLockName(ownerId: number, groupId: number) {
   return `${prefix}${ownerId}-group-${groupId}`;
 }
 
+// Legacy drafts predate the random revision field.
+function draftToken(item: YpPendingSubmission) {
+  return item.revision ?? `${item.key}:${item.createdAt}`;
+}
+
+// Without Web Locks, serialize the localStorage check and replacement in a
+// read/write transaction. A second tab may still see stale localStorage, so
+// remember recently consumed revisions in the same transaction. Only tokens
+// go into IndexedDB. Never hold the transaction across a network request.
+function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission, next?: YpPendingSubmission) {
+  return new Promise<boolean>((resolve, reject) => {
+    const request = indexedDB.open(prefix + "edits", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("votes");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      try {
+        const transaction = db.transaction("votes", "readwrite");
+        const store = transaction.objectStore("votes");
+        const read = store.get("recent");
+        let changed = false;
+        transaction.oncomplete = () => resolve(changed);
+        transaction.onabort = () => reject(transaction.error);
+        read.onsuccess = () => {
+          try {
+            const recent: string[] = read.result ?? [];
+            const token = previous && draftToken(previous);
+            if (token && recent.includes(token)) return;
+            changed = edit();
+            if (changed && token) {
+              // A definite server rejection can restore a reviewed revision.
+              const restored = next && draftToken(next);
+              store.put([token, ...recent.filter(id => id !== restored)].slice(0, 128), "recent");
+            }
+          } catch (error) {
+            transaction.abort();
+            reject(error);
+          }
+        };
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+
+function replaceDraft(item: YpPendingSubmission, next?: YpPendingSubmission, allowed?: () => boolean) {
+  const edit = () => {
+    if ((allowed && !allowed()) || localStorage.getItem(item.key) !== JSON.stringify(item)) return false;
+    if (next) localStorage.setItem(item.key, JSON.stringify(next));
+    else localStorage.removeItem(item.key);
+    return true;
+  };
+  return navigator.locks ? edit() : serializeDraftEdit(edit, item, next);
+}
+
 export interface OnlineGroupVote {
   settings: YpGroupConfiguration;
   active: () => boolean;
@@ -248,17 +306,17 @@ export class YpOffline extends YpCodeBase {
   }
 
   async discard(item: YpPendingSubmission, heldLock?: Lock | null): Promise<boolean> {
-    const remove = () => {
-      if (this.sending.has(item.key) || !this.isCurrent(item)) return false;
-      localStorage.removeItem(item.key);
-      this.notify();
-      return true;
+    const remove = async () => {
+      const removed = await replaceDraft(item, undefined,
+        () => this.isCurrent(item) && !this.sending.has(item.key));
+      if (removed) this.notify();
+      return removed;
     };
     try {
       // A confirmed online vote can clear its exact revision before handing
       // the group lock to the next tab. Manual discards never wait behind a send.
       const name = this.lockName(item);
-      if (!navigator.locks || heldLock?.name === name) return remove();
+      if (!navigator.locks || heldLock?.name === name) return await remove();
       return await navigator.locks.request(name, { ifAvailable: true },
         lock => !!lock && remove());
     } catch {
@@ -316,7 +374,7 @@ export class YpOffline extends YpCodeBase {
           ...(item.kind === "point" ? { targetId: post.group_id } : { groupId: post.group_id }),
           groupName: post.Group?.name, movedToGroup: undefined,
         };
-        localStorage.setItem(item.key, JSON.stringify(moved));
+        await replaceDraft(reviewed, moved, () => !stale(reviewed));
         return "changed";
       }
       return undefined;
@@ -351,7 +409,7 @@ export class YpOffline extends YpCodeBase {
     // automatically retry a write. Persist that warning before starting it.
     const baseline = item.kind === "vote" && groupId ? captureVoteBaseline(item.targetId, groupId) : undefined;
     const attempt: YpPendingSubmission = { ...item, status: "unconfirmed", revision: revision() };
-    localStorage.setItem(item.key, JSON.stringify(attempt));
+    if (!await replaceDraft(item, attempt, () => !stale())) return stale() ?? "changed";
     const response = await fetch(request.path, {
       method: item.method,
       headers: {
@@ -372,13 +430,10 @@ export class YpOffline extends YpCodeBase {
       if (accountChanged || moved || voteChanged || limitReached) {
         // These rejections precede persistence. Restore any earlier uncertainty
         // without overwriting a newer draft or automatically retrying the write.
-        if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
-          const restored = moved ? { ...item, revision: revision() } : item;
-          localStorage.setItem(item.key, JSON.stringify(restored));
-          if (moved && !stale(restored)) {
-            // Only a fresh, authorized read may supply the new destination.
-            await checkDestination(restored).catch(() => undefined);
-          }
+        const restored = moved ? { ...item, revision: revision() } : item;
+        if (await replaceDraft(attempt, restored) && moved && !stale(restored)) {
+          // Only a fresh, authorized read may supply the new destination.
+          await checkDestination(restored).catch(() => undefined);
         }
         return accountChanged ? "account" : limitReached ? "limit" : "changed";
       }
@@ -395,9 +450,7 @@ export class YpOffline extends YpCodeBase {
           Number(result.post_id) !== request.postId)) return "failed";
 
     // Another tab may have superseded this vote while the server was working.
-    if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
-      localStorage.removeItem(item.key);
-    }
+    await replaceDraft(attempt);
     if (owner() === item.ownerId) {
       if (baseline) await confirmVote(result, baseline);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);

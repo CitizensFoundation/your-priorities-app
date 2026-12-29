@@ -718,6 +718,51 @@ describe("offline review", () => {
     });
   }
 
+  for (const kind of ["post", "point"] as const) {
+    it(`does not send a ${kind} when the fallback cannot serialize the claim`, async () => {
+      const action: YpPendingAction = { kind, method: "POST", targetId: 8, summary: "Keep",
+        body: kind === "post" ? "name=Keep" : JSON.stringify({ postId: 43, value: 1, content: "Keep" }) };
+      await offline.save(action, account);
+      const [reviewed] = offline.pending();
+      window.serverApi.isloggedin = async () => user();
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      let writes = 0;
+      window.fetch = async () => { writes++; return Response.json({ id: 1 }); };
+      Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+      const open = indexedDB.open;
+      indexedDB.open = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+      try {
+        expect(await offline.send(reviewed)).to.equal("failed");
+        expect(writes).to.equal(0);
+        expect(offline.pending()).to.eql([reviewed]);
+      } finally {
+        indexedDB.open = open;
+      }
+    });
+  }
+
+  it("allows a rejected claim to be reviewed again without Web Locks, even for a legacy draft", async () => {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({ maxNumberOfGroupVotes: 1 });
+    await offline.save({ kind: "post", method: "POST", targetId: 8, body: "name=Keep", summary: "Keep" }, account);
+    const [item] = offline.pending();
+    delete item.revision;
+    localStorage.setItem(item.key, JSON.stringify(item));
+    let writes = 0;
+    window.fetch = async () => ++writes === 1
+      ? Response.json({ code: "GROUP_VOTE_LIMIT", isError: true }, { status: 409 })
+      : Response.json({ id: 91, group_id: 8 });
+    expect(await offline.send(item)).to.equal("limit");
+    expect(offline.pending()).to.eql([item]);
+    expect(await offline.send(item)).to.equal("sent");
+    expect(offline.pending()).to.be.empty;
+    // A second tab may not have received the storage event yet.
+    localStorage.setItem(item.key, JSON.stringify(item));
+    expect(await offline.send(item)).to.equal("changed");
+    expect(writes).to.equal(2);
+  });
+
   it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
     const summary = "Safer crossing";
     for (const targetId of [8, 9]) {

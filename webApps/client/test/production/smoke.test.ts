@@ -2148,6 +2148,47 @@ test("pending work survives failed sign-out and is private to the signed-in acco
   assert.equal(await page.evaluate(() => window.appUser.loggedIn()), false);
 });
 
+test("two tabs without Web Locks can claim an idea or argument revision only once", async t => {
+  const site = await fixture(t);
+  const { page, state, origin } = site;
+  state.userId = 7;
+  await site.go("/domain/1", "yp-domain");
+  const other = await site.newPage();
+  await other.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  const tabs = [page, other];
+  for (const tab of tabs) {
+    await signedIn(tab);
+    await tab.evaluate(() => {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    });
+  }
+  for (const kind of ["post", "point"] as const) {
+    const saved = await page.evaluate(async kind => {
+      const queue = window.appGlobals.offline;
+      await queue.save({ kind, targetId: 1, method: "POST", summary: "More shade",
+        body: kind === "post" ? "name=More+shade" : JSON.stringify({ postId: 41, value: 1, content: "More shade" }),
+      }, 7);
+      return queue.pending()[0];
+    }, kind);
+    await other.waitForFunction(() => window.appGlobals.offline.pending().length === 1);
+    // Hold both preflights until both tabs have read the original revision.
+    const path = "/api/groups/1/configuration";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const reading = tabs.map(tab => tab.waitForRequest(req => new URL(req.url()).pathname === path));
+    const sends = tabs.map(tab => tab.evaluate(item => window.appGlobals.offline.send(item), saved));
+    try {
+      await Promise.all(reading);
+    } finally {
+      hold.resolve();
+      state.holdResponses.delete(path);
+    }
+    assert.deepEqual((await Promise.all(sends)).sort(), ["changed", "sent"]);
+    assert.equal(state.requests.filter(r => r.method === "POST" && r.url === "/api/pending/" + kind + "s/1").length, 1);
+    for (const tab of tabs) await tab.waitForFunction(() => window.appGlobals.offline.pending().length === 0);
+  }
+});
+
 test("two tabs reviewing the same uncertain vote make only one request per reviewed revision", async t => {
   const site = await fixture(t);
   const { page, state } = site;
