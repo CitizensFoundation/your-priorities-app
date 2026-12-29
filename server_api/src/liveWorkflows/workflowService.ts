@@ -1279,13 +1279,21 @@ export class WorkflowService {
         !session.threadId ||
         !event.codexThreadId ||
         session.threadId === event.codexThreadId;
+      if (
+        !detached &&
+        !primaryThread &&
+        (event.eventType === "turn.started" || event.eventType === "turn.completed")
+      ) {
+        return;
+      }
       // A retired attempt can finish after its replacement has started, even
       // if the completion arrives with a newer event sequence number.
       if (
         event.eventType === "turn.completed" &&
         !detached &&
-        (!primaryThread ||
-          (session.turnId && event.codexTurnId && session.turnId !== event.codexTurnId))
+        session.turnId &&
+        event.codexTurnId &&
+        session.turnId !== event.codexTurnId
       ) {
         return;
       }

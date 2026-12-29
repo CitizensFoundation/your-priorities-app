@@ -1881,12 +1881,32 @@ export class CodexAdapter {
     turnId: string | null,
   ): void {
     if (!turnId) return;
+    if (isActiveTurn(state, threadId, turnId)) {
+      state.codexTurnId = null;
+      state.activeTurnThreadId = null;
+    }
     const keys = state.completedTurnKeys;
     keys.add(turnKey(threadId ?? state.codexThreadId, turnId));
     if (keys.size > 128) {
       const oldest = keys.values().next().value;
       if (oldest) keys.delete(oldest);
     }
+  }
+
+  private retireThreadAttempt(
+    state: CodexAdapterSessionState,
+    threadId: string,
+  ): void {
+    // Idle and closed threads can omit turn/completed. Retire the physical
+    // attempt before rearming the retry, keeping its ID for cancellation.
+    const retry = logicalTurnRetries(state).find(
+      (turn) => turn.metadata && turn.currentThreadId === threadId,
+    );
+    if (retry?.currentTurnId) {
+      this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
+      retirePhysicalAttempt(retry);
+    }
+    this.resolvePauseInterrupt(state, threadId);
   }
 
   private finishThreadRestore(
@@ -1920,18 +1940,7 @@ export class CodexAdapter {
     const status = threadStatusFromResponse(response);
     const activeTurnId = activeThreadTurnIdFromResponse(response);
     if (status === "idle") {
-      // An idle primary thread can omit the interrupted attempt from history.
-      // Keep its ID as a cancellation alias, without waiting for another exit.
-      const retry = state.logicalTurnRetry;
-      if (
-        retry?.metadata &&
-        retry.currentTurnId &&
-        retry.currentThreadId === threadId
-      ) {
-        this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
-        retirePhysicalAttempt(retry);
-      }
-      this.resolvePauseInterrupt(state, threadId);
+      this.retireThreadAttempt(state, threadId);
       state.idleThreadRestorePending = true;
       state.codexTurnId = null;
       state.activeTurnThreadId = null;
@@ -2561,6 +2570,18 @@ export class CodexAdapter {
         return;
       }
 
+      // A session owns its primary thread and its subscribed review threads.
+      // Check both ends of the turn before any retry or billing state changes.
+      if (
+        (event.eventType === "turn.started" || event.eventType === "turn.completed") &&
+        event.codexThreadId &&
+        state.codexThreadId &&
+        event.codexThreadId !== state.codexThreadId &&
+        state.detachedReviewThreads.get(event.codexThreadId) !== "subscribed"
+      ) {
+        return;
+      }
+
       event = this.withLogicalTurnRetryHandling(state, event);
 
       if (event.eventType === "metrics.updated") {
@@ -2629,10 +2650,11 @@ export class CodexAdapter {
           event.codexTurnId &&
           state.logicalTurnRetry?.priorTurnIds.includes(event.codexTurnId)
         ) {
+          // Metrics can replay after the exit, including after a cold restore.
+          this.rememberCompletedTurn(state, threadId, event.codexTurnId);
           return;
         }
         if (threadId && !primaryThread) {
-          if (!state.detachedReviewThreads.has(threadId)) return;
           // Unsubscribing on another turn's exit would lose the stop receipt.
           const pending = state.pendingPauseInterrupts.get(threadId);
           if (pending && pending !== event.codexTurnId) return;
@@ -2706,10 +2728,6 @@ export class CodexAdapter {
 
       if (event.eventType === "turn.completed") {
         this.rememberCompletedTurn(state, threadId, event.codexTurnId ?? null);
-        if (isActiveTurn(state, threadId, event.codexTurnId)) {
-          state.codexTurnId = null;
-          state.activeTurnThreadId = null;
-        }
       } else if (event.eventType === "turn.started") {
         this.bindPendingTurnBillingContext(
           state,
@@ -2781,7 +2799,7 @@ export class CodexAdapter {
       if (event.eventType === "turn.completed" && threadId && event.codexTurnId) {
         this.resolvePauseInterrupt(state, threadId, event.codexTurnId);
       } else if (event.eventType === "thread.closed" && event.codexThreadId) {
-        this.resolvePauseInterrupt(state, event.codexThreadId);
+        this.retireThreadAttempt(state, event.codexThreadId);
       }
       if (detachedReviewEvent && event.codexThreadId) {
         if (event.eventType === "turn.completed")

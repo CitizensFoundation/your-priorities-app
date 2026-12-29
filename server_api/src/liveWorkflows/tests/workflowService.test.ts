@@ -1250,13 +1250,16 @@ test("Codex session keeps its primary retry active across foreign status and sta
     ...turn, seq: 4, codexThreadId: "unrelated", eventType: "turn.completed",
   });
   assert.equal((await session())?.active, true);
-  await service.ingestSession(hostId, { ...turn, seq: 5, eventType: "turn.completed" });
+  await service.ingestSession(hostId, {
+    ...turn, seq: 5, codexThreadId: "unrelated", codexTurnId: "foreign", eventType: "turn.started",
+  });
+  await service.ingestSession(hostId, { ...turn, seq: 6, eventType: "turn.completed" });
   assert.equal((await session())?.active, false);
   assert.deepEqual(
     (await store.events(1, 0))
-      .filter((event) => event.type === "session.event" && event.data.eventType === "turn.completed")
-      .map((event) => event.data.turnId),
-    ["retry"],
+      .filter((event) => event.type === "session.event" && String(event.data.eventType).startsWith("turn."))
+      .map((event) => [event.data.eventType, event.data.turnId]),
+    [["turn.started", "retry"], ["turn.completed", "retry"]],
   );
 });
 
