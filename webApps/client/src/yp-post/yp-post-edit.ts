@@ -1,5 +1,6 @@
 import "@material/web/button/filled-button.js";
 import { html, css, nothing, TemplateResult } from "lit";
+import { keyed } from "lit/directives/keyed.js";
 import { property, customElement, eventOptions, query, state } from "lit/decorators.js";
 
 import { DateTime } from "luxon";
@@ -101,8 +102,12 @@ export class YpPostEdit extends YpEditBase {
   @property({ type: Object })
   location: YpLocationData | undefined;
 
-  @property({ type: String })
-  encodedLocation: string | undefined;
+  get encodedLocation() {
+    return this.location && JSON.stringify(this.location);
+  }
+
+  // The same editor can stay mounted for consecutive moderated ideas.
+  private draftVersion = 0;
 
   @property({ type: Number })
   selectedCategoryId: number | undefined;
@@ -1008,7 +1013,6 @@ export class YpPostEdit extends YpEditBase {
         .location=${this.location} .group=${this.group} .post=${this.post}
         @yp-location-changed=${(event: CustomEvent<YpLocationData | null>) => {
           this.location = event.detail ?? undefined;
-          this.encodedLocation = this.location && JSON.stringify(this.location);
           if (!this.location && ["map", "streetView"].includes(this.selectedCoverMediaType)) {
             this.selectedCoverMediaType = "none";
           }
@@ -1506,7 +1510,7 @@ export class YpPostEdit extends YpEditBase {
                           ?no-title="${this.group.configuration
                             .hideNameInputAndReplaceWith}"
                         >
-                          ${this.renderDescriptionInputs()}
+                          ${keyed(this.draftVersion, this.renderDescriptionInputs())}
                           ${this.renderMediaAndLocation()}
                         </div>
                         <div
@@ -1926,8 +1930,9 @@ export class YpPostEdit extends YpEditBase {
     ) {
       return;
     }
+    const draft = this.draftVersion;
     const answers = await this._collectStructuredAnswers(true);
-    this.structuredAnswersJson = JSON.stringify(answers);
+    if (draft === this.draftVersion) this.structuredAnswersJson = JSON.stringify(answers);
   }
 
   private updateLegacyAnswers(questions: YpStructuredQuestionData[]) {
@@ -2064,7 +2069,8 @@ export class YpPostEdit extends YpEditBase {
 
     const postForCache = this._buildPostForCache(event?.detail);
     if (postForCache) {
-      this.post = postForCache;
+      // The base response handler has already started the next new draft.
+      if (!this.newPost) this.post = postForCache;
       this._updateCachesWithPost(postForCache);
     }
   }
@@ -2269,10 +2275,8 @@ export class YpPostEdit extends YpEditBase {
     this.locationEditorOpen = false;
     if (this.post?.location) {
       this.location = this.post.location;
-      this.encodedLocation = JSON.stringify(this.location);
     } else if (!this.newPost) {
       this.location = undefined;
-      this.encodedLocation = undefined;
     }
 
     if (this.post?.cover_media_type) {
@@ -2480,6 +2484,8 @@ export class YpPostEdit extends YpEditBase {
 
   clear() {
     if (this.newPost) {
+      this.draftVersion++;
+      this.initialStructuredAnswersJson = undefined;
       this.post = {
         name: "",
         description: "",
@@ -2492,7 +2498,9 @@ export class YpPostEdit extends YpEditBase {
       this.selectedCategoryArrayId = undefined;
       this.selectedCategoryId = undefined;
       this.selected = 0;
-      this.uploadedHeaderImageId = undefined;
+      this.uploadedDocumentUrl = undefined;
+      this.uploadedDocumentFilename = undefined;
+      this._clearNewHeaderImageUpload();
       this.uploadedVideoId = undefined;
       this.uploadedVideoUrl = undefined;
       this.uploadedAudioId = undefined;
@@ -2500,9 +2508,6 @@ export class YpPostEdit extends YpEditBase {
       this.currentAudioId = undefined;
       this.selectedCoverMediaType = "none";
       this.requestUpdate();
-      if (this.$$("#imageFileUpload")) {
-        //(this.$$('#imageFileUpload') as YpFileUpload).clear();
-      }
     }
   }
 

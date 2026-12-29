@@ -78,6 +78,16 @@ describe("Structured idea responses", () => {
         structuredAnswers: answers.join("%!#x"),
         description: `Where?\n${answers[0]}\n\nWhy:\n${answers[1]}\n\nDetails:\n${answers[2]}`,
       });
+      if (creating) {
+        form.clear();
+        await form.updateComplete;
+        const fresh = form.shadowRoot!.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit");
+        expect(fresh).to.have.length(3);
+        for (const field of fresh) {
+          await field.updateComplete;
+          expect(field.value).to.equal("");
+        }
+      }
     });
   }
 

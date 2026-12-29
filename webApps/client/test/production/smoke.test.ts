@@ -1565,6 +1565,67 @@ for (const scenario of ["late edit", "cleared required answer", "legacy edit"]) 
   });
 }
 
+test("consecutive moderated drafts start without the previous location, required answer or password", async t => {
+  const { state, page, go } = await fixture(t);
+  state.userId = 7;
+  Object.assign(state.group.configuration, {
+    allPostsBlockedByDefault: true, hideNewPointOnNewIdea: true,
+    structuredQuestionsJson: [
+      { uniqueId: "where", type: "textField", text: "Where?", required: true },
+      { uniqueId: "access", type: "checkboxes", text: "Access",
+        checkboxes: [{ text: "Enter code", isSpecify: true, subType: "password" }] },
+    ],
+  });
+  await go("/group/1/new_post", ".specifyInput");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 2);
+  const writes = () => state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST")
+    .map(request => new URLSearchParams(request.body));
+  const coords = { latitude: 64.15, longitude: -21.94 };
+  const cleared = await page.evaluate(async coords => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    editor.post = { ...editor.post!, location: coords };
+    await editor.updateComplete;
+    const field = (selector: string) => window.findYP<HTMLInputElement>(selector)[0];
+    const fill = (selector: string, value: string) => {
+      field(selector).value = value;
+      field(selector).dispatchEvent(new InputEvent("input", { bubbles: true }));
+    };
+    fill("#name", "First idea");
+    fill("#structuredQuestion_0", "First square");
+    const box = editor.$$("#structuredQuestionContainer_1")!.shadowRoot!.querySelector("md-checkbox")!;
+    box.checked = true;
+    box.dispatchEvent(new Event("change"));
+    fill(".specifyInput", "private-code");
+    await editor.customSubmit();
+    await editor.updateComplete;
+    return [editor.isConnected, !!editor.location, field("input[name=location]").value, field("#name").value,
+      field("#structuredQuestion_0").value, field(".specifyInput").value,
+      editor.$$("#structuredQuestionContainer_1")!.shadowRoot!.querySelector("md-checkbox")!.checked];
+  }, coords);
+  assert.equal(writes().length, 1);
+  assert.deepEqual(JSON.parse(writes()[0].get("location")!), coords);
+  assert.match(writes()[0].get("structuredAnswersJson")!, /private-code/);
+  assert.deepEqual(cleared, [true, false, "", "", "", "", false]);
+  await page.evaluate(async () => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    (editor.$$("#name") as HTMLInputElement).value = "Second idea";
+    await editor.customSubmit();
+  });
+  assert.equal(writes().length, 1);
+  await waitFor(page, ".validationMessage");
+  await page.evaluate(async () => {
+    const answer = window.findYP<HTMLInputElement>("#structuredQuestion_0")[0];
+    answer.value = "Second square";
+    answer.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await window.findYP<YpPostEdit>("yp-post-edit")[0].customSubmit();
+  });
+  assert.equal(writes().length, 2);
+  assert.ok(!writes()[1].get("location"));
+  assert.match(writes()[1].get("structuredAnswersJson")!, /Second square/);
+  assert.doesNotMatch(writes()[1].toString(), /First|private-code/);
+});
+
 test("a password detail stays in the live idea while offline and is sent only on online retry", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;

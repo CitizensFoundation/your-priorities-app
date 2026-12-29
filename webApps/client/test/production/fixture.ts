@@ -174,6 +174,7 @@ export async function startFixture() {
         const created = {
           ...posts[0], id, user_id, User: { id: user_id, name: "Alex" },
           name: fields.get("name")!, description: fields.get("description")!,
+          location: fields.get("location") ? JSON.parse(fields.get("location")!) : undefined,
           public_data: { structuredAnswers: fields.get("structuredAnswers") },
           counter_endorsements_up: 1, counter_endorsements_down: 0, counter_points: 0,
         };
