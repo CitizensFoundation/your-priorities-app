@@ -42,12 +42,21 @@ export function resolveDocumentEvidence(
   const findings = task === "evidence" && Array.isArray(result.findings)
     ? { checks: result.findings }
     : record(result.findings);
-  if (
-    task === "evidence" &&
-    Object.hasOwn(findings, "checks") &&
-    Object.hasOwn(findings, "educationRequirements")
-  )
-    throw new RecordError("Ambiguous education evidence check collections");
+  const checks = findings.checks ?? findings.educationRequirements;
+  if (task === "evidence") {
+    if (Object.hasOwn(findings, "checks") && Object.hasOwn(findings, "educationRequirements"))
+      throw new RecordError("Ambiguous education evidence check collections");
+    if (Array.isArray(checks))
+      for (const item of checks) {
+        const check = record(item);
+        if (
+          Object.hasOwn(check, "supportsClaim") &&
+          Object.hasOwn(check, "supportsClaimedRequirementOrPreference") &&
+          check.supportsClaim !== check.supportsClaimedRequirementOrPreference
+        )
+          throw new RecordError("Conflicting education evidence verdicts");
+      }
+  }
   const hasIds = Object.hasOwn(result, "evidenceIds");
   const passages = hasIds ? documentPassages(source) : [];
   const quote = (id: unknown): string => {
@@ -83,41 +92,39 @@ export function resolveDocumentEvidence(
   if (hasIds) bind(result, "evidence", quotes(result.evidenceIds));
   const evidence = Array.isArray(result.evidence) ? result.evidence : [];
   if (task === "degrees") {
-    // Earlier prompts supplied "None" as the code for the "none" category.
-    if (findings.maximumDegreeRequirement === "None")
-      findings.maximumDegreeRequirement = EducationType.None;
-    if (Array.isArray(findings.educationRequirements)) {
-      const requirements = findings.educationRequirements.map(record);
-      if (hasIds)
-        for (const requirement of requirements) {
-          bind(requirement, "evidenceQuote", quote(requirement.evidenceId));
-          delete requirement.evidenceId;
-        }
-      // Absence can describe the posting, but is never a qualification.
-      const exemptions = requirements.filter(
-        ({ type }) => type === "None" || type === EducationType.None,
-      );
-      if (exemptions.length) {
-        if (
-          exemptions.length !== requirements.length ||
-          findings.documentStatement !== "explicitly_not_required" ||
-          findings.maximumDegreeRequirement !== EducationType.None ||
-          findings.needsCollegeDegree !== false ||
-          exemptions.some(
-            ({ evidenceQuote }) =>
-              typeof evidenceQuote !== "string" || !evidence.includes(evidenceQuote),
-          )
-        )
-          throw new RecordError("Conflicting or unsupported no-degree exemption");
-        findings.educationRequirements = [];
+    const requirements = Array.isArray(findings.educationRequirements)
+      ? findings.educationRequirements.map(record)
+      : null;
+    if (hasIds && requirements)
+      for (const requirement of requirements) {
+        bind(requirement, "evidenceQuote", quote(requirement.evidenceId));
+        delete requirement.evidenceId;
       }
+    // Earlier prompts supplied "None". Both spellings require an explicit,
+    // sourced exemption even when the model returned no qualifications.
+    const isNone = (value: unknown) => value === "None" || value === EducationType.None;
+    const noDegree = isNone(findings.maximumDegreeRequirement);
+    if (noDegree || requirements?.some(({ type }) => isNone(type))) {
+      if (
+        !noDegree ||
+        findings.documentStatement !== "explicitly_not_required" ||
+        findings.needsCollegeDegree !== false ||
+        !evidence.some((text) => typeof text === "string" && text.trim() && source.includes(text)) ||
+        !requirements ||
+        requirements.some(
+          ({ type, evidenceQuote }) =>
+            !isNone(type) || typeof evidenceQuote !== "string" || !evidence.includes(evidenceQuote),
+        )
+      )
+        throw new RecordError("Conflicting or unsupported no-degree exemption");
+      findings.maximumDegreeRequirement = EducationType.None;
+      findings.educationRequirements = [];
     }
   }
   if (!hasIds) return result;
   if (task === "evidence") {
     // A review may mirror the extraction's array name. Its entries are
     // verdicts on existing claims and cannot provide new qualifications.
-    const checks = findings.checks ?? findings.educationRequirements;
     if (!Array.isArray(checks))
       throw new RecordError("Missing education evidence checks");
     const verdicts = checks.map((item) => {

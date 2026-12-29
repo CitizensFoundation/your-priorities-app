@@ -43,6 +43,52 @@ function session(root: string, key: string): VmSessionStartPayload {
   };
 }
 
+test("interrupting the requested chat leaves the concurrent detached review running", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "yp-concurrent-review-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const transport = new OfflineCodexTransport();
+  const request = transport.request.bind(transport);
+  const interrupts: unknown[] = [];
+  let emit!: (message: JsonRpcMessage) => void;
+  transport.onNotification = (listener) => { emit = listener; };
+  transport.request = async (method: string, params?: unknown) => {
+    if (method === "thread/start")
+      return { thread: { id: (params as { ephemeral?: boolean }).ephemeral ? "side" : "main" } };
+    if (method === "turn/start") return { turn: { id: "chat" } };
+    if (method === "review/start") return { reviewThreadId: "side", turn: { id: "review" } };
+    if (method === "turn/interrupt") {
+      interrupts.push(params);
+      if (interrupts.length === 1)
+        emit({
+          method: "turn/completed",
+          params: { threadId: "main", turn: { id: "chat", status: "interrupted" } },
+        });
+      return {};
+    }
+    return request(method);
+  };
+  const adapter = new CodexAdapter({ env: {}, transportFactory: () => transport });
+  t.after(() => adapter.closeAll());
+  const start = await adapter.startSession(session(root, "sk-fake-session-test-key-only"));
+  const base = { sessionId: "session", codexThreadId: start.codexThreadId };
+  const chat = await adapter.startTurn({
+    ...base, commandId: "chat", input: [{ type: "text", text: "Hello" }],
+  });
+  await adapter.startReview({
+    ...base, commandId: "review", delivery: "detached",
+    target: { type: "custom", instructions: "Review the changes." },
+  });
+  emit({ method: "turn/started", params: { threadId: "side", turn: { id: "worker" } } });
+  const result = await adapter.interruptTurn({
+    ...base, commandId: "stop-chat", codexTurnId: chat.codexTurnId,
+  });
+  assert.equal(result.result?.interruptedTurnId, "chat");
+  assert.deepEqual(interrupts, [{ threadId: "main", turnId: "chat" }]);
+  // No new review events arrive. The session must still know its worker.
+  await adapter.pauseSession({ ...base, commandId: "pause" });
+  assert.deepEqual(interrupts[1], { threadId: "side", turnId: "worker" });
+});
+
 test("detached Codex reviews use separate inline threads on both initial request and retry", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "yp-review-"));
   t.after(() => rm(root, { recursive: true, force: true }));

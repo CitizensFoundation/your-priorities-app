@@ -48,6 +48,7 @@ import {
 import { ManualGreetingAdapter } from "./greetingAdapter.js";
 import { ManualOperatorAdapter } from "./operatorAdapter.js";
 import { ManualCodexUsage } from "./codexUsage.js";
+import { ManualSessionDelivery } from "./sessionDelivery.js";
 import { ManualCheckpointGate } from "./checkpointGate.js";
 import { BrowserBatchCheckpoint } from "./browserBatchCheckpoint.js";
 import type { GroupCreationFixture } from "./groupCreationFixture.js";
@@ -164,6 +165,7 @@ export async function startManualHarness(
   }
   const temp = await mkdtemp(path.join(os.tmpdir(), "yp-skills-first-manual-"));
   const codexUsage = new ManualCodexUsage(config, mode, options.usageDirectory);
+  let sessionDelivery: ManualSessionDelivery | undefined;
   if (options.fixtureProcessing)
     console.info("[manual] Live Codex with simulated processing costs.");
   await codexUsage.flush();
@@ -197,6 +199,7 @@ export async function startManualHarness(
     for (const [name, stop] of [
       ["processing VM", () => vm?.close()],
       ["Codex", () => codex?.closeAll()],
+      ["Codex session events", () => sessionDelivery?.drain()],
       ["Codex usage report", () => codexUsage.flush()],
       ["broker", () => broker?.close()],
     ] as const)
@@ -611,6 +614,23 @@ export async function startManualHarness(
       ).href
     )) as { WorkflowVmRuntime: typeof WorkflowVmRuntime };
     vm = new Runtime(vmConfig, codex);
+    sessionDelivery = new ManualSessionDelivery(codexUsage, async (data) => {
+      const response = await fetch(`${baseUrl}/api/live-workflows/vm/events`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${host.token}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({
+          protocol: YP_LIVE_WORKFLOW_VM_PROTOCOL,
+          messageType: "session.event",
+          data,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok)
+        throw new Error(`Manual VM event delivery failed (HTTP ${response.status})`);
+    });
     const router = createDefaultVmCommandRouter(
       new WorkspaceManager({ allowedRootPath: rootPath }),
       codex,
@@ -620,28 +640,7 @@ export async function startManualHarness(
         uploadEnabled: false,
       }),
       new AuxTerminalBridge({ enabled: false, allowedRootPath: rootPath }),
-      {
-        publishSessionEvent: async (data) => {
-          await codexUsage.record(data);
-          const response = await fetch(
-            `${baseUrl}/api/live-workflows/vm/events`,
-            {
-              method: "POST",
-              headers: {
-                authorization: `Bearer ${host.token}`,
-                "content-type": "application/json",
-              },
-              body: JSON.stringify({
-                protocol: YP_LIVE_WORKFLOW_VM_PROTOCOL,
-                messageType: "session.event",
-                data,
-              }),
-              signal: AbortSignal.timeout(15_000),
-            },
-          );
-          if (!response.ok) throw new Error("Manual VM event delivery failed");
-        },
-      },
+      sessionDelivery,
       vm.handlers(),
       undefined,
       rootPath,

@@ -307,6 +307,63 @@ test("no-degree entries cannot hide another qualification or a missing citation"
   assert.throws(() => resolve([{ ...exemption, evidenceId: "invented" }]), /Unknown document/);
 });
 
+test("a no-degree maximum requires an evidenced exemption and no real qualifications", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  const text = "No degree required.";
+  const requirement = {
+    type: "Bachelor's degree", isMandatory: true, requirementStatus: "mandatory", evidenceId: "p0",
+  };
+  for (const maximumDegreeRequirement of ["None", "none"]) {
+    const resolve = (changes: object, evidence: object = { evidenceIds: ["p0"] }) =>
+      resolveDocumentEvidence({
+        status: "known", ...evidence,
+        findings: {
+          maximumDegreeRequirement,
+          needsCollegeDegree: false,
+          educationRequirements: [],
+          documentStatement: "explicitly_not_required",
+          documentStatementExplanation: "The posting explicitly waives a degree.",
+          ...changes,
+        },
+      }, text, "degrees");
+    assert.equal(resolve({}).findings.maximumDegreeRequirement, "none");
+    assert.equal(resolve({}, { evidence: [text] }).findings.maximumDegreeRequirement, "none");
+    for (const changes of [
+      { needsCollegeDegree: true, educationRequirements: [requirement] },
+      { needsCollegeDegree: true },
+      { educationRequirements: [requirement] },
+      {
+        documentStatement: "preferred",
+        educationRequirements: [{ ...requirement, isMandatory: false, requirementStatus: "preferred" }],
+      },
+      { documentStatement: "not_stated" },
+      { documentStatement: "unclear" },
+    ]) assert.throws(() => resolve(changes), /unsupported no-degree exemption/);
+    for (const evidence of [{ evidenceIds: [] }, { evidence: ["Invented"] }])
+      assert.throws(() => resolve({}, evidence), /unsupported no-degree exemption/);
+  }
+});
+
+test("conflicting review verdict aliases cannot become a positive assessment", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  for (const field of ["checks", "educationRequirements"]) {
+    const review = (alias: boolean | null, evidence: object = { evidenceIds: ["p0"] }) =>
+      resolveDocumentEvidence({
+        status: "known", ...evidence,
+        findings: {
+          [field]: [{
+            type: "Bachelor's degree", quotationOccursExactly: true, supportsClaim: true,
+            supportsClaimedRequirementOrPreference: alias,
+          }],
+        },
+      }, source, "evidence");
+    assert.equal(review(true).status, "known");
+    assert.throws(() => review(false), /Conflicting education evidence verdicts/);
+    assert.throws(() => review(null), /Conflicting education evidence verdicts/);
+    assert.throws(() => review(false, { evidence: ["Qualifications:"] }), /Conflicting/);
+  }
+});
+
 test("duplicate education review collections are rejected before any verdict is accepted", async () => {
   const { resolveDocumentEvidence } = await helpers();
   const findings = {

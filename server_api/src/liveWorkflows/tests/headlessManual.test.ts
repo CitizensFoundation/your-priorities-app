@@ -97,6 +97,24 @@ test("Codex transcripts wait for the final message even after turn completion", 
   assert.deepEqual(replies.texts, ["Starting", "Finished"]);
 });
 
+test("a completed commentary cannot finish the transcript before the entire final item arrives", () => {
+  const replies = new CodexReplies();
+  const observe = (eventType: string, itemId: string, payload: Record<string, YpWorkflowJson>) =>
+    replies.observe({
+      seq: 1, key: eventType, type: "session.event", at: "",
+      data: { turnId: "current", itemId, eventType, payload },
+    });
+  observe("message.completed", "intro", { text: "Starting", phase: "commentary" });
+  observe("turn.completed", "", { turn: { status: "completed" } });
+  assert.equal(replies.ready, false);
+  observe("item.started", "final", { item: { type: "agentMessage", phase: "final_answer" } });
+  observe("message.delta", "final", { delta: "Done" });
+  assert.equal(replies.ready, false);
+  observe("message.completed", "final", { text: "Done.", phase: "final_answer" });
+  assert.equal(replies.ready, true);
+  assert.deepEqual(replies.texts, ["Starting", "Done."]);
+});
+
 test("headless suite divides one allowance across explicit cases and rejects misspelled cases", () => {
   const cases = selectHeadlessCases("all");
   assert.equal(cases.length, 5);

@@ -322,7 +322,7 @@ test("normalizeCodexNotification maps completed agent messages to readable paylo
     params: {
       threadId: "thread-1",
       turnId: "turn-1",
-      item: { id: "message-1", type: "agentMessage", text: "Done." },
+      item: { id: "message-1", type: "agentMessage", text: "Done.", phase: "final_answer" },
     },
   }, 6);
 
@@ -333,6 +333,7 @@ test("normalizeCodexNotification maps completed agent messages to readable paylo
     turnId: "turn-1",
     itemId: "message-1",
     itemType: "agentMessage",
+    phase: "final_answer",
     text: "Done.",
   });
   assert.equal(event?.rawPayload?.method, "item/completed");

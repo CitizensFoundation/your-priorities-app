@@ -242,10 +242,13 @@ export class ManualCodexUsage {
     if (!this.directory) return this.writing;
     const report = redactManualText(JSON.stringify(this.report(), null, 2));
     const filename = path.join(this.directory, "codex-usage.json");
-    this.writing = this.writing.then(async () => {
+    const write = this.writing.then(async () => {
       await writeFile(`${filename}.tmp`, report, { mode: 0o600 });
       await rename(`${filename}.tmp`, filename);
     });
-    return this.writing;
+    // Each report is cumulative. Let the caller see this failure and allow
+    // the next report to persist all events, including this one.
+    this.writing = write.catch(() => undefined);
+    return write;
   }
 }

@@ -196,6 +196,7 @@ type CodexLogicalTurnRetryState = {
   attempt: number;
   currentTurnId: string | null;
   currentThreadId: string | null;
+  priorTurnIds?: Set<string>;
   reviewWorkerTurnId?: string;
   startedFromRetry: VmPendingLogicalTurnRetry | null;
   classification: CodexRetryClassification | null;
@@ -648,16 +649,25 @@ export class CodexAdapter {
       const interruptActiveTurn = payload.interruptActiveTurn ?? true;
       const codexThreadId =
         payload.codexThreadId ?? state.codexThreadId ?? null;
-      const retryPending = logicalTurnRetries(state).some((retry) =>
+      const turns = logicalTurnRetries(state);
+      const requested = interruptTarget(turns, payload.codexTurnId);
+      const retryPending = turns.some((retry) =>
         Boolean(retry.timer || retry.metadata),
       );
-      const codexTurnId = retryPending
-        ? (state.codexTurnId ?? null)
-        : (payload.codexTurnId ?? state.codexTurnId ?? null);
+      const activeTarget =
+        requested?.currentTurnId && !state.completedTurnIds.has(requested.currentTurnId)
+          ? requested
+          : undefined;
+      const codexTurnId =
+        activeTarget?.currentTurnId ??
+        (retryPending ? null : payload.codexTurnId) ??
+        state.codexTurnId ??
+        null;
       const activeTurnThreadId =
-        codexTurnId && (!state.codexTurnId || state.codexTurnId === codexTurnId)
+        activeTarget?.currentThreadId ??
+        (codexTurnId && (!state.codexTurnId || state.codexTurnId === codexTurnId)
           ? (state.activeTurnThreadId ?? codexThreadId)
-          : codexThreadId;
+          : codexThreadId);
       let interrupted = false;
 
       if (
@@ -1087,21 +1097,35 @@ export class CodexAdapter {
     const state = this.requireSessionState(payload.sessionId);
     return this.withSessionOperationLock(state, async () => {
       this.throwIfChatGptAuthInvalid(state);
-      const pendingRetries = logicalTurnRetries(state).filter((retry) =>
-        Boolean(retry.timer || retry.metadata || retry.suspended),
+      // The most recent turn can be a detached review while the API still
+      // controls the primary chat. Resolve the logical target before looking
+      // up a review's physical worker.
+      const turns = logicalTurnRetries(state);
+      const requested = interruptTarget(turns, payload.codexTurnId);
+      const pending = turns.filter(
+        (turn) => turn.timer || turn.metadata || turn.suspended,
+      );
+      // Retain the same-thread fallback for pending retries without an exact ID.
+      const activeRetry =
+        !requested && state.activeTurnThreadId === payload.codexThreadId
+          ? pending.find((turn) => turn.currentTurnId === state.codexTurnId)
+          : undefined;
+      const activeTurnId = requested
+        ? requested.currentTurnId
+        : activeRetry?.currentTurnId ?? payload.codexTurnId ?? state.codexTurnId ?? null;
+      const pendingRetries = pending.filter((retry) =>
+        requested
+          ? retry === requested
+          : !activeTurnId || retry.currentTurnId === activeTurnId,
       );
       const retryPending = pendingRetries.length > 0;
-      const activeTurnId = state.codexTurnId ?? payload.codexTurnId ?? null;
 
-      if (retryPending && !activeTurnId) {
+      if (retryPending && (!activeTurnId || state.completedTurnIds.has(activeTurnId))) {
         const interruptedTurnId =
           pendingRetries
             .map(logicalTurnRetrySourceTurnId)
             .find((turnId): turnId is string => Boolean(turnId)) ?? null;
-        this.clearAllLogicalTurnRetries(state);
-        state.codexThreadId = payload.codexThreadId;
-        state.codexTurnId = null;
-        state.activeTurnThreadId = null;
+        for (const retry of pendingRetries) this.clearLogicalTurnRetry(state, retry);
         return sessionCommandAck(payload, {
           codexThreadId: payload.codexThreadId,
           codexTurnId: null,
@@ -1115,20 +1139,20 @@ export class CodexAdapter {
       }
       await this.ensureWarmTransportReadyForCommand(state);
       const activeTurnThreadId =
-        state.codexTurnId === activeTurnId
+        requested?.currentThreadId ??
+        (state.codexTurnId === activeTurnId
           ? (state.activeTurnThreadId ?? payload.codexThreadId)
-          : payload.codexThreadId;
+          : payload.codexThreadId);
       const response = await this.interruptPhysicalTurn(
         state,
         activeTurnThreadId,
         activeTurnId,
       );
-      if (retryPending) {
-        this.clearAllLogicalTurnRetries(state);
+      for (const retry of pendingRetries) this.clearLogicalTurnRetry(state, retry);
+      if (state.codexTurnId === activeTurnId) {
+        state.codexTurnId = null;
+        state.activeTurnThreadId = null;
       }
-      state.codexThreadId = payload.codexThreadId;
-      state.codexTurnId = null;
-      state.activeTurnThreadId = null;
 
       return sessionCommandAck(payload, {
         codexThreadId: payload.codexThreadId,
@@ -2301,6 +2325,9 @@ export class CodexAdapter {
           return;
         }
         const sourceTurnId = logicalTurnRetrySourceTurnId(retry);
+        // turn/started clears scheduling metadata before the API necessarily
+        // observes the replacement. Keep aliases only for this logical turn.
+        if (sourceTurnId) (retry.priorTurnIds ??= new Set()).add(sourceTurnId);
         retry.startedFromRetry = retry.metadata
           ? {
               method: retry.method,
@@ -5757,6 +5784,17 @@ function logicalTurnRetries(
 ): CodexLogicalTurnRetryState[] {
   return [state.logicalTurnRetry, state.detachedReviewRetry].filter(
     (retry): retry is CodexLogicalTurnRetryState => Boolean(retry),
+  );
+}
+
+function interruptTarget(
+  turns: CodexLogicalTurnRetryState[],
+  turnId: string | null | undefined,
+): CodexLogicalTurnRetryState | undefined {
+  if (!turnId) return undefined;
+  return (
+    turns.find((turn) => turn.currentTurnId === turnId) ??
+    turns.find((turn) => turn.priorTurnIds?.has(turnId))
   );
 }
 

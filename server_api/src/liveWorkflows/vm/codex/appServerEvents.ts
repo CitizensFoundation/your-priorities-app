@@ -247,6 +247,7 @@ function agentMessageCompletedPayload(params: Record<string, Json>): Record<stri
     ...(turnId ? { turnId } : {}),
     ...(itemId ? { itemId } : {}),
     itemType: "agentMessage",
+    ...(typeof item.phase === "string" ? { phase: item.phase } : {}),
     ...(text !== null ? { text } : {}),
   };
 }

@@ -1285,6 +1285,16 @@ test("Codex adapter does not restore a completed turn from a late turn start res
   assert.equal((pendingRetry?.params as Record<string, Json> | undefined)?.threadId, started.codexThreadId);
   await waitFor(() => transport.requests.filter((request) => request.method === "turn/start").length >= 2);
   await waitFor(() => forwardedEvents.some((event) => event.eventType === "turn.started" && event.codexTurnId === "turn-2"));
+  await adapter.pauseSession({
+    commandId: "pause-retried-turn",
+    sessionId: payload.sessionId,
+    codexThreadId: started.codexThreadId,
+    codexTurnId: "turn-1",
+  });
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "turn/interrupt").at(-1)?.params,
+    { threadId: started.codexThreadId, turnId: "turn-2" },
+  );
   await adapter.closeAll();
 });
 
@@ -1392,6 +1402,7 @@ test("Codex adapter schedules a retry when the initial turn request rejects tran
 test("Codex adapter keeps flex in retry state while translating each physical lane request", async () => {
   const transport = new FakeCodexTransport();
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: {
       OPENAI_API_KEY: "fallback-key",
       YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "20",
@@ -1532,6 +1543,45 @@ test("Codex adapter preserves the completed turn id when cancelling its pending 
   await sleep(50);
   assert.equal(transport.requests.filter((request) => request.method === "turn/start").length, 1);
   await adapter.closeAll();
+});
+
+test("Codex adapter interrupts the running retry for a stale chat ID while a detached review stays active", async (t) => {
+  const transport = new FakeCodexTransport();
+  transport.reviewThreadId = "review-thread";
+  const adapter = new CodexAdapter({
+    env: { OPENAI_API_KEY: "test-key", YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload();
+  const chat = await adapter.startSession(payload);
+  const base = { sessionId: payload.sessionId, codexThreadId: chat.codexThreadId };
+  const attempt = { threadId: chat.codexThreadId, turnId: chat.codexTurnId };
+  transport.emit({
+    method: "error",
+    params: { ...attempt, willRetry: false, error: { message: "429 rate limit exceeded" } },
+  });
+  transport.emit({
+    method: "turn/completed",
+    params: { ...attempt, turn: { id: chat.codexTurnId, status: "failed" } },
+  });
+  await waitFor(() => transport.requests.filter(({ method }) => method === "turn/start").length === 2);
+  await adapter.startReview({
+    ...base, commandId: "review", delivery: "detached",
+    target: { type: "custom", instructions: "Check the changes." },
+  });
+  const result = await adapter.interruptTurn({
+    ...base, commandId: "stop-chat", codexTurnId: chat.codexTurnId,
+  });
+  assert.equal(result.result?.interruptedTurnId, "turn-2");
+  await adapter.pauseSession({ ...base, commandId: "pause-review" });
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params),
+    [
+      { threadId: chat.codexThreadId, turnId: "turn-2" },
+      { threadId: "review-thread", turnId: "worker-review-turn-1" },
+    ],
+  );
 });
 
 test("Codex adapter interrupts an active turn before cancelling its scheduled retry", async () => {
@@ -2150,6 +2200,17 @@ test("Codex adapter preserves detached review retry identity across pause and re
     (restartedReview?.payload.logicalTurnRetryStarted as Record<string, Json> | undefined)?.method,
     "review/start"
   );
+  const stopped = await adapter.interruptTurn({
+    commandId: "stop-retried-review",
+    sessionId: payload.sessionId,
+    codexThreadId: started.codexThreadId,
+    codexTurnId: "review-turn-1",
+  });
+  assert.equal(stopped.result?.interruptedTurnId, "review-turn-2");
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "turn/interrupt").at(-1)?.params,
+    { threadId: "thread-detached-review-2", turnId: "worker-review-turn-2" },
+  );
   await adapter.closeAll();
 });
 
@@ -2217,6 +2278,41 @@ test("Codex adapter preserves primary retry tracking while a detached review run
   await waitFor(() => transport.requests.filter((request) => request.method === "turn/start").length >= 2);
   assert.equal(transport.requests.filter((request) => request.method === "turn/start").length, 2);
   await adapter.closeAll();
+});
+
+test("Codex adapter preserves a pending review retry when interrupting the chat", async (t) => {
+  const transport = new FakeCodexTransport();
+  transport.reviewThreadId = "thread-review";
+  const adapter = new CodexAdapter({
+    env: { OPENAI_API_KEY: "test-key", YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "60000" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload();
+  const chat = await adapter.startSession(payload);
+  const base = { sessionId: payload.sessionId, codexThreadId: chat.codexThreadId };
+  const review = await adapter.startReview({
+    ...base, commandId: "review", delivery: "detached",
+    target: { type: "custom", instructions: "Review the changes." },
+  });
+  const failed = { threadId: transport.reviewThreadId, turnId: review.codexTurnId };
+  transport.emit({
+    method: "error",
+    params: { ...failed, willRetry: false, error: { message: "429 rate limit exceeded" } },
+  });
+  transport.emit({
+    method: "turn/completed",
+    params: { ...failed, turn: { id: review.codexTurnId, status: "failed" } },
+  });
+  const result = await adapter.interruptTurn({
+    ...base, commandId: "stop-chat", codexTurnId: chat.codexTurnId,
+  });
+  assert.equal(result.result?.interruptedTurnId, chat.codexTurnId);
+  assert.equal(result.result?.interruptedRetry, undefined);
+  const paused = await adapter.pauseSession({ ...base, commandId: "pause", interruptActiveTurn: false });
+  const pending = paused.result?.pendingLogicalTurnRetry as Record<string, Json>;
+  assert.equal(pending?.method, "review/start");
+  assert.equal(pending?.turnId, review.codexTurnId);
 });
 
 test("Codex adapter persists and restores concurrent primary and detached review retries", async () => {

@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ManualCodexUsage } from "./manual/codexUsage.js";
+import { ManualSessionDelivery } from "./manual/sessionDelivery.js";
 import { resolveManualConfig } from "./manual/environment.js";
 import type {
   VmSessionEventPayload,
@@ -83,6 +84,58 @@ test("Codex usage persists across two turns, prices cache partitions, and never 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("a failed Codex usage write leaves the next cumulative report writable", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "yp-usage-recovery-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "reports");
+  const usage = new ManualCodexUsage(config, "api-key", directory);
+  await assert.rejects(usage.record(metric(1, 1)), { code: "ENOENT" });
+  await mkdir(directory);
+  await usage.record(event(2, "turn.completed"));
+  const saved = JSON.parse(await readFile(path.join(directory, "codex-usage.json"), "utf8"));
+  assert.deepEqual(saved, usage.report());
+  assert.equal(saved.responses, 1);
+  assert.equal(saved.usageComplete, true);
+});
+
+test("manual session delivery reports individual failures and keeps later events in order", async () => {
+  let release!: () => void;
+  const firstPost = new Promise<void>((resolve) => { release = resolve; });
+  const sent: number[] = [];
+  const delivery = new ManualSessionDelivery(
+    {
+      async record({ seq }) {
+        if (seq === 2) throw new Error("Usage write failed");
+      },
+    },
+    async ({ seq }) => {
+      sent.push(seq);
+      if (seq === 1) {
+        await firstPost;
+        throw new Error("Timeout");
+      }
+      if (seq === 3) throw new Error("HTTP 503");
+    },
+  );
+  const events = [
+    event(1, "turn.started"),
+    metric(2, 1),
+    metric(3, 2),
+    event(4, "message.completed"),
+    event(5, "turn.completed"),
+  ];
+  const results = Promise.allSettled(events.map((e) => delivery.publishSessionEvent(e)));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent, [1]);
+  release();
+  await delivery.drain();
+  assert.deepEqual(sent, [1, 2, 3, 4, 5]);
+  assert.deepEqual(
+    (await results).map((r) => r.status === "rejected" ? r.reason.message : "sent"),
+    ["Timeout", "Usage write failed", "HTTP 503", "sent", "sent"],
+  );
 });
 
 test("Codex usage survives an unfinished turn and missing prices are never reported as zero cost", async () => {
