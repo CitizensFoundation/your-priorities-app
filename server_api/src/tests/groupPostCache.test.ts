@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.cjs";
+import { countNewPoint, invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.cjs";
 
 function pageCache() {
   const entries = new Map<string, string>();
@@ -21,6 +21,45 @@ function pageCache() {
 const newest = ["newest", "null", "open", "0", undefined];
 const original = { posts: [{ id: 41 }], totalPostsCount: 1 };
 const updated = { posts: [{ id: 42 }, { id: 41 }], totalPostsCount: 2 };
+
+test("a new argument finishes the post count before invalidating cached rankings", async () => {
+  const cache = pageCache();
+  const top = ["top", "null", "open", "0"];
+  const before = { posts: [{ id: 41, counter_points: 4 }], totalPostsCount: 1 };
+  for (const variant of [newest, top]) await (await readGroupPostsPage(cache, 3, variant)).save!(before);
+  await (await readGroupPostsPage(cache, 4, newest)).save!(original);
+  const slow = await readGroupPostsPage(cache, 3, [...top, "20"]);
+  let count = 4;
+  const events: string[] = [];
+  const del = cache.del;
+  cache.del = async key => {
+    assert.equal(count, 5);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    events.push("invalidated");
+    return del(key);
+  };
+  const post = {
+    group_id: 3,
+    async increment(key: string) {
+      assert.equal(key, "counter_points");
+      await new Promise<void>(resolve => setImmediate(resolve));
+      count++;
+      events.push("counted");
+    },
+  };
+  await countNewPoint(post, cache, error => { throw error; });
+  assert.deepEqual(events, ["counted", "invalidated"]);
+  await slow.save!(before);
+  for (const variant of [newest, top, [...top, "20"]]) {
+    assert.equal((await readGroupPostsPage(cache, 3, variant)).page, undefined);
+  }
+  assert.deepEqual((await readGroupPostsPage(cache, 4, newest)).page, original);
+  const warnings: number[] = [];
+  cache.del = async () => { throw new Error("Redis disconnected"); };
+  await countNewPoint(post, cache, (_, group) => warnings.push(group));
+  assert.deepEqual(warnings, [3]);
+  assert.equal(count, 6);
+});
 
 test("creating an idea invalidates all group pages and counts but leaves other groups cached", async () => {
   const cache = pageCache();

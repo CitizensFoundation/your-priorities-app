@@ -24,6 +24,21 @@ export async function invalidateGroupPosts(cache: PageCache, groupId: GroupId) {
   await cache.del(groupKey(groupId));
 }
 
+// The point is already saved. Finish its count and invalidate every page
+// before confirmation, without prompting a duplicate submission on a cache error.
+export async function countNewPoint(
+  post: { group_id: number; increment(key: "counter_points"): Promise<unknown> },
+  cache: PageCache,
+  onCacheError: (err: unknown, groupId: number) => void
+) {
+  await post.increment("counter_points");
+  try {
+    await invalidateGroupPosts(cache, post.group_id);
+  } catch (err) {
+    onCacheError(err, post.group_id);
+  }
+}
+
 export async function readGroupPostsPage(
   cache: PageCache, groupId: GroupId, variant: readonly (string | undefined)[]
 ): Promise<{ page?: PostsPage; save?: (page: PostsPage) => Promise<void> }> {
