@@ -447,6 +447,29 @@ describe("confirmed votes", () => {
     });
   }
 
+  for (const during of ["fingerprint", "preflight"]) {
+    it(`keeps a newer saved vote when the online action waits for its ${during} in an unlimited group`, async () => {
+      const el = await actions();
+      const initial = { ...pending, groupId: 8 };
+      expect(offline.save(initial, account)).to.be.true;
+      const replacement = () => offline.save({ ...initial, body: JSON.stringify({ post_id: 43, value: -1 }) }, account);
+      currentGroupVotes(0);
+      if (during === "fingerprint") {
+        window.appUser.getBrowserFingerprintData = async () => { replacement(); return {}; };
+      } else {
+        window.serverApi.getGroupConfiguration = async () => { replacement(); return { canVote: true }; };
+      }
+      let writes = 0;
+      window.fetch = async () => { writes++; return Response.json(vote()); };
+      await el.generateEndorsement(1);
+      expect(writes).to.equal(0);
+      expect(JSON.parse(offline.pending()[0].body).value).to.equal(-1);
+      expect(el.isEndorsed).to.equal(false);
+      expect(el.votingStateDisabled).to.equal(false);
+      expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("pendingChanged");
+    });
+  }
+
   it("does not repeat an online vote or undo another tab's new selection", async () => {
     const post = idea();
     post.Group.configuration.maxNumberOfGroupVotes = 1;

@@ -113,9 +113,7 @@ export class YpPostActions extends YpBaseElement {
   };
 
   private pendingChanged = () => {
-    if (this.voteMessage === "pendingSaved" &&
-        !window.appGlobals.offline?.pending().some(item =>
-          item.kind === "vote" && item.targetId === this.post?.id)) {
+    if (this.voteMessage === "pendingSaved" && !window.appGlobals.offline?.pendingVote(this.post?.id)) {
       this.voteMessage = undefined;
     }
   };
@@ -605,13 +603,15 @@ export class YpPostActions extends YpBaseElement {
     const release = claimVote(ownerId, post.id, limited ? groupId : undefined);
     if (!release) return;
     const current = () => user.user?.id === ownerId && post === this.post && post.group_id === groupId;
-    const method = this.endorseValue === value ? "DELETE" : "POST";
+    const previous = this.endorseValue;
+    const method = previous === value ? "DELETE" : "POST";
     this.voteMessage = undefined;
     try {
+      const offline = window.appGlobals.offline;
+      const earlier = offline?.pendingVote(post.id);
       const fingerprint = loginFingerprint ?? await user.getBrowserFingerprintData("endorsement");
       if (signal.aborted || !current() || !this.isConnected) return;
       const body = { post_id: post.id, value, ...fingerprint };
-      const offline = window.appGlobals.offline;
       if (!navigator.onLine) {
         const saved = offline?.save({
           kind: "vote", targetId: post.id, groupId: post.group_id, method,
@@ -622,9 +622,6 @@ export class YpPostActions extends YpBaseElement {
         this.voteMessage = saved ? "pendingSaved" : "pendingSaveFailed";
         return;
       }
-      const earlier = offline?.pending().find(
-        item => item.kind === "vote" && item.targetId === post.id
-      );
       const send = async (reservation?: OnlineGroupVote) => {
         const complete = async () => {
           if (earlier) await offline.discard(earlier, reservation?.lock);
@@ -632,19 +629,26 @@ export class YpPostActions extends YpBaseElement {
         };
         if (reservation) {
           const reason = checkVote({ targetId: post.id, groupId, method }, value, reservation.settings);
-          // Never toggle a vote that another tab already made or changed.
-          if (reason === "recorded") {
-            // The session already confirmed the choice. A failed totals read
-            // must not invite a retry that would undo that vote.
+          // Another tab may have completed a replay while we waited. A
+          // switch must subtract the old vote from a current baseline.
+          if (reason === "recorded" || this.endorseValue !== previous) {
             const snapshot = await window.serverApi.getPost(post.id, true).catch(() => null);
             if (!reservation.active()) return false;
             if (!applyVoteTotals(snapshot, post.id, groupId, post)) window.appGlobals.groupNeedsRefresh = true;
-            return complete();
           }
+          // Never toggle a vote that another tab already made or changed.
+          if (reason === "recorded") return complete();
           if (reason) {
             this.voteMessage = reason === "limit" ? "pendingLimit" : "voteFailed";
             return false;
           }
+        }
+        // A finished replay removes its entry. A different revision still in
+        // storage represents a newer choice or an unresolved send.
+        const latest = offline?.pendingVote(post.id);
+        if (latest && (!earlier || latest.revision !== earlier.revision || latest.createdAt !== earlier.createdAt)) {
+          this.voteMessage = "pendingChanged";
+          return false;
         }
         const result = await window.serverApi.endorsePost(post.id, method, body, ownerId, groupId);
         if (user.user?.id !== ownerId) return false;
@@ -655,7 +659,8 @@ export class YpPostActions extends YpBaseElement {
         confirmVote(result, post);
         return complete();
       };
-      if (limited) {
+      // Even an unlimited group must serialize against a saved vote for this post.
+      if (limited || earlier) {
         await withOnlineGroupVote({
           ownerId, groupId, postId: post.id, signal,
           current: () => current() && this.isConnected && !this.allDisabled && !this.votingDisabled,

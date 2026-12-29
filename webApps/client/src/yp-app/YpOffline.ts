@@ -175,6 +175,28 @@ export class YpOffline extends YpCodeBase {
     this.fireGlobal("yp-pending-changed");
   }
 
+  private readItem(key: string, ownerId: number): YpPendingSubmission | undefined {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return;
+      const item: YpPendingSubmission = JSON.parse(raw);
+      if (item?.ownerId === ownerId && item.key === key && typeof item.summary === "string" &&
+          Number.isFinite(item.createdAt) && requestFor(item)) return item;
+    } catch {
+      // A corrupt record or unavailable storage must not block other actions.
+    }
+    return undefined;
+  }
+
+  // Vote revisions have a stable per-account key. Checking one before and
+  // after a reservation should not deserialize every saved idea and argument.
+  pendingVote(postId: number) {
+    const id = owner();
+    if (!validId(id) || !validId(postId)) return;
+    const item = this.readItem(`${prefix}${id}-vote-${postId}`, id);
+    return item?.kind === "vote" && item.targetId === postId ? item : undefined;
+  }
+
   pending(): YpPendingSubmission[] {
     const id = owner();
     if (!validId(id)) return [];
@@ -183,13 +205,8 @@ export class YpOffline extends YpCodeBase {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key?.startsWith(`${prefix}${id}-`)) continue;
-        try {
-          const item: YpPendingSubmission = JSON.parse(localStorage.getItem(key)!);
-          if (item?.ownerId === id && item.key === key && typeof item.summary === "string" &&
-              Number.isFinite(item.createdAt) && requestFor(item)) items.push(item);
-        } catch {
-          // One corrupt record must not prevent review of the rest.
-        }
+        const item = this.readItem(key, id);
+        if (item) items.push(item);
       }
     } catch {
       // Storage may be unavailable in a private tab.

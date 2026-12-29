@@ -1982,6 +1982,55 @@ test("reviewing a saved vote on another page respects lowered and removed limits
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 1);
 });
 
+for (const replayFirst of [true, false]) {
+  test(`an unlimited group keeps the newer online vote with the ${replayFirst ? "replay" : "online vote"} first`, async t => {
+    const site = await fixture(t);
+    const { page, state } = site;
+    state.userId = 7;
+    state.group.configuration.maxNumberOfGroupVotes = "0";
+    await site.go("/group/1", ".up-vote-icon");
+    await signedIn(page);
+    const other = await site.newPage();
+    await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
+    await signedIn(other);
+    const saved = await other.evaluate(() => {
+      const queue = window.appGlobals.offline;
+      queue.save({ kind: "vote", method: "POST", groupId: 1, targetId: 41, summary: "School crossing",
+        body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
+      return queue.pending()[0];
+    });
+    await page.bringToFront();
+    const path = "/api/pending/posts/41/endorse";
+    const held = Promise.withResolvers<void>();
+    state.holdResponses.set(path, held.promise);
+    const replay = () => other.evaluate(item => window.appGlobals.offline.send(item), saved);
+    const online = () => page.evaluate(() => window.findYP<YpPostActions>("yp-post-actions")
+      .find(card => card.post.id === 41 && !card.onlyShowDebate)!.generateEndorsement(-1));
+    const issued = (replayFirst ? other : page).waitForRequest(req => new URL(req.url()).pathname === path);
+    const first = replayFirst ? replay() : online();
+    let second!: ReturnType<typeof replay> | ReturnType<typeof online>;
+    try {
+      await issued;
+      // Only the first write is held. An uncoordinated second write would overtake it.
+      state.holdResponses.delete(path);
+      second = replayFirst ? online() : replay();
+      await Promise.race([second, page.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
+        lock => lock.name === "yp-pending-v2-7-group-1"), { timeout: 4000 })]);
+    } finally {
+      held.resolve();
+    }
+    assert.deepEqual(await Promise.all([first, second]), replayFirst ? ["sent", undefined] : [undefined, "changed"]);
+    assert.deepEqual(state.requests.filter(row => row.url === path).map(row => JSON.parse(row.body).value),
+      replayFirst ? [1, -1] : [-1]);
+    assert.equal(state.votes.get(41)?.value, -1);
+    assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), []);
+    assert.deepEqual(await page.evaluate(() => {
+      const card = window.findYP<YpPostActions>("yp-post-actions").find(control => control.post.id === 41)!;
+      return [card.endorseValue, card.post.counter_endorsements_up, card.post.counter_endorsements_down];
+    }), [-1, 24, 3]);
+  });
+}
+
 test("two tabs converge on recorded vote totals without repeating a vote or removal", async t => {
   const site = await fixture(t);
   const { page, state } = site;
