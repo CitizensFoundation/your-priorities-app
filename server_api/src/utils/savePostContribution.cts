@@ -91,11 +91,11 @@ export async function saveIdeaWithAuthorVote(
   return endorsement;
 }
 
-function findEndorsement(models: VoteModels, postId: number, userId: number, transaction?: Transaction) {
+function findEndorsement(models: VoteModels, postId: number, userId: number, transaction: Transaction) {
   return models.Endorsement.findOne({
     where: { post_id: postId, user_id: userId },
-    include: [{ model: models.Post, attributes: ["id", "group_id"], required: !!transaction }],
-    ...(transaction && { transaction, lock: transaction.LOCK.UPDATE }),
+    include: [{ model: models.Post, attributes: ["id", "group_id"], required: true }],
+    transaction, lock: transaction.LOCK.UPDATE,
   });
 }
 
@@ -104,10 +104,10 @@ function findEndorsement(models: VoteModels, postId: number, userId: number, tra
 // together so the second device immediately reads the corresponding totals.
 async function persistVote(
   endorsement: InstanceType<typeof db.Endorsement>, oldEndorsementValue: number | undefined,
-  locked?: { transaction: Transaction; post?: InstanceType<typeof db.Post> }
+  locked: { transaction: Transaction; post?: InstanceType<typeof db.Post> }
 ) {
-  await endorsement.save(locked && { transaction: locked.transaction });
-  if (locked?.post) {
+  await endorsement.save({ transaction: locked.transaction });
+  if (locked.post) {
     const old = oldEndorsementValue ?? 0;
     await locked.post.increment({
       counter_endorsements_up: Number(endorsement.value > 0) - Number(old > 0),
@@ -149,19 +149,22 @@ export async function savePostEndorsement(
 }
 
 export async function removePostEndorsement(
-  models: VoteModels, res: Response, postId: number, userId: number, direction: number | undefined
+  models: VoteModels, res: Response, postId: number, userId: number, direction: number | undefined,
+  groupId: number
 ) {
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
-  const remove = async (locked?: LockedPost) => {
-    const endorsement = await findEndorsement(models, postId, userId, locked?.transaction);
+  const target = reviewed ?? { id: postId, group_id: groupId };
+  const result = await withReviewedPost(models, res, target, async locked => {
+    const endorsement = await findEndorsement(models, postId, userId, locked.transaction);
     if (!endorsement || (reviewed && endorsement.value !== direction)) return null;
+    // Older clients remove the current vote without specifying a direction.
+    // A concurrent removal may have already cleared it under these locks.
     const oldEndorsementValue = Math.sign(endorsement.value);
+    if (oldEndorsementValue === 0) return { endorsement, oldEndorsementValue };
     endorsement.value = 0;
     return persistVote(endorsement, oldEndorsementValue, locked);
-  };
-  if (!reviewed) return remove();
-  const result = await withReviewedPost(models, res, reviewed, remove);
-  if (result === null) res.status(409).json({ code: "PENDING_VOTE_CHANGED" });
+  });
+  if (result === null && reviewed) res.status(409).json({ code: "PENDING_VOTE_CHANGED" });
   return result;
 }
 

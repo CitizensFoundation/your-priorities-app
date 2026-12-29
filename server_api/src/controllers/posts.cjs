@@ -2539,9 +2539,9 @@ router.delete(
   }
 );
 
-// Guarded writes have already counted the vote inside the transaction.
-async function confirmReviewedVote(req, res, saved) {
-  const groupId = res.locals.reviewedPost.group_id;
+// These writes have already counted the vote inside the transaction.
+async function confirmStoredVote(req, res, saved, authorizedGroupId) {
+  const groupId = res.locals.reviewedPost?.group_id ?? authorizedGroupId;
   try {
     await invalidateGroupPosts(req.redisClient, groupId);
   } catch (err) {
@@ -2602,7 +2602,7 @@ router.post(
                 // A concurrent device can have selected the same direction.
                 // Acknowledge it without a second activity or counter change.
                 if (res.locals.reviewedPost && oldEndorsementValue === endorsement.value) {
-                  return confirmReviewedVote(req, res, saved);
+                  return confirmStoredVote(req, res, saved, corePost.Group.id);
                 } else {
                   post = endorsement.Post;
                   log.info("Endorsements Created", {
@@ -2675,7 +2675,7 @@ router.post(
                     function (error) {
                       if (res.locals.reviewedPost) {
                         if (error) log.error("Could not create activity for saved vote", { err: error, postId: endorsement.post_id });
-                        return confirmReviewedVote(req, res, saved);
+                        return confirmStoredVote(req, res, saved, corePost.Group.id);
                       }
                       if (error) {
                         log.error("Endorsements Error", {
@@ -2792,47 +2792,12 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
           corePost.Group.configuration &&
           corePost.Group.configuration.canVote === true
         ) {
-          return removePostEndorsement(models, res, Number(req.params.id), req.user.id, req.body?.value)
+          return removePostEndorsement(
+            models, res, Number(req.params.id), req.user.id, req.body?.value, corePost.Group.id
+          )
             .then(function (removed) {
               if (removed) {
-                if (res.locals.reviewedPost) return confirmReviewedVote(req, res, removed);
-                const { endorsement, oldEndorsementValue } = removed;
-                if (oldEndorsementValue > 0) {
-                  changePostCounter(
-                    req,
-                    req.params.id,
-                    "counter_endorsements_up",
-                    -1,
-                    function () {
-                      res.status(200).send({
-                        endorsement: endorsement,
-                        oldEndorsementValue: oldEndorsementValue,
-                      });
-                    }
-                  );
-                } else if (oldEndorsementValue < 0) {
-                  changePostCounter(
-                    req,
-                    req.params.id,
-                    "counter_endorsements_down",
-                    -1,
-                    function () {
-                      res.status(200).send({
-                        endorsement: endorsement,
-                        oldEndorsementValue: oldEndorsementValue,
-                      });
-                    }
-                  );
-                } else {
-                  log.error("Endorsement Strange state", {
-                    context: "delete",
-                    post: req.params.id,
-                    user: toJson(req.user),
-                    err: "Strange state of endorsements",
-                    errorStatus: 500,
-                  });
-                  res.sendStatus(500);
-                }
+                return confirmStoredVote(req, res, removed, corePost.Group.id);
               } else if (!res.headersSent) {
                 log.error("Endorsement Not found", {
                   context: "delete",

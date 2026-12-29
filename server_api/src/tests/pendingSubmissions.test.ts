@@ -231,13 +231,13 @@ test("a guarded removal compares the reviewed vote after both locks, before any 
   } as unknown as Response;
   for (const direction of [1, -1]) {
     for (next of [-direction, 0, undefined]) {
-      assert.equal(await removePostEndorsement(db, res, 41, 7, direction), null);
+      assert.equal(await removePostEndorsement(db, res, 41, 7, direction, 3), null);
       assert.deepEqual(events.splice(0), ["post", "vote", "commit"]);
       assert.deepEqual(errors.splice(0), [409, { code: "PENDING_VOTE_CHANGED" }]);
       assert.equal(current, next ?? 0);
     }
     next = direction;
-    const removed = await removePostEndorsement(db, res, 41, 7, direction);
+    const removed = await removePostEndorsement(db, res, 41, 7, direction, 3);
     assert.equal(removed?.oldEndorsementValue, direction);
     assert.equal(removed?.endorsement.value, 0);
     assert.equal(current, 0);
@@ -246,12 +246,55 @@ test("a guarded removal compares the reviewed vote after both locks, before any 
   }
 });
 
-test("the original removal endpoint still accepts clients without a reviewed direction", async () => {
-  const vote = { value: -1, async save() { assert.equal(this.value, 0); } };
-  const db = { Endorsement: { async findOne() { return vote; } } } as unknown as Parameters<typeof removePostEndorsement>[0];
-  const result = await removePostEndorsement(db, { locals: {} } as Response, 41, 7, undefined);
+test("an ordinary removal reads after a guarded removal and counts the transition only once", async () => {
+  const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
+  const events: string[] = [];
+  let selection = -1;
+  let tail = Promise.resolve();
+  type Lookup = { where: unknown; transaction: Transaction; lock: string };
+  const db = {
+    sequelize: { transaction(run: (transaction: Transaction) => Promise<unknown>) {
+      const result = tail.then(() => run(tx));
+      tail = result.then(() => { events.push("commit"); });
+      return result;
+    } },
+    Post: { async findOne(options: Lookup) {
+      assert.deepEqual(options.where, { id: 41, group_id: 3 });
+      assert.equal(options.transaction, tx);
+      assert.equal(options.lock, tx.LOCK.UPDATE);
+      events.push("post");
+      return { async increment(delta: unknown, { transaction }: { transaction: Transaction }) {
+        assert.equal(transaction, tx);
+        assert.deepEqual(delta, { counter_endorsements_up: 0, counter_endorsements_down: -1 });
+        events.push("count");
+      } };
+    } },
+    Endorsement: { async findOne(options: Lookup) {
+      assert.deepEqual(options.where, { post_id: 41, user_id: 7 });
+      assert.equal(options.transaction, tx);
+      assert.equal(options.lock, tx.LOCK.UPDATE);
+      events.push("vote");
+      return { value: selection, async save({ transaction }: { transaction: Transaction }) {
+        assert.equal(transaction, tx);
+        selection = this.value;
+        events.push("save");
+      } };
+    } },
+  } as unknown as Parameters<typeof removePostEndorsement>[0];
+  const guarded = { locals: { reviewedPost: { id: 41, group_id: 3 } } } as unknown as Response;
+  const ordinary = { locals: {} } as Response;
+  const results = await Promise.all([
+    removePostEndorsement(db, guarded, 41, 7, -1, 3),
+    removePostEndorsement(db, ordinary, 41, 7, undefined, 3),
+  ]);
+  assert.deepEqual(results.map(result => result?.oldEndorsementValue), [-1, 0]);
+  assert.equal(selection, 0);
+  assert.deepEqual(events.splice(0), ["post", "vote", "save", "count", "commit", "post", "vote", "commit"]);
+  selection = -1;
+  const result = await removePostEndorsement(db, ordinary, 41, 7, undefined, 3);
   assert.equal(result?.oldEndorsementValue, -1);
   assert.equal(result?.endorsement.value, 0);
+  assert.deepEqual(events, ["post", "vote", "save", "count", "commit"]);
 });
 
 test("pending writes require the reviewed owner and group through persistence", async (t) => {
