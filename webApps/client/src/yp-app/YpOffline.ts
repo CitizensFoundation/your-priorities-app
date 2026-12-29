@@ -368,7 +368,8 @@ export class YpOffline extends YpCodeBase {
       const moved = response.status === 409 && request.postId && code === "PENDING_GROUP_CHANGED";
       const voteChanged = response.status === 409 && item.kind === "vote" &&
         item.method === "DELETE" && code === "PENDING_VOTE_CHANGED";
-      if (accountChanged || moved || voteChanged) {
+      const limitReached = response.status === 409 && item.kind !== "point" && code === "GROUP_VOTE_LIMIT";
+      if (accountChanged || moved || voteChanged || limitReached) {
         // These rejections precede persistence. Restore any earlier uncertainty
         // without overwriting a newer draft or automatically retrying the write.
         if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {
@@ -379,7 +380,7 @@ export class YpOffline extends YpCodeBase {
             await checkDestination(restored).catch(() => undefined);
           }
         }
-        return accountChanged ? "account" : "changed";
+        return accountChanged ? "account" : limitReached ? "limit" : "changed";
       }
     }
     if (!response.ok || response.redirected) return "failed";

@@ -659,7 +659,7 @@ export class YpPostActions extends YpBaseElement {
         const result = await window.serverApi.endorsePost(post.id, method, body, ownerId, groupId);
         if (user.user?.id !== ownerId) return false;
         if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
-          if (current()) this.voteMessage = "voteFailed";
+          if (current()) this.voteMessage = result?.code === "GROUP_VOTE_LIMIT" ? "pendingLimit" : "voteFailed";
           return false;
         }
         await confirmVote(result, baseline);

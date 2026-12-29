@@ -1733,7 +1733,9 @@ export class YpPostEdit extends YpEditBase {
     this.submitDisabled = false;
     const spinner = this.$$("#spinner");
     if (spinner) spinner.hidden = true;
-    this._showErrorDialog(this.t(event?.detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
+    const limitReached = event?.detail?.response?.code === "GROUP_VOTE_LIMIT";
+    this._showErrorDialog(this.t(limitReached ? "pendingIdeaLimit" :
+      event?.detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
   }
 
   _showErrorDialog(errorText: string) {

@@ -250,6 +250,30 @@ describe("confirmed votes", () => {
     window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: limit });
   }
 
+  it("reports a server-side limit without counting an online vote or clearing an idea", async () => {
+    currentGroupVotes(1);
+    const card = await actions();
+    const writes: string[] = [];
+    window.fetch = async url => {
+      writes.push(String(url));
+      return Response.json({ code: "GROUP_VOTE_LIMIT", isError: true }, { status: 409 });
+    };
+    await card.generateEndorsement(1);
+    expect(card.isEndorsed).to.be.false;
+    expect(card.post.counter_endorsements_up).to.equal(4);
+    expect(card.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("pendingLimit");
+
+    const editor = new YpPostEdit();
+    const form = await fixture<YpForm>(html`
+      <yp-form><form action="/posts/8" method="POST"><input name="name" value="Keep" /></form></yp-form>
+    `);
+    form.addEventListener("yp-form-error", event => editor._formError(event as CustomEvent));
+    expect(await form.submit(undefined, account)).to.be.false;
+    expect(editor.validationErrorMessage).to.equal("pendingIdeaLimit");
+    expect(form.querySelector("input")!.value).to.equal("Keep");
+    expect(writes).to.eql(["/api/pending/posts/43/endorse", "/api/pending/posts/8"]);
+  });
+
   it("keeps totals private and permits retry after 503, a network error and an unexpected response", async () => {
     const el = await actions();
     const up = el.shadowRoot!.querySelector<HTMLElement>(".up-vote-icon")!;
@@ -674,6 +698,25 @@ describe("offline review", () => {
     }
     expect(row.counter_points).to.equal(9);
   });
+
+  for (const kind of ["post", "vote"] as const) {
+    it(`keeps the reviewed ${kind} draft when another device spends the final vote during the write`, async () => {
+      window.serverApi.isloggedin = async () => user();
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: "1" });
+      let writes = 0;
+      window.fetch = async () => {
+        writes++;
+        return Response.json({ code: "GROUP_VOTE_LIMIT", isError: true }, { status: 409 });
+      };
+      await offline.save(kind === "vote" ? { ...pending, groupId: 8 }
+        : { kind, method: "POST", targetId: 8, body: "name=Keep", summary: "Keep" }, account);
+      const [reviewed] = offline.pending();
+      expect(await offline.send(reviewed)).to.equal("limit");
+      expect(offline.pending()).to.eql([reviewed]);
+      expect(writes).to.equal(1);
+      expect(window.appUser.endorsementPostsIndex[43]).to.equal(undefined);
+    });
+  }
 
   it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
     const summary = "Safer crossing";

@@ -60,6 +60,11 @@ export class YpServerApiBase extends YpCodeBase {
       return null;
     }
     options.signal?.throwIfAborted();
+    // A different device may spend the last vote after the online preflight.
+    if (response.status === 409 && url.startsWith(this.baseUrlPath + "/pending/posts/")) {
+      const conflict = await response.clone().json().catch(() => null);
+      if (conflict?.code === "GROUP_VOTE_LIMIT") return { isError: true, code: conflict.code };
+    }
     return this.handleResponse(response, showUserError, errorId, throwError);
   }
 
