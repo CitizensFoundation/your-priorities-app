@@ -1,5 +1,6 @@
 /** On-demand Chromium driver. All mutations go through the production UI. */
 import assert from "node:assert/strict";
+import { CodexReplies } from "./codexReplies.js";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
@@ -273,7 +274,7 @@ export async function driveGroupCreation(
     const prompt = `Hello! Reply with exactly ${marker}. Do not use tools or start any agents.`;
     let cursor = (await state()).workspace.nextEvent;
     let completed = false;
-    const replies: string[] = [];
+    const replies = new CodexReplies();
     await workflow
       .getByRole("textbox", {
         name: "Message Skills First Assistant",
@@ -294,10 +295,7 @@ export async function driveGroupCreation(
           const type = event.data.eventType;
           if (type === "approval.requested" || type === "session.error")
             throw new Error(`Greeting requires attention: ${type}`);
-          if (type === "message.completed")
-            replies.push(
-              String((event.data.payload as { text?: string }).text ?? ""),
-            );
+          replies.observe(event);
           if (type === "turn.completed") {
             assert.equal(
               (event.data.payload as { turn?: { status?: string } }).turn
@@ -308,12 +306,14 @@ export async function driveGroupCreation(
           }
         }
         const usage = harness.codexUsage.report();
-        return completed && usage.turns === 1 && usage.usageComplete;
+        return (
+          completed && replies.ready && usage.turns === 1 && usage.usageComplete
+        );
       },
       5 * 60_000,
       signal,
     );
-    assert.equal(replies.join("\n").trim(), marker);
+    assert.equal(replies.texts.join("\n").trim(), marker);
     await expect(
       workflow
         .locator("yp-live-workflow-message .assistant")
@@ -321,7 +321,9 @@ export async function driveGroupCreation(
     ).toBeVisible();
     await writeFile(
       path.join(output, "chat.txt"),
-      redactManualText(`USER\n${prompt}\n\nASSISTANT\n${replies.join("\n")}`),
+      redactManualText(
+        `USER\n${prompt}\n\nASSISTANT\n${replies.texts.join("\n")}`,
+      ),
       { mode: 0o600 },
     );
     await screenshot("04-codex-reply.png");

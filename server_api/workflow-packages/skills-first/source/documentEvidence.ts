@@ -1,3 +1,4 @@
+import { EducationType } from "./educationTypes.js";
 import { RecordError, record } from "./sdk.js";
 
 /** Stable sentence/clause IDs bind model selections to untouched uploaded bytes. */
@@ -38,8 +39,17 @@ export function resolveDocumentEvidence(
   task: string,
 ): Record<string, unknown> {
   const result = structuredClone(response);
-  if (!Object.hasOwn(result, "evidenceIds")) return result;
-  const passages = documentPassages(source);
+  const findings = task === "evidence" && Array.isArray(result.findings)
+    ? { checks: result.findings }
+    : record(result.findings);
+  if (
+    task === "evidence" &&
+    Object.hasOwn(findings, "checks") &&
+    Object.hasOwn(findings, "educationRequirements")
+  )
+    throw new RecordError("Ambiguous education evidence check collections");
+  const hasIds = Object.hasOwn(result, "evidenceIds");
+  const passages = hasIds ? documentPassages(source) : [];
   const quote = (id: unknown): string => {
     const passage = passages.find((p) => p.id === id);
     if (!passage)
@@ -70,14 +80,83 @@ export function resolveDocumentEvidence(
       );
     target[key] = value;
   };
-  bind(result, "evidence", quotes(result.evidenceIds));
-  const findings = record(result.findings);
-  if (Array.isArray(findings.educationRequirements))
-    for (const item of findings.educationRequirements) {
-      const requirement = record(item);
-      bind(requirement, "evidenceQuote", quote(requirement.evidenceId));
-      delete requirement.evidenceId;
+  if (hasIds) bind(result, "evidence", quotes(result.evidenceIds));
+  const evidence = Array.isArray(result.evidence) ? result.evidence : [];
+  if (task === "degrees") {
+    // Earlier prompts supplied "None" as the code for the "none" category.
+    if (findings.maximumDegreeRequirement === "None")
+      findings.maximumDegreeRequirement = EducationType.None;
+    if (Array.isArray(findings.educationRequirements)) {
+      const requirements = findings.educationRequirements.map(record);
+      if (hasIds)
+        for (const requirement of requirements) {
+          bind(requirement, "evidenceQuote", quote(requirement.evidenceId));
+          delete requirement.evidenceId;
+        }
+      // Absence can describe the posting, but is never a qualification.
+      const exemptions = requirements.filter(
+        ({ type }) => type === "None" || type === EducationType.None,
+      );
+      if (exemptions.length) {
+        if (
+          exemptions.length !== requirements.length ||
+          findings.documentStatement !== "explicitly_not_required" ||
+          findings.maximumDegreeRequirement !== EducationType.None ||
+          findings.needsCollegeDegree !== false ||
+          exemptions.some(
+            ({ evidenceQuote }) =>
+              typeof evidenceQuote !== "string" || !evidence.includes(evidenceQuote),
+          )
+        )
+          throw new RecordError("Conflicting or unsupported no-degree exemption");
+        findings.educationRequirements = [];
+      }
     }
+  }
+  if (!hasIds) return result;
+  if (task === "evidence") {
+    // A review may mirror the extraction's array name. Its entries are
+    // verdicts on existing claims and cannot provide new qualifications.
+    const checks = findings.checks ?? findings.educationRequirements;
+    if (!Array.isArray(checks))
+      throw new RecordError("Missing education evidence checks");
+    const verdicts = checks.map((item) => {
+      const check = record(item);
+      const claim = check.claim ?? check.type;
+      const quotationOccursExactly = check.quotationOccursExactly;
+      const supportsClaim = Object.hasOwn(check, "supportsClaim")
+        ? check.supportsClaim
+        : check.supportsClaimedRequirementOrPreference;
+      if (
+        typeof claim !== "string" || !claim.trim() ||
+        (quotationOccursExactly !== null && typeof quotationOccursExactly !== "boolean") ||
+        (supportsClaim !== null && typeof supportsClaim !== "boolean")
+      )
+        throw new RecordError("Invalid education evidence check");
+      if (Object.hasOwn(check, "evidenceId"))
+        bind(check, "evidenceQuote", quote(check.evidenceId));
+      const hasQuote = Object.hasOwn(check, "evidenceQuote");
+      if (hasQuote && !evidence.includes(check.evidenceQuote))
+        throw new RecordError("Review quotation conflicts with selected source");
+      // Derived facts, such as the number of levels, may have no quote of
+      // their own. A quoted claim or a mirrored qualification must match.
+      const requiresQuote = hasQuote || Object.hasOwn(check, "type");
+      if (
+        result.status === "known" &&
+        (supportsClaim !== true || quotationOccursExactly === false ||
+          (requiresQuote && quotationOccursExactly !== true))
+      )
+        result.status = "unknown";
+      return { claim, quotationOccursExactly, supportsClaim };
+    });
+    if (
+      result.status === "known" &&
+      (!evidence.length || !verdicts.some((check) => check.quotationOccursExactly === true))
+    )
+      result.status = "unknown";
+    findings.checks = verdicts;
+    delete findings.educationRequirements;
+  }
   if (task === "mandatory")
     bind(
       findings,

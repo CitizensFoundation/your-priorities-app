@@ -249,6 +249,157 @@ test("at-hire license decisions distinguish supported yes and no from unresolved
   }
 });
 
+test("degree codes agree with the prompt and explicit no-degree evidence stays verbatim", async () => {
+  const analyze = await loadAgent("analysis");
+  const text = "No college degree is required.";
+  const [row] = (await analyze(
+    context(async (_key, _system, input) => {
+      for (const [name, category] of Object.entries((input as any).educationTypes))
+        assert.equal((category as any).code, name);
+      return {
+        status: "known",
+        evidenceIds: ["p0"],
+        findings: {
+          needsCollegeDegree: false,
+          maximumDegreeRequirement: "None",
+          includesMultipleJobLevelsWithDifferentEducationalRequirements: false,
+          documentStatement: "explicitly_not_required",
+          documentStatementExplanation: "The posting explicitly waives a degree.",
+          educationRequirements: [{
+            type: "None",
+            isMandatory: true,
+            requirementStatus: "mandatory",
+            evidenceId: "p0",
+          }],
+        },
+      };
+    }, ["degrees"]),
+    [{ ...job, text }],
+  )) as any[];
+  assert.deepEqual(row.errors, []);
+  assert.equal(row.degreeAnalysis.maximumDegreeRequirement, "none");
+  assert.deepEqual(row.degreeAnalysis.educationRequirements, []);
+  assert.deepEqual(row.classification, []);
+  assert.deepEqual(row.analysis.degrees.findings.educationRequirements, []);
+  assert.deepEqual(row.analysis.degrees.evidence, [text]);
+  assert.deepEqual(row.analysis.documentRequirements.degree.evidence, [text]);
+  assert.equal(row.degreeAnalysis.degreeRequirementStatus.isDegreeAbsolutelyRequired, null);
+});
+
+test("no-degree entries cannot hide another qualification or a missing citation", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  const text = "No college degree is required. A diploma is preferred.";
+  const exemption = { type: "none", isMandatory: true, requirementStatus: "mandatory", evidenceId: "p0" };
+  const resolve = (educationRequirements: object[], evidenceIds = ["p0"]) =>
+    resolveDocumentEvidence({
+      status: "known", evidenceIds,
+      findings: {
+        needsCollegeDegree: false,
+        maximumDegreeRequirement: "none",
+        documentStatement: "explicitly_not_required",
+        documentStatementExplanation: "Degree waived",
+        educationRequirements,
+      },
+    }, text, "degrees");
+  assert.deepEqual(resolve([exemption]).findings.educationRequirements, []);
+  assert.throws(() => resolve([exemption, { type: "High school", evidenceId: "p1" }]), /exemption/);
+  assert.throws(() => resolve([exemption], ["p1"]), /exemption/);
+  assert.throws(() => resolve([{ ...exemption, evidenceId: "invented" }]), /Unknown document/);
+});
+
+test("duplicate education review collections are rejected before any verdict is accepted", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  const findings = {
+    checks: [{ claim: "Degree", quotationOccursExactly: true, supportsClaim: true }],
+    educationRequirements: [{
+      type: "Bachelor's degree", quotationOccursExactly: false,
+      supportsClaim: false, evidenceId: "invented",
+    }],
+  };
+  for (const evidence of [{ evidenceIds: ["p0"] }, { evidence: ["Qualifications:"] }])
+    assert.throws(
+      () => resolveDocumentEvidence({ status: "known", findings, ...evidence }, source, "evidence"),
+      /Ambiguous education evidence/,
+    );
+});
+
+test("education review verdicts use selected passages without re-extracting qualifications", async () => {
+  const analyze = await loadAgent("analysis");
+  const text = "A bachelor's degree in accounting is required.";
+  const type = "Bachelor's degree";
+  for (const supportField of ["supportsClaimedRequirementOrPreference", "supportsClaim"]) {
+    const [row] = (await analyze(
+      context(async (key) => {
+        const findings: Record<string, YpWorkflowJson> = key.endsWith(":degrees") ? {
+          needsCollegeDegree: true,
+          maximumDegreeRequirement: type,
+          includesMultipleJobLevelsWithDifferentEducationalRequirements: false,
+          documentStatement: "required",
+          documentStatementExplanation: "Accounting degree required",
+          educationRequirements: [{
+            type, isMandatory: true, requirementStatus: "mandatory", evidenceId: "p0",
+          }],
+        } : {
+          educationRequirements: [{
+            type, quotationOccursExactly: true, [supportField]: true,
+          }],
+        };
+        return { status: "known", evidenceIds: ["p0"], findings };
+      }, ["evidence"]),
+      [{ ...job, text }],
+    )) as any[];
+    assert.deepEqual(row.errors, []);
+    assert.deepEqual(row.analysis.evidence.findings.checks, [{
+      claim: type, quotationOccursExactly: true, supportsClaim: true,
+    }]);
+    assert.deepEqual(row.analysis.evidence.evidence, [text]);
+    assert.equal(row.degreeAnalysis.educationRequirements[0].isMandatory, true);
+    assert.equal(row.degreeAnalysis.educationRequirements[0].evidenceQuote, text);
+  }
+});
+
+test("education reviews cannot invent passages, bypass checks or promote uncertainty", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  const review = (check: object) => resolveDocumentEvidence({
+    status: "known", evidenceIds: ["p0"], findings: { checks: [check] },
+  }, source, "evidence");
+  const check = { claim: "degree", quotationOccursExactly: true, supportsClaim: true };
+  assert.equal(review(check).status, "known");
+  const list = resolveDocumentEvidence({
+    status: "known", evidenceIds: ["p0"], findings: [check, { ...check, supportsClaim: false }],
+  }, source, "evidence");
+  assert.deepEqual(list.findings.checks, [check, { ...check, supportsClaim: false }]);
+  assert.equal(list.status, "unknown");
+  assert.deepEqual(list.evidence, ["Qualifications:"]);
+  assert.equal(review({ ...check, supportsClaim: null }).status, "unknown");
+  assert.equal(review({ ...check, quotationOccursExactly: false }).status, "unknown");
+  assert.throws(() => review({ type: "none" }), /Invalid education evidence check/);
+  assert.throws(() => review({ ...check, evidenceId: "fake" }), /Unknown document/);
+  assert.throws(() => review({ ...check, evidenceQuote: "Invented" }), /conflicts/);
+});
+
+test("derived education facts still need support and a verified source quotation", async () => {
+  const { resolveDocumentEvidence } = await helpers();
+  const text = "A bachelor's degree is preferred.";
+  const direct = { claim: "Preferred degree", quotationOccursExactly: true, supportsClaim: true };
+  const derived = { claim: "Single level", quotationOccursExactly: null, supportsClaim: true };
+  const review = (checks: object[], status = "known", evidenceIds = ["p0"]) =>
+    resolveDocumentEvidence({ status, evidenceIds, findings: { checks } }, text, "evidence");
+  const supported = review([direct, derived]);
+  assert.equal(supported.status, "known");
+  assert.deepEqual(supported.findings.checks, [direct, derived]);
+  assert.equal(review([direct, derived], "unknown").status, "unknown");
+  assert.equal(review([direct, derived], "known", []).status, "unknown");
+  assert.equal(review([derived]).status, "unknown");
+  assert.equal(review([]).status, "unknown");
+  for (const overrides of [
+    { supportsClaim: null }, { supportsClaim: false }, { quotationOccursExactly: false },
+    { evidenceId: "p0" }, { evidenceQuote: text }, { type: "Bachelor's degree" },
+  ]) {
+    assert.equal(review([direct, { ...derived, ...overrides }]).status, "unknown");
+  }
+});
+
 test("nested degree/preference passage selections cannot introduce a retyped quote", async () => {
   const { documentPassages, resolveDocumentEvidence } = await helpers();
   const text =

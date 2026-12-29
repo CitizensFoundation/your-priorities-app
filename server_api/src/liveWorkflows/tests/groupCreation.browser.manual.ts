@@ -19,6 +19,7 @@ const { values } = parseArgs({
     prepare: { type: "boolean" },
     offline: { type: "boolean" },
     live: { type: "boolean" },
+    "app-server-only": { type: "boolean" },
     headed: { type: "boolean" },
     config: { type: "string" },
     env: { type: "string" },
@@ -31,6 +32,8 @@ const configFile = new URL(
   "manual/group-creation.config.example.json",
   import.meta.url,
 ).pathname;
+if (values["app-server-only"] && !values.live)
+  throw new Error("--app-server-only requires --live");
 if (!values.offline && !values.live) {
   console.info(
     JSON.stringify(
@@ -106,6 +109,7 @@ if (!values.offline && !values.live) {
     passed: false,
     status: "starting",
     mode,
+    appServerOnly: Boolean(values["app-server-only"]),
     startedAt: new Date().toISOString(),
     codexModel: config.codexModel,
     codexReasoningEffort: config.codexReasoningEffort,
@@ -139,6 +143,7 @@ if (!values.offline && !values.live) {
     const marker = `WORKFLOW_READY_${randomBytes(6).toString("hex")}`;
     harness = await startManualHarness(config, mode, {
       groupCreation: true,
+      appServerOnly: values["app-server-only"],
       browserLogin: true,
       codex: "greeting",
       offlineTurn: async () => marker,

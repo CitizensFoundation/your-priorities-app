@@ -6,6 +6,7 @@ import type { UsageReservation } from "../../budget.js";
 import { selectedAgents } from "../../packages.js";
 import { fixturePath, redactManualText } from "./environment.js";
 import { waitFor, type ManualHarness } from "./harness.js";
+import { CodexReplies } from "./codexReplies.js";
 import {
   verifyDownload,
   verifySkillsFirstOutput,
@@ -29,7 +30,14 @@ export const exportFixturePath = new URL(
   import.meta.url,
 ).pathname;
 const step = (text: string) => console.info(`[headless] ${text}`);
-const stages = ["normalize", "levels", "analyze", "desirable", "rewrite", "export"];
+const stages = [
+  "normalize",
+  "levels",
+  "analyze",
+  "desirable",
+  "rewrite",
+  "export",
+];
 
 export async function save(
   directory: string,
@@ -117,6 +125,7 @@ export async function chat(
     .nextEvent;
   await harness.request("/chat", "POST", { text: prompt });
   const collected: YpWorkflowEvent[] = [];
+  const replies = new CodexReplies();
   let cursor = after;
   let loggedItems = 0;
   const itemCounts = () => {
@@ -149,6 +158,7 @@ export async function chat(
       async () => {
         const next = await events(harness, cursor);
         collected.push(...next);
+        for (const event of next) replies.observe(event);
         cursor = next.at(-1)?.seq ?? cursor;
         const failure = collected.find(
           (event) =>
@@ -192,7 +202,7 @@ export async function chat(
             "completed",
             "Codex turn did not succeed",
           );
-          return true;
+          return replies.ready;
         }
         return false;
       },
@@ -206,30 +216,12 @@ export async function chat(
       JSON.stringify(itemCounts(), null, 2),
     );
     // The transcript is deliberately small: user message plus assistant replies, no raw tool/provider payloads.
-    const replies = collected
-      .filter(
-        (event) =>
-          event.type === "session.event" &&
-          event.data.eventType === "message.completed",
-      )
-      .map((event) =>
-        String((event.data.payload as { text?: string }).text ?? ""),
-      );
     await save(
       directory,
       `chat-${turn}.txt`,
-      `USER\n${prompt}\n\nASSISTANT\n${replies.join("\n\n")}`,
+      `USER\n${prompt}\n\nASSISTANT\n${replies.texts.join("\n\n")}`,
     );
   }
-  assert.ok(
-    collected.some(
-      (event) =>
-        event.type === "session.event" &&
-        event.data.eventType === "message.completed" &&
-        String((event.data.payload as { text?: string }).text ?? "").trim(),
-    ),
-    "Codex did not reply",
-  );
 }
 
 export async function waitRun(

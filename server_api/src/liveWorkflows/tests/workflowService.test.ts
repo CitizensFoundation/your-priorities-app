@@ -1316,7 +1316,17 @@ test("live assistant settings apply on the next turn, preserve steering and reus
     service.chat(1, actor, "Late steering draft", true, "turn-one"),
     /turn you were steering has ended/,
   );
-  await event(4, "turn.completed", "turn-two");
+  await service.ingestSession(hostId, {
+    seq: 4,
+    eventType: "thread.closed",
+    sessionId: runId,
+    workspaceId: state.id,
+    vmHostId: hostId,
+    codexThreadId: "review-thread",
+    payload: { detachedReview: true },
+  });
+  assert.equal((await service.snapshot(1, actor)).assistantSession?.turnId, "turn-two");
+  await event(5, "turn.completed", "turn-two");
   const standard: YpWorkflowAssistantSettings = {
     ...selected,
     serviceTier: "regular",

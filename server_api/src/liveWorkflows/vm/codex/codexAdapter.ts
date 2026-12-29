@@ -62,7 +62,7 @@ import {
   type JsonRpcId,
   type JsonRpcMessage,
 } from "./appServerTransport.js";
-import { DefaultCodexAppServerArgs } from "./codexAppServerDefaults.js";
+import { CodexVersion, DefaultCodexAppServerArgs } from "./codexAppServerDefaults.js";
 import { defaultCodexCommand } from "./codexBinary.js";
 import { resolveAuthEnvironment, type ResolvedCodexAuth } from "./codexAuth.js";
 import {
@@ -121,7 +121,6 @@ export type CodexSessionStartResult = VmSessionStartedPayload & {
   events: VmSessionEventPayload[];
 };
 
-const CodexVersion = "0.146.0";
 const DefaultAuthLoginCompleteTimeoutMs = 10_000;
 const AuthLoginPollIntervalMs = 500;
 const ChatGptReturnProbeDelayMsEnv =
@@ -197,6 +196,7 @@ type CodexLogicalTurnRetryState = {
   attempt: number;
   currentTurnId: string | null;
   currentThreadId: string | null;
+  reviewWorkerTurnId?: string;
   startedFromRetry: VmPendingLogicalTurnRetry | null;
   classification: CodexRetryClassification | null;
   metadata: CodexHarnessRetryMetadata | null;
@@ -224,7 +224,8 @@ type CodexAdapterSessionState = {
   turnBillingContexts: Map<string, CodexUsageBillingContext>;
   threadBillingContexts: Map<string, CodexUsageBillingContext>;
   threadRequestedServiceTiers: Map<string, string | null>;
-  detachedReviewThreadIds: Set<string>;
+  detachedReviewThreads: Map<string, "subscribed" | "closing">;
+  startingDetachedReview?: { threadId?: string };
   chatGptAuthInvalidReason?: string | null;
   chatGptAuthInvalidPublished?: boolean;
   lastChatGptFallbackAt?: number | null;
@@ -389,7 +390,7 @@ export class CodexAdapter {
         turnBillingContexts: new Map(),
         threadBillingContexts: new Map(),
         threadRequestedServiceTiers: new Map(),
-        detachedReviewThreadIds: new Set(),
+        detachedReviewThreads: new Map(),
         chatGptAuthInvalidReason: null,
         chatGptAuthInvalidPublished: false,
         lastChatGptFallbackAt: null,
@@ -677,10 +678,11 @@ export class CodexAdapter {
           state.pauseRetryInterruptPending = true;
         }
         try {
-          await state.transport.request("turn/interrupt", {
-            threadId: activeTurnThreadId,
-            turnId: codexTurnId,
-          });
+          await this.interruptPhysicalTurn(
+            state,
+            activeTurnThreadId,
+            codexTurnId,
+          );
         } catch (error) {
           if (suspendedRetryForInterrupt) {
             state.pauseRetryInterruptPending = false;
@@ -1041,6 +1043,44 @@ export class CodexAdapter {
     });
   }
 
+  private async interruptPhysicalTurn(
+    state: CodexAdapterSessionState,
+    threadId: string,
+    turnId: string,
+  ): Promise<unknown> {
+    const review = logicalTurnRetries(state).find(
+      (retry) =>
+        retry.method === "review/start" &&
+        retry.currentThreadId === threadId &&
+        retry.currentTurnId === turnId,
+    );
+    const activeId = review?.reviewWorkerTurnId ?? turnId;
+    try {
+      return await state.transport.request("turn/interrupt", {
+        threadId,
+        turnId: activeId,
+      });
+    } catch (error) {
+      // The worker can start between sending the interrupt and its reply.
+      // Only retry for a worker announced on this same review attempt.
+      if (
+        review?.reviewWorkerTurnId &&
+        review.reviewWorkerTurnId !== activeId &&
+        review.currentTurnId === turnId &&
+        review.currentThreadId === threadId &&
+        ownsLogicalTurnRetry(state, review) &&
+        error instanceof Error &&
+        error.message.includes("expected active turn id")
+      ) {
+        return state.transport.request("turn/interrupt", {
+          threadId,
+          turnId: review.reviewWorkerTurnId,
+        });
+      }
+      throw error;
+    }
+  }
+
   async interruptTurn(
     payload: VmSessionInterruptPayload,
   ): Promise<VmSessionCommandAckPayload> {
@@ -1078,10 +1118,11 @@ export class CodexAdapter {
         state.codexTurnId === activeTurnId
           ? (state.activeTurnThreadId ?? payload.codexThreadId)
           : payload.codexThreadId;
-      const response = await state.transport.request("turn/interrupt", {
-        threadId: activeTurnThreadId,
-        turnId: activeTurnId,
-      });
+      const response = await this.interruptPhysicalTurn(
+        state,
+        activeTurnThreadId,
+        activeTurnId,
+      );
       if (retryPending) {
         this.clearAllLogicalTurnRetries(state);
       }
@@ -1227,11 +1268,8 @@ export class CodexAdapter {
           (isDetachedReviewRetry(logicalTurnRetry)
             ? null
             : (state.codexTurnId ?? null));
-        const responseReviewThreadId = extractReviewThreadId(response);
-        const reviewThreadId = responseReviewThreadId ?? payload.codexThreadId;
-        if (payload.delivery === "detached" && responseReviewThreadId) {
-          state.detachedReviewThreadIds.add(responseReviewThreadId);
-        }
+        const reviewThreadId =
+          extractReviewThreadId(response) ?? payload.codexThreadId;
         this.recordLogicalTurnStarted(
           state,
           logicalTurnRetry,
@@ -2273,6 +2311,7 @@ export class CodexAdapter {
           : null;
         retry.currentTurnId = null;
         retry.currentThreadId = null;
+        retry.reviewWorkerTurnId = undefined;
         retry.metadata = null;
         retry.classification = null;
         if (!isDetachedReviewRetry(retry)) {
@@ -2295,9 +2334,6 @@ export class CodexAdapter {
           retry.method === "review/start"
             ? extractReviewThreadId(response)
             : null;
-        if (isDetachedReviewRetry(retry) && reviewThreadId) {
-          state.detachedReviewThreadIds.add(reviewThreadId);
-        }
         this.recordLogicalTurnStarted(
           state,
           retry,
@@ -2387,6 +2423,7 @@ export class CodexAdapter {
         message,
         error: { message },
         willRetry: false,
+        ...(isDetachedReviewRetry(retry) ? { detachedReview: true } : {}),
         ...(metadata
           ? { ypLiveWorkflowRetry: metadata as unknown as Json }
           : {}),
@@ -2408,6 +2445,7 @@ export class CodexAdapter {
     state: CodexAdapterSessionState,
     event: VmSessionEventPayload,
   ): void {
+    if (event.payload.detachedReview === true) return;
     if (
       event.eventType === "turn.completed" &&
       isManagedMultiTurnLaunch(state.sessionPayload)
@@ -2491,8 +2529,7 @@ export class CodexAdapter {
           ? state.turnBillingContexts.get(activeThreadTurnId)
           : undefined;
         // A continuation can emit its first turnless metric before turn/started
-        // binds the new context. Detached reviews also name the parent thread
-        // while their fork is starting. Keep a running turn pinned ahead of
+        // binds the new context. Keep a running turn pinned ahead of
         // later thread setting changes, while an in-flight continuation may
         // supersede the prior turn on that same thread.
         const pendingThreadBillingContext = metricThreadId
@@ -2526,25 +2563,56 @@ export class CodexAdapter {
       state.nextEventSeq += 1;
 
       const eventLogicalTurnRetry = logicalTurnRetryForEvent(state, event);
-      const logicalDetachedReviewEvent = isDetachedReviewTurnEvent(
-        state.detachedReviewRetry ?? null,
-        event,
-      );
-      if (logicalDetachedReviewEvent && event.codexThreadId) {
-        state.detachedReviewThreadIds.add(event.codexThreadId);
+      // 0.180 can announce the internal review worker in turn/started. The
+      // review RPC, enteredReviewMode, errors and completion use the outer ID.
+      // Only control requests use the worker ID.
+      if (eventLogicalTurnRetry?.method === "review/start") {
+        if (event.eventType === "review.entered" && event.codexTurnId) {
+          eventLogicalTurnRetry.currentTurnId = event.codexTurnId;
+          eventLogicalTurnRetry.currentThreadId = event.codexThreadId ?? null;
+        }
+        if (
+          event.eventType === "turn.started" &&
+          event.codexTurnId &&
+          (!eventLogicalTurnRetry.currentThreadId ||
+            event.codexThreadId === eventLogicalTurnRetry.currentThreadId)
+        ) {
+          eventLogicalTurnRetry.reviewWorkerTurnId = event.codexTurnId;
+          const reviewId = eventLogicalTurnRetry.currentTurnId;
+          if (reviewId && reviewId !== event.codexTurnId) {
+            event.codexTurnId = reviewId;
+            event.payload = {
+              ...event.payload,
+              turn: { ...jsonRecord(event.payload.turn), id: reviewId },
+              ...(event.payload.turnId ? { turnId: reviewId } : {}),
+            };
+          }
+        }
+      }
+      // thread/started can arrive before the thread/start response.
+      if (
+        state.startingDetachedReview &&
+        event.eventType === "thread.started" &&
+        event.codexThreadId &&
+        event.codexThreadId !== state.codexThreadId
+      ) {
+        state.startingDetachedReview.threadId = event.codexThreadId;
+        state.detachedReviewThreads.set(event.codexThreadId, "subscribed");
       }
       const detachedReviewEvent =
-        logicalDetachedReviewEvent ||
-        Boolean(
-          event.codexThreadId &&
-          state.detachedReviewThreadIds.has(event.codexThreadId),
-        );
+        (event.codexTurnId &&
+          event.codexTurnId === state.detachedReviewRetry?.currentTurnId) ||
+        (event.codexThreadId &&
+          state.detachedReviewThreads.has(event.codexThreadId));
 
-      if (event.codexThreadId && !detachedReviewEvent) {
+      if (detachedReviewEvent) {
+        event.payload = { ...event.payload, detachedReview: true };
+      } else if (event.codexThreadId) {
         state.codexThreadId = event.codexThreadId;
       }
 
       if (
+        !detachedReviewEvent &&
         state.coldThreadRestorePending &&
         event.eventType === "thread.status.changed"
       ) {
@@ -2633,6 +2701,12 @@ export class CodexAdapter {
       this.logSessionEvent(event);
       this.publishAuthMaterialUpdateAfterEvent(state, event);
       this.finishLogicalTurnForEvent(state, event);
+      if (detachedReviewEvent && event.codexThreadId) {
+        if (event.eventType === "turn.completed")
+          void this.releaseDetachedReviewThread(state, event.codexThreadId);
+        if (event.eventType === "thread.closed")
+          this.forgetDetachedReviewThread(state, event.codexThreadId);
+      }
     });
     attachedTransport.onStderr?.((chunk) =>
       this.handleAppServerStderr(state, chunk),
@@ -3509,6 +3583,7 @@ export class CodexAdapter {
     launched: DockerCodexAppServerLaunch,
   ): void {
     this.markPendingApprovalRequestsStale(state);
+    state.detachedReviewThreads.clear();
     state.transport = launched.transport;
     state.codexCwd = launched.codexCwd;
     state.resolvedNetworkMode = launched.networkMode ?? null;
@@ -3692,12 +3767,91 @@ export class CodexAdapter {
     );
   }
 
+  private async startDetachedReviewThread(
+    state: CodexAdapterSessionState,
+    parentId: string,
+  ): Promise<string> {
+    const settings = threadParams(state.sessionPayload, { cwd: state.codexCwd });
+    const parent = state.threadBillingContexts.get(parentId);
+    if (parent?.model) settings.model = parent.model;
+    if (state.threadRequestedServiceTiers.has(parentId))
+      settings.serviceTier = state.threadRequestedServiceTiers.get(parentId) ?? null;
+    const pending: { threadId?: string } = {};
+    state.startingDetachedReview = pending;
+    try {
+      const response = await this.requestThreadWithChatGptAuthInvalidHandling(
+        state,
+        "thread/start",
+        { ...settings, ephemeral: true },
+      );
+      const id = extractThreadId(response);
+      if (!id || id === parentId || id === state.codexThreadId)
+        throw new Error("Codex did not create a separate review thread");
+      state.detachedReviewThreads.set(id, "subscribed");
+      return id;
+    } catch (error) {
+      if (pending.threadId && pending.threadId !== parentId)
+        void this.releaseDetachedReviewThread(state, pending.threadId);
+      throw error;
+    } finally {
+      state.startingDetachedReview = undefined;
+    }
+  }
+
+  private forgetDetachedReviewThread(
+    state: CodexAdapterSessionState,
+    threadId: string,
+  ): void {
+    state.detachedReviewThreads.delete(threadId);
+    state.threadBillingContexts.delete(threadId);
+    state.threadRequestedServiceTiers.delete(threadId);
+  }
+
+  private async releaseDetachedReviewThread(
+    state: CodexAdapterSessionState,
+    threadId: string,
+  ): Promise<void> {
+    if (state.detachedReviewThreads.get(threadId) !== "subscribed") return;
+    // Codex unloads asynchronously. Keep its final status and thread/closed
+    // notifications isolated from the main chat until that actually happens.
+    state.detachedReviewThreads.set(threadId, "closing");
+    const transport = state.transport;
+    try {
+      const result = await transport.request("thread/unsubscribe", { threadId });
+      if (
+        state.transport === transport &&
+        jsonRecord(result).status === "notLoaded"
+      )
+        this.forgetDetachedReviewThread(state, threadId);
+    } catch {
+      // Cleanup must not replace the review failure or trigger a paid retry.
+      this.consoleEventSink?.({
+        source: "codex",
+        event: "review.unsubscribe.failed",
+        fields: { session: state.sessionPayload.sessionId, thread: threadId },
+      });
+    }
+  }
+
   private async requestPhysicalTurn(
     state: CodexAdapterSessionState,
     method: RetryableCodexRequestMethod,
     params: Record<string, Json>,
     options: { logTurnStart?: boolean } = {},
   ): Promise<unknown> {
+    // Codex 0.180 runs reviews inline. Keep the logical request on the parent
+    // so retries (including restored ones) each get an isolated review thread.
+    let detachedThreadId: string | undefined;
+    if (method === "review/start" && params.delivery === "detached") {
+      const parentId = optionalString(params.threadId);
+      if (!parentId) throw new Error("Missing review parent thread");
+      detachedThreadId = await this.startDetachedReviewThread(state, parentId);
+      params = {
+        ...params,
+        threadId: detachedThreadId,
+        delivery: "inline",
+      };
+    }
     const effectiveParams = effectiveRequestParamsForLane(
       params,
       state.activeLane,
@@ -3742,6 +3896,10 @@ export class CodexAdapter {
         });
       }
       return response;
+    } catch (error) {
+      if (detachedThreadId)
+        void this.releaseDetachedReviewThread(state, detachedThreadId);
+      throw error;
     } finally {
       const pendingIndex = state.pendingTurnBillingContexts.indexOf(pending);
       if (pendingIndex >= 0) {
@@ -5680,24 +5838,6 @@ function logicalTurnCompletionMatchesEvent(
     retry.currentTurnId &&
     event.codexTurnId &&
     retry.currentTurnId === event.codexTurnId,
-  );
-}
-
-function isDetachedReviewTurnEvent(
-  retry: CodexLogicalTurnRetryState | null,
-  event: VmSessionEventPayload,
-): boolean {
-  return Boolean(
-    retry &&
-    retry.method === "review/start" &&
-    retry.params.delivery === "detached" &&
-    event.codexTurnId &&
-    (retry.currentTurnId === event.codexTurnId ||
-      (!retry.currentTurnId &&
-        event.eventType === "turn.started" &&
-        !retry.metadata &&
-        !retry.timer &&
-        !retry.suspended)),
   );
 }
 

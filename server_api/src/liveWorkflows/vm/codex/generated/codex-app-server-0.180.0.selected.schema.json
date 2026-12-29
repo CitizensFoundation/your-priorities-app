@@ -1,6 +1,6 @@
 {
-  "generatedFrom": "@openai/codex@0.146.0",
-  "generatedCommand": "codex app-server generate-json-schema --out <dir>",
+  "generatedFrom": "@openai/codex@0.180.0",
+  "generatedCommand": "codex app-server generate-json-schema --experimental --out <dir>",
   "transport": "stdio://",
   "schemaFiles": [
     "codex_app_server_protocol.schemas.json",
@@ -12,8 +12,10 @@
     "account/login/cancel",
     "account/read",
     "account/rateLimits/read",
+    "model/list",
     "thread/start",
     "thread/resume",
+    "thread/unsubscribe",
     "thread/settings/update",
     "thread/fork",
     "thread/inject_items",
@@ -41,6 +43,9 @@
     "serverRequest/resolved",
     "turn/completed",
     "thread/tokenUsage/updated",
+    "account/login/completed",
+    "account/updated",
+    "mcpServer/oauthLogin/completed",
     "account/rateLimits/updated",
     "error"
   ],

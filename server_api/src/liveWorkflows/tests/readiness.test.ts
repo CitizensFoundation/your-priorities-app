@@ -15,10 +15,8 @@ test("readiness catches missing Sysbox and image drift without printing secrets"
   const labels = Object.fromEntries(
     Object.entries({
       version: versions.codexVersion,
-      "source-commit": versions.codexSourceCommit,
-      "patch-revision": versions.codexPatchRevision,
+      "binary-sha256": versions.codexBinarySha256,
       "bwrap-sha256": versions.codexBundledBwrapSha256,
-      "resolved-cargo-lock-sha256": versions.codexResolvedCargoLockSha256,
     }).map(([key, value]) => [`ai.yp-live-workflow.codex.${key}`, value]),
   );
   assert.ok(

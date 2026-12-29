@@ -1,3 +1,5 @@
+export const CodexVersion = "0.180.0";
+
 export const DefaultCodexAppServerArgs = [
   "app-server",
   "--disable",

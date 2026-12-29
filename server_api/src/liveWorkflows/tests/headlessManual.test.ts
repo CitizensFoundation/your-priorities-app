@@ -8,6 +8,7 @@ import type { UsageReservation } from "../budget.js";
 import { ManualCheckpointGate } from "./manual/checkpointGate.js";
 import { verifyResumeLedger } from "./manual/headlessBulk.js";
 import { chat } from "./manual/headlessScenarios.js";
+import { CodexReplies } from "./manual/codexReplies.js";
 import type { ManualHarness } from "./manual/harness.js";
 import {
   selectHeadlessCases,
@@ -66,6 +67,34 @@ test("headless follow-up waits beyond the whole event history, not only its firs
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("Codex transcripts wait for the final message even after turn completion", () => {
+  const replies = new CodexReplies();
+  const observe = (
+    eventType: string,
+    itemId: string,
+    payload: Record<string, YpWorkflowJson>,
+    turnId = "current",
+  ) =>
+    replies.observe({
+      seq: 1,
+      key: eventType,
+      type: "session.event",
+      at: "",
+      data: { turnId, itemId, eventType, payload },
+    });
+  observe("message.completed", "earlier", { text: "Previous" }, "previous");
+  observe("message.completed", "intro", { text: "Starting" });
+  observe("item.started", "reply", { item: { type: "agentMessage" } });
+  observe("turn.completed", "", { turn: { status: "completed" } });
+  assert.equal(replies.ready, false);
+  observe("message.delta", "reply", { delta: "Fi" });
+  assert.equal(replies.ready, false);
+  observe("message.completed", "reply", { text: "Finished" });
+  observe("message.delta", "reply", { delta: "nished" });
+  assert.equal(replies.ready, true);
+  assert.deepEqual(replies.texts, ["Starting", "Finished"]);
 });
 
 test("headless suite divides one allowance across explicit cases and rejects misspelled cases", () => {

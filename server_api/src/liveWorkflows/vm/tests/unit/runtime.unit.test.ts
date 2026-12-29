@@ -273,8 +273,8 @@ test("Codex adapter starts app-server threads and turns over stdio transport", a
   });
 
   assert.equal(launchOptions?.cwd, "/workspace/root/workspace");
-  assert.equal(launchOptions?.codexHomePath, "/workspace/root/codex-home");
-  assert.equal(launchOptions?.env.CODEX_HOME, "/workspace/root/codex-home");
+  assert.match(launchOptions!.codexHomePath, /yp-live-workflow-codex-auth-.+\/codex-home$/);
+  assert.equal(launchOptions?.env.CODEX_HOME, launchOptions?.codexHomePath);
   assert.equal(launchOptions?.env.ARTIFACTS_DIR, "/workspace/root/artifacts");
   assert.equal(launchOptions?.env.OPENAI_API_KEY, undefined);
   assert.deepEqual(transport.requests.map((request) => request.method), [
@@ -284,7 +284,7 @@ test("Codex adapter starts app-server threads and turns over stdio transport", a
     "turn/start",
   ]);
   assert.deepEqual(transport.notifications.map((notification) => notification.method), ["initialized"]);
-  assert.deepEqual(transport.requests[1]?.params, { type: "apiKey", apiKey: "test-key" });
+  assert.deepEqual(transport.requests[1]?.params, { type: "apiKey", apiKey: "sk-fake-session-test-key-only" });
   assert.equal("threadSource" in ((transport.requests[2]?.params as Record<string, unknown>) ?? {}), false);
   assert.equal("sessionStartSource" in ((transport.requests[2]?.params as Record<string, unknown>) ?? {}), false);
   assert.deepEqual((transport.requests[2]?.params as Record<string, unknown>).config, {
@@ -306,7 +306,7 @@ test("Codex adapter starts app-server threads and turns over stdio transport", a
   assert.ok(result.events[0]?.vmEventStreamId);
   assert.equal(result.events[1]?.vmEventStreamId, result.events[0]?.vmEventStreamId);
   assert.deepEqual(forwardedEvents, ["thread.started", "turn.started"]);
-  assert.equal(result.runtimeMetadata.authMode, "codex_chatgpt_with_api_fallback");
+  assert.equal(result.runtimeMetadata.authMode, "openai_api_key");
 
   transport.emit({
     method: "error",
@@ -393,6 +393,7 @@ test("Codex adapter bills a first deferred ChatGPT review at the effective regul
   const transport = new FakeCodexTransport();
   const events: VmSessionEventPayload[] = [];
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: { OPENAI_API_KEY: "fallback-key" },
     transportFactory: () => transport,
   });
@@ -437,6 +438,7 @@ test("Codex adapter restores flex before an API review after quota fallback", as
   const transport = new FakeCodexTransport();
   const events: VmSessionEventPayload[] = [];
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: { OPENAI_API_KEY: "fallback-key" },
     transportFactory: () => transport,
   });
@@ -493,6 +495,7 @@ test("Codex adapter restores flex before an API review after quota fallback", as
 test("Codex adapter retries API tier reapplication after a transient settings failure", async () => {
   const transport = new FakeCodexTransport();
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: { OPENAI_API_KEY: "fallback-key" },
     transportFactory: () => transport,
   });
@@ -963,7 +966,7 @@ test("Codex adapter emits selected console lifecycle events", async () => {
   });
 
   assert.deepEqual(consoleEvents, [
-    "[codex] auth.ready session=session-id mode=codex_chatgpt_with_api_fallback login=apiKey lane=openai_api fallback=enabled",
+    "[codex] auth.ready session=session-id mode=openai_api_key login=apiKey lane=openai_api fallback=disabled",
     "[codex] thread.started session=session-id thread=thread-1",
     "[codex] turn.start session=session-id thread=thread-1 model=gpt-5.5 tier=flex effort=xhigh",
     "[codex] turn.started session=session-id thread=thread-1 turn=turn-1",
@@ -1989,6 +1992,7 @@ test("Codex adapter restores flex before a review retry crosses to API fallback"
   const transport = new FakeCodexTransport();
   const events: VmSessionEventPayload[] = [];
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: {
       OPENAI_API_KEY: "fallback-key",
       YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "30",
@@ -2054,6 +2058,7 @@ test("Codex adapter restores flex before a review retry crosses to API fallback"
 test("Codex adapter preserves detached review retry identity across pause and restart", async () => {
   const transport = new FakeCodexTransport();
   transport.reviewThreadId = "thread-detached-review-1";
+  transport.suppressReviewStartedNotification = true;
   const forwardedEvents: VmSessionEventPayload[] = [];
   const adapter = new CodexAdapter({
     env: {
@@ -2077,6 +2082,14 @@ test("Codex adapter preserves detached review retry identity across pause and re
     target: { type: "custom", instructions: "Review the current work." },
     delivery: "detached",
   });
+  // The pinned server can announce the review worker after acknowledging
+  // the outer review. Its subsequent failure still names the outer ID.
+  transport.emit({
+    method: "turn/started",
+    params: { threadId: transport.reviewThreadId, turn: { id: "worker-id" } },
+  });
+  assert.equal(forwardedEvents.at(-1)?.codexTurnId, "review-turn-1");
+  transport.suppressReviewStartedNotification = false;
   transport.emit({
     method: "error",
     params: {
@@ -2101,6 +2114,10 @@ test("Codex adapter preserves detached review retry identity across pause and re
     interruptActiveTurn: false,
     keepWarm: true,
   });
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "thread/unsubscribe").map(({ params }) => params),
+    [{ threadId: "thread-detached-review-1" }],
+  );
   assert.equal(
     (paused.result?.pendingLogicalTurnRetry as Record<string, Json> | undefined)?.method,
     "review/start"
@@ -2118,6 +2135,16 @@ test("Codex adapter preserves detached review retry identity across pause and re
   const restartedReview = forwardedEvents.find((event) =>
     event.eventType === "turn.started" && event.codexTurnId === "review-turn-2"
   );
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "review/start").map(({ params }) => params),
+    ["thread-detached-review-1", "thread-detached-review-2"].map(threadId => ({
+      threadId,
+      target: { type: "custom", instructions: "Review the current work." },
+      delivery: "inline",
+    })),
+  );
+  assert.ok(forwardedEvents.filter(event => event.codexThreadId?.startsWith("thread-detached"))
+    .every(event => event.payload.detachedReview === true));
   assert.equal(restartedReview?.codexThreadId, "thread-detached-review-2");
   assert.equal(
     (restartedReview?.payload.logicalTurnRetryStarted as Record<string, Json> | undefined)?.method,
@@ -2333,7 +2360,6 @@ test("Codex adapter ignores primary-turn completion while a detached review retr
 test("Codex adapter preserves the primary thread for detached review notifications", async () => {
   const transport = new FakeCodexTransport();
   transport.reviewThreadId = "thread-detached-review";
-  transport.suppressReviewStartedNotification = true;
   const adapter = new CodexAdapter({
     env: { OPENAI_API_KEY: "test-key" },
     transportFactory: () => transport,
@@ -2359,9 +2385,49 @@ test("Codex adapter preserves the primary thread for detached review notificatio
   const interruptRequest = [...transport.requests].reverse().find((request) => request.method === "turn/interrupt");
   assert.deepEqual(interruptRequest?.params, {
     threadId: "thread-detached-review",
-    turnId: "review-turn-1",
+    turnId: "worker-review-turn-1",
   });
   await adapter.closeAll();
+});
+
+test("Codex adapter interrupts an inline review when the worker starts during the request", async (t) => {
+  const transport = new FakeCodexTransport();
+  transport.suppressReviewStartedNotification = true;
+  const adapter = new CodexAdapter({
+    env: { OPENAI_API_KEY: "test-key" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const payload = vmSessionStartPayload({ initialTurnMode: "deferred" });
+  const started = await adapter.startSession(payload);
+  const base = { sessionId: payload.sessionId, codexThreadId: started.codexThreadId };
+  const review = await adapter.startReview({
+    ...base, commandId: "inline-review", delivery: "inline",
+    target: { type: "custom", instructions: "Review the changes." },
+  });
+  let first = true;
+  transport.requestHook = (method) => {
+    if (method !== "turn/interrupt" || !first) return;
+    first = false;
+    transport.emit({
+      method: "turn/started",
+      params: { threadId: started.codexThreadId, turn: { id: "worker" } },
+    });
+    throw new Error("expected active turn id review-turn-1 but found worker");
+  };
+  const result = await adapter.interruptTurn({
+    ...base, commandId: "stop", codexTurnId: review.codexTurnId!,
+  });
+  assert.equal(result.result?.interruptedTurnId, "review-turn-1");
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "turn/interrupt").map(({ params }) => params),
+    ["review-turn-1", "worker"].map(turnId => ({ threadId: started.codexThreadId, turnId })),
+  );
+  transport.emit({
+    method: "turn/completed",
+    params: { threadId: started.codexThreadId, turn: { id: "review-turn-1", status: "interrupted" } },
+  });
+  assert.ok(!transport.requests.some(({ method }) => method === "thread/unsubscribe"));
 });
 
 test("Codex adapter retains the primary thread after detached review completion notifications", async () => {
@@ -2389,6 +2455,10 @@ test("Codex adapter retains the primary thread after detached review completion 
       turn: { id: "review-turn-1", status: "completed" },
     },
   });
+  assert.deepEqual(
+    transport.requests.filter(({ method }) => method === "thread/unsubscribe").map(({ params }) => params),
+    [{ threadId: "thread-detached-review" }],
+  );
   transport.emit({
     method: "thread/status/changed",
     params: { threadId: "thread-detached-review", status: "idle" },
@@ -3633,6 +3703,7 @@ test("Codex adapter resolves turnless token metrics by emitting thread during a 
   transport.reviewThreadId = "thread-detached-review";
   const events: VmSessionEventPayload[] = [];
   const adapter = new CodexAdapter({
+    resolveAuth: routingFixtureAuth,
     env: { OPENAI_API_KEY: "fallback-key" },
     transportFactory: () => transport,
   });
@@ -7641,7 +7712,7 @@ test("stdio Codex transport drains stderr without a configured log sink", async 
   assert.match(errors.join("\n"), /drained stderr/);
 });
 
-test("Codex adapter launches app-server through Docker by default", async () => {
+test("Codex adapter launches app-server through Docker with explicitly requested GPUs", async () => {
   const transport = new FakeCodexTransport();
   const cli = new FakeDockerCli();
   let launchOptions: DockerCodexAppServerTransportLaunchOptions | undefined;
@@ -7666,6 +7737,7 @@ test("Codex adapter launches app-server through Docker by default", async () => 
       containerImage: OfficialCodexAppServerImage,
       resourcePolicy: {
         network: "provider",
+        gpus: "all",
         memoryBytes: 1024,
         cpus: "1.5",
       },
@@ -7713,7 +7785,7 @@ test("Codex adapter launches app-server through Docker by default", async () => 
   assert.equal(args.includes("--user"), true);
   assert.equal(args[args.indexOf("--user") + 1], "0:0");
   assert.equal(args.includes(`type=bind,source=${rootPath}/workspace,target=/workspace`), true);
-  assert.equal(args.includes(`type=bind,source=${rootPath}/codex-home,target=/codex-home`), true);
+  assert.ok(args.some(arg => /yp-live-workflow-codex-auth-[^/]+\/codex-home,target=\/codex-home$/.test(arg)));
   assert.equal(args.includes(`type=bind,source=${rootPath}/artifacts,target=/artifacts`), true);
   assert.equal(args.includes(`type=bind,source=${rootPath}/cache,target=/cache`), true);
   assert.equal(args.includes(`type=bind,source=${previousArtifactsPath},target=/previous-artifacts/E02,readonly`), true);
@@ -7800,8 +7872,10 @@ test("Codex adapter launches app-server through Docker by default", async () => 
 
   await adapter.closeSession("session-id");
   assert.equal(dockerRuntime.getSession("session-id")?.status, "stopped");
+  assert.match(cli.calls[1]!.at(-1)!, /chmod .*\/codex-home/);
   assert.deepEqual(cli.calls, [
     ["image", "inspect", OfficialCodexAppServerImage],
+    ["exec", "yp-live-workflow-session-session-id", "sh", "-c", cli.calls[1]!.at(-1)!],
     ["stop", "yp-live-workflow-session-session-id"],
     ["rm", "-f", "yp-live-workflow-session-session-id"],
   ]);
@@ -9980,6 +10054,7 @@ test("Codex adapter resumes relaunched API-fallback threads before non-probing c
       },
     };
     const adapter = new CodexAdapter({
+      resolveAuth: routingFixtureAuth,
       env: {
         OPENAI_API_KEY: "fallback-key",
         YP_LIVE_WORKFLOW_CODEX_CHATGPT_RETURN_PROBE_DELAY_MS: "1",
@@ -12565,7 +12640,7 @@ class FakeCodexTransport implements CodexAppServerTransport {
         : {};
       const threadId = method === "thread/resume" && typeof request.threadId === "string"
         ? request.threadId
-        : "thread-1";
+        : request.ephemeral === true ? this.reviewThreadId : "thread-1";
       this.emit({
         method: "thread/started",
         params: { thread: { id: threadId } },
@@ -12603,10 +12678,20 @@ class FakeCodexTransport implements CodexAppServerTransport {
     }
 
     if (method === "review/start") {
-      const emitStarted = () => this.emit({
-        method: "turn/started",
-        params: { threadId: this.reviewThreadId, turn: { id: this.reviewTurnId, status: "running" } },
-      });
+      const review = params as { threadId: string; delivery?: string };
+      assert.ok(review.delivery === undefined || review.delivery === "inline");
+      assert.equal(review.threadId, this.reviewThreadId);
+      const emitStarted = () => {
+        const threadId = this.reviewThreadId;
+        this.emit({
+          method: "item/started",
+          params: { threadId, turnId: this.reviewTurnId, item: { id: "review", type: "enteredReviewMode" } },
+        });
+        this.emit({
+          method: "turn/started",
+          params: { threadId, turn: { id: "worker-" + this.reviewTurnId, status: "running" } },
+        });
+      };
       if (!this.suppressReviewStartedNotification) {
         if (this.deferReviewStartedNotification) {
           setTimeout(emitStarted, 0);
@@ -12619,6 +12704,10 @@ class FakeCodexTransport implements CodexAppServerTransport {
 
     if (method === "turn/interrupt") {
       return { interrupted: true };
+    }
+
+    if (method === "thread/unsubscribe") {
+      return { status: "unsubscribed" };
     }
 
     if (method === "thread/inject_items") {
@@ -12728,13 +12817,27 @@ function vmSessionStartPayload(overrides: Partial<VmSessionStartPayload> = {}): 
     inputPayload: { objective: "Start codex" },
     auth: {
       provider: "openai",
-      authMode: "codex_chatgpt_with_api_fallback",
-      secretRef: "OPENAI_API_KEY",
+      authMode: "openai_api_key",
       metadata: {
-        openAiApiKeyMaterial: { apiKey: "test-key" },
+        openAiApiKeyMaterial: { apiKey: "sk-fake-session-test-key-only" },
       },
     },
     ...overrides,
+  };
+}
+
+// Exercise the ported adapter's lane transitions with synthetic credentials.
+// The workflow's production auth resolver deliberately disallows mixed auth.
+function routingFixtureAuth() {
+  const auth = chatGptWithApiFallbackAuth()!;
+  return {
+    env: {},
+    provider: "openai",
+    authMode: "codex_chatgpt_with_api_fallback",
+    secretRef: null,
+    apiFallback: true,
+    apiKey: "fallback-key",
+    codexAuthMaterial: auth.metadata!.codexAuthMaterial as CodexAuthMaterial,
   };
 }
 

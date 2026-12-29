@@ -104,6 +104,8 @@ export async function startManualHarness(
     browserBatch?: boolean;
     groupCreation?: boolean;
     appServerOnly?: boolean;
+    /** Exercise the live app server while keeping downstream model output deterministic. */
+    fixtureProcessing?: boolean;
     workspaceBudgetMicros?: number;
     quotaBytes?: number;
     additionalModels?: ManualConfig["processingModel"][];
@@ -162,6 +164,8 @@ export async function startManualHarness(
   }
   const temp = await mkdtemp(path.join(os.tmpdir(), "yp-skills-first-manual-"));
   const codexUsage = new ManualCodexUsage(config, mode, options.usageDirectory);
+  if (options.fixtureProcessing)
+    console.info("[manual] Live Codex with simulated processing costs.");
   await codexUsage.flush();
   const databaseContainer = `yp-manual-pg-${randomUUID()}`;
   const server = createServer();
@@ -304,7 +308,7 @@ export async function startManualHarness(
     const models = new ModelGateway(
       store,
       JSON.stringify(processingModels),
-      mode === "offline"
+      mode === "offline" || options.fixtureProcessing
         ? async (...args) => {
             if (options.offlineProcessingDelayMs)
               await sleep(options.offlineProcessingDelayMs);

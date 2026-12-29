@@ -9,6 +9,7 @@ import { waitFor, type ManualHarness } from "./harness.js";
 import { browserFixture, browserGreeting } from "./interactiveBrowser.js";
 import { browserFeaturesExperiment } from "./interactiveBrowserFeatures.js";
 import { verifyDownload } from "./verification.js";
+import { CodexReplies } from "./codexReplies.js";
 
 const expect = playwrightExpect.configure({ timeout: 30_000 });
 
@@ -81,7 +82,7 @@ export async function driveBrowserFeatures(
     let cursor = (await state()).workspace.nextEvent;
     let items = 0;
     let finished = false;
-    const replies: string[] = [];
+    const replies = new CodexReplies();
     await page
       .getByRole("textbox", {
         name: "Message Skills First Assistant",
@@ -113,10 +114,7 @@ export async function driveBrowserFeatures(
               `Codex turn needs attention: ${event.data.eventType}`,
             );
           if (event.data.eventType === "item.started") items++;
-          if (event.data.eventType === "message.completed")
-            replies.push(
-              String((event.data.payload as { text?: string }).text ?? ""),
-            );
+          replies.observe(event);
           if (event.data.eventType === "turn.completed") {
             assert.equal(
               (event.data.payload as { turn?: { status?: string } }).turn
@@ -129,7 +127,12 @@ export async function driveBrowserFeatures(
         }
         assert.ok(items <= 120, "Codex exceeded the manual turn item limit");
         const usage = harness.codexUsage.report();
-        return finished && usage.turns === turn && usage.usageComplete;
+        return (
+          finished &&
+          replies.ready &&
+          usage.turns === turn &&
+          usage.usageComplete
+        );
       },
       20 * 60_000,
       signal,
@@ -139,7 +142,9 @@ export async function driveBrowserFeatures(
     ).toBeVisible();
     await writeFile(
       path.join(output, `chat-${turn}.txt`),
-      redactManualText(`USER\n${text}\n\nASSISTANT\n${replies.join("\n\n")}`),
+      redactManualText(
+        `USER\n${text}\n\nASSISTANT\n${replies.texts.join("\n\n")}`,
+      ),
       { mode: 0o600 },
     );
   };

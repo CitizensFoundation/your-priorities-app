@@ -6,9 +6,11 @@ import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import { DefaultCodexAppServerArgs } from "../vm/codex/codexAppServerDefaults.js";
 import { inspectRuntimeContract } from "../vm/readiness.js";
 
 const execute = promisify(execFile);
+const appServerOnly = process.argv.includes("--app-server-only");
 const image =
   process.env.YP_WORKFLOW_TEST_CODEX_IMAGE ??
   "yp-live-workflow/codex-runtime:1";
@@ -39,10 +41,10 @@ const checks = inspectRuntimeContract(
   processing[0],
   versions,
 );
-assert.ok(
-  checks.every((c) => c.ok),
-  JSON.stringify(checks),
-);
+const required = appServerOnly
+  ? checks.filter((c) => c.name !== "Docker runtimes")
+  : checks;
+assert.ok(info.Runtimes.runc && required.every((c) => c.ok), JSON.stringify(checks));
 assert.equal(
   (
     await docker([
@@ -89,15 +91,22 @@ async function handshake(runtime: string, innerDocker: boolean) {
       `--name=${name}`,
       `--runtime=${runtime}`,
       "--network=none",
-      "--tmpfs",
-      "/codex-home:rw,mode=0700",
+      ...(innerDocker
+        ? ["--tmpfs", "/codex-home:rw,mode=0700"]
+        : [
+            "--user=codex",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--tmpfs",
+            "/codex-home:rw,mode=0700,uid=10001,gid=10001",
+          ]),
+      "--env",
+      "HOME=/codex-home",
       "--env",
       `YP_LIVE_WORKFLOW_START_INNER_DOCKER=${innerDocker ? 1 : 0}`,
       image,
       "codex",
-      "app-server",
-      "--listen",
-      "stdio://",
+      ...DefaultCodexAppServerArgs,
     ],
     { stdio: ["pipe", "pipe", "pipe"] },
   );
@@ -160,6 +169,35 @@ async function handshake(runtime: string, innerDocker: boolean) {
       null,
       "Fresh temporary Codex home must have no connected account",
     );
+    const { thread } = await request(3, "thread/start", {
+      cwd: "/workspace",
+      ephemeral: true,
+      approvalPolicy: "never",
+      sandbox: "danger-full-access",
+    });
+    assert.ok(thread.id);
+    await request(4, "thread/settings/update", {
+      threadId: thread.id,
+      serviceTier: null,
+    });
+    const { thread: review } = await request(5, "thread/start", {
+      cwd: "/workspace",
+      ephemeral: true,
+      approvalPolicy: "never",
+      sandbox: "read-only",
+    });
+    assert.ok(review.id && review.id !== thread.id);
+    const started = await request(6, "review/start", {
+      threadId: review.id,
+      delivery: "inline",
+      target: { type: "custom", instructions: "Review the workspace." },
+    });
+    assert.equal(started.reviewThreadId, review.id);
+    assert.ok(started.turn.id);
+    const released = await request(7, "thread/unsubscribe", { threadId: review.id });
+    assert.equal(released.status, "unsubscribed");
+    assert.doesNotMatch(stderr, /could not find bubblewrap on PATH/i);
+    console.log(`${runtime}: started an inline review on a separate thread and unsubscribed`);
     if (innerDocker)
       assert.ok(
         (
@@ -174,7 +212,7 @@ async function handshake(runtime: string, innerDocker: boolean) {
         ).trim(),
       );
     console.log(
-      `${runtime}: initialized pinned app-server with no account${innerDocker ? "; inner Docker ready" : ""}`,
+      `${runtime}: opened and updated an offline thread${innerDocker ? ", inner Docker ready" : ""}`,
     );
   } finally {
     clearTimeout(timer);
@@ -184,11 +222,12 @@ async function handshake(runtime: string, innerDocker: boolean) {
   }
 }
 await handshake("runc", false);
-await handshake("sysbox-runc", true);
+if (appServerOnly) console.log("App-server only. Skipping Sysbox and inner Docker.");
+else await handshake("sysbox-runc", true);
 console.log(
   JSON.stringify({
     image: inspected[0].Id,
     bytes: inspected[0].Size,
-    checks,
+    checks: required,
   }),
 );

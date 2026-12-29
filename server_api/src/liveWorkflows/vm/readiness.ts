@@ -27,10 +27,8 @@ export function inspectRuntimeContract(
   const imageId = (processing as { Id?: string }).Id;
   const expected = {
     version: versions.codexVersion,
-    "source-commit": versions.codexSourceCommit,
-    "patch-revision": versions.codexPatchRevision,
+    "binary-sha256": versions.codexBinarySha256,
     "bwrap-sha256": versions.codexBundledBwrapSha256,
-    "resolved-cargo-lock-sha256": versions.codexResolvedCargoLockSha256,
   };
   return [
     {
@@ -47,7 +45,7 @@ export function inspectRuntimeContract(
           labels[`ai.yp-live-workflow.codex.${key}`] === value,
       ),
       detail:
-        "Image labels must match the pinned Codex version, source, patch, bwrap and lockfile.",
+        "Image labels must match the pinned Codex version and the Codex and bwrap checksums.",
     },
     {
       name: "Processing image",

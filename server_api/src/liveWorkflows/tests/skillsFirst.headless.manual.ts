@@ -24,6 +24,8 @@ const { values } = parseArgs({
     prepare: { type: "boolean" },
     offline: { type: "boolean" },
     live: { type: "boolean" },
+    "app-server-only": { type: "boolean" },
+    "fixture-processing": { type: "boolean" },
     case: { type: "string", default: "all" },
     config: { type: "string" },
     env: { type: "string" },
@@ -32,6 +34,18 @@ const { values } = parseArgs({
 if ([values.prepare, values.offline, values.live].filter(Boolean).length > 1)
   throw new Error("Choose one of --prepare, --offline or --live");
 const selected = selectHeadlessCases(values.case!);
+if (values["app-server-only"] && !values.live)
+  throw new Error("--app-server-only requires --live");
+if (
+  values["fixture-processing"] &&
+  !(values.live && ["adapt-format", "codex-trial"].includes(values.case!))
+)
+  throw new Error(
+    "--fixture-processing requires --live with adapt-format or codex-trial",
+  );
+const processingSimulated = Boolean(
+  values.offline || values["fixture-processing"],
+);
 if (!values.offline && !values.live) {
   console.info(
     JSON.stringify(
@@ -115,6 +129,7 @@ if (!values.offline && !values.live) {
       const report: Record<string, unknown> = {
         name,
         passed: false,
+        processingSimulated,
         startedAt: new Date().toISOString(),
         processingAllowanceMicros: allowance,
       };
@@ -126,6 +141,8 @@ if (!values.offline && !values.live) {
           values.live ? "api-key" : "offline",
           {
             headless: true,
+            appServerOnly: values["app-server-only"],
+            fixtureProcessing: values["fixture-processing"],
             codex: "operator",
             offlineTurn: offlineOperator(
               name === "adapt-format" || name === "approved-bulk",
@@ -188,14 +205,16 @@ if (!values.offline && !values.live) {
         if (harness) {
           report.codexUsage = harness.codexUsage.report();
           const usage = harness.codexUsage.report();
-          if (
-            !usage.usageComplete ||
-            !usage.pricingComplete ||
-            (["adapt-format", "codex-trial", "approved-bulk"].includes(name) &&
-              usage.turns !== 2)
-          ) {
+          if (!usage.usageComplete || !usage.pricingComplete) {
             report.codexUsageError =
-              "Codex usage is incomplete or unpriced; inspect codex-usage.json.";
+              "Codex usage is incomplete or unpriced. Inspect codex-usage.json.";
+            report.passed = false;
+            process.exitCode = 1;
+          } else if (
+            ["adapt-format", "codex-trial", "approved-bulk"].includes(name) &&
+            usage.turns !== 2
+          ) {
+            report.codexTurnError = `Expected 2 Codex turns and recorded ${usage.turns}.`;
             report.passed = false;
             process.exitCode = 1;
           }
@@ -229,6 +248,8 @@ if (!values.offline && !values.live) {
       mode: values.live ? "api-key" : "offline",
       browser: false,
       codexModel: config.codexModel,
+      appServerOnly: Boolean(values["app-server-only"]),
+      processingSimulated,
       codexServiceTier: config.codexServiceTier,
       processingServiceTier: config.processingServiceTier,
       codexReasoningEffort: config.codexReasoningEffort,

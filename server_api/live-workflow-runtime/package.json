@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@google-cloud/storage": "8.3.0",
-    "@openai/codex": "0.146.0",
+    "@openai/codex": "0.180.0",
     "@types/node": "26.6.4",
     "ajv": "8.20.0",
     "cheerio": "1.2.0",

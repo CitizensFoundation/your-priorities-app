@@ -10,8 +10,111 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { CodexAdapter } from "../vm/codex/codexAdapter.js";
+import type { VmSessionStartPayload } from "../contracts/index.js";
+import { CodexAdapter, type JsonRpcMessage } from "../vm/codex/codexAdapter.js";
 import { OfflineCodexTransport } from "./manual/offlineProviders.js";
+
+function session(root: string, key: string): VmSessionStartPayload {
+  return {
+    commandId: "command",
+    sessionId: "session",
+    runId: "run",
+    runStepId: "step",
+    nodeId: "node",
+    workspaceId: "workspace",
+    vmHostId: "host",
+    runtimeProfileId: "runtime",
+    authProfileId: "auth",
+    layout: {
+      rootPath: root,
+      workspacePath: `${root}/workspace`,
+      codexHomePath: `${root}/codex-home`,
+      artifactsPath: `${root}/artifacts`,
+      cachePath: `${root}/cache`,
+    },
+    runtimeSnapshot: {},
+    inputPayload: {},
+    initialTurnMode: "deferred",
+    auth: {
+      provider: "openai",
+      authMode: "openai_api_key",
+      metadata: { openAiApiKeyMaterial: { apiKey: key } },
+    },
+  };
+}
+
+test("detached Codex reviews use separate inline threads on both initial request and retry", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "yp-review-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const transport = new OfflineCodexTransport();
+  const request = transport.request.bind(transport);
+  const reviews: unknown[] = [];
+  const releases: unknown[] = [];
+  const interrupts: unknown[] = [];
+  let emit!: (message: JsonRpcMessage) => void;
+  transport.onNotification = (listener) => { emit = listener; };
+  let thread = 0;
+  transport.request = async (method: string, params?: unknown) => {
+    if (method === "thread/start") return { thread: { id: "thread-" + ++thread } };
+    if (method === "thread/unsubscribe") {
+      releases.push(params);
+      return { status: "unsubscribed" };
+    }
+    if (method === "turn/interrupt") {
+      interrupts.push(params);
+      emit({
+        method: "turn/completed",
+        params: { threadId: "thread-3", turn: { id: "reviewed", status: "interrupted" } },
+      });
+      return {};
+    }
+    if (method !== "review/start") return request(method);
+    reviews.push(params);
+    if (reviews.length === 1) throw new Error("429 rate limit exceeded");
+    return { reviewThreadId: "thread-" + thread, turn: { id: "reviewed" } };
+  };
+  const adapter = new CodexAdapter({
+    env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "10" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const started = await adapter.startSession(session(root, "sk-fake-session-test-key-only"));
+  const target = { type: "custom", instructions: "Check the changes." } as const;
+  const response = await adapter.startReview({
+    commandId: "review",
+    sessionId: "session",
+    codexThreadId: started.codexThreadId,
+    delivery: "detached",
+    target,
+  });
+  assert.equal(response.result?.retryScheduled, true);
+  assert.equal(response.codexThreadId, "thread-1");
+  for (let i = 0; i < 100 && reviews.length < 2; i++)
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(reviews, [
+    { threadId: "thread-2", delivery: "inline", target },
+    { threadId: "thread-3", delivery: "inline", target },
+  ]);
+  assert.deepEqual(releases, [{ threadId: "thread-2" }]);
+  emit({
+    method: "turn/started",
+    params: { threadId: "thread-3", turn: { id: "worker-3" } },
+  });
+  const interrupted = await adapter.interruptTurn({
+    sessionId: "session",
+    commandId: "interrupt",
+    codexThreadId: started.codexThreadId,
+    codexTurnId: "reviewed",
+  });
+  assert.deepEqual(interrupts, [{ threadId: "thread-3", turnId: "worker-3" }]);
+  assert.equal(interrupted.result?.interruptedTurnId, "reviewed");
+  assert.deepEqual(releases, [{ threadId: "thread-2" }, { threadId: "thread-3" }]);
+  // The server reports closure later, after it has acknowledged unsubscribe.
+  for (const threadId of ["thread-2", "thread-3"])
+    emit({ method: "thread/closed", params: { threadId } });
+  const paused = await adapter.pauseSession({ sessionId: "session", commandId: "pause" });
+  assert.equal(paused.codexThreadId, started.codexThreadId);
+});
 
 // The fake transport imitates app-server's credential file without calling OpenAI.
 test("API-key sessions isolate and remove temporary credentials while retaining thread history", async (t) => {
@@ -45,32 +148,7 @@ test("API-key sessions isolate and remove temporary credentials while retaining 
   });
   t.after(() => adapter.closeAll());
   await mkdir(path.join(root, "workspace"));
-  await adapter.startSession({
-    commandId: "command",
-    sessionId: "session",
-    runId: "run",
-    runStepId: "step",
-    nodeId: "node",
-    workspaceId: "workspace",
-    vmHostId: "host",
-    runtimeProfileId: "runtime",
-    authProfileId: "auth",
-    layout: {
-      rootPath: root,
-      workspacePath: `${root}/workspace`,
-      codexHomePath: `${root}/codex-home`,
-      artifactsPath: `${root}/artifacts`,
-      cachePath: `${root}/cache`,
-    },
-    runtimeSnapshot: {},
-    inputPayload: {},
-    initialTurnMode: "deferred",
-    auth: {
-      provider: "openai",
-      authMode: "openai_api_key",
-      metadata: { openAiApiKeyMaterial: { apiKey: key } },
-    },
-  });
+  await adapter.startSession(session(root, key));
   assert.ok(!temporary.startsWith(`${root}/`));
   assert.ok(
     (await readFile(path.join(temporary, "auth.json"), "utf8")).includes(key),

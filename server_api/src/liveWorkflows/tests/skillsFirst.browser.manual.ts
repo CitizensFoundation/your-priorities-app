@@ -40,6 +40,8 @@ const { values } = parseArgs({
     prepare: { type: "boolean" },
     offline: { type: "boolean" },
     live: { type: "boolean" },
+    "app-server-only": { type: "boolean" },
+    "fixture-processing": { type: "boolean" },
     config: { type: "string" },
     env: { type: "string" },
     port: { type: "string", default: "0" },
@@ -50,8 +52,14 @@ const { values } = parseArgs({
 });
 if (!["simple", "approved-bulk", "ui-features"].includes(values.case))
   throw new Error("Choose --case simple, approved-bulk or ui-features");
+if (values["app-server-only"] && !values.live)
+  throw new Error("--app-server-only requires --live");
 const bulk = values.case === "approved-bulk";
 const features = values.case === "ui-features";
+if (values["fixture-processing"] && !(values.live && features && values.drive))
+  throw new Error(
+    "--fixture-processing requires --live --case ui-features --drive",
+  );
 if ((values.drive && !features) || (values.headed && !values.drive))
   throw new Error(
     "--drive is only for --case ui-features; --headed requires --drive",
@@ -197,6 +205,10 @@ if (!values.live && !values.offline) {
     passed: false,
     status: "starting",
     mode,
+    appServerOnly: Boolean(values["app-server-only"]),
+    processingSimulated: Boolean(
+      values.offline || values["fixture-processing"],
+    ),
     case: values.case,
     interactive: !values.drive,
     startedAt: new Date().toISOString(),
@@ -235,6 +247,8 @@ if (!values.live && !values.offline) {
   try {
     const evidence = new BrowserEvidence();
     harness = await startManualHarness(config, mode, {
+      appServerOnly: values["app-server-only"],
+      fixtureProcessing: values["fixture-processing"],
       port,
       browserLogin: true,
       browserBatch: bulk,

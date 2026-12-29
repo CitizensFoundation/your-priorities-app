@@ -1,8 +1,3 @@
-interface EducationTypeInfo {
-  code: string;
-  phrases: string[];
-}
-// educationTypes.ts
 export enum EducationType {
   HighSchool = "High school", // Type1: High school degree or completion.
   CollegeCoursework = "Some college", // Type2: College coursework or study at a college/university.
@@ -13,9 +8,11 @@ export enum EducationType {
   None = "none",
 }
 
-export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
+export const EducationTypes: {
+  [type in EducationType]: { code: type; phrases: string[] };
+} = {
   [EducationType.HighSchool]: {
-    code: "High school",
+    code: EducationType.HighSchool,
     phrases: [
       "high school",
       "high school degree",
@@ -23,7 +20,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.CollegeCoursework]: {
-    code: "Some college",
+    code: EducationType.CollegeCoursework,
     phrases: [
       "some college",
       "college coursework",
@@ -32,7 +29,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.AssociatesDegree]: {
-    code: "Associate's degree",
+    code: EducationType.AssociatesDegree,
     phrases: [
       "associate’s degree",
       "associate degree",
@@ -43,7 +40,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.BachelorsDegree]: {
-    code: "Bachelor's degree",
+    code: EducationType.BachelorsDegree,
     phrases: [
       "bachelor's degree",
       "bachelor’s degree",
@@ -55,7 +52,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.MastersDegree]: {
-    code: "Master's degree",
+    code: EducationType.MastersDegree,
     phrases: [
       "master’s degree",
       "master's degree",
@@ -66,7 +63,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.DoctoralDegree]: {
-    code: "Doctoral degree",
+    code: EducationType.DoctoralDegree,
     phrases: [
       "juris doctor",
       "doctoral degree",
@@ -80,7 +77,7 @@ export const EducationTypes: Record<EducationType, EducationTypeInfo> = {
     ],
   },
   [EducationType.None]: {
-    code: "None",
+    code: EducationType.None,
     phrases: ["none", "no degree", "no degree required", "no degree needed"],
   },
 };

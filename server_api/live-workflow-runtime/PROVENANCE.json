@@ -412,12 +412,11 @@
   ],
   "imageAdaptation": {
     "profile": "lean development tools with Sysbox and inner Docker",
-    "preserved": "Codex 0.146.0 source, patch behavior, bwrap/V8 checksums and generated protocol",
+    "codex": "Official @openai/codex 0.180.0 npm release",
     "changes": [
-      "Multi-stage Node 24 Debian image; omit science, GPU, R and browser toolchains",
-      "Compile and run all four copied patch test selections for the musl target",
-      "Suppress the musl wrapper dynamic interpreter and assert static PIE at build time",
-      "Use Your Priorities patch names and binary verification marker"
+      "Install the official CLI and native package from the npm lockfile on Node 24 Debian",
+      "Verify SHA-256 checksums for the linux/amd64 Codex and bundled bwrap binaries",
+      "Use the upstream app server without local Rust patches"
     ]
   }
 }

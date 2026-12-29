@@ -1278,9 +1278,11 @@ export class WorkflowService {
         session.streamId !== event.vmEventStreamId ||
         event.seq > (session.sourceSeq ?? -1);
       if (inOrder) {
-        if (event.codexThreadId) session.threadId = event.codexThreadId;
         session.streamId = event.vmEventStreamId ?? undefined;
         session.sourceSeq = event.seq;
+      }
+      if (inOrder && event.payload.detachedReview !== true) {
+        if (event.codexThreadId) session.threadId = event.codexThreadId;
         if (event.eventType === "turn.started") {
           session.active = true;
           session.turnId = event.codexTurnId ?? undefined;

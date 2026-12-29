@@ -1,5 +1,18 @@
 # Skills First manual test
 
+## Codex app-server upgrade checks
+
+Run these from `server_api` to test fresh API-key sessions on a local machine with Docker. The first command is offline. The next three use the import-only key on the local test server and bill Codex. Each test creates its own workspace.
+
+```sh
+npm run test:live-workflows:codex-image -- --app-server-only
+YP_WORKFLOW_MANUAL_LIVE=1 npm run test:live-workflows:browser-create-group -- --live --app-server-only
+YP_WORKFLOW_MANUAL_LIVE=1 npm run test:live-workflows:browser-manual -- --live --case ui-features --drive --app-server-only --fixture-processing
+YP_WORKFLOW_MANUAL_LIVE=1 npm run test:live-workflows:headless -- --live --case adapt-format --app-server-only --fixture-processing --config src/liveWorkflows/tests/manual/config.example.json --env ../.envForAgentDoNotViewOnlyImport
+```
+
+`--app-server-only` runs the Codex container under unprivileged runc without inner Docker. Omit it to exercise Sysbox. The browser and headless tests with `--fixture-processing` use live Codex for chat, file edits and workflow commands. Processing agents receive deterministic model responses. When `processingSimulated` is true, exclude the simulated ledger amounts from spending totals. Codex usage is estimated separately in `codex-usage.json`.
+
 ## Connector research and Firecrawl credits
 
 `npm run test:live-workflows:connectors` runs an unattended, credential-free Chromium integration with disposable PostgreSQL and the processing container. It uses the real connector service with fixture Firecrawl HTTP responses and fixture models. The normal UI discovers and imports another Your Priorities group; revoking its actual membership blocks further imports. Both Skills First research stages search, retrieve a document, extract/review evidence and export citations into JSON, source URLs into the Excel legal research sheet and exact quotes into its review/provenance details. The test checks persisted per-agent credits, account balance rendering, reload, and disconnecting a connection while an accepted search settles. No external writes or live model calls occur. Graph bounds are arranged through the production graph API; normal connection/import/trial/download actions use the browser.
