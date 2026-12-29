@@ -4,7 +4,7 @@ import { test } from "node:test";
 import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
-import { savePostContribution } from "../utils/savePostContribution.cjs";
+import { savePostContribution, updateVoteCounter } from "../utils/savePostContribution.cjs";
 import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
@@ -18,6 +18,26 @@ test("ordinary contributions keep their existing save path", async () => {
   const response = { locals: {} } as Response;
   const db = {} as Parameters<typeof savePostContribution>[0];
   assert.equal(await savePostContribution(db, response, record), record);
+});
+
+test("each vote counter finishes before a switch or a confirmation can proceed", async () => {
+  const totals = { counter_endorsements_up: 24, counter_endorsements_down: 3 };
+  const change = async (key: keyof typeof totals, delta: number) => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    totals[key] += delta;
+  };
+  const db = { Post: { async findOne() {
+    return {
+      group_id: 3,
+      increment: (key: keyof typeof totals) => change(key, 1),
+      decrement: (key: keyof typeof totals) => change(key, -1),
+    };
+  } } } as unknown as Parameters<typeof updateVoteCounter>[0];
+
+  assert.equal(await updateVoteCounter(db, 41, "counter_endorsements_down", -1), 3);
+  assert.equal(totals.counter_endorsements_down, 2);
+  assert.equal(await updateVoteCounter(db, 41, "counter_endorsements_up", 1), 3);
+  assert.equal(totals.counter_endorsements_up, 25);
 });
 
 test("pending writes require the reviewed owner and group through persistence", async (t) => {

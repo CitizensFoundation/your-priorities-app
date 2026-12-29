@@ -2,7 +2,10 @@ var express = require("express");
 const { Op } = require("sequelize");
 var router = express.Router();
 var models = require("../models/index.cjs");
-const { savePostContribution } = require("../utils/savePostContribution.cjs");
+const {
+  savePostContribution,
+  updateVoteCounter,
+} = require("../utils/savePostContribution.cjs");
 const { invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
@@ -22,23 +25,14 @@ const {
 } = require("../utils/fingerprint_data.cjs");
 
 var changePostCounter = function (req, postId, column, upDown, next) {
-  models.Post.findOne({
-    where: { id: postId },
-  }).then(function (post) {
-    if (post) {
-      if (upDown === 1) {
-        post.increment(column);
-      } else if (upDown === -1) {
-        post.decrement(column);
-      }
-      models.Group.addUserToGroupIfNeeded(post.group_id, req, function () {
-        next();
-      });
-    } else {
-      log.error("No post for changePostCounter");
+  updateVoteCounter(models, postId, column, upDown).then(
+    (groupId) => models.Group.addUserToGroupIfNeeded(groupId, req, () => next()),
+    (err) => {
+      // The endorsement was already persisted. Do not invite a duplicate write.
+      log.error("Could not update endorsement counter", { err, postId, column });
       next();
     }
-  });
+  );
 };
 
 //TODO: Refactor this as not to repeate it in controlelrs

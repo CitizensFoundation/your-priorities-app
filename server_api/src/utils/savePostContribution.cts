@@ -37,3 +37,18 @@ export async function savePostContribution(
   if (!saved) rejectDestination(res, await reviewed.visibleGroup());
   return saved;
 }
+
+// Confirmation can trigger an immediate read for a replacement list row.
+// Wait for each counter write, including both halves of a vote switch.
+export async function updateVoteCounter(
+  models: Pick<typeof db, "Post">, postId: string | number,
+  column: "counter_endorsements_up" | "counter_endorsements_down", delta: 1 | -1
+) {
+  const post = await models.Post.findOne({
+    where: { id: postId }, attributes: ["id", "group_id"],
+  });
+  if (!post) throw new Error("Post missing during endorsement count update");
+  if (delta === 1) await post.increment(column);
+  else await post.decrement(column);
+  return post.group_id;
+}
