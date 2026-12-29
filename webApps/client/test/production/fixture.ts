@@ -76,8 +76,13 @@ export async function startFixture() {
         return;
       }
       state.requests.push({ method: req.method!, url: url.pathname + url.search, body: body.toString() });
-      if (path !== url.pathname && (!state.userId || req.headers["x-yp-pending-owner"] !== String(state.userId))) {
-        return json(res, { code: "PENDING_OWNER_MISMATCH" }, 412);
+      const survey = path === "/api/groups/1/survey";
+      if (path !== url.pathname) {
+        const owner = req.headers["x-yp-pending-owner"];
+        const anonymous = survey && req.method === "POST" && !state.userId && owner === "anonymous";
+        if (!anonymous && (!state.userId || owner !== String(state.userId))) {
+          return json(res, { code: "PENDING_OWNER_MISMATCH" }, 412);
+        }
       }
       if (path !== url.pathname && (path.startsWith("/api/points/") || path.endsWith("/endorse"))) {
         const payload = JSON.parse(body.toString());
@@ -124,6 +129,12 @@ export async function startFixture() {
           newleft: JSON.stringify({ content: "Better lighting" }), left_choice_id: 3,
           newright: "Build a cycle lane", right_choice_id: 4,
         });
+      }
+      if (survey && req.method === "GET") return json(res, { surveyGroup: group });
+      if (survey && req.method === "POST") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("OK");
+        return;
       }
       if (path === "/api/groups/1") return json(res, { group, hasNonOpenPosts: false });
       if (path === "/api/groups/1/configuration") return json(res, group.configuration);

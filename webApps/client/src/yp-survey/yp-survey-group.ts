@@ -49,8 +49,12 @@ export class YpSurveyGroup extends YpBaseElement {
   private owner?: number;
   private anonymousOwner = false;
 
+  private get surveyUser() {
+    return window.appUser?.user ?? window.appGlobals.currentAnonymousUser;
+  }
+
   private get sameOwner() {
-    const user = window.appUser?.user;
+    const user = this.surveyUser;
     return this.owner === user?.id && this.anonymousOwner === !!user?.profile_data?.isAnonymousUser;
   }
 
@@ -327,14 +331,20 @@ export class YpSurveyGroup extends YpBaseElement {
     this.surveyGroup = this.structuredQuestions = this.structuredAnswers = this.initiallyLoadedAnswers = undefined;
     this.surveySubmitError = undefined;
     this.loadFailed = this.surveyCompleted = this.sending = this.dirty = false;
-    // Keep the storage choice with the draft, even if the profile changes in place.
-    const user = window.appUser?.user;
-    this.owner = user?.id;
-    this.anonymousOwner = !!user?.profile_data?.isAnonymousUser;
     if (!id || !this.isConnected) return;
 
     const { signal } = this.request = new AbortController();
     try {
+      const app = window.appUser;
+      if (!this.surveyUser && (app.user === undefined || !app.hasCompletedInitialLoginCheck)) {
+        await app.verifySurveySession(signal);
+        // Setting the signed-in user may have started a replacement load.
+        if (signal.aborted || this.surveyGroupId !== id) return;
+      }
+      // Keep the storage choice with the draft, even if the profile changes in place.
+      const user = this.surveyUser;
+      this.owner = user?.id;
+      this.anonymousOwner = !!user?.profile_data?.isAnonymousUser;
       const result = await window.serverApi.getSurveyGroup(id, signal);
       if (signal.aborted || this.surveyGroupId !== id || !this.sameOwner) return;
       const group: YpGroupData = result?.surveyGroup ?? result;
@@ -363,7 +373,7 @@ export class YpSurveyGroup extends YpBaseElement {
       await this.updateComplete;
       if (!signal.aborted) this.updateBranches();
     } catch {
-      if (!signal.aborted && this.surveyGroupId === id && this.sameOwner) this.loadFailed = true;
+      if (!signal.aborted && this.surveyGroupId === id) this.loadFailed = true;
     }
   }
 

@@ -2590,6 +2590,35 @@ test("project lists keep long titles and controls within tablet and desktop widt
   }
 });
 
+for (const owner of [7, "anonymous"] as const) {
+  test(`a direct survey link restores and submits the ${owner === 7 ? "account" : "signed-out"} draft on reload`, async t => {
+    const { go, page, state } = await fixture(t);
+    state.userId = owner === 7 ? owner : 0;
+    state.group.configuration.structuredQuestionsJson = [
+      { type: "textField", uniqueId: "where", text: "Where should we add a crossing?", required: true },
+    ];
+    await go("/survey/1", "#structuredQuestion_0");
+    await page.evaluate(() => window.findYP("#structuredQuestion_0")[0].focus());
+    await page.keyboard.type("School gate");
+    await page.waitForFunction(id => {
+      const storage = id === "anonymous" ? sessionStorage : localStorage;
+      return storage.getItem("yp-survey-v2-" + id + "-1")?.includes("School gate");
+    }, {}, owner);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() =>
+      window.findYP<HTMLInputElement>("#structuredQuestion_0")[0]?.value === "School gate");
+    await click(page, "#submitButton", "yp-survey-group");
+    await waitFor(page, ".surveyCompleted");
+    const submissions = state.requests.filter(req => req.url === "/api/pending/groups/1/survey");
+    assert.equal(submissions.length, 1);
+    assert.equal(JSON.parse(submissions[0].body).structuredAnswers[0].value, "School gate");
+    assert.equal(await page.evaluate(id => {
+      const storage = id === "anonymous" ? sessionStorage : localStorage;
+      return storage.getItem("yp-survey-v2-" + id + "-1");
+    }, owner), null);
+  });
+}
+
 test("direct chart links show four labeled measures and update without loading analytics", async t => {
   const site = await fixture(t);
   const { page, state } = site;

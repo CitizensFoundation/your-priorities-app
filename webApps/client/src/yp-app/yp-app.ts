@@ -919,6 +919,17 @@ export class YpApp extends YpBaseElement {
         case "group":
           pageHtml = cache(this.renderGroupPage());
           break;
+        case "survey": {
+          const groupId = Number(this.subRoute?.match(/^\/([1-9]\d*)\/?$/)?.[1]);
+          if (Number.isSafeInteger(groupId)) {
+            pageHtml = this.views.render(
+              "yp-survey-group",
+              () => import("../yp-survey/yp-survey-group.js"),
+              html`<main><yp-survey-group .surveyGroupId=${groupId}></yp-survey-group></main>`
+            );
+          }
+          break;
+        }
         case "group_data_viz":
           pageHtml = cache(this.views.render(
             "yp-group-data-viz",
@@ -941,20 +952,17 @@ export class YpApp extends YpBaseElement {
             ></yp-post>`
           ));
           break;
-        default:
-          pageHtml = html`
-            <main id="missingPage">
-              <h1>${this.t("pageNotFound")}</h1>
-              <a href="/">${this.t("returnHome")}</a>
-            </main>
-          `;
-          break;
       }
     } else {
       pageHtml = nothing;
     }
 
-    return pageHtml;
+    return pageHtml ?? html`
+      <main id="missingPage">
+        <h1>${this.t("pageNotFound")}</h1>
+        <a href="/">${this.t("returnHome")}</a>
+      </main>
+    `;
   }
 
   renderDrawers() {

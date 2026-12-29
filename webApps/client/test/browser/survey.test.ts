@@ -1,4 +1,5 @@
 import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import { YpAppUser } from "../../src/yp-app/YpAppUser.js";
 import { YpTestHelpers } from "../../src/common/test/setup-app.js";
 import type { YpStructuredQuestionEdit } from "../../src/yp-survey/yp-structured-question-edit.js";
 import type { YpSurveyGroup } from "../../src/yp-survey/yp-survey-group.js";
@@ -47,6 +48,82 @@ describe("Standalone surveys", () => {
     window.fetch = original;
     sessionStorage.removeItem(key);
     localStorage.removeItem("yp-survey-v2-42-721");
+  });
+
+  for (const kind of ["account", "numbered guest", "signed out"] as const) {
+    it(`verifies a direct survey visit before restoring the ${kind} draft`, async () => {
+      const previous = window.appUser;
+      window.appUser = new YpAppUser(window.serverApi, true);
+      const previousGuest = window.appGlobals.currentAnonymousUser;
+      const previousGroup = window.appGlobals.currentAnonymousGroup;
+      const storage = kind === "account" ? localStorage : sessionStorage;
+      const expected = kind === "signed out" ? "anonymous" : "42";
+      const draftKey = `yp-survey-v2-${expected}-721`;
+      const group = surveyGroup(721);
+      group.configuration.allowAnonymousUsers = kind === "numbered guest";
+      let finish!: (response: Response) => void;
+      const headers: (string | null)[] = [];
+      window.fetch = (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { finish = resolve; });
+        if (url === "/api/groups/721/survey") return Promise.resolve(Response.json({ surveyGroup: group }));
+        if (url === "/api/pending/groups/721/survey") {
+          headers.push(new Headers(init?.headers).get("X-YP-Pending-Owner"));
+          return Promise.resolve(new Response("OK"));
+        }
+        return original(url, init);
+      };
+      try {
+        window.appGlobals.currentAnonymousUser = undefined;
+        sessionStorage.setItem(key, JSON.stringify([{ uniqueId: "count", value: 27 }]));
+        storage.setItem(draftKey, JSON.stringify(saved));
+        const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${721}></yp-survey-group>`);
+        expect(!!form.$$("#submitButton")).to.equal(false);
+        expect(finish).to.be.a("function");
+        finish(Response.json(kind === "signed out" ? { notLoggedIn: true } : {
+          id: 42, name: "Ari", profile_data: { isAnonymousUser: kind === "numbered guest" },
+        }));
+        await waitUntil(() => !!form.$$("#submitButton"));
+        expect(field(form, 2).getAnswer()?.value).to.equal(0);
+        await form._submit();
+        expect(headers).to.eql([expected]);
+        expect(storage.getItem(draftKey)).to.equal(null);
+        if (kind !== "signed out") expect(JSON.parse(sessionStorage.getItem(key)!)[0].value).to.equal(27);
+        expect(form.surveyCompleted).to.equal(true);
+        form.remove();
+      } finally {
+        storage.removeItem(draftKey);
+        window.appUser = previous;
+        window.appGlobals.currentAnonymousUser = previousGuest;
+        window.appGlobals.currentAnonymousGroup = previousGroup;
+      }
+    });
+  }
+
+  it("keeps drafts hidden until a failed session check is retried and confirms signed-out status", async () => {
+    const previous = window.appUser;
+    const app = window.appUser = new YpAppUser(window.serverApi, true);
+    const get = app.serverApi.isloggedin;
+    const draft = JSON.stringify(saved);
+    const checks = [null, { error: true }, { id: 42 }, { notLoggedIn: true }];
+    app.serverApi.isloggedin = async () => checks.shift();
+    try {
+      sessionStorage.setItem(key, draft);
+      const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${721}></yp-survey-group>`);
+      for (let i = 0; i < 3; i++) {
+        await waitUntil(() => !!form.$$("[role=alert]") || !!form.$$("#submitButton"));
+        expect(!!form.$$("#submitButton")).to.equal(false);
+        expect(form.structuredAnswers).to.equal(undefined);
+        expect(sessionStorage.getItem(key)).to.equal(draft);
+        form.$$("md-text-button")!.click();
+        await form.updateComplete;
+      }
+      await waitUntil(() => !!form.$$("#submitButton"));
+      expect(field(form, 2).getAnswer()?.value).to.equal(0);
+      form.remove();
+    } finally {
+      app.serverApi.isloggedin = get;
+      window.appUser = previous;
+    }
   });
 
   it("completes a survey when the endpoint supplies only a domain ID, name and theme ID", async () => {

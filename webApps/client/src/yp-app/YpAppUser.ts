@@ -744,6 +744,27 @@ export class YpAppUser extends YpCodeBase {
     return this.loginCheckPromise;
   }
 
+  // Standalone survey pages skip the normal startup checks. Resolve just the
+  // session, without starting admin requests or completing a login action.
+  async verifySurveySession(signal: AbortSignal) {
+    const version = this.loginCheckToken;
+    const session = await (this.loginCheckPromise ?? this.serverApi.isloggedin());
+    if (signal.aborted) return;
+    if (version !== this.loginCheckToken) {
+      // An intervening login or logout owns the new session.
+      if (this.user !== undefined) return;
+      throw new Error("Survey session was superseded");
+    }
+    if (session?.notLoggedIn === true && !session.error && !session.isError && session.id == null) return;
+    if (!isSessionUser(session)) throw new Error("Unable to verify survey session");
+    if (session.profile_data?.isAnonymousUser) {
+      // The group's settings decide whether to activate this guest in the UI.
+      window.appGlobals.setAnonymousUser(session);
+    } else {
+      this.setLoggedInUser(session);
+    }
+  }
+
   async ensureLoginChecked() {
     if (this.loggedIn()) {
       return true;
