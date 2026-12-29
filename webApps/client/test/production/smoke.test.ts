@@ -1226,7 +1226,7 @@ for (const kind of ["video", "audio"] as const) {
 }
 
 test("leaving while the attachment is pending cancels the redirect without repeating either write", async t => {
-  const { page, state, writes } = await ideaDrafts(t);
+  const { page, state, writes } = await ideaDrafts(t, false, "3");
   const path = "/api/audios/44/completeAndAddToPost";
   const hold = Promise.withResolvers<void>();
   state.holdResponses.set(path, hold.promise);
@@ -1239,7 +1239,15 @@ test("leaving while the attachment is pending cancels the redirect without repea
   });
   try {
     await issued;
+    await settle(page);
     assert.equal(await page.evaluate(() => location.pathname), "/group/1/new_post");
+    assert.deepEqual(await page.evaluate(() => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      const button = editor.$$(".primarySaveButton md-filled-button") as HTMLButtonElement;
+      const busy = [button.disabled, editor.submitDisabled, editor.$$("#spinner")!.hidden];
+      button.click();
+      return busy;
+    }), [true, true, false]);
     await page.evaluate(() => {
       history.pushState({}, "", "/group/1");
       window.dispatchEvent(new CustomEvent("location-changed"));
@@ -1290,7 +1298,7 @@ test("leaving an online idea before confirmation keeps the last vote spent in th
   const submission = page.evaluate(async () => {
     const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
     await editor.customSubmit();
-    return editor.isConnected;
+    return [editor.isConnected, editor.submitDisabled, editor.$$("#spinner")!.hidden];
   });
   try {
     await issued;
@@ -1303,7 +1311,7 @@ test("leaving an online idea before confirmation keeps the last vote spent in th
   } finally {
     hold.resolve();
   }
-  assert.equal(await submission, false);
+  assert.deepEqual(await submission, [false, false, true]);
   await settle(page);
   assert.deepEqual(writes(), [path]);
   assert.deepEqual(await page.evaluate(() => [
@@ -1311,6 +1319,36 @@ test("leaving an online idea before confirmation keeps the last vote spent in th
     window.appUser.endorsementPostsIndex[44]?.value,
     window.findYP<YpPostActions>("yp-post-actions").every(control => control.votingStateDisabled),
   ]), ["/group/1", 1, 1, true]);
+});
+
+test("a cached idea editor can save again after confirmation on another page", async t => {
+  const { page, state, writes } = await ideaDrafts(t, false, "2");
+  const path = "/api/pending/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  const original = await page.evaluateHandle(() => window.findYP<YpPostEdit>("yp-post-edit")[0]);
+  const submission = original.evaluate(editor => editor.customSubmit());
+  try {
+    await issued;
+    await page.evaluate(() => {
+      history.pushState({}, "", "/domain/1");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await page.waitForFunction(() => !window.findYP("yp-post-edit").length);
+  } finally {
+    hold.resolve();
+  }
+  await submission;
+  await page.evaluate(() => history.back());
+  await waitFor(page, "#description");
+  await settle(page);
+  assert.deepEqual(await original.evaluate(editor => {
+    const button = editor.$$(".primarySaveButton md-filled-button") as HTMLButtonElement;
+    return [editor.isConnected, editor.submitDisabled, editor.$$("#spinner")!.hidden, button.disabled];
+  }), [true, false, true, false]);
+  await original.dispose();
+  assert.deepEqual(writes(), [path]);
 });
 
 for (const moderated of [false, true]) {

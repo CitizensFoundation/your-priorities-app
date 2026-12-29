@@ -1369,6 +1369,7 @@ export class YpPostEdit extends YpEditBase {
     this.method = this.new ? "POST" : "PUT";
     this.validationErrorMessage = undefined;
     const ownerId = window.appUser.user?.id;
+    let spinner: Progress | undefined;
     try {
       await this._populateFraudDetectionInputs();
       await this.updateComplete;
@@ -1376,19 +1377,13 @@ export class YpPostEdit extends YpEditBase {
       const current = () => this.activeUploads === 0 && this.isConnected && this.formElement === form &&
         window.appUser.user?.id === ownerId && this.new === creating &&
         id === (creating ? this.group?.id : this.post?.id);
-      if (!ownerId || !current()) {
-        this.submitDisabled = false;
-        return;
-      }
+      if (!ownerId || !current()) return;
       const canSaveOffline = () => !navigator.onLine && creating && !this.uploadedAudioId &&
         !this.uploadedVideoId && !this.hasPasswordQuestions;
       const saveOffline = canSaveOffline();
       // A draft can change during fingerprint lookup. Rebuild the encoded
       // answers from the live editors and recheck ownership before storage.
-      if (saveOffline && (!await this.prepareStructuredAnswers() || !current() || !canSaveOffline())) {
-        this.submitDisabled = false;
-        return;
-      }
+      if (saveOffline && (!await this.prepareStructuredAnswers() || !current() || !canSaveOffline())) return;
       if ((validate || saveOffline) && !form.validate()) {
         this.fire("yp-form-invalid");
         return;
@@ -1397,17 +1392,20 @@ export class YpPostEdit extends YpEditBase {
         this.saveOfflineIdea(form, ownerId);
         return;
       }
-      const spinner = this.$$("#spinner") as Progress;
+      spinner = this.$$("#spinner") as Progress;
       spinner.hidden = false;
-      const sent = this.needsAuthorVote
-        ? await this.submitWithAuthorVote(form, ownerId, id)
-        : await this.submitPostForm(form, ownerId);
-      if (!sent) {
-        this.submitDisabled = false;
-        spinner.hidden = true;
-      }
+      if (this.needsAuthorVote) await this.submitWithAuthorVote(form, ownerId, id);
+      else await this.submitPostForm(form, ownerId);
+      // While attached, keep Save disabled through the recording request
+      // without holding the group's vote reservation during the upload.
+      if (this.recordingCompletion) await this.recordingCompletion;
     } catch {
       this._formError();
+    } finally {
+      // A cached editor can outlive its navigation and response listeners.
+      this.recordingCompletion = undefined;
+      this.submitDisabled = false;
+      if (spinner) spinner.hidden = true;
     }
   }
 
@@ -1470,7 +1468,6 @@ export class YpPostEdit extends YpEditBase {
       return await form.submit(undefined, creating ? ownerId : undefined);
     } finally {
       form.removeEventListener("yp-form-response", confirmed);
-      this.recordingCompletion = undefined;
     }
   }
 
