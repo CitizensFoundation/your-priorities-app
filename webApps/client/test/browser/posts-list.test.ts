@@ -58,6 +58,51 @@ beforeEach(() => {
 
 afterEach(() => fixtureCleanup());
 
+it("reconciles votes confirmed while list rows are loading without replacing other row data", async () => {
+  const el = await list();
+  const reads: [number, boolean][] = [];
+  const confirm = (postId: number) =>
+    document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail: { postId } }));
+  window.serverApi.getPost = async (id, fresh) => {
+    reads.push([id, !!fresh]);
+    if (reads.length === 1) confirm(id); // A second vote overtakes the first read.
+    return { id, group_id: 1, name: "Detail", counter_points: 0,
+      counter_endorsements_up: reads.length === 1 ? 5 : 4, counter_endorsements_down: 2 };
+  };
+  confirm(8);
+  confirm(9);
+  const rows = page([8, 10], 4);
+  Object.assign(rows.posts[0], { group_id: 1, counter_points: 3, counter_endorsements_up: 3, counter_endorsements_down: 1 });
+  requests[0].reply(rows);
+  await waitUntil(() => !!el.posts);
+  expect(reads).to.eql([[8, true], [8, true]]);
+  const fresh = el.posts![0];
+  expect([fresh.name, fresh.counter_points, fresh.counter_endorsements_up, fresh.counter_endorsements_down])
+    .to.eql(["Idea 8", 3, 4, 2]);
+  expect(window.appGlobals.cache.currentPostListForGroup[1][0]).to.equal(fresh);
+  expect(window.appGlobals.cache.postItemsCache[8]).to.equal(fresh);
+  const loading = el._loadMoreData();
+  confirm(11);
+  requests.at(-1)!.reply(page([11, 12]));
+  await loading;
+  expect(el.posts![2].counter_endorsements_up).to.equal(4);
+  expect(reads).to.eql([[8, true], [8, true], [11, true]]);
+});
+
+it("offers a page retry instead of installing a stale vote count when reconciliation fails", async () => {
+  const el = await list();
+  window.serverApi.getPost = async () => null;
+  document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail: { postId: 7 } }));
+  requests[0].reply(page([7]));
+  await waitUntil(() => !!el.posts || !!el.$$("[role=alert]"));
+  expect(el.posts).to.equal(undefined);
+  expect(window.appGlobals.cache.postItemsCache[7]).to.equal(undefined);
+  el.$$("[role=alert] md-text-button")!.click();
+  expect(requests.at(-1)!.url).to.match(/offset=0$/);
+  requests.at(-1)!.reply(page([7]));
+  await waitUntil(() => !!el.posts);
+});
+
 it("ignores out-of-order and superseded results even when the transport ignores abort", async () => {
   const el = await list();
   const totals: unknown[] = [];

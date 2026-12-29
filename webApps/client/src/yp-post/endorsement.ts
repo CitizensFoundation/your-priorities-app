@@ -107,17 +107,22 @@ export async function confirmVote(result: YpEndorseResponse, baseline: ReturnTyp
   }
 }
 
-export function applyVoteTotals(
-  snapshot: YpPostData | null, postId: number, groupId: number, post?: YpPostData
-) {
+export function readVoteTotals(snapshot: YpPostData | null, postId: number, groupId: number) {
   if (!snapshot || snapshot.id !== postId || snapshot.group_id !== groupId ||
       (snapshot.Group?.id != null && snapshot.Group.id !== groupId) ||
       ("error" in snapshot && snapshot.error) || ("isError" in snapshot && snapshot.isError)) return false;
   const { counter_endorsements_up: up, counter_endorsements_down: down } = snapshot;
   if (!Number.isSafeInteger(up) || up < 0 || !Number.isSafeInteger(down) || down < 0) return false;
+  return { counter_endorsements_up: up, counter_endorsements_down: down };
+}
+
+export function applyVoteTotals(
+  snapshot: YpPostData | null, postId: number, groupId: number, post?: YpPostData
+) {
+  const totals = readVoteTotals(snapshot, postId, groupId);
+  if (!totals) return false;
   for (const copy of voteCopies(postId, groupId, post)) {
-    copy.counter_endorsements_up = up;
-    copy.counter_endorsements_down = down;
+    Object.assign(copy, totals);
   }
   notifyVote(postId);
   return true;

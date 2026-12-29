@@ -1,6 +1,6 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
-import { isPostsPage, mergePosts, postsPageUrl } from "./post-list-request.js";
+import { loadPostsPage, mergePosts } from "./post-list-request.js";
 
 import { YpCollection } from "../yp-collection/yp-collection.js";
 import { nothing, html, TemplateResult, LitElement, css } from "lit";
@@ -676,8 +676,8 @@ export class YpPost extends YpCollection {
     try {
       const offset = request.nextOffset ?? posts.length;
       const postId = this.post.id;
-      const page = await window.serverApi.getGroupPosts(postsPageUrl(request, offset));
-      if (isPostsPage(page) && this.post?.id === postId && this.post.group_id === groupId &&
+      const page = await loadPostsPage(request, offset, groupId);
+      if (page && this.post?.id === postId && this.post.group_id === groupId &&
           cache.getCurrentPostListRequestForGroup(groupId) === request &&
           cache.currentPostListForGroup[groupId] === posts) {
         cache.setPostCountsForGroup(groupId, page.totalPostsCount);

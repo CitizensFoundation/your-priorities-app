@@ -1,7 +1,7 @@
 import { html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
-import { isPostsPage, mergePosts, postsPageUrl } from "./post-list-request.js";
+import { loadPostsPage, mergePosts } from "./post-list-request.js";
 import type { YpCurrentPostListRequest } from "../yp-app/YpCache.js";
 import "@material/web/button/text-button.js";
 import { virtualList } from "../common/virtualizer.js";
@@ -709,11 +709,9 @@ export class YpPostsList extends YpBaseElement {
     this.loading = true;
     this.moreToLoad = false;
     try {
-      const result = await window.serverApi.getGroupPosts(
-        postsPageUrl(request, this.nextOffset), signal
-      );
+      const result = await loadPostsPage(request, this.nextOffset, group.id, signal);
       if (!current()) return;
-      if (!isPostsPage(result)) {
+      if (!result) {
         this.loadFailed = true;
         return;
       }

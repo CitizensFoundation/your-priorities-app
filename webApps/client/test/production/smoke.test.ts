@@ -2289,6 +2289,47 @@ for (const replayFirst of [true, false]) {
   });
 }
 
+test("a delayed list page preserves a saved vote and the next undo uses the confirmed total", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const totals = await page.evaluate(async () => {
+    const queue = window.appGlobals.offline;
+    await queue.save({ kind: "vote", method: "POST", targetId: 41, groupId: 1, summary: "School crossing",
+      body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
+    const list = window.findYP<YpPostsList>("yp-posts-list")[0];
+    const api = window.serverApi, read = api.getGroupPosts;
+    let before: number | undefined;
+    let result: string | undefined;
+    api.getGroupPosts = async (...args) => {
+      const loaded = await read.apply(api, args);
+      before = loaded.posts[0].counter_endorsements_up;
+      // The page has already been read. A saved vote finishes before it is installed.
+      result = await queue.send(queue.pending()[0]);
+      return loaded;
+    };
+    try {
+      await list.refreshGroupFromFilter();
+      await list.updateComplete;
+      return [before, result, list.posts?.[0].counter_endorsements_up,
+        window.appGlobals.cache.currentPostListForGroup[1][0].counter_endorsements_up];
+    } finally {
+      api.getGroupPosts = read;
+    }
+  });
+  assert.deepEqual(totals, [24, "sent", 25, 25]);
+  await waitFor(page, ".up-vote-icon");
+  const undo = await page.evaluate(async () => {
+    const card = window.findYP<YpPostActions>("yp-post-actions").find(row => row.post.id === 41 && !row.onlyShowDebate)!;
+    await card.generateEndorsement(1);
+    return [card.endorseValue, card.post.counter_endorsements_up, window.appGlobals.cache.postItemsCache[41].counter_endorsements_up];
+  });
+  assert.deepEqual(undo, [0, 24, 24]);
+  assert.equal(state.posts[0].counter_endorsements_up, 24);
+  assert.deepEqual(state.requests.filter(row => row.url.endsWith("/endorse")).map(row => row.method), ["POST", "DELETE"]);
+});
+
 test("a pending removal cannot undo a different device's newer vote at write time", async t => {
   const { page, state, go } = await fixture(t);
   state.userId = 7;

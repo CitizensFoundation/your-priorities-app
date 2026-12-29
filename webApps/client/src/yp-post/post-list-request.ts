@@ -1,3 +1,4 @@
+import { readVoteTotals } from "./endorsement.js";
 import type { YpCurrentPostListRequest } from "../yp-app/YpCache.js";
 
 export function postsPageUrl(request: YpCurrentPostListRequest, offset: number) {
@@ -9,6 +10,39 @@ export function postsPageUrl(request: YpCurrentPostListRequest, offset: number) 
 export function isPostsPage(page: YpPostsInfoInterface | void): page is YpPostsInfoInterface {
   return !!page && Array.isArray(page.posts) &&
     Number.isSafeInteger(page.totalPostsCount) && page.totalPostsCount >= 0;
+}
+
+// An in-flight page can predate the vote confirmation and its cache
+// invalidation. Refresh only affected rows, without replacing their list data.
+export async function loadPostsPage(
+  request: YpCurrentPostListRequest, offset: number, groupId: number, signal?: AbortSignal
+) {
+  const changed = new Set<number>();
+  const confirmed = (event: Event) => changed.add((event as CustomEvent<{ postId: number }>).detail.postId);
+  document.addEventListener("yp-vote-confirmed", confirmed, { signal });
+  try {
+    const page = await window.serverApi.getGroupPosts(postsPageUrl(request, offset), signal);
+    if (signal?.aborted || !isPostsPage(page)) return;
+    // Keep listening through the reads. Another confirmation can supersede
+    // one of them before its result is ready.
+    while (changed.size) {
+      const rows = page.posts.filter(post => changed.has(post.id));
+      changed.clear();
+      if (!rows.length) break;
+      const valid = await Promise.all(rows.map(async post => {
+        const fresh = await window.serverApi.getPost(post.id, true).catch(() => null);
+        if (signal?.aborted || changed.has(post.id)) return true;
+        const totals = readVoteTotals(fresh, post.id, post.group_id ?? groupId);
+        if (!totals) return false;
+        Object.assign(post, totals);
+        return true;
+      }));
+      if (signal?.aborted || valid.includes(false)) return;
+    }
+    return page;
+  } finally {
+    document.removeEventListener("yp-vote-confirmed", confirmed);
+  }
 }
 
 // The API offset counts raw rows. A changing result set can repeat a boundary
