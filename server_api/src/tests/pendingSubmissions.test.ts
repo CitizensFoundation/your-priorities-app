@@ -4,7 +4,7 @@ import { test } from "node:test";
 import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
-import { savePostContribution, updateVoteCounter } from "../utils/savePostContribution.cjs";
+import { removePostEndorsement, savePostContribution, updateVoteCounter } from "../utils/savePostContribution.cjs";
 import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
@@ -38,6 +38,73 @@ test("each vote counter finishes before a switch or a confirmation can proceed",
   assert.equal(totals.counter_endorsements_down, 2);
   assert.equal(await updateVoteCounter(db, 41, "counter_endorsements_up", 1), 3);
   assert.equal(totals.counter_endorsements_up, 25);
+});
+
+test("a guarded removal compares the reviewed vote after both locks, before any save", async () => {
+  const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
+  const events: string[] = [];
+  const errors: unknown[] = [];
+  let next: number | undefined;
+  let current = 1;
+  const db = {
+    sequelize: { async transaction(run: (tx: Transaction) => Promise<unknown>) {
+      const result = await run(tx);
+      events.push("commit");
+      return result;
+    } },
+    Post: { async findOne(options: { where: unknown; transaction: Transaction; lock: string }) {
+      assert.deepEqual(options.where, { id: 41, group_id: 3 });
+      assert.equal(options.transaction, tx);
+      assert.equal(options.lock, tx.LOCK.UPDATE);
+      // Another device committed a change while we waited on the post.
+      events.push("post");
+      current = next ?? 0;
+      return { id: 41 };
+    } },
+    Endorsement: { async findOne(options: { where: unknown; transaction: Transaction; lock: string }) {
+      assert.deepEqual(options.where, { post_id: 41, user_id: 7 });
+      assert.equal(options.transaction, tx);
+      assert.equal(options.lock, tx.LOCK.UPDATE);
+      events.push("vote");
+      if (next === undefined) return null;
+      return {
+        value: current,
+        async save({ transaction }: { transaction: Transaction }) {
+          assert.equal(transaction, tx);
+          events.push("save");
+          current = this.value;
+        },
+      };
+    } },
+  } as unknown as Parameters<typeof removePostEndorsement>[0];
+  const res = {
+    locals: { reviewedPost: { id: 41, group_id: 3, visibleGroup: () => { throw new Error("Unexpected group check"); } } },
+    status(code: number) { errors.push(code); return this; },
+    json(body: unknown) { errors.push(body); },
+  } as unknown as Response;
+  for (const direction of [1, -1]) {
+    for (next of [-direction, 0, undefined]) {
+      assert.equal(await removePostEndorsement(db, res, 41, 7, direction), null);
+      assert.deepEqual(events.splice(0), ["post", "vote", "commit"]);
+      assert.deepEqual(errors.splice(0), [409, { code: "PENDING_VOTE_CHANGED" }]);
+      assert.equal(current, next ?? 0);
+    }
+    next = direction;
+    const removed = await removePostEndorsement(db, res, 41, 7, direction);
+    assert.equal(removed?.oldEndorsementValue, direction);
+    assert.equal(removed?.endorsement.value, 0);
+    assert.equal(current, 0);
+    assert.deepEqual(events.splice(0), ["post", "vote", "save", "commit"]);
+    assert.deepEqual(errors, []);
+  }
+});
+
+test("the original removal endpoint still accepts clients without a reviewed direction", async () => {
+  const vote = { value: -1, async save() { assert.equal(this.value, 0); } };
+  const db = { Endorsement: { async findOne() { return vote; } } } as unknown as Parameters<typeof removePostEndorsement>[0];
+  const result = await removePostEndorsement(db, { locals: {} } as Response, 41, 7, undefined);
+  assert.equal(result?.oldEndorsementValue, -1);
+  assert.equal(result?.endorsement.value, 0);
 });
 
 test("pending writes require the reviewed owner and group through persistence", async (t) => {
@@ -142,6 +209,11 @@ test("pending writes require the reviewed owner and group through persistence", 
     if (path !== "/posts/3") {
       for (const invalid of ["", "0", "3.5", "03", "NaN"]) {
         assert.equal((await send(method, path, "7", invalid)).status, 400);
+      }
+      if (method === "DELETE") {
+        for (const value of [0, 2, -2]) {
+          assert.equal((await send(method, path, "7", "3", { post_id: 8, value })).status, 400);
+        }
       }
       const wrongTarget = path.startsWith("/points/") ? { postId: -8, value: 1 } : { post_id: 9, value: 1 };
       assert.equal((await send(method, path, "7", "3", wrongTarget)).status, 400);

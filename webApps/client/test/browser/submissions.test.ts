@@ -825,6 +825,28 @@ describe("offline review", () => {
     });
   }
 
+  for (const status of ["pending", "unconfirmed"] as const) {
+    it(`restores a ${status} removal if the reviewed vote changed before the server lock`, async () => {
+      expect(await offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.be.true;
+      const [item] = offline.pending();
+      const reviewed = { ...item, status };
+      localStorage.setItem(item.key, JSON.stringify(reviewed));
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      window.serverApi.getPost = async () => idea();
+      const writes: string[] = [];
+      window.fetch = async (url, init) => {
+        if (String(url).endsWith("/isloggedin")) return Response.json({
+          id: account, Endorsements: [vote().endorsement],
+        });
+        writes.push(init!.method!);
+        return Response.json({ code: "PENDING_VOTE_CHANGED" }, { status: 409 });
+      };
+      expect(await offline.send(reviewed)).to.equal("changed");
+      expect(offline.pending()).to.eql([reviewed]);
+      expect(writes).to.eql(["DELETE"]);
+    });
+  }
+
   it("does not overwrite a newer vote or clear an uncertain result on an unrelated conflict", async () => {
     expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();

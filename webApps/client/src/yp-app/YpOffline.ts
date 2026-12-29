@@ -368,7 +368,9 @@ export class YpOffline extends YpCodeBase {
       const code = (await response.json())?.code;
       const accountChanged = response.status === 412 && code === "PENDING_OWNER_MISMATCH";
       const moved = response.status === 409 && request.postId && code === "PENDING_GROUP_CHANGED";
-      if (accountChanged || moved) {
+      const voteChanged = response.status === 409 && item.kind === "vote" &&
+        item.method === "DELETE" && code === "PENDING_VOTE_CHANGED";
+      if (accountChanged || moved || voteChanged) {
         // These rejections precede persistence. Restore any earlier uncertainty
         // without overwriting a newer draft or automatically retrying the write.
         if (localStorage.getItem(item.key) === JSON.stringify(attempt)) {

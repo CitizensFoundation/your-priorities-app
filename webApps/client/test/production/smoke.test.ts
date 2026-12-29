@@ -2251,6 +2251,40 @@ for (const replayFirst of [true, false]) {
   });
 }
 
+test("a pending removal cannot undo a different device's newer vote at write time", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  const vote = { id: 7, post_id: 41, value: 1, user_id: 7, Post: { group_id: 1 } };
+  state.votes.set(41, vote);
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const saved = await page.evaluate(async () => {
+    const queue = window.appGlobals.offline;
+    await queue.save({ kind: "vote", method: "DELETE", targetId: 41, groupId: 1, summary: "School crossing",
+      body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
+    return queue.pending()[0];
+  });
+  const path = "/api/pending/posts/41/endorse";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const issued = page.waitForRequest(req => req.method() === "DELETE" && new URL(req.url()).pathname === path);
+  const sending = page.evaluate(item => window.appGlobals.offline.send(item), saved);
+  try {
+    await issued;
+    state.votes.set(41, { ...vote, value: -1 });
+    state.posts[0].counter_endorsements_up--;
+    state.posts[0].counter_endorsements_down++;
+  } finally {
+    hold.resolve();
+  }
+  assert.equal(await sending, "changed");
+  assert.deepEqual(await page.evaluate(() => window.appGlobals.offline.pending()), [saved]);
+  assert.equal(state.votes.get(41)?.value, -1);
+  assert.equal(state.posts[0].counter_endorsements_down, 3);
+  assert.equal(await page.evaluate(item => window.appGlobals.offline.send(item), saved), "changed");
+  assert.equal(state.requests.filter(row => row.url === path).length, 1);
+});
+
 test("a list reload between vote persistence and acknowledgement keeps the server totals", async t => {
   const { page, state, go } = await fixture(t);
   state.userId = 7;

@@ -3,6 +3,7 @@ const { Op } = require("sequelize");
 var router = express.Router();
 var models = require("../models/index.cjs");
 const {
+  removePostEndorsement,
   savePostContribution,
   updateVoteCounter,
 } = require("../utils/savePostContribution.cjs");
@@ -2803,62 +2804,47 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
           corePost.Group.configuration &&
           corePost.Group.configuration.canVote === true
         ) {
-          models.Endorsement.findOne({
-            where: { post_id: req.params.id, user_id: req.user.id },
-            include: [
-              {
-                model: models.Post,
-                attributes: ["id", "group_id"],
-              },
-            ],
-          })
-            .then(function (endorsement) {
-              if (endorsement) {
-                var oldEndorsementValue;
-                if (endorsement.value > 0) oldEndorsementValue = 1;
-                else if (endorsement.value < 0) oldEndorsementValue = -1;
-                endorsement.value = 0;
-                //endorsement.deleted = true;
-                return savePostContribution(models, res, endorsement).then(function (saved) {
-                  if (!saved) return;
-                  if (oldEndorsementValue > 0) {
-                    changePostCounter(
-                      req,
-                      req.params.id,
-                      "counter_endorsements_up",
-                      -1,
-                      function () {
-                        res.status(200).send({
-                          endorsement: endorsement,
-                          oldEndorsementValue: oldEndorsementValue,
-                        });
-                      }
-                    );
-                  } else if (oldEndorsementValue < 0) {
-                    changePostCounter(
-                      req,
-                      req.params.id,
-                      "counter_endorsements_down",
-                      -1,
-                      function () {
-                        res.status(200).send({
-                          endorsement: endorsement,
-                          oldEndorsementValue: oldEndorsementValue,
-                        });
-                      }
-                    );
-                  } else {
-                    log.error("Endorsement Strange state", {
-                      context: "delete",
-                      post: req.params.id,
-                      user: toJson(req.user),
-                      err: "Strange state of endorsements",
-                      errorStatus: 500,
-                    });
-                    res.sendStatus(500);
-                  }
-                });
-              } else {
+          return removePostEndorsement(models, res, Number(req.params.id), req.user.id, req.body?.value)
+            .then(function (removed) {
+              if (removed) {
+                const { endorsement, oldEndorsementValue } = removed;
+                if (oldEndorsementValue > 0) {
+                  changePostCounter(
+                    req,
+                    req.params.id,
+                    "counter_endorsements_up",
+                    -1,
+                    function () {
+                      res.status(200).send({
+                        endorsement: endorsement,
+                        oldEndorsementValue: oldEndorsementValue,
+                      });
+                    }
+                  );
+                } else if (oldEndorsementValue < 0) {
+                  changePostCounter(
+                    req,
+                    req.params.id,
+                    "counter_endorsements_down",
+                    -1,
+                    function () {
+                      res.status(200).send({
+                        endorsement: endorsement,
+                        oldEndorsementValue: oldEndorsementValue,
+                      });
+                    }
+                  );
+                } else {
+                  log.error("Endorsement Strange state", {
+                    context: "delete",
+                    post: req.params.id,
+                    user: toJson(req.user),
+                    err: "Strange state of endorsements",
+                    errorStatus: 500,
+                  });
+                  res.sendStatus(500);
+                }
+              } else if (!res.headersSent) {
                 log.error("Endorsement Not found", {
                   context: "delete",
                   post: req.params.id,

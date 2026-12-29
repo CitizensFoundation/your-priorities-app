@@ -239,6 +239,9 @@ export async function startFixture() {
         if (state.rejectVotes) return json(res, { error: "try again" }, 503);
         const { post_id, value } = JSON.parse(body.toString());
         const old = state.votes.get(post_id);
+        if (path !== url.pathname && req.method === "DELETE" && old?.value !== value) {
+          return json(res, { code: "PENDING_VOTE_CHANGED" }, 409);
+        }
         const endorsement = { id: 7, post_id, value: req.method === "DELETE" ? 0 : value, user_id: state.userId,
           Post: { group_id: group.id } };
         const target = posts.find(row => row.id === post_id)!;
