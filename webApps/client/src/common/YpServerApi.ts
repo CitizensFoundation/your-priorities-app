@@ -339,11 +339,12 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public addPoint(groupId: number, body: Record<string, unknown>) {
+  public addPoint(groupId: number, body: Record<string, unknown>, ownerId: number) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/points/${groupId}`,
+      this.baseUrlPath + `/pending/points/${groupId}`,
       {
-        method: 'POST',
+        method: "POST", redirect: "error",
+        headers: { "Content-Type": "application/json", ...submissionHeaders(ownerId, groupId) },
         body: JSON.stringify(body),
       },
       false

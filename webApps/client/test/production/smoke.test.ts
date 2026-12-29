@@ -1024,12 +1024,12 @@ test("rejected votes can be retried, with hidden totals revealed only on confirm
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
-async function ideaDrafts(t: TestContext, moderated = false) {
+async function ideaDrafts(t: TestContext, moderated = false, limit = "1") {
   const site = await fixture(t, 1280, 920);
   const { state, page, go } = site;
   state.userId = 7;
   Object.assign(state.group.configuration, {
-    hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: "1", allPostsBlockedByDefault: moderated,
+    hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: limit, allPostsBlockedByDefault: moderated,
   });
   await go("/group/1/new_post", "#description");
   await signedIn(page);
@@ -1103,6 +1103,24 @@ for (const action of ["idea", "endorse", "remove"]) {
     }
   });
 }
+
+test("an unlimited editor rechecks a newly imposed allowance after a pending idea spends it", async t => {
+  const { page, state, draft, writes } = await ideaDrafts(t, false, "0");
+  state.group.configuration.maxNumberOfGroupVotes = "1";
+  assert.equal(await page.evaluate(item => window.appGlobals.offline.send(item), draft), "sent");
+  await page.evaluate(() => window.findYP<YpPostEdit>("yp-post-edit")[0].customSubmit());
+  assert.deepEqual(writes(), ["/api/pending/posts/1"]);
+  await waitFor(page, ".validationMessage");
+  assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /uses one vote/);
+  assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#description")[0].value), "Keep this draft");
+  assert.equal(state.votes.size, 1);
+
+  // Removing the limit should let the same editor retry, without a reload.
+  state.group.configuration.maxNumberOfGroupVotes = null;
+  await page.evaluate(() => window.findYP<YpPostEdit>("yp-post-edit")[0].customSubmit());
+  assert.equal(writes().length, 2);
+  assert.equal(state.votes.size, 2);
+});
 
 test("the online idea editor respects the last vote after closing a pending send", async t => {
   const { page, state, writes } = await ideaDrafts(t);
@@ -1344,6 +1362,66 @@ for (const scenario of ["late edit", "cleared required answer", "legacy edit"]) 
   });
 }
 
+for (const scenario of ["late edit", "cleared required answer", "legacy edit"]) {
+  test(`offline ideas recheck the live answer after fingerprint generation (${scenario})`, async t => {
+    const { state, page, go } = await fixture(t);
+    const legacy = scenario === "legacy edit", clearing = scenario === "cleared required answer";
+    state.userId = 7;
+    Object.assign(state.group.configuration, {
+      hideNewPointOnNewIdea: true,
+      ...(legacy ? { structuredQuestions: "Where?,80" } :
+        { structuredQuestionsJson: [{ uniqueId: "where", type: "textField", text: "Where?", required: true }] }),
+    });
+    await go("/group/1/new_post", "#structuredQuestion_0");
+    await signedIn(page);
+    if (!legacy) await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 1);
+    await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
+    await page.setOfflineMode(true);
+    try {
+      await page.waitForFunction(() => !navigator.onLine);
+      const pending = await page.evaluate(async clearing => {
+        const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+        const type = (selector: string, value: string) => {
+          const field = window.findYP<HTMLInputElement>(selector)[0];
+          field.value = value;
+          field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        };
+        Object.assign(window.findYP("yp-structured-question-edit")[0], { debounceTimeMs: 30000 });
+        type("#name", "Safer streets");
+        type("#structuredQuestion_0", "Old square");
+        const user = window.appUser, fingerprint = user.getBrowserFingerprintData;
+        user.getBrowserFingerprintData = async prefix => {
+          if (prefix === "point") type("#structuredQuestion_0", clearing ? "" : "New crossing");
+          return fingerprint.call(user, prefix);
+        };
+        try {
+          await editor.customSubmit();
+          return window.appGlobals.offline.pending();
+        } finally {
+          user.getBrowserFingerprintData = fingerprint;
+        }
+      }, clearing);
+      if (clearing) {
+        assert.equal(pending.length, 0);
+        await waitFor(page, ".validationMessage");
+        assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /Where/);
+        assert.equal(new URL(page.url()).pathname, "/group/1/new_post");
+      } else {
+        assert.equal(pending.length, 1);
+        const fields = new URLSearchParams(pending[0].body);
+        if (legacy) {
+          assert.equal(fields.get("description"), "Where?\nNew crossing");
+          assert.equal(fields.get("structuredAnswers"), "New crossing");
+        } else {
+          assert.deepEqual(JSON.parse(fields.get("structuredAnswersJson")!), [{ uniqueId: "where", value: "New crossing" }]);
+        }
+      }
+    } finally {
+      await page.setOfflineMode(false);
+    }
+  });
+}
+
 test("a password detail stays in the live idea while offline and is sent only on online retry", async t => {
   const { state, page, go } = await fixture(t);
   state.userId = 7;
@@ -1512,6 +1590,37 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   ]), [1, 2]);
 });
 
+for (const change of ["account", "group"]) {
+  test(`online arguments keep the draft when the ${change} changes before the write`, async t => {
+    const { page, state, go } = await fixture(t, 1280, 920);
+    state.userId = 7;
+    state.posts[0].counter_points = 0;
+    await go("/post/41", "#up_point");
+    await signedIn(page);
+    const draft = "More time to cross safely";
+    await page.evaluate(text => {
+      const field = window.findYP<HTMLInputElement>("#up_point")[0];
+      field.value = text;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }, draft);
+    if (change === "account") state.userId = 8;
+    else state.posts[0].group_id = 2;
+    const attempted = page.waitForResponse(res => res.url().endsWith("/points/1") && res.request().method() === "POST");
+    await click(page, ".submitButton[is-up]", "yp-post-points");
+    const response = await attempted;
+    assert.equal(response.status(), change === "account" ? 412 : 409);
+    assert.equal(state.posts[0].counter_points, 0);
+    await page.waitForFunction(() => !window.findYP<YpPostPoints>("yp-post-points")[0].addPointDisabled);
+    assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#up_point")[0].value), draft);
+    state.userId = 7;
+    state.posts[0].group_id = 1;
+    await click(page, ".submitButton[is-up]", "yp-post-points");
+    await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 1);
+    assert.equal(state.posts[0].counter_points, 1);
+    assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#up_point")[0].value), "");
+  });
+}
+
 test("an argument confirmed after returning to the group is reconciled on the cached post", async t => {
   const { page, state, go } = await fixture(t, 1280, 920);
   state.userId = 7;
@@ -1528,7 +1637,7 @@ test("an argument confirmed after returning to the group is reconciled on the ca
     field.dispatchEvent(new InputEvent("input", { bubbles: true }));
     window.findYP<HTMLInputElement>("#down_point")[0].value = "Keep this counterargument";
   }, draft);
-  const path = "/api/points/1";
+  const path = "/api/pending/points/1";
   const hold = Promise.withResolvers<void>();
   state.holdResponses.set(path, hold.promise);
   const result = page.waitForResponse(res => new URL(res.url()).pathname === path);
@@ -2437,7 +2546,7 @@ test("a typed argument waits for its recording and can still cancel or submit it
   Object.assign(state.group.configuration, { allowPointAudioUploads: true, allowPointVideoUploads: true });
   await go("/post/41", "#up_point");
   await signedIn(page);
-  const writes = () => state.requests.filter(row => row.method === "POST" && row.url === "/api/points/1");
+  const writes = () => state.requests.filter(row => row.method === "POST" && row.url === "/api/pending/points/1");
   for (const kind of ["video", "audio"]) {
     const host = "#" + kind + "FileUploadUp";
     const hold = Promise.withResolvers<void>();

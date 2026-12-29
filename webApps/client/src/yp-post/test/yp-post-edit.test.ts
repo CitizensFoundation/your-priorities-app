@@ -116,7 +116,7 @@ describe('YpPostEdit', () => {
     }
   });
 
-  it('releases the author vote after failed checks and form writes without locking edits or unlimited groups', async () => {
+  it('reserves every new online author vote, releases failures and leaves edits unlocked', async () => {
     const group = YpTestHelpers.getGroup();
     group.configuration.maxNumberOfGroupVotes = "1";
     element.group = group;
@@ -157,7 +157,7 @@ describe('YpPostEdit', () => {
       element.new = true;
       group.configuration.maxNumberOfGroupVotes = "0";
       await element.submit(false);
-      expect(reservations).to.eql([true, true, false, false]);
+      expect(reservations).to.eql([true, true, false, true]);
 
       group.configuration.maxNumberOfGroupVotes = 1;
       api.isloggedin = async () => {

@@ -1882,7 +1882,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
     const owner = user.user.id;
     const post = this.post;
-    const current = () => post === this.post && owner === window.appUser.user?.id;
+    const { id: postId, group_id: groupId } = post;
+    const current = () => post === this.post && post.id === postId &&
+      post.group_id === groupId && owner === window.appUser.user?.id;
     const error = (key: string) => {
       if (this.isConnected) this.fireGlobal("yp-open-toast", { text: this.t(key) });
     };
@@ -1896,13 +1898,13 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       if (!this.isConnected || !current() || this.uploadInProgress(composer) ||
           this[`uploadedVideo${composer}Id`] !== videoId || this[`uploadedAudio${composer}Id`] !== audioId) return;
       const body = {
-        postId: post.id, content, value, ...fingerprint,
+        postId, content, value, ...fingerprint,
         videoId, audioId, appLanguage: this.language,
       };
       if (!navigator.onLine) {
         const saved = window.appGlobals.offline.save({
-          kind: "point", targetId: post.group_id, method: "POST",
-          groupName: post.Group?.id === post.group_id ? post.Group.name : undefined,
+          kind: "point", targetId: groupId, method: "POST",
+          groupName: post.Group?.id === groupId ? post.Group.name : undefined,
           body: JSON.stringify(body), summary: [post.name, content].filter(Boolean).join(" · "),
         }, owner);
         if (!saved) {
@@ -1913,10 +1915,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
         return;
       }
-      const point = await window.serverApi.addPoint(post.group_id, body);
+      const point = await window.serverApi.addPoint(groupId, body, owner);
       if (!current()) return;
       if (!point?.id || point.error || point.isError ||
-          (point.post_id != null && Number(point.post_id) !== post.id) ||
+          (point.post_id != null && Number(point.post_id) !== postId) ||
+          (point.group_id != null && Number(point.group_id) !== groupId) ||
           (point.user_id != null && Number(point.user_id) !== owner)) {
         error("submissionFailed");
         return;

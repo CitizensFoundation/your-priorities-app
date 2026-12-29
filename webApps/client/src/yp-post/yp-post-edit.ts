@@ -18,7 +18,7 @@ import "../common/yp-image.js";
 import { LazyViews } from "../common/LazyViews.js";
 import "../common/yp-emoji-selector.js";
 
-import { claimVote, groupVoteLimit, type PendingVoteChange, registerAuthorEndorsement, votePending } from "./endorsement.js";
+import { claimVote, type PendingVoteChange, registerAuthorEndorsement, votePending } from "./endorsement.js";
 import { checkIdeaSubmission, withOnlineGroupVote } from "../yp-app/YpOffline.js";
 import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
@@ -165,7 +165,9 @@ export class YpPostEdit extends YpEditBase {
   }
 
   private get needsAuthorVote() {
-    return this.new && navigator.onLine && groupVoteLimit(this.group?.configuration?.maxNumberOfGroupVotes) !== 0;
+    // Creation always credits the author. The group may have gained a
+    // limit since this editor was opened, even if its cached limit is zero.
+    return this.new && navigator.onLine;
   }
 
   private get saveDisabled() {
@@ -1371,13 +1373,22 @@ export class YpPostEdit extends YpEditBase {
       await this._populateFraudDetectionInputs();
       await this.updateComplete;
       const form = this.$$("#form") as YpForm;
-      if (this.activeUploads > 0 || !this.isConnected || !ownerId || window.appUser.user?.id !== ownerId ||
-          this.new !== creating || id !== (creating ? this.group?.id : this.post?.id)) {
+      const current = () => this.activeUploads === 0 && this.isConnected && this.formElement === form &&
+        window.appUser.user?.id === ownerId && this.new === creating &&
+        id === (creating ? this.group?.id : this.post?.id);
+      if (!ownerId || !current()) {
         this.submitDisabled = false;
         return;
       }
-      const saveOffline = !navigator.onLine && this.new && this.group &&
-        !this.uploadedAudioId && !this.uploadedVideoId && !this.hasPasswordQuestions;
+      const canSaveOffline = () => !navigator.onLine && creating && !this.uploadedAudioId &&
+        !this.uploadedVideoId && !this.hasPasswordQuestions;
+      const saveOffline = canSaveOffline();
+      // A draft can change during fingerprint lookup. Rebuild the encoded
+      // answers from the live editors and recheck ownership before storage.
+      if (saveOffline && (!await this.prepareStructuredAnswers() || !current() || !canSaveOffline())) {
+        this.submitDisabled = false;
+        return;
+      }
       if ((validate || saveOffline) && !form.validate()) {
         this.fire("yp-form-invalid");
         return;
