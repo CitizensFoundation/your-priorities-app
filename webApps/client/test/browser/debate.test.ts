@@ -62,6 +62,27 @@ function mediaHidden(el: YpPostPoints, side: string) {
     el.$$("#" + kind + "FileUpload" + side)!.closest<HTMLElement>(".uploadSection")!.hidden);
 }
 
+it("rebuilds a cached desktop debate as a mobile list without fetching the points again", async () => {
+  let reads = 0;
+  window.serverApi.getPoints = async () => {
+    reads++;
+    return { points: [newPoint(41, 1), newPoint(42, -1), newPoint(43, 1)], count: 3 };
+  };
+  const el = await debate(true);
+  const parent = el.parentElement!;
+  // A desktop snapshot has no combined mobile list.
+  el.points = undefined;
+  await el.updateComplete;
+  const up = el.upPoints!, down = el.downPoints!;
+  el.remove();
+  parent.appendChild(el);
+  el.wide = false;
+  await el.updateComplete;
+  expect(el.points).to.eql([up[0], down[0], up[1]]);
+  expect(el.$$("#listMobile")).to.exist;
+  expect(reads).to.equal(1);
+});
+
 describe("independent argument composers", () => {
   for (const side of ["Up", "Down", "Mobile"] as const) {
     it(`restores both recording controls after clearing or submitting ${side} text`, async () => {

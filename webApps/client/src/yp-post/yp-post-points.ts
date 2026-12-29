@@ -190,6 +190,13 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     else return "";
   }
 
+  protected override willUpdate(changed: Map<string | number | symbol, unknown>) {
+    super.willUpdate(changed);
+    // The media query also runs on reconnect, after a cached page may have
+    // missed the viewport change. Build the right lists before rendering.
+    if (changed.has("wide") && this.storedPoints) this._processStoredPoints();
+  }
+
   override updated(changedProperties: Map<string | number | symbol, unknown>) {
     super.updated(changedProperties);
 
@@ -1140,7 +1147,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (isAndroid) {
       this.isAndroid = true;
     }
-    window.addEventListener("resize", this._processStoredPoints.bind(this), { signal: this.connectionSignal });
     this.addListener("yp-point-deleted", this._pointDeleted);
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);

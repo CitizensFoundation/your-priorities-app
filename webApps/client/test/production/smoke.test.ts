@@ -1969,6 +1969,32 @@ for (const kind of ["post", "point"] as const) {
   });
 }
 
+test("a cached desktop debate restores its arguments on a phone viewport", async t => {
+  const { page, state, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  await page.evaluate(async () => {
+    for (const value of [1, -1]) {
+      await window.serverApi.addPoint(1, { postId: 41, value, content: value === 1 ? "More shade" : "Less sun" }, 7);
+    }
+  });
+  await click(page, "#mainArea");
+  await waitFor(page, "#up_point");
+  const debate = await page.evaluateHandle(() => window.findYP<YpPostPoints>("yp-post-points")[0]);
+  await page.waitForFunction(el => el.wide && el.totalCount === 2, {}, debate);
+  const reads = () => state.requests.filter(row => row.url.startsWith("/api/posts/41/points")).length;
+  const before = reads();
+  await page.goBack();
+  await page.waitForFunction(el => !el.isConnected && !!window.findYP("yp-posts-list").length, {}, debate);
+  await page.setViewport({ width: 390, height: 844 });
+  await click(page, "#mainArea");
+  await page.waitForFunction(el => el.isConnected && !el.wide && el.points?.length === 2, {}, debate);
+  assert.deepEqual(await debate.evaluate(el => el.points?.map(point => point.latestContent)), ["More shade", "Less sun"]);
+  assert.equal(reads(), before);
+  await debate.dispose();
+});
+
 test("sending a queued argument from the group updates the cached debate on return", async t => {
   const { page, state, go } = await fixture(t, 1280, 920);
   state.userId = 7;
