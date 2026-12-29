@@ -112,6 +112,51 @@ describe("external login verification", () => {
     }
   });
 
+  it("discards abandoned actions and only consumes the latest request once", () => {
+    const dialogs = window.appDialogs;
+    const dismiss: (() => void)[] = [];
+    const calls: string[] = [];
+    const point = { generatePointQualityFromLogin: (value: number) => calls.push("quality " + value) };
+    try {
+      window.appDialogs = {
+        getDialogAsync(name: string, _open: unknown, onDismiss: () => void) {
+          if (name === "userLogin") dismiss.push(onDismiss);
+          else calls.push(name);
+        },
+      } as unknown as typeof window.appDialogs;
+      app.openUserlogin = YpAppUser.prototype.openUserlogin;
+      app.loginForPointQuality(point as unknown as HTMLElement, { value: 1 });
+      dismiss[0]();
+      app._checkLoginForParameters();
+      expect(calls).to.eql([]);
+      app.loginForNewPost(1, undefined);
+      app.loginForNewPost(1, undefined);
+      dismiss[1]();
+      expect(app.loginForNewPostGroupId).to.equal(1);
+      dismiss[2]();
+      expect(app.loginForNewPostGroupId).to.equal(null);
+
+      app.loginFor401(() => calls.push("retry"));
+      app.loginForPointQuality(point as unknown as HTMLElement, { value: -1 });
+      dismiss[3]();
+      app._checkLoginForParameters();
+      app._checkLoginForParameters();
+      expect(calls).to.eql(["quality -1"]);
+
+      app.loginForNotificationSettings();
+      app.openUserlogin();
+      dismiss[5]();
+      app._checkLoginForParameters();
+      expect(calls).to.eql(["quality -1"]);
+      app.loginFor401(() => calls.push("retry"));
+      app._checkLoginForParameters();
+      app._checkLoginForParameters();
+      expect(calls).to.eql(["quality -1", "retry"]);
+    } finally {
+      window.appDialogs = dialogs;
+    }
+  });
+
   it("opens missing email and SAML confirmation with the right field and mode", async () => {
     const dialogs = window.appDialogs;
     const shown: [boolean, string][] = [];

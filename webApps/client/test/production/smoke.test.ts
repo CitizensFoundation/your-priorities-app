@@ -383,6 +383,40 @@ for (const action of ["dismiss", "retry"]) {
   });
 }
 
+for (const action of ["helpfulness", "new idea"]) {
+  test(`dismissing a failed login download cancels the ${action} request before a later sign-in`, async t => {
+    const { page, state, go, origin } = await fixture(t);
+    state.failAssets.add(featurePath("yp-login"));
+    if (action === "helpfulness") {
+      state.userId = 8;
+      const result = await fetch(origin + "/api/points/1", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ postId: 41, value: 1, content: "A safer crossing for everyone." }),
+      });
+      assert.equal(result.status, 200);
+      state.userId = 0;
+      await go("/post/41", ".point-up-vote-icon");
+    } else {
+      await go("/group/1", ".up-vote-icon");
+    }
+    await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    if (action === "helpfulness") await click(page, ".point-up-vote-icon");
+    else await page.evaluate(() => window.appUser.loginForNewPost(1, undefined));
+    await waitFor(page, ".retryFeature");
+    await click(page, ".loadActions md-text-button:not(.retryFeature)");
+    await page.waitForFunction(() => !window.findYP(".retryFeature").length);
+    state.failAssets.clear();
+    await page.evaluate(() => window.appUser.openUserlogin());
+    await waitFor(page, "#loginDialog[open]");
+    state.userId = 7;
+    await page.evaluate(() => window.appUser.loginFromSaml());
+    await signedIn(page);
+    await settle(page);
+    assert.equal(state.requests.filter(row => row.url.endsWith("/pointQuality")).length, 0);
+    assert.equal(new URL(page.url()).pathname, action === "helpfulness" ? "/post/41" : "/group/1");
+  });
+}
+
 for (const failure of [false, true]) {
   test(`Share cancels a vote when it replaces a ${failure ? "failed" : "pending"} login download`, async t => {
     const { page, state, go } = await fixture(t);

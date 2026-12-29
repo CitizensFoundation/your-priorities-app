@@ -251,6 +251,7 @@ export class YpAppUser extends YpCodeBase {
     email: string,
     collectionConfiguration: object | undefined
   ) {
+    this.cancelLoginActions();
     this.loginForAcceptInviteParams = { editDialog: editDialog, token: token };
     this.openUserlogin(email, collectionConfiguration);
   }
@@ -261,6 +262,7 @@ export class YpAppUser extends YpCodeBase {
     params: object,
     refreshFunction: Function
   ) {
+    this.cancelLoginActions();
     this.loginForEditParams = {
       editDialog: editDialog,
       newOrUpdate: newOrUpdate,
@@ -274,6 +276,7 @@ export class YpAppUser extends YpCodeBase {
     postPointsElement: HTMLElement,
     params: { value: number; content: string }
   ) {
+    this.cancelLoginActions();
     this.loginForNewPointParams = {
       postPointsElement: postPointsElement,
       params: params,
@@ -282,7 +285,7 @@ export class YpAppUser extends YpCodeBase {
   }
 
   loginForEndorse(post: YpPostData, value: number) {
-    this.cancelLoginEndorsement();
+    this.cancelLoginActions();
     const route = location.href;
     this.loginForEndorseParams = { postId: post.id, groupId: post.group_id, route, value };
     this.endorsementNavigation = new AbortController();
@@ -338,6 +341,7 @@ export class YpAppUser extends YpCodeBase {
 
   loginForRatings(postActionElement: YpPostRatingsInfo) {
     if (!postActionElement.post) return;
+    this.cancelLoginActions();
     this.loginForRatingsParams = { postActionElement, postId: postActionElement.post.id, route: location.href };
     this.openUserlogin();
   }
@@ -346,6 +350,7 @@ export class YpAppUser extends YpCodeBase {
     pointActionElement: HTMLElement,
     params: { value: number }
   ) {
+    this.cancelLoginActions();
     this.loginForPointQualityParams = {
       pointActionElement: pointActionElement,
       params: params,
@@ -357,6 +362,7 @@ export class YpAppUser extends YpCodeBase {
     membershipActionElement: HTMLElement,
     params: { value: string; content: string }
   ) {
+    this.cancelLoginActions();
     this.loginForMembershipParams = {
       membershipActionElement: membershipActionElement,
       params: params,
@@ -365,18 +371,37 @@ export class YpAppUser extends YpCodeBase {
   }
 
   loginFor401(refreshFunction: Function | undefined) {
+    this.cancelLoginActions();
     this.loginFor401refreshFunction = refreshFunction;
     this.openUserlogin();
   }
 
   loginForNewPost(groupId: number, configuration: YpGroupConfiguration | undefined) {
+    this.cancelLoginActions();
     this.loginForNewPostGroupId = groupId;
     this.openUserlogin(undefined, configuration);
   }
 
   loginForNotificationSettings() {
+    this.cancelLoginActions();
     this.loginForNotificationSettingsParams = true;
     this.openUserlogin();
+  }
+
+  private loginRequest?: symbol;
+
+  private cancelLoginActions() {
+    this.loginRequest = undefined;
+    this.cancelLoginEndorsement();
+    this.loginForAcceptInviteParams = null;
+    this.loginForEditParams = null;
+    this.loginForNewPointParams = null;
+    this.loginForRatingsParams = null;
+    this.loginForPointQualityParams = null;
+    this.loginForMembershipParams = null;
+    this.loginFor401refreshFunction = undefined;
+    this.loginForNewPostGroupId = null;
+    this.loginForNotificationSettingsParams = false;
   }
 
   openUserlogin(
@@ -384,21 +409,22 @@ export class YpAppUser extends YpCodeBase {
     collectionConfiguration: object | undefined = undefined,
     redirectToURL: string | undefined = undefined
   ) {
-    if (!window.appDialogs) {
-      this.addGlobalListener(
-        "yp-app-dialogs-ready",
-        () => this.openUserlogin(email, collectionConfiguration, redirectToURL)
-      );
-    } else {
-      const endorsement = this.loginForEndorseParams;
+    // A direct sign-in can also supersede a request with a deferred action.
+    if (this.loginRequest) this.cancelLoginActions();
+    const request = this.loginRequest = Symbol();
+    const cancel = () => {
+      if (request === this.loginRequest) this.cancelLoginActions();
+    };
+    const open = () => {
+      if (request !== this.loginRequest) return;
       window.appDialogs.getDialogAsync("userLogin", (dialog: YpLogin) => {
-        dialog.setup(this._handleLogin.bind(this), window.appGlobals.domain!);
+        if (request !== this.loginRequest) return;
+        dialog.setup(this._handleLogin.bind(this), window.appGlobals.domain!, cancel);
         dialog.openDialog(redirectToURL, email, collectionConfiguration);
-      }, () => {
-        // The login component never mounted, so its close handler cannot run.
-        if (endorsement && this.loginForEndorseParams === endorsement) this.cancelLoginEndorsement();
-      });
-    }
+      }, cancel);
+    };
+    if (window.appDialogs) open();
+    else document.addEventListener("yp-app-dialogs-ready", open, { once: true });
   }
 
   autoAnonymousLogin() {
@@ -458,16 +484,16 @@ export class YpAppUser extends YpCodeBase {
   }
 
   _checkLoginForParameters() {
-    //TODO: Get working again
+    this.loginRequest = undefined;
     if (this.loginForEditParams) {
       const loginParams = this.loginForEditParams;
+      this.loginForEditParams = null;
       // TODO: Remove any
       window.appDialogs.getDialogAsync(
         loginParams.editDialog as any,
         (dialog: any) => {
           dialog.setup(null, true, loginParams.refreshFunction);
           dialog.open("new", loginParams.params);
-          this.loginForEditParams = null;
         }
       );
     } else if (this.loginForNewPointParams) {
@@ -482,10 +508,10 @@ export class YpAppUser extends YpCodeBase {
       ratingsParams.postActionElement.openRatingsDialog(ratingsParams);
     } else if (this.loginForPointQualityParams) {
       const pointQualityParams = this.loginForPointQualityParams;
+      this.loginForPointQualityParams = null;
       (
         pointQualityParams.pointActionElement as YpPointActions
       ).generatePointQualityFromLogin(pointQualityParams.params.value);
-      this.loginForPointQualityParams = null;
     } else if (this.loginForMembershipParams) {
       const membershipParams = this.loginForMembershipParams;
       //(membershipParams.membershipActionElement as YpMemberships).generateMembershipFromLogin(membershipParams.params.value);
@@ -496,15 +522,18 @@ export class YpAppUser extends YpCodeBase {
       YpNavHelpers.redirectTo(`/group/${groupId}/new_post`);
     } else if (this.loginForAcceptInviteParams) {
       const acceptInviteParams = this.loginForAcceptInviteParams;
+      this.loginForAcceptInviteParams = null;
       // TODO: Remove any
       window.appDialogs.getDialogAsync("acceptInvite", (dialog: any) => {
         dialog.reOpen(acceptInviteParams.token);
         dialog.afterLogin(acceptInviteParams.token);
-        this.loginForAcceptInviteParams = null;
       });
     } else if (this.loginFor401refreshFunction) {
-      this.loginFor401refreshFunction();
+      const refresh = this.loginFor401refreshFunction;
+      this.loginFor401refreshFunction = undefined;
+      refresh.call(this);
     } else if (this.loginForNotificationSettingsParams) {
+      this.loginForNotificationSettingsParams = false;
       this.openNotificationSettings();
     }
   }
@@ -562,7 +591,7 @@ export class YpAppUser extends YpCodeBase {
   }
 
   removeUserSession() {
-    if (this.user) this.cancelLoginEndorsement();
+    if (this.user) this.cancelLoginActions();
     this.loginCheckToken += 1;
     this.sessionUnset("user");
     this.user = null;

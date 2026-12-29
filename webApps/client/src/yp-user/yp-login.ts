@@ -139,6 +139,7 @@ export class YpLogin extends YpBaseElement {
   registrationPasswordErrorMessage: string | undefined;
 
   onLoginFunction: Function | undefined;
+  private cancelLoginRequest?: () => void;
 
   isSending = false;
 
@@ -148,7 +149,7 @@ export class YpLogin extends YpBaseElement {
 
   _logingDialogClose() {
     // A provider can finish verification before the scheduled reload.
-    window.appUser.cancelLoginEndorsement();
+    this.cancelLoginRequest?.();
     if (this.reloadPageOnDialogClose) {
       setTimeout(() => {
         window.location.reload();
@@ -1742,8 +1743,9 @@ export class YpLogin extends YpBaseElement {
     }
   }
 
-  setup(onLoginFunction: Function, domain: YpDomainData) {
+  setup(onLoginFunction: Function, domain: YpDomainData, onCancel?: () => void) {
     this.onLoginFunction = onLoginFunction;
+    this.cancelLoginRequest = onCancel;
     if (domain) {
       this.domain = domain;
     }
