@@ -786,6 +786,116 @@ describe("offline review", () => {
     expect(urls).to.eql(["/api/pending/posts/8", "/api/pending/posts/8"]);
   });
 
+  for (const kind of ["post", "point", "vote"] as const) {
+    it(`confirms a ${kind} exactly once when IndexedDB fails after delivery`, async () => {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+      window.serverApi.isloggedin = async () => user();
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      await offline.save(kind === "vote" ? { ...pending, groupId: 8 } : {
+        kind, targetId: 8, method: "POST", summary: "Keep",
+        body: kind === "post" ? "name=Keep" : JSON.stringify({ postId: 43, value: 1, content: "Keep" }),
+      }, account);
+      const [item] = offline.pending();
+      const open = indexedDB.open;
+      let writes = 0;
+      let attempt!: YpPendingSubmission;
+      window.fetch = async () => {
+        writes++;
+        attempt = offline.pending()[0];
+        indexedDB.open = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+        return Response.json(kind === "vote" ? vote() : kind === "point"
+          ? { id: 312, post_id: 43, group_id: 8 }
+          : { id: 61, group_id: 8, newEndorsement: vote(61).endorsement });
+      };
+      try {
+        expect(await offline.send(item)).to.equal("sent");
+      } finally {
+        indexedDB.open = open;
+      }
+      expect(offline.pending()).to.be.empty;
+      const other = new YpOffline();
+      other.showToast = () => {};
+      expect(other.pending()).to.be.empty;
+      expect(await other.send(attempt)).to.equal("changed");
+      expect(writes).to.equal(1);
+      if (kind === "point") expect(offline.lastSentPointId(43)).to.equal(312);
+      else expect(window.appUser.endorsementPostsIndex[kind === "post" ? 61 : 43].value).to.equal(1);
+    });
+  }
+
+  it("retires a confirmed idea even if local storage refuses removal", async () => {
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({});
+    await offline.save({ kind: "post", targetId: 8, method: "POST", body: "name=Keep", summary: "Keep" }, account);
+    const [item] = offline.pending();
+    let attempt!: YpPendingSubmission;
+    let writes = 0;
+    window.fetch = async () => {
+      writes++;
+      attempt = offline.pending()[0];
+      return Response.json({ id: 61, group_id: 8, newEndorsement: vote(61).endorsement });
+    };
+    const remove = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (key === item.key) throw new DOMException("Read-only storage", "SecurityError");
+      return remove.call(this, key);
+    };
+    try {
+      expect(await offline.send(item)).to.equal("sent");
+    } finally {
+      Storage.prototype.removeItem = remove;
+    }
+    expect(offline.pending()).to.be.empty;
+    expect(localStorage.getItem(item.key)).not.to.contain("name=Keep");
+    expect(await offline.send(attempt)).to.equal("changed");
+    expect(writes).to.equal(1);
+    expect(window.appUser.endorsementPostsIndex[61].value).to.equal(1);
+  });
+
+  it("keeps a newer vote if the original confirmation has to bypass failed IndexedDB cleanup", async () => {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+    await offline.save({ ...pending, groupId: 8 }, account);
+    const [item] = offline.pending();
+    const next = { ...item, revision: "replacement", body: JSON.stringify({ post_id: 43, value: -1 }) };
+    const open = indexedDB.open;
+    window.fetch = async () => {
+      localStorage.setItem(item.key, JSON.stringify(next));
+      indexedDB.open = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+      return Response.json(vote());
+    };
+    try {
+      expect(await offline.send(item)).to.equal("sent");
+    } finally {
+      indexedDB.open = open;
+    }
+    expect(offline.pending()).to.eql([next]);
+    expect(window.appUser.endorsementPostsIndex[43].value).to.equal(1);
+  });
+
+  it("releases a failed no-lock claim before the next explicit review", async () => {
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({});
+    const other = new YpOffline();
+    other.showToast = () => {};
+    await offline.save({ kind: "point", targetId: 8, method: "POST", summary: "Try again",
+      body: JSON.stringify({ postId: 43, value: 1, content: "Try again" }) }, account);
+    let reply!: (response: Response) => void;
+    window.fetch = () => new Promise(resolve => { reply = resolve; });
+    const sending = offline.send(offline.pending()[0]);
+    await waitUntil(() => !!reply);
+    const [attempt] = other.pending();
+    expect(attempt.status).to.equal("unconfirmed");
+    expect(await other.send(attempt)).to.equal("changed");
+    reply(new Response(null, { status: 503 }));
+    expect(await sending).to.equal("failed");
+    window.fetch = async () => Response.json({ id: 76, post_id: 43, group_id: 8 });
+    expect(await other.send(attempt)).to.equal("sent");
+    expect(offline.pending()).to.be.empty;
+  });
+
   it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
     const summary = "Safer crossing";
     for (const targetId of [8, 9]) {

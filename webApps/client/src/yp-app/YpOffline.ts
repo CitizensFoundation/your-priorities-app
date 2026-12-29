@@ -117,11 +117,9 @@ async function sendWithoutLocks(item: YpPendingSubmission, send: (id: string) =>
   }
 }
 
-// Without Web Locks, serialize the localStorage check and replacement in a
-// read/write transaction. A second tab may still see stale localStorage, so
-// remember recently consumed revisions in the same transaction. Only tokens
-// go into IndexedDB. Never hold the transaction across a network request.
-function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission, next?: YpPendingSubmission) {
+// Both revision claims and delivery receipts must be visible to the next
+// tab before we release the send. Store tokens only, never the draft body.
+function editDraftStore(key: string, edit: (value: unknown, store: IDBObjectStore) => boolean) {
   return new Promise<boolean>((resolve, reject) => {
     const request = indexedDB.open(prefix + "edits", 1);
     request.onupgradeneeded = () => request.result.createObjectStore("votes");
@@ -131,21 +129,13 @@ function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission,
       try {
         const transaction = db.transaction("votes", "readwrite");
         const store = transaction.objectStore("votes");
-        const read = store.get("recent");
+        const read = store.get(key);
         let changed = false;
         transaction.oncomplete = () => resolve(changed);
         transaction.onabort = () => reject(transaction.error);
         read.onsuccess = () => {
           try {
-            const recent: string[] = read.result ?? [];
-            const token = previous && draftToken(previous);
-            if (token && recent.includes(token)) return;
-            changed = edit();
-            if (changed && token) {
-              // A definite server rejection can restore a reviewed revision.
-              const restored = next && draftToken(next);
-              store.put([token, ...recent.filter(id => id !== restored)].slice(0, 128), "recent");
-            }
+            changed = edit(read.result, store);
           } catch (error) {
             transaction.abort();
             reject(error);
@@ -160,6 +150,23 @@ function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission,
   });
 }
 
+// Other tabs can see stale localStorage. Compare and replace the reviewed
+// revision in one serialized turn, recording which tokens have been spent.
+function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission, next?: YpPendingSubmission) {
+  return editDraftStore("recent", (value, store) => {
+    const recent: string[] = Array.isArray(value) ? value : [];
+    const token = previous && draftToken(previous);
+    if (token && recent.includes(token)) return false;
+    if (!edit()) return false;
+    if (token) {
+      // A definite server rejection can restore a reviewed revision.
+      const restored = next && draftToken(next);
+      store.put([token, ...recent.filter(id => id !== restored)].slice(0, 128), "recent");
+    }
+    return true;
+  });
+}
+
 function replaceDraft(item: YpPendingSubmission, next?: YpPendingSubmission, allowed?: () => boolean) {
   const edit = () => {
     if ((allowed && !allowed()) || localStorage.getItem(item.key) !== JSON.stringify(item)) return false;
@@ -168,6 +175,81 @@ function replaceDraft(item: YpPendingSubmission, next?: YpPendingSubmission, all
     return true;
   };
   return navigator.locks ? edit() : serializeDraftEdit(edit, item, next);
+}
+
+// Once delivery is confirmed, a cleanup failure must never invite a retry.
+// Keep only a receipt when the saved draft cannot be removed or retired.
+const confirmedDrafts = new Set<string>();
+
+function alreadyConfirmed(item: YpPendingSubmission) {
+  if (item.status !== "unconfirmed" || !item.revision) return false;
+  if (confirmedDrafts.has(item.revision)) return true;
+  try {
+    return sessionStorage.getItem(prefix + "sent-" + item.revision) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function receivedConfirmation(token: string) {
+  if (confirmedDrafts.has(token)) return;
+  confirmedDrafts.add(token);
+  document.dispatchEvent(new CustomEvent("yp-pending-changed"));
+}
+
+function deliveryChannel() {
+  try {
+    const channel = new BroadcastChannel(prefix + "delivered");
+    channel.onmessage = event => {
+      if (typeof event.data === "string") receivedConfirmation(event.data);
+    };
+    return channel;
+  } catch {
+    return undefined;
+  }
+}
+
+const deliveries = deliveryChannel();
+
+// An unconfirmed draft can survive a failed removal. Check when displaying
+// it and again under the send reservation, including in a newly opened tab.
+async function checkDelivery(item: YpPendingSubmission) {
+  if (item.status !== "unconfirmed" || !item.revision) return false;
+  if (alreadyConfirmed(item)) return true;
+  const token = item.revision;
+  const delivered = await editDraftStore("sent-" + token, value => value === true).catch(() => false);
+  if (delivered) receivedConfirmation(token);
+  return delivered || alreadyConfirmed(item);
+}
+
+async function forgetConfirmed(attempt: YpPendingSubmission) {
+  try {
+    await replaceDraft(attempt);
+    return;
+  } catch {
+    // IndexedDB may have become unavailable during the request. A newer
+    // vote can reuse the same key, so check the exact record before removal.
+  }
+  try {
+    if (localStorage.getItem(attempt.key) !== JSON.stringify(attempt)) return;
+    try {
+      localStorage.removeItem(attempt.key);
+    } catch {
+      // If removal alone fails, retire the body and its sendable revision.
+      if (localStorage.getItem(attempt.key) === JSON.stringify(attempt)) localStorage.setItem(attempt.key, "{}");
+    }
+  } catch {
+    // When local storage is read-only, protect the current tab, other
+    // open tabs and later sessions before releasing the in-flight claim.
+    const token = draftToken(attempt);
+    confirmedDrafts.add(token);
+    try { deliveries?.postMessage(token); } catch { /* unavailable channel */ }
+    try { sessionStorage.setItem(prefix + "sent-" + token, "1"); } catch { /* private storage disabled */ }
+    await editDraftStore("sent-" + token, (_, store) => {
+      store.put(true, "sent-" + token);
+      return true;
+    }).catch(() => false);
+  }
 }
 
 export interface OnlineGroupVote {
@@ -264,6 +346,7 @@ export function checkVote(
 
 export class YpOffline extends YpCodeBase {
   private readonly sending = new Set<string>();
+  private readonly checkedDeliveries = new Set<string>();
   // Cached debates can miss confirmation events. Keep only an ID per post,
   // never the argument text or media.
   private readonly sentPointIds = new Map<number, number>();
@@ -296,8 +379,15 @@ export class YpOffline extends YpCodeBase {
       const raw = localStorage.getItem(key);
       if (!raw) return;
       const item: YpPendingSubmission = JSON.parse(raw);
-      if (item?.ownerId === ownerId && item.key === key && typeof item.summary === "string" &&
-          Number.isFinite(item.createdAt) && requestFor(item)) return item;
+      if (item?.ownerId === ownerId && item.key === key && !alreadyConfirmed(item) &&
+          typeof item.summary === "string" &&
+          Number.isFinite(item.createdAt) && requestFor(item)) {
+        if (item.status === "unconfirmed" && item.revision && !this.checkedDeliveries.has(item.revision)) {
+          this.checkedDeliveries.add(item.revision);
+          void checkDelivery(item);
+        }
+        return item;
+      }
     } catch {
       // A corrupt record or unavailable storage must not block other actions.
     }
@@ -381,7 +471,7 @@ export class YpOffline extends YpCodeBase {
   }
 
   async send(item: YpPendingSubmission): Promise<SendResult> {
-    if (this.sending.has(item.key)) return "changed";
+    if (this.sending.has(item.key) || alreadyConfirmed(item)) return "changed";
     // A limit may have been introduced since this vote was saved.
     const release = item.kind === "point" ? undefined :
       claimVote(item.ownerId, item.kind === "vote" ? item.targetId : undefined, destinationGroupId(item));
@@ -406,6 +496,7 @@ export class YpOffline extends YpCodeBase {
   private async sendReviewed(item: YpPendingSubmission, attemptId = revision()): Promise<SendResult> {
     const request = requestFor(item);
     if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
+    if (item.status === "unconfirmed" && await checkDelivery(item)) return "changed";
     const appUser = window.appUser;
     const account = appUser.user;
     const stale = (reviewed = item) => {
@@ -509,7 +600,7 @@ export class YpOffline extends YpCodeBase {
           Number(result.post_id) !== request.postId)) return "failed";
 
     // Another tab may have superseded this vote while the server was working.
-    await replaceDraft(attempt);
+    await forgetConfirmed(attempt);
     if (owner() === item.ownerId) {
       if (baseline) await confirmVote(result, baseline);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);

@@ -2307,6 +2307,65 @@ test("closing the sender without Web Locks leaves an interrupted argument availa
   assert.equal(writes().length, 1);
 });
 
+test("a confirmed idea stays out of review across tabs and reloads when local storage is read-only", async t => {
+  const { page, state, go, newPage, origin } = await fixture(t);
+  state.userId = 7;
+  await go("/domain/1", "yp-domain");
+  await signedIn(page);
+  const peer = await newPage();
+  await peer.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  await signedIn(peer);
+  const [status, remaining, attempt] = await page.evaluate(async () => {
+    const queue = window.appGlobals.offline;
+    await queue.save({ kind: "post", targetId: 1, method: "POST", summary: "Shade", body: "name=Shade" }, 7);
+    const [reviewed] = queue.pending();
+    const fetch = window.fetch;
+    const { setItem, removeItem } = Storage.prototype;
+    window.fetch = async (url, options) => {
+      const response = await fetch(url, options);
+      if (url === "/api/pending/posts/1") {
+        Storage.prototype.removeItem = function (key) {
+          if (this === localStorage && key === reviewed.key) throw new DOMException("Read-only", "SecurityError");
+          return removeItem.call(this, key);
+        };
+        Storage.prototype.setItem = function (key, value) {
+          if (this === localStorage && key === reviewed.key) throw new DOMException("Read-only", "SecurityError");
+          return setItem.call(this, key, value);
+        };
+      }
+      return response;
+    };
+    try {
+      const sent = await queue.send(reviewed);
+      return [sent, queue.pending().length, JSON.parse(localStorage.getItem(reviewed.key)!) as YpPendingSubmission] as const;
+    } finally {
+      window.fetch = fetch;
+      Storage.prototype.setItem = setItem;
+      Storage.prototype.removeItem = removeItem;
+    }
+  });
+  assert.deepEqual([status, remaining, attempt.status], ["sent", 0, "unconfirmed"]);
+  // An open peer receives the confirmation, and a fresh tab must also catch
+  // the receipt before sending even if it never received the broadcast.
+  await peer.waitForFunction(() => !window.appGlobals.offline.pending().length);
+  const fresh = await newPage();
+  await fresh.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  await signedIn(fresh);
+  for (const tab of [peer, fresh]) {
+    assert.deepEqual(await tab.evaluate(async item => {
+      const queue = window.appGlobals.offline;
+      return [await queue.send(item), queue.pending().length];
+    }, attempt), ["changed", 0]);
+  }
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await signedIn(page);
+  assert.deepEqual(await page.evaluate(async item => {
+    const queue = window.appGlobals.offline;
+    return [queue.pending().length, await queue.send(item)];
+  }, attempt), [0, "changed"]);
+  assert.equal(state.requests.filter(r => r.method === "POST" && r.url === "/api/pending/posts/1").length, 1);
+});
+
 test("two tabs reviewing the same uncertain vote make only one request per reviewed revision", async t => {
   const site = await fixture(t);
   const { page, state } = site;
