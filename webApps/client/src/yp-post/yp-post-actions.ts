@@ -639,7 +639,7 @@ export class YpPostActions extends YpBaseElement {
             return false;
           }
         }
-        const result = await window.serverApi.endorsePost(post.id, method, body);
+        const result = await window.serverApi.endorsePost(post.id, method, body, ownerId, groupId);
         if (user.user?.id !== ownerId) return false;
         if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
           if (current()) this.voteMessage = "voteFailed";

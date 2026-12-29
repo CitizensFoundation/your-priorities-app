@@ -1343,7 +1343,7 @@ export class YpPostEdit extends YpEditBase {
         // The lock and permission checks can outlast the answer debounce.
         // Read and validate the live editors again before serializing the form.
         if (!await this.prepareStructuredAnswers() || !active()) return false;
-        return form.submit();
+        return form.submit(undefined, ownerId);
       });
     } finally {
       release();
@@ -1388,7 +1388,9 @@ export class YpPostEdit extends YpEditBase {
       }
       const spinner = this.$$("#spinner") as Progress;
       spinner.hidden = false;
-      const sent = this.needsAuthorVote ? await this.submitWithAuthorVote(form, ownerId, id) : await form.submit();
+      const sent = this.needsAuthorVote
+        ? await this.submitWithAuthorVote(form, ownerId, id)
+        : await form.submit(undefined, creating ? ownerId : undefined);
       if (!sent) {
         this.submitDisabled = false;
         spinner.hidden = true;

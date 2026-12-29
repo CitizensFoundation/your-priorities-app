@@ -55,11 +55,22 @@ it("returns a positive form result only for a confirmed submission", async () =>
   form.querySelector("input")!.value = "A new idea";
   expect(await form.submit()).to.equal(false);
   form.querySelector("form")!.setAttribute("action", "/posts/5");
-  window.fetch = async () => Response.json({ message: "Missing post" });
+  const writes: Request[] = [];
+  window.fetch = async (url, init) => {
+    writes.push(new Request(new URL(String(url), location.href), init));
+    return Response.json(writes.length === 1 ? { message: "Missing post" } : { id: 99 });
+  };
   expect(await form.submit()).to.equal(false);
-  window.fetch = async () => Response.json({ id: 99 });
-  expect(await form.submit()).to.equal(true);
-  expect(events).to.eql(["yp-form-invalid", "yp-form-error", "yp-form-error", "yp-form-response"]);
+  expect(writes).to.have.length(0);
+  expect(await form.submit(undefined, 7)).to.equal(false);
+  expect(await form.submit(undefined, 7)).to.equal(true);
+  expect(writes).to.have.length(2);
+  for (const request of writes) {
+    expect(new URL(request.url).pathname).to.equal("/api/pending/posts/5");
+    expect(request.headers.get("X-YP-Pending-Owner")).to.equal("7");
+    expect(request.redirect).to.equal("error");
+  }
+  expect(events).to.eql(["yp-form-invalid", "yp-form-error", "yp-form-error", "yp-form-error", "yp-form-response"]);
 });
 
 class CommunitySaveProbe extends YpAdminConfigCommunity {

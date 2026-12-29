@@ -1,4 +1,5 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
+import { submissionHeaders } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
 import { claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
 
@@ -328,8 +329,7 @@ export class YpOffline extends YpCodeBase {
       headers: {
         Accept: "application/json",
         "Content-Type": request.type,
-        "X-YP-Pending-Owner": String(item.ownerId),
-        ...(request.postId && { "X-YP-Pending-Group": String(groupId) }),
+        ...submissionHeaders(item.ownerId, request.postId ? groupId : undefined),
       },
       body: item.body,
       redirect: "error",

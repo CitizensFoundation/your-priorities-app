@@ -468,7 +468,7 @@ for (const timing of ["before", "after"]) {
     await page.waitForFunction(() => window.findYP<YpPostActions>("yp-post-actions")
       .some(card => card.post.id === 41 && card.isEndorsed), { timeout: 5000 });
     assert.deepEqual(state.requests.filter(row => row.url.endsWith("/endorse"))
-      .map(row => [row.method, row.url, JSON.parse(row.body).value]), [["POST", "/api/posts/41/endorse", 1]]);
+      .map(row => [row.method, row.url, JSON.parse(row.body).value]), [["POST", "/api/pending/posts/41/endorse", 1]]);
   });
 }
 test("a slow email prompt survives the ratings and registration requests after external login", async t => {
@@ -1013,6 +1013,61 @@ async function ideaDrafts(t: TestContext) {
   return { ...site, draft, writes };
 }
 
+for (const action of ["idea", "endorse", "remove"]) {
+  test(`online ${action} stays bound to the original account when the cookie changes after verification`, async t => {
+    const { page, state, go } = await fixture(t, 1280, 920);
+    state.userId = 7;
+    Object.assign(state.group.configuration, { maxNumberOfGroupVotes: "1", hideNewPointOnNewIdea: true });
+    if (action === "remove") {
+      state.votes.set(41, { id: 7, post_id: 41, value: 1, user_id: 7, Post: { group_id: 1 } });
+    }
+    const idea = action === "idea";
+    await go(idea ? "/group/1/new_post" : "/group/1", idea ? "#description" : ".up-vote-icon");
+    await signedIn(page);
+    const before = [...state.votes];
+    const path = "/api/groups/1/configuration";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const checked = page.waitForResponse(res => res.url().endsWith("/isloggedin"));
+    const waiting = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    const sending = page.evaluate(async idea => {
+      if (idea) {
+        const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+        for (const [selector, value] of [["#name", "Safer roads"], ["#description", "Only for this account"]]) {
+          const field = editor.$$(selector) as HTMLInputElement;
+          field.value = value;
+          field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        }
+        await editor.customSubmit();
+      } else {
+        await window.findYP<YpPostActions>("yp-post-actions").find(el => !el.onlyShowDebate && el.post.id === 41)!
+          .generateEndorsement(1);
+      }
+    }, idea);
+    const write = page.waitForResponse(res => ["POST", "DELETE"].includes(res.request().method()) &&
+      (res.url().endsWith("/posts/1") || res.url().endsWith("/endorse")));
+    try {
+      await waiting;
+      assert.equal((await (await checked).json()).id, 7);
+      state.userId = 8;
+    } finally {
+      hold.resolve();
+    }
+    const response = await write;
+    await sending;
+    assert.equal(response.status(), 412);
+    assert.deepEqual([...state.votes], before);
+    assert.equal(state.posts.length, 3);
+    assert.equal(await page.evaluate(() => window.appUser.user?.id), 7);
+    if (idea) {
+      assert.equal(await page.evaluate(() => window.findYP<HTMLInputElement>("#description")[0].value), "Only for this account");
+      await waitFor(page, ".validationMessage");
+    } else {
+      assert.equal(await page.evaluate(() => window.appUser.endorsementPostsIndex[41]?.value), action === "remove" ? 1 : undefined);
+    }
+  });
+}
+
 test("the online idea editor respects the last vote after closing a pending send", async t => {
   const { page, state, writes } = await ideaDrafts(t);
   const path = "/api/pending/posts/1";
@@ -1048,7 +1103,7 @@ test("the online idea editor respects the last vote after closing a pending send
 
 test("an online idea reserves the last vote until the author's endorsement is confirmed", async t => {
   const { page, state, draft, writes } = await ideaDrafts(t);
-  const path = "/api/posts/1";
+  const path = "/api/pending/posts/1";
   const hold = Promise.withResolvers<void>();
   state.holdResponses.set(path, hold.promise);
   const sendPending = () => page.evaluate(item => window.appGlobals.offline.send(item), draft);
@@ -1069,7 +1124,7 @@ test("an online idea reserves the last vote until the author's endorsement is co
 
 test("leaving an online idea before confirmation keeps the last vote spent in the group", async t => {
   const { page, state, writes } = await ideaDrafts(t);
-  const path = "/api/posts/1";
+  const path = "/api/pending/posts/1";
   const hold = Promise.withResolvers<void>();
   state.holdResponses.set(path, hold.promise);
   const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
@@ -1135,7 +1190,7 @@ test("an idea waits for both its image and its document before saving", async t 
   const documentUpload = Promise.withResolvers<void>();
   state.holdResponses.set("/api/images", image.promise);
   state.holdResponses.set("/upload/attachment", documentUpload.promise);
-  const creations = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  const creations = () => state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST");
   const saveDisabled = () => page.evaluate(() => {
     const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
     return [...editor.shadowRoot!.querySelectorAll<HTMLButtonElement>(
@@ -1225,7 +1280,7 @@ for (const scenario of ["late edit", "cleared required answer", "legacy edit"]) 
       hold.resolve();
     }
     await saving;
-    const writes = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+    const writes = () => state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST");
     if (clearing) {
       assert.equal(writes().length, 0);
       await waitFor(page, ".validationMessage");
@@ -1258,7 +1313,7 @@ test("a password detail stays in the live idea while offline and is sent only on
   await signedIn(page);
   await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 1);
   await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
-  const writes = () => state.requests.filter(r => r.url === "/api/posts/1" && r.method === "POST");
+  const writes = () => state.requests.filter(r => r.url === "/api/pending/posts/1" && r.method === "POST");
   const secret = "private-test-answer";
   await page.setOfflineMode(true);
   try {
@@ -1983,7 +2038,7 @@ for (const ideaFirst of [true, false]) {
     });
     await page.bringToFront();
     const postPath = "/api/pending/posts/1";
-    const votePath = "/api/posts/41/endorse";
+    const votePath = "/api/pending/posts/41/endorse";
     const path = ideaFirst ? postPath : votePath;
     const hold = Promise.withResolvers<void>();
     state.holdResponses.set(path, hold.promise);

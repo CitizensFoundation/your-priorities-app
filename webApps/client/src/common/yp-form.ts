@@ -206,7 +206,7 @@ export class YpForm extends YpBaseElement {
   }
 
   /** Resolve true only when this attempt emits yp-form-response. */
-  async submit(event?: CustomEvent): Promise<boolean> {
+  async submit(event?: CustomEvent, postOwnerId?: number): Promise<boolean> {
     event?.preventDefault();
     if (this.submitting || !this._form) return false;
     if (!this.validate()) {
@@ -215,7 +215,7 @@ export class YpForm extends YpBaseElement {
     }
 
     this.$$('#helper')!.textContent = '';
-    return this._makeAjaxRequest(this.serializeForm());
+    return this._makeAjaxRequest(this.serializeForm(), postOwnerId);
   }
 
   /**
@@ -287,7 +287,7 @@ export class YpForm extends YpBaseElement {
       .join('&');
   }
 
-  async _makeAjaxRequest(json: Record<string, string>): Promise<boolean> {
+  async _makeAjaxRequest(json: Record<string, string>, postOwnerId?: number): Promise<boolean> {
     if (this.submitting || !this._form) return false;
     const url = this._form.getAttribute('action');
     const method = this._form.getAttribute('method')?.toUpperCase() || 'GET';
@@ -306,7 +306,11 @@ export class YpForm extends YpBaseElement {
         this.fire('yp-form-error', { offline: true });
         return false;
       }
-      const result = await window.serverApi.submitForm(url, method, headers, this.encodeFormBody(json));
+      if (creatingPost && !postOwnerId) {
+        this.fire('yp-form-error');
+        return false;
+      }
+      const result = await window.serverApi.submitForm(url, method, headers, this.encodeFormBody(json), postOwnerId);
       if (!result || result.error || result.isError || (creatingPost && !result.id)) {
         this.fire('yp-form-error', result?.error || result?.isError ? { response: result } : {});
         return false;

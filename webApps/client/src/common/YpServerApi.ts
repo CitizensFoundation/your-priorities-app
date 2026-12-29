@@ -1,5 +1,14 @@
 import { YpServerApiBase } from './YpServerApiBase.js';
 
+// Both live and reviewed writes use the guarded endpoint. The expected
+// account comes from the initiating action, never a later cookie or login.
+export function submissionHeaders(ownerId: number, groupId?: number) {
+  return {
+    "X-YP-Pending-Owner": String(ownerId),
+    ...(groupId != null && { "X-YP-Pending-Group": String(groupId) }),
+  };
+}
+
 export class YpServerApi extends YpServerApiBase {
 
   public boot() {
@@ -257,11 +266,14 @@ export class YpServerApi extends YpServerApiBase {
     return this.fetchWrapper(this.baseUrlPath + `/groups/${groupId}`);
   }
 
-  public endorsePost(postId: number, method: string, body: Record<string, unknown>) {
+  public endorsePost(
+    postId: number, method: string, body: Record<string, unknown>, ownerId: number, groupId: number
+  ) {
     return this.fetchWrapper(
-      this.baseUrlPath + `/posts/${postId}/endorse`,
+      this.baseUrlPath + `/pending/posts/${postId}/endorse`,
       {
-        method: method,
+        method, redirect: "error",
+        headers: { "Content-Type": "application/json", ...submissionHeaders(ownerId, groupId) },
         body: JSON.stringify(body),
       },
       false
@@ -553,14 +565,19 @@ export class YpServerApi extends YpServerApiBase {
     url: string,
     method: string,
     headers: Record<string, string>,
-    body: string
+    body: string,
+    postOwnerId?: number
   ) {
+    if (postOwnerId != null) {
+      if (method !== "POST" || !/^\/posts\/[1-9]\d*$/.test(url)) throw new Error("Unexpected idea submission");
+      url = "/pending" + url;
+      headers = { ...headers, ...submissionHeaders(postOwnerId) };
+    }
     return this.fetchWrapper(
       this.baseUrlPath + url,
       {
-        method: method,
-        headers: headers,
-        body: body,
+        method, headers, body,
+        redirect: postOwnerId != null ? "error" : "follow",
       },
       false,
       "formError"
