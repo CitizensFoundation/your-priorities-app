@@ -4,7 +4,7 @@ import { test } from "node:test";
 import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
-import { removePostEndorsement, saveIdeaWithAuthorVote, savePostContribution, savePostEndorsement, updateVoteCounter } from "../utils/savePostContribution.cjs";
+import { removePostEndorsement, saveIdeaWithAuthorVote, savePostContribution, savePostEndorsement } from "../utils/savePostContribution.cjs";
 import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
@@ -20,24 +20,46 @@ test("ordinary contributions keep their existing save path", async () => {
   assert.equal(await savePostContribution(db, response, record), record);
 });
 
-test("each vote counter finishes before a switch or a confirmation can proceed", async () => {
-  const totals = { counter_endorsements_up: 24, counter_endorsements_down: 3 };
-  const change = async (key: keyof typeof totals, delta: number) => {
-    await new Promise<void>(resolve => setImmediate(resolve));
-    totals[key] += delta;
+test("an ordinary endorsement commits the counter before a guarded change can read the selection", async () => {
+  const tx = { LOCK: { UPDATE: "UPDATE", SHARE: "SHARE" } } as Transaction;
+  const author = { user_id: 7, post_id: 41, data: {}, ip_address: "127.0.0.1", user_agent: "legacy" };
+  const ordinary = { locals: {} } as Response;
+  const reviewed = { locals: { reviewedPost: { id: 41, group_id: 3 } } } as unknown as Response;
+  const events: string[] = [];
+  const totals = { counter_endorsements_up: 0, counter_endorsements_down: 0 };
+  const vote = {
+    value: 0, set() {},
+    async save({ transaction }: { transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      events.push("save");
+    },
   };
-  const db = { Post: { async findOne() {
-    return {
-      group_id: 3,
-      increment: (key: keyof typeof totals) => change(key, 1),
-      decrement: (key: keyof typeof totals) => change(key, -1),
-    };
-  } } } as unknown as Parameters<typeof updateVoteCounter>[0];
-
-  assert.equal(await updateVoteCounter(db, 41, "counter_endorsements_down", -1), 3);
-  assert.equal(totals.counter_endorsements_down, 2);
-  assert.equal(await updateVoteCounter(db, 41, "counter_endorsements_up", 1), 3);
-  assert.equal(totals.counter_endorsements_up, 25);
+  const db = {
+    sequelize: {
+      async query() {},
+      async transaction(run: (tx: Transaction) => Promise<unknown>) {
+        const result = await run(tx);
+        events.push("commit");
+        return result;
+      },
+    },
+    Group: { async findOne() { return { configuration: { canVote: true } }; } },
+    Endorsement: { async findOne() { return vote; } },
+    Post: { async findOne() { return { async increment(delta: typeof totals, { transaction }: { transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      totals.counter_endorsements_up += delta.counter_endorsements_up;
+      totals.counter_endorsements_down += delta.counter_endorsements_down;
+      events.push("count");
+    } }; } },
+  } as unknown as Parameters<typeof savePostEndorsement>[0];
+  for (const value of [1, -1, 1]) {
+    await savePostEndorsement(db, ordinary, { ...author, value }, 3);
+    assert.deepEqual(events.splice(0), ["save", "count", "commit"]);
+    assert.deepEqual(totals, { counter_endorsements_up: Number(value > 0), counter_endorsements_down: Number(value < 0) });
+  }
+  await removePostEndorsement(db, reviewed, 41, 7, 1, 3);
+  assert.deepEqual(totals, { counter_endorsements_up: 0, counter_endorsements_down: 0 });
 });
 
 test("guarded votes read the latest selection under the post lock, including concurrent first votes", async () => {

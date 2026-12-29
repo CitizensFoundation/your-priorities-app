@@ -114,16 +114,14 @@ function findEndorsement(models: VoteModels, postId: number, userId: number, tra
 // together so the second device immediately reads the corresponding totals.
 async function persistVote(
   endorsement: InstanceType<typeof db.Endorsement>, oldEndorsementValue: number | undefined,
-  locked: { transaction: Transaction; post?: InstanceType<typeof db.Post> }
+  locked: LockedPost
 ) {
   await endorsement.save({ transaction: locked.transaction });
-  if (locked.post) {
-    const old = oldEndorsementValue ?? 0;
-    await locked.post.increment({
-      counter_endorsements_up: Number(endorsement.value > 0) - Number(old > 0),
-      counter_endorsements_down: Number(endorsement.value < 0) - Number(old < 0),
-    }, { transaction: locked.transaction });
-  }
+  const old = oldEndorsementValue ?? 0;
+  await locked.post.increment({
+    counter_endorsements_up: Number(endorsement.value > 0) - Number(old > 0),
+    counter_endorsements_down: Number(endorsement.value < 0) - Number(old < 0),
+  }, { transaction: locked.transaction });
   return { endorsement, oldEndorsementValue };
 }
 
@@ -139,7 +137,7 @@ export async function savePostEndorsement(
     // first votes, when there is no endorsement row to lock yet.
     let endorsement = await findEndorsement(models, input.post_id, input.user_id, locked.transaction);
     const oldEndorsementValue = endorsement?.value ? Math.sign(endorsement.value) : undefined;
-    if (reviewed && endorsement && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
+    if (endorsement && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
     // At the limit the UI blocks both directions on an unselected idea.
     // Releasing a positive vote must always remain possible.
     if (oldEndorsementValue !== 1 && oldEndorsementValue !== input.value) {
@@ -153,8 +151,7 @@ export async function savePostEndorsement(
     } else {
       endorsement = models.Endorsement.build({ ...input, status: "active" });
     }
-    // The original endpoint still runs its own counter callback.
-    return persistVote(endorsement, oldEndorsementValue, reviewed ? locked : { transaction: locked.transaction });
+    return persistVote(endorsement, oldEndorsementValue, locked);
   });
   return typeof result === "string" ? rejectGroupWrite(res, result) : result;
 }
@@ -177,19 +174,4 @@ export async function removePostEndorsement(
   });
   if (result === null && reviewed) res.status(409).json({ code: "PENDING_VOTE_CHANGED" });
   return result;
-}
-
-// Confirmation can trigger an immediate read for a replacement list row.
-// Wait for each counter write, including both halves of a vote switch.
-export async function updateVoteCounter(
-  models: Pick<typeof db, "Post">, postId: string | number,
-  column: "counter_endorsements_up" | "counter_endorsements_down", delta: 1 | -1
-) {
-  const post = await models.Post.findOne({
-    where: { id: postId }, attributes: ["id", "group_id"],
-  });
-  if (!post) throw new Error("Post missing during endorsement count update");
-  if (delta === 1) await post.increment(column);
-  else await post.decrement(column);
-  return post.group_id;
 }

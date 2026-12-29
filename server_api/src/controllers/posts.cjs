@@ -6,7 +6,6 @@ const {
   removePostEndorsement,
   saveIdeaWithAuthorVote,
   savePostEndorsement,
-  updateVoteCounter,
 } = require("../utils/savePostContribution.cjs");
 const { invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
@@ -25,17 +24,6 @@ const { isValidDbId } = require("../utils/is_valid_db_id.cjs");
 const {
   getFingerprintDataFromBody,
 } = require("../utils/fingerprint_data.cjs");
-
-var changePostCounter = function (req, postId, column, upDown, next) {
-  updateVoteCounter(models, postId, column, upDown).then(
-    (groupId) => models.Group.addUserToGroupIfNeeded(groupId, req, () => next()),
-    (err) => {
-      // The endorsement was already persisted. Do not invite a duplicate write.
-      log.error("Could not update endorsement counter", { err, postId, column });
-      next();
-    }
-  );
-};
 
 //TODO: Refactor this as not to repeate it in controlelrs
 const addAgentFabricUserToSessionIfNeeded = async (req) => {
@@ -63,43 +51,6 @@ const addAgentFabricUserToSessionIfNeeded = async (req) => {
     }
   } else {
     log.info("Creating group with user id: " + userId);
-  }
-};
-
-var decrementOldCountersIfNeeded = function (
-  req,
-  oldEndorsementValue,
-  postId,
-  endorsement,
-  next
-) {
-  if (oldEndorsementValue) {
-    if (oldEndorsementValue > 0) {
-      changePostCounter(
-        req,
-        postId,
-        "counter_endorsements_up",
-        -1,
-        function () {
-          next();
-        }
-      );
-    } else if (oldEndorsementValue < 0) {
-      changePostCounter(
-        req,
-        postId,
-        "counter_endorsements_down",
-        -1,
-        function () {
-          next();
-        }
-      );
-    } else {
-      log.error("Strange state of endorsements");
-      next();
-    }
-  } else {
-    next();
   }
 };
 
@@ -2596,7 +2547,7 @@ router.post(
                 const { endorsement, oldEndorsementValue } = saved;
                 // A concurrent device can have selected the same direction.
                 // Acknowledge it without a second activity or counter change.
-                if (res.locals.reviewedPost && oldEndorsementValue === endorsement.value) {
+                if (oldEndorsementValue === endorsement.value) {
                   return confirmStoredVote(req, res, saved, corePost.Group.id);
                 } else {
                   post = endorsement.Post;
@@ -2638,7 +2589,7 @@ router.post(
                             } else {
                               seriesCallback("Can't find post");
                             }
-                          });
+                          }, seriesCallback);
                         }
                       },
                       function (seriesCallback) {
@@ -2668,65 +2619,9 @@ router.post(
                       },
                     ],
                     function (error) {
-                      if (res.locals.reviewedPost) {
-                        if (error) log.error("Could not create activity for saved vote", { err: error, postId: endorsement.post_id });
-                        return confirmStoredVote(req, res, saved, corePost.Group.id);
-                      }
-                      if (error) {
-                        log.error("Endorsements Error", {
-                          context: "create",
-                          endorsement: toJson(endorsement),
-                          user: toJson(req.user),
-                          err: error,
-                          errorStatus: 500,
-                        });
-                        res.sendStatus(500);
-                      } else {
-                        decrementOldCountersIfNeeded(
-                          req,
-                          oldEndorsementValue,
-                          req.params.id,
-                          endorsement,
-                          function () {
-                            if (endorsement.value > 0) {
-                              changePostCounter(
-                                req,
-                                req.params.id,
-                                "counter_endorsements_up",
-                                1,
-                                function () {
-                                  res.send({
-                                    endorsement: endorsement,
-                                    oldEndorsementValue: oldEndorsementValue,
-                                  });
-                                }
-                              );
-                            } else if (endorsement.value < 0) {
-                              changePostCounter(
-                                req,
-                                req.params.id,
-                                "counter_endorsements_down",
-                                1,
-                                function () {
-                                  res.send({
-                                    endorsement: endorsement,
-                                    oldEndorsementValue: oldEndorsementValue,
-                                  });
-                                }
-                              );
-                            } else {
-                              log.error("Endorsements Error State", {
-                                context: "create",
-                                endorsement: toJson(endorsement),
-                                user: toJson(req.user),
-                                err: error,
-                                errorStatus: 500,
-                              });
-                              res.sendStatus(500);
-                            }
-                          }
-                        );
-                      }
+                      // The vote and its counters have already committed.
+                      if (error) log.error("Could not create activity for saved vote", { err: error, postId: endorsement.post_id });
+                      return confirmStoredVote(req, res, saved, corePost.Group.id);
                     }
                   );
                 }
