@@ -27,6 +27,14 @@ export async function loadPostsPage(
     const post = window.appGlobals.cache.getPostFromCache(id);
     if (post) ratings.set(id, post.public_data?.ratings);
   };
+  // A cached debate can finish submitting an argument while this page is
+  // loading. The event carries the absolute count, including a return to zero.
+  const debateCounts = new Map<number, number>();
+  const debated = (event: Event) => {
+    const { postId, count } = (event as CustomEvent<{ postId: number; count: number }>).detail;
+    if (Number.isSafeInteger(count) && count >= 0) debateCounts.set(postId, count);
+  };
+  document.addEventListener("yp-debate-info", debated, { signal });
   document.addEventListener("yp-vote-confirmed", confirmed, { signal });
   document.addEventListener("yp-post-ratings-updated", rated, { signal });
   try {
@@ -49,10 +57,13 @@ export async function loadPostsPage(
       if (signal?.aborted || valid.includes(false)) return;
     }
     for (const post of page.posts) {
+      const count = debateCounts.get(post.id);
+      if (count !== undefined) post.counter_points = count;
       if (ratings.has(post.id)) mergePostRatings(post, ratings.get(post.id));
     }
     return page;
   } finally {
+    document.removeEventListener("yp-debate-info", debated);
     document.removeEventListener("yp-vote-confirmed", confirmed);
     document.removeEventListener("yp-post-ratings-updated", rated);
   }

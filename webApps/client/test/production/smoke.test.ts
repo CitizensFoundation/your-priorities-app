@@ -1899,6 +1899,25 @@ test("an argument confirmed after returning to the group is reconciled on the ca
     await page.goBack();
     await page.waitForFunction(() => location.pathname === "/group/1" &&
       !window.findYP("yp-post-points").length && !!window.findYP("yp-posts-list").length);
+    // Read a page before the argument commits but delay installing it until
+    // the detached debate has notified the group of its confirmed count.
+    const firstCount = await page.evaluate(async () => {
+      const list = window.findYP<YpPostsList>("yp-posts-list")[0];
+      const api = window.serverApi, read = api.getGroupPosts;
+      const ready = Promise.withResolvers<number>();
+      api.getGroupPosts = async (...args) => {
+        const loaded = await read.apply(api, args);
+        api.getGroupPosts = read;
+        const confirmed = Promise.withResolvers<void>();
+        document.addEventListener("yp-debate-info", () => confirmed.resolve(), { once: true });
+        ready.resolve(loaded.posts.find((post: YpPostData) => post.id === 41)!.counter_points);
+        await confirmed.promise;
+        return loaded;
+      };
+      void list.refreshGroupFromFilter();
+      return ready.promise;
+    });
+    assert.equal(firstCount, 0);
   } finally {
     hold.resolve();
   }

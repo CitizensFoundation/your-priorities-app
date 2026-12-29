@@ -89,6 +89,33 @@ it("reconciles votes confirmed while list rows are loading without replacing oth
   expect(reads).to.eql([[8, true], [8, true], [11, true]]);
 });
 
+it("keeps the latest debate count during initial loading, vote reads and pagination", async () => {
+  const el = await list();
+  const count = (postId: number, value: number) =>
+    document.dispatchEvent(new CustomEvent("yp-debate-info", { detail: { postId, count: value } }));
+  const first = page([8, 9, 10], 4);
+  for (const row of first.posts) row.counter_points = 3;
+  count(8, 4);
+  count(9, 0);
+  count(18, 22);
+  window.serverApi.getPost = async id => {
+    count(8, 5);
+    return { id, group_id: 1, counter_points: 2, counter_endorsements_up: 7, counter_endorsements_down: 0 };
+  };
+  document.dispatchEvent(new CustomEvent("yp-vote-confirmed", { detail: { postId: 8 } }));
+  requests[0].reply(first);
+  await waitUntil(() => !!el.posts);
+  expect(el.posts!.map(row => row.counter_points)).to.eql([5, 0, 3]);
+  expect(el.posts![0].counter_endorsements_up).to.equal(7);
+  expect(window.appGlobals.cache.currentPostListForGroup[1][0].counter_points).to.equal(5);
+  expect(window.appGlobals.cache.postItemsCache[9].counter_points).to.equal(0);
+  const more = el._loadMoreData();
+  count(11, 1);
+  requests.at(-1)!.reply(page([11]));
+  await more;
+  expect(el.posts![3].counter_points).to.equal(1);
+});
+
 it("keeps rating changes and removals that arrive before a sorted page, including during vote reconciliation", async () => {
   const el = await list();
   const original = page([8, 9]);
