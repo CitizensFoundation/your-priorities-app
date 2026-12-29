@@ -1,5 +1,6 @@
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -217,7 +218,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
         }
         ${
           this.filteredQuestions
-            ? html`<div id="surveyContainer" class="layout vertical center-center">
+            ? keyed(this.selectedSegment, html`<div id="surveyContainer" class="layout vertical center-center">
                 ${this.filteredQuestions.map((question, index) => {
                   return html`
                     <yp-structured-question-edit
@@ -231,7 +232,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
                     </yp-structured-question-edit>
                   `;
                 })}
-              </div>`
+              </div>`)
             : nothing
         }</div>`
       : nothing;

@@ -249,6 +249,53 @@ describe("Structured idea responses", () => {
     expect(YpSurveyHelpers.translatedQuestions(questions, labels.slice(1))).to.equal(undefined);
   });
 
+  for (const sharedId of [false, true]) {
+    it(`requires fresh radio and checkbox answers after switching registration segments (shared IDs: ${sharedId})`, async () => {
+      const group = YpTestHelpers.getGroup();
+      group.configuration.registrationQuestionsJson = ["North", "South"].flatMap(segmentName => [
+        { type: "segment", uniqueId: segmentName, text: segmentName, segmentName },
+        { type: "radios", uniqueId: sharedId ? "color" : segmentName + "color", text: segmentName + " color",
+          segmentName, required: true, radioButtons: [{ text: segmentName + " red" }] },
+        { type: "checkboxes", uniqueId: sharedId ? "mode" : segmentName + "mode", text: segmentName + " mode",
+          segmentName, required: true, checkboxes: [{ text: segmentName + " bus", isSpecify: true }] },
+      ]);
+      const form = await fixture<YpRegistrationQuestions>(html`
+        <yp-registration-questions .group=${group}></yp-registration-questions>`);
+      await form.updateComplete;
+      const choose = async (index: number) => {
+        form.renderRoot.querySelector<HTMLElement>("#segmentRadio_" + index)!.dispatchEvent(new Event("change"));
+        await form.updateComplete;
+        const fields = [...form.renderRoot.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit")];
+        expect(fields).to.have.length(2);
+        await Promise.all(fields.map(field => field.updateComplete));
+        return fields;
+      };
+      const [radio, boxes] = await choose(0);
+      radio.setAnswer("North red");
+      boxes.setAnswer(["North bus:Details"]);
+      expect(form.validate()).to.equal(true);
+      expect(form.getAnswers()).to.eql([{ "North color": "North red" }, { "North mode": "North bus:Details" }]);
+      // Label-only updates in the active segment must keep the live answers.
+      const translate = window.serverApi.getTranslatedRegistrationQuestions;
+      try {
+        window.serverApi.getTranslatedRegistrationQuestions = async () => [
+          "Nord", "Farbe", "Rot", "Verkehr", "Bus", "Süd", "Farbe", "Rot", "Verkehr", "Bus",
+        ];
+        group.language = "is";
+        form.language = "de";
+        form.autoTranslate = true;
+        await waitUntil(() => radio.question.text === "Farbe");
+        expect(form.getAnswers()).to.eql([{ "North color": "North red" }, { "North mode": "North bus:Details" }]);
+      } finally {
+        window.serverApi.getTranslatedRegistrationQuestions = translate;
+      }
+      const fields = await choose(1);
+      expect(fields.map(field => field.getAnswer(true))).to.eql([undefined, undefined]);
+      expect(form.validate()).to.equal(false);
+      expect(form.getAnswers()).to.eql([]);
+    });
+  }
+
   it("restores repeated registration labels in order and leaves unmatched questions empty", async () => {
     const group = YpTestHelpers.getGroup();
     group.configuration.registrationQuestionsJson = [
