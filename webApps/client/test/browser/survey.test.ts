@@ -50,7 +50,7 @@ describe("Standalone surveys", () => {
     localStorage.removeItem("yp-survey-v2-42-721");
   });
 
-  for (const kind of ["account", "numbered guest", "signed out"] as const) {
+  for (const kind of ["account", "numbered guest", "deactivated guest", "signed out"] as const) {
     it(`verifies a direct survey visit before restoring the ${kind} draft`, async () => {
       const previous = window.appUser;
       window.appUser = new YpAppUser(window.serverApi, true);
@@ -60,7 +60,8 @@ describe("Standalone surveys", () => {
       const expected = kind === "signed out" ? "anonymous" : "42";
       const draftKey = `yp-survey-v2-${expected}-721`;
       const group = surveyGroup(721);
-      group.configuration.allowAnonymousUsers = kind === "numbered guest";
+      const guest = kind === "numbered guest" || kind === "deactivated guest";
+      group.configuration.allowAnonymousUsers = guest;
       let finish!: (response: Response) => void;
       const headers: (string | null)[] = [];
       window.fetch = (url, init) => {
@@ -74,13 +75,20 @@ describe("Standalone surveys", () => {
       };
       try {
         window.appGlobals.currentAnonymousUser = undefined;
+        if (kind === "deactivated guest") {
+          window.appUser.hasCompletedInitialLoginCheck = true;
+          window.appUser.setLoggedInUser({ id: 42, name: "Ari", profile_data: { isAnonymousUser: true } } as YpUserData);
+          window.appGlobals.setAnonymousGroupStatus(undefined);
+          expect(window.appUser.user).to.equal(null);
+          expect(window.appGlobals.currentAnonymousUser).to.equal(undefined);
+        }
         sessionStorage.setItem(key, JSON.stringify([{ uniqueId: "count", value: 27 }]));
         storage.setItem(draftKey, JSON.stringify(saved));
         const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${721}></yp-survey-group>`);
         expect(!!form.$$("#submitButton")).to.equal(false);
         expect(finish).to.be.a("function");
         finish(Response.json(kind === "signed out" ? { notLoggedIn: true } : {
-          id: 42, name: "Ari", profile_data: { isAnonymousUser: kind === "numbered guest" },
+          id: 42, name: "Ari", profile_data: { isAnonymousUser: guest },
         }));
         await waitUntil(() => !!form.$$("#submitButton"));
         expect(field(form, 2).getAnswer()?.value).to.equal(0);
@@ -526,12 +534,14 @@ describe("Standalone surveys", () => {
       new Promise(resolve => gets.push({ resolve, signal }));
     try {
       const form = await fixture<YpSurveyGroup>(html`<yp-survey-group .surveyGroupId=${720}></yp-survey-group>`);
+      await waitUntil(() => gets.length === 1);
       form.surveyGroupId = 721;
-      await form.updateComplete;
+      await waitUntil(() => gets.length === 2);
       expect(gets[0].signal?.aborted).to.equal(true);
       gets[1].resolve({ error: "notFound" });
       await waitUntil(() => !!form.$$("md-text-button"));
       form.$$("md-text-button")!.click();
+      await waitUntil(() => gets.length === 3);
       gets[2].resolve({ surveyGroup: surveyGroup(721) });
       await waitUntil(() => !!form.$$("#submitButton"));
       gets[0].resolve({ surveyGroup: surveyGroup(720) });

@@ -336,7 +336,9 @@ export class YpSurveyGroup extends YpBaseElement {
     const { signal } = this.request = new AbortController();
     try {
       const app = window.appUser;
-      if (!this.surveyUser && (app.user === undefined || !app.hasCompletedInitialLoginCheck)) {
+      // Leaving an anonymous group can deactivate a guest locally while
+      // the server still has that guest's numbered session.
+      if (!this.surveyUser) {
         await app.verifySurveySession(signal);
         // Setting the signed-in user may have started a replacement load.
         if (signal.aborted || this.surveyGroupId !== id) return;
