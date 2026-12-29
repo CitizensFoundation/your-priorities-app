@@ -990,11 +990,13 @@ test("rejected votes can be retried, with hidden totals revealed only on confirm
   assert.equal(state.requests.filter(r => r.url.endsWith("/endorse")).length, 2);
 });
 
-async function ideaDrafts(t: TestContext) {
+async function ideaDrafts(t: TestContext, moderated = false) {
   const site = await fixture(t, 1280, 920);
   const { state, page, go } = site;
   state.userId = 7;
-  Object.assign(state.group.configuration, { hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: "1" });
+  Object.assign(state.group.configuration, {
+    hideNewPointOnNewIdea: true, maxNumberOfGroupVotes: "1", allPostsBlockedByDefault: moderated,
+  });
   await go("/group/1/new_post", "#description");
   await signedIn(page);
   const draft = await page.evaluate(() => {
@@ -1154,31 +1156,38 @@ test("leaving an online idea before confirmation keeps the last vote spent in th
   ]), ["/group/1", 1, 1, true]);
 });
 
-test("online creation rechecks the allowance after a pending idea in another tab", async t => {
-  const { page, state, draft, writes, newPage, origin } = await ideaDrafts(t);
-  const other = await newPage();
-  await other.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
-  await signedIn(other);
-  await page.bringToFront();
-  const path = "/api/pending/posts/1";
-  const hold = Promise.withResolvers<void>();
-  state.holdResponses.set(path, hold.promise);
-  const sending = other.waitForRequest(req => new URL(req.url()).pathname === path);
-  const pending = other.evaluate(item => window.appGlobals.offline.send(item), draft);
-  try {
-    await sending;
-    await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
-    await page.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
-      lock => lock.name?.startsWith("yp-pending-")), { timeout: 4000 });
-  } finally {
-    hold.resolve();
-  }
-  assert.equal(await pending, "sent");
-  await waitFor(page, ".validationMessage");
-  assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /uses one vote/);
-  assert.equal(await page.evaluate(() => window.appUser.groupCurrentVoteCountIndex[1]), 1);
-  assert.deepEqual(writes(), [path]);
-});
+for (const moderated of [false, true]) {
+  test(`online creation rechecks the allowance after a ${moderated ? "moderated" : "published"} pending idea in another tab`, async t => {
+    const { page, state, draft, writes, newPage, origin } = await ideaDrafts(t, moderated);
+    const other = await newPage();
+    await other.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+    await signedIn(other);
+    await page.bringToFront();
+    const path = "/api/pending/posts/1";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const sending = other.waitForRequest(req => new URL(req.url()).pathname === path);
+    const pending = other.evaluate(item => window.appGlobals.offline.send(item), draft);
+    try {
+      await sending;
+      await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+      await page.waitForFunction(async () => (await navigator.locks.query()).pending?.some(
+        lock => lock.name?.startsWith("yp-pending-")), { timeout: 4000 });
+    } finally {
+      hold.resolve();
+    }
+    assert.equal(await pending, "sent");
+    await waitFor(page, ".validationMessage");
+    assert.match(await page.evaluate(() => window.findYP(".validationMessage")[0].textContent), /uses one vote/);
+    assert.equal(await page.evaluate(() => window.appUser.groupCurrentVoteCountIndex[1]), 1);
+    assert.deepEqual(writes(), [path]);
+    const id = [...state.votes.keys()][0];
+    assert.equal(state.posts.some(post => post.id === id), !moderated);
+    if (moderated) {
+      assert.equal(await page.evaluate(postId => !!window.appGlobals.cache.postItemsCache[postId], id), false);
+    }
+  });
+}
 
 test("an idea waits for both its image and its document before saving", async t => {
   const { state, page, go, origin } = await fixture(t, 1280, 920);

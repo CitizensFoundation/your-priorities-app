@@ -509,6 +509,7 @@ interface YpHelpPageData {
 
 interface YpEndorsement {
   id: number;
+  user_id?: number;
   /** Client fallback for acknowledgements without a nested Post. */
   group_id?: number;
   value: number;

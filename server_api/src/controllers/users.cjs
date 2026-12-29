@@ -4,6 +4,7 @@ var crypto = require("crypto");
 var express = require('express');
 var router = express.Router();
 var models = require("../models/index.cjs");
+const { getSessionEndorsements } = require("../utils/sessionEndorsements.cjs");
 var passport = require('passport');
 var auth = require('../authorization.cjs');
 var log = require('../utils/logger.cjs');
@@ -109,16 +110,7 @@ var getUserWithAll = function (userId, getPrivateProfileData, callback) {
       });
     },
     function (seriesCallback) {
-      models.Endorsement.findAll({
-        where: {user_id: userId},
-        attributes: ['id', 'value', 'post_id'],
-        include: [
-          {
-            model: models.Post,
-            attributes: ['group_id']
-          }
-        ]
-      }).then(function(endorsementsIn) {
+      getSessionEndorsements(models, userId, getPrivateProfileData).then(function(endorsementsIn) {
         endorsements = endorsementsIn;
         seriesCallback();
       }).catch(function(error) {

@@ -158,7 +158,7 @@ export async function startFixture() {
       }
       if (path === "/api/posts/1" && req.method === "POST" && state.userId) {
         const fields = new URLSearchParams(body.toString());
-        const id = Math.max(...posts.map(p => p.id)) + 1;
+        const id = Math.max(...posts.map(p => p.id), ...state.votes.keys()) + 1;
         const user_id = state.userId;
         const created = {
           ...posts[0], id, user_id, User: { id: user_id, name: "Alex" },
@@ -166,7 +166,7 @@ export async function startFixture() {
           public_data: { structuredAnswers: fields.get("structuredAnswers") },
           counter_endorsements_up: 1, counter_endorsements_down: 0, counter_points: 0,
         };
-        posts.unshift(created);
+        if (!group.configuration.allPostsBlockedByDefault) posts.unshift(created);
         group.counter_posts = posts.length;
         const newEndorsement = { id: 9, post_id: id, value: 1, user_id };
         state.votes.set(id, { ...newEndorsement, Post: { group_id: group.id } });
