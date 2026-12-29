@@ -1363,6 +1363,52 @@ describe("offline review", () => {
     expect(controls.isEndorsed).to.be.false;
   });
 
+  for (const scenario of ["already refreshed", "older replacement", "failed refresh", "changed user"]) {
+    it(`reconciles replaced and in-place vote totals after a delayed replay (${scenario})`, async () => {
+      const cache = window.appGlobals.cache = new YpCache();
+      const original = idea(), selected = idea(), other = idea(44);
+      cache.addPostsToCache([original]);
+      cache.cachedPostItem = selected;
+      const controls = await actions(original);
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+      window.serverApi.isloggedin = async () => user();
+      const reads: number[] = [];
+      window.serverApi.getPost = async (id, fresh) => {
+        expect(fresh).to.be.true;
+        reads.push(id);
+        if (reads.length === 1) return idea(id);
+        if (scenario === "failed refresh") throw new Error("Read failed after vote");
+        if (scenario === "changed user") window.appUser.user = user(account + 1);
+        return { ...idea(id), counter_endorsements_up: 7, counter_endorsements_down: 3 };
+      };
+      let reply!: (response: Response) => void;
+      let writes = 0;
+      window.fetch = () => new Promise(resolve => { writes++; reply = resolve; });
+      expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+      const sending = offline.send(offline.pending()[0]);
+      await waitUntil(() => !!reply);
+      selected.counter_endorsements_up = 5;
+      const row = idea();
+      row.counter_points = 17;
+      row.counter_endorsements_up = scenario === "older replacement" ? 4 : 5;
+      const request = { urlWithoutOffset: "/api/groups/8/posts/newest", nextOffset: 2 };
+      cache.setCurrentPostListForGroup(8, [row, other], request);
+      reply(Response.json(vote()));
+      expect(await sending).to.equal("sent");
+      expect(writes).to.equal(1);
+      expect(reads).to.eql([43, 43]);
+      const refreshed = scenario !== "failed refresh" && scenario !== "changed user";
+      for (const copy of [original, selected, row]) {
+        expect([copy.counter_endorsements_up, copy.counter_endorsements_down]).to.eql(refreshed ? [7, 3] : [5, 1]);
+      }
+      expect(cache.getCurrentPostListRequestForGroup(8)).to.equal(request);
+      expect(row.counter_points).to.equal(17);
+      expect(other.counter_endorsements_up).to.equal(4);
+      expect(controls.isEndorsed).to.be.true;
+      expect(offline.pending()).to.be.empty;
+    });
+  }
+
   for (const recorded of [false, true]) {
     it(`refreshes other tabs' endorsements when a pending vote is ${recorded ? "already recorded" : "confirmed"}`, async () => {
       const third = idea(45);

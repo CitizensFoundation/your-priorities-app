@@ -1,7 +1,10 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { submissionHeaders } from "../common/YpServerApi.js";
 import { YpCodeBase } from "../common/YpCodeBaseclass.js";
-import { applyVoteTotals, claimVote, confirmVote, groupVoteLimit, isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit } from "../yp-post/endorsement.js";
+import {
+  applyVoteTotals, captureVoteBaseline, claimVote, confirmVote, groupVoteLimit,
+  isConfirmedVote, registerAuthorEndorsement, voteBlockedByLimit,
+} from "../yp-post/endorsement.js";
 
 type SendResult = "sent" | "account" | "failed" | "changed" | "limit" | "closed" | "recorded";
 
@@ -327,6 +330,7 @@ export class YpOffline extends YpCodeBase {
       const settings = groupId ? await window.serverApi.getGroupConfiguration(groupId, true) : undefined;
       const reason = stale();
       if (reason) return reason;
+      const previous = item.kind === "vote" ? appUser.endorsementPostsIndex[item.targetId]?.value ?? 0 : 0;
       if (check) {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
@@ -334,8 +338,11 @@ export class YpOffline extends YpCodeBase {
       const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
         : item.kind === "point" ? checkPoint(item, settings)
         : checkVote(item, JSON.parse(item.body).value, settings, !!user.Endorsements);
-      if (restriction === "recorded" && destinationPost && groupId) {
-        applyVoteTotals(destinationPost, item.targetId, groupId);
+      // A switch must subtract the prior selection from the fresh post's
+      // totals, even when the local copy never included that selection.
+      if (item.kind === "vote" && groupId && (restriction === "recorded" ||
+          previous !== (appUser.endorsementPostsIndex[item.targetId]?.value ?? 0))) {
+        if (!applyVoteTotals(destinationPost ?? null, item.targetId, groupId)) window.appGlobals.groupNeedsRefresh = true;
       }
       if (restriction) return restriction;
     } finally {
@@ -344,6 +351,7 @@ export class YpOffline extends YpCodeBase {
 
     // A lost response (or closed tab) can leave the outcome unknown. Never
     // automatically retry a write. Persist that warning before starting it.
+    const baseline = item.kind === "vote" && groupId ? captureVoteBaseline(item.targetId, groupId) : undefined;
     const attempt: YpPendingSubmission = { ...item, status: "unconfirmed", revision: revision() };
     localStorage.setItem(item.key, JSON.stringify(attempt));
     const response = await fetch(request.path, {
@@ -390,7 +398,7 @@ export class YpOffline extends YpCodeBase {
       localStorage.removeItem(item.key);
     }
     if (owner() === item.ownerId) {
-      if (vote) confirmVote(result, undefined, item.groupId);
+      if (baseline) await confirmVote(result, baseline);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);
       if (item.kind === "point" && request.postId) {
         this.sentPointIds.set(request.postId, result.id);

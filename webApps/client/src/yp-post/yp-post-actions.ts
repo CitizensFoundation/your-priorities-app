@@ -1,6 +1,6 @@
 import { html, css, PropertyValues } from "lit";
 import {
-  type ConfirmedVote, type PendingVoteChange, applyVoteTotals, claimVote, confirmVote, countVote,
+  type VoteCopies, type PendingVoteChange, applyVoteTotals, captureVoteBaseline, claimVote, confirmVote,
   groupVoteLimit, isConfirmedVote, voteBlockedByLimit, votePending,
 } from "./endorsement.js";
 import { customElement, property, state } from "lit/decorators.js";
@@ -73,6 +73,7 @@ export class YpPostActions extends YpBaseElement {
   override connectedCallback() {
     super.connectedCallback();
     this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
+    this.addGlobalListener("yp-collect-vote-posts", this.collectVotePost);
     this.addGlobalListener("yp-vote-confirmed", this.voteConfirmed);
     this.addGlobalListener("yp-resume-endorsement", this.resumeEndorsement);
     this.addGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
@@ -86,6 +87,7 @@ export class YpPostActions extends YpBaseElement {
 
   override disconnectedCallback() {
     this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncVote);
+    this.removeGlobalListener("yp-collect-vote-posts", this.collectVotePost);
     this.removeGlobalListener("yp-vote-confirmed", this.voteConfirmed);
     this.removeGlobalListener("yp-resume-endorsement", this.resumeEndorsement);
     this.removeGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
@@ -124,9 +126,12 @@ export class YpPostActions extends YpBaseElement {
     this.requestUpdate();
   };
 
-  private voteConfirmed = (event: CustomEvent<ConfirmedVote>) => {
+  private collectVotePost = ({ detail }: CustomEvent<VoteCopies>) => {
+    if (this.post?.id === detail.postId) detail.copies.add(this.post);
+  };
+
+  private voteConfirmed = (event: CustomEvent<{ postId: number }>) => {
     if (!this.post || event.detail.postId !== this.post.id) return;
-    countVote(this.post, event.detail);
     this.voteMessage = undefined;
     this.syncVote();
     this.requestUpdate();
@@ -650,13 +655,14 @@ export class YpPostActions extends YpBaseElement {
           this.voteMessage = "pendingChanged";
           return false;
         }
+        const baseline = captureVoteBaseline(post.id, groupId, post);
         const result = await window.serverApi.endorsePost(post.id, method, body, ownerId, groupId);
         if (user.user?.id !== ownerId) return false;
         if (!isConfirmedVote(result, post.id, method === "DELETE" ? 0 : value, ownerId)) {
           if (current()) this.voteMessage = "voteFailed";
           return false;
         }
-        confirmVote(result, post);
+        await confirmVote(result, baseline);
         return complete();
       };
       // Even an unlimited group must serialize against a saved vote for this post.

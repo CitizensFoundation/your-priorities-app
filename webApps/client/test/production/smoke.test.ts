@@ -2140,6 +2140,73 @@ for (const replayFirst of [true, false]) {
   });
 }
 
+test("a list reload between vote persistence and acknowledgement keeps the server totals", async t => {
+  const { page, state, go } = await fixture(t);
+  state.userId = 7;
+  await go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const counts = await page.evaluate(async () => {
+    const list = window.findYP<YpPostsList>("yp-posts-list")[0];
+    const control = window.findYP<YpPostActions>("yp-post-actions").find(row => row.post.id === 41 && !row.onlyShowDebate)!;
+    const original = control.post;
+    const api = window.serverApi, vote = api.endorsePost;
+    let replacement: YpPostData | undefined;
+    let before: number | undefined;
+    api.endorsePost = async (...args) => {
+      const result = await vote.apply(api, args);
+      // The server has counted this vote. Hold back its acknowledgement
+      // while the same idea is loaded into a new list row.
+      await list.refreshGroupFromFilter();
+      await list.updateComplete;
+      replacement = list.posts!.find(post => post.id === 41)!;
+      before = replacement.counter_endorsements_up;
+      return result;
+    };
+    try {
+      await control.generateEndorsement(1);
+      const cache = window.appGlobals.cache;
+      return [before, replacement !== original, original.counter_endorsements_up,
+        replacement?.counter_endorsements_up, cache.postItemsCache[41].counter_endorsements_up,
+        cache.currentPostListForGroup[1].find(post => post.id === 41)?.counter_endorsements_up];
+    } finally {
+      api.endorsePost = vote;
+    }
+  });
+  assert.equal(state.posts[0].counter_endorsements_up, 25);
+  assert.deepEqual(counts, [25, true, 25, 25, 25, 25]);
+  assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, 1);
+});
+
+test("a pending switch uses the downvote total another tab just changed", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  state.posts[0].counter_endorsements_down = 5;
+  await site.go("/group/1", ".up-vote-icon");
+  await signedIn(page);
+  const other = await site.newPage();
+  await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
+  await signedIn(other);
+  await waitFor(other, ".up-vote-icon");
+  await other.evaluate(() => window.findYP<YpPostActions>("yp-post-actions")
+    .find(card => card.post.id === 41 && !card.onlyShowDebate)!.generateEndorsement(-1));
+  assert.equal(state.posts[0].counter_endorsements_down, 6);
+  await page.bringToFront();
+  // This tab has not refreshed its selection or totals since the downvote.
+  const saved = await page.evaluate(() => {
+    const queue = window.appGlobals.offline;
+    queue.save({ kind: "vote", targetId: 41, groupId: 1, method: "POST",
+      body: JSON.stringify({ post_id: 41, value: 1 }), summary: "School crossing" }, 7);
+    return queue.pending()[0];
+  });
+  assert.equal(await page.evaluate(item => window.appGlobals.offline.send(item), saved), "sent");
+  assert.equal(state.posts[0].counter_endorsements_down, 5);
+  assert.deepEqual(await page.evaluate(() => {
+    const card = window.findYP<YpPostActions>("yp-post-actions").find(row => row.post.id === 41 && !row.onlyShowDebate)!;
+    return [card.endorseValue, card.post.counter_endorsements_up, card.post.counter_endorsements_down];
+  }), [1, 25, 5]);
+});
+
 test("two tabs converge on recorded vote totals without repeating a vote or removal", async t => {
   const site = await fixture(t);
   const { page, state } = site;
