@@ -26,7 +26,12 @@ type AudioInstance                = ModelInstance<YpAudioData>;
 type CategoryInstance             = ModelInstance<YpCategoryData>;
 type CommunityInstance            = ModelInstance<YpCommunityData>;
 type DomainInstance               = ModelInstance<YpDomainData>;
-type EndorsementInstance          = ModelInstance<YpEndorsement>;
+type EndorsementInstance          = ModelInstance<YpEndorsement & {
+  status: string;
+  data: Record<string, unknown> | null;
+  user_agent: string;
+  ip_address: string;
+}>;
 type GroupInstance                = ModelInstance<YpGroupData>;
 type ImageInstance                = ModelInstance<YpImageData>;
 type PageInstance                 = ModelInstance<YpHelpPageData>;

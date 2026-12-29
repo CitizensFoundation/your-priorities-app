@@ -13,20 +13,22 @@ export function rejectDestination(res: Response, visibleGroupId: number | undefi
   else res.status(409).json({ code: "PENDING_GROUP_CHANGED" });
 }
 
+type LockedPost = { transaction: Transaction; post: InstanceType<typeof db.Post> };
+
 // Lock the post before reading or saving any reviewed contribution. The
 // destination can change between the route's lookup and authorization.
 async function withReviewedPost<T>(
   models: Pick<typeof db, "Post" | "sequelize">,
   res: Response,
   reviewed: ReviewedPost,
-  write: (transaction: Transaction) => Promise<T>
+  write: (locked: LockedPost) => Promise<T>
 ) {
   const saved = await models.sequelize.transaction(async transaction => {
     const post = await models.Post.findOne({
       where: { id: reviewed.id, group_id: reviewed.group_id },
       attributes: ["id"], transaction, lock: transaction.LOCK.UPDATE,
     });
-    if (post) return write(transaction);
+    if (post) return write({ transaction, post });
   });
   // A move can also revoke access. Recheck after releasing the transaction.
   if (saved === undefined) rejectDestination(res, await reviewed.visibleGroup());
@@ -40,27 +42,70 @@ export async function savePostContribution(
 ) {
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
   if (!reviewed) return record.save();
-  return withReviewedPost(models, res, reviewed, transaction => record.save({ transaction }));
+  return withReviewedPost(models, res, reviewed, ({ transaction }) => record.save({ transaction }));
+}
+
+type VoteModels = Pick<typeof db, "Post" | "sequelize" | "Endorsement">;
+
+function findEndorsement(models: VoteModels, postId: number, userId: number, transaction?: Transaction) {
+  return models.Endorsement.findOne({
+    where: { post_id: postId, user_id: userId },
+    include: [{ model: models.Post, attributes: ["id", "group_id"], required: !!transaction }],
+    ...(transaction && { transaction, lock: transaction.LOCK.UPDATE }),
+  });
+}
+
+// A second device can receive an unchanged result while the first request
+// is still creating its activity. Commit the selection and both counters
+// together so the second device immediately reads the corresponding totals.
+async function persistVote(
+  endorsement: InstanceType<typeof db.Endorsement>, oldEndorsementValue: number | undefined, locked?: LockedPost
+) {
+  await endorsement.save(locked && { transaction: locked.transaction });
+  if (locked) {
+    const old = oldEndorsementValue ?? 0;
+    await locked.post.increment({
+      counter_endorsements_up: Number(endorsement.value > 0) - Number(old > 0),
+      counter_endorsements_down: Number(endorsement.value < 0) - Number(old < 0),
+    }, { transaction: locked.transaction });
+  }
+  return { endorsement, oldEndorsementValue };
+}
+
+export async function savePostEndorsement(
+  models: VoteModels, res: Response,
+  input: { post_id: number; user_id: number; value: number; data: Record<string, unknown>;
+    user_agent: string; ip_address: string }
+) {
+  const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
+  const save = async (locked?: LockedPost) => {
+    // Read only after locking the post. The post lock also serializes two
+    // first votes, when there is no endorsement row to lock yet.
+    let endorsement = await findEndorsement(models, input.post_id, input.user_id, locked?.transaction);
+    const oldEndorsementValue = endorsement?.value ? Math.sign(endorsement.value) : undefined;
+    if (endorsement) {
+      if (reviewed && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
+      endorsement.value = input.value;
+      endorsement.status = "active";
+      endorsement.set("data", input.data);
+    } else {
+      endorsement = models.Endorsement.build({ ...input, status: "active" });
+    }
+    return persistVote(endorsement, oldEndorsementValue, locked);
+  };
+  return reviewed ? withReviewedPost(models, res, reviewed, save) : save();
 }
 
 export async function removePostEndorsement(
-  models: Pick<typeof db, "Post" | "sequelize" | "Endorsement">,
-  res: Response, postId: number, userId: number, direction: number | undefined
+  models: VoteModels, res: Response, postId: number, userId: number, direction: number | undefined
 ) {
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
-  const remove = async (transaction?: Transaction) => {
-    // A guarded DELETE means "remove this direction". Read the account's
-    // vote under its own lock too, including when a legacy client switched it.
-    const endorsement = await models.Endorsement.findOne({
-      where: { post_id: postId, user_id: userId },
-      include: [{ model: models.Post, attributes: ["id", "group_id"], required: !!transaction }],
-      ...(transaction && { transaction, lock: transaction.LOCK.UPDATE }),
-    });
+  const remove = async (locked?: LockedPost) => {
+    const endorsement = await findEndorsement(models, postId, userId, locked?.transaction);
     if (!endorsement || (reviewed && endorsement.value !== direction)) return null;
     const oldEndorsementValue = Math.sign(endorsement.value);
     endorsement.value = 0;
-    await endorsement.save(transaction ? { transaction } : undefined);
-    return { endorsement, oldEndorsementValue };
+    return persistVote(endorsement, oldEndorsementValue, locked);
   };
   if (!reviewed) return remove();
   const result = await withReviewedPost(models, res, reviewed, remove);

@@ -38,8 +38,7 @@ export function pendingSubmissions(
       const postId = vote ? target : req.body?.postId;
       if (!Number.isSafeInteger(groupId) || groupId < 1 || expected !== String(groupId) ||
           !Number.isSafeInteger(postId) || postId < 1 ||
-          (vote && req.body?.post_id !== postId) ||
-          (req.method === "DELETE" && req.body.value !== 1 && req.body.value !== -1)) {
+          (vote && (req.body?.post_id !== postId || (req.body.value !== 1 && req.body.value !== -1)))) {
         res.sendStatus(400);
         return;
       }

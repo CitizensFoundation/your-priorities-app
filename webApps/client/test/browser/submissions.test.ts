@@ -561,6 +561,33 @@ describe("confirmed votes", () => {
     }
   });
 
+  it("reads authoritative totals when another device switches the same vote before our write", async () => {
+    const post = idea();
+    const previous = { ...vote().endorsement, group_id: 8 };
+    window.appUser.updateEndorsementForPost(post.id, previous);
+    const el = await actions(post);
+    const cached = idea();
+    const cache = window.appGlobals.cache = new YpCache();
+    cache.addPostsToCache([cached]);
+    const reads: unknown[] = [];
+    window.serverApi.getPost = async (id, fresh) => {
+      reads.push([id, fresh]);
+      return { ...idea(), counter_endorsements_up: 3, counter_endorsements_down: 2 };
+    };
+    let writes = 0;
+    window.fetch = async () => {
+      writes++;
+      return Response.json({ ...vote(43, -1), oldEndorsementValue: -1 });
+    };
+    await el.generateEndorsement(-1);
+    expect(writes).to.equal(1);
+    expect(reads).to.eql([[43, true]]);
+    expect(el.isOpposed).to.be.true;
+    for (const copy of [post, cached]) {
+      expect([copy.counter_endorsements_up, copy.counter_endorsements_down]).to.eql([3, 2]);
+    }
+  });
+
   it("updates shared data once, handles changing direction, undo, disabled groups and limits", async () => {
     const post = idea();
     const el = await actions(post);

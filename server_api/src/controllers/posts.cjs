@@ -4,7 +4,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 const {
   removePostEndorsement,
-  savePostContribution,
+  savePostEndorsement,
   updateVoteCounter,
 } = require("../utils/savePostContribution.cjs");
 const { invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
@@ -2547,6 +2547,19 @@ router.delete(
   }
 );
 
+// Guarded writes have already counted the vote inside the transaction.
+async function confirmReviewedVote(req, res, saved) {
+  const groupId = res.locals.reviewedPost.group_id;
+  try {
+    await invalidateGroupPosts(req.redisClient, groupId);
+  } catch (err) {
+    log.warn("Could not invalidate group posts", { err, groupId });
+  }
+  const send = () => res.send(saved);
+  if (saved.oldEndorsementValue === saved.endorsement.value) return send();
+  return models.Group.addUserToGroupIfNeeded(groupId, req, send);
+}
+
 router.post(
   "/:id/endorse",
   auth.can("vote on post"),
@@ -2583,44 +2596,23 @@ router.post(
             corePost.Group.configuration &&
             corePost.Group.configuration.canVote === true
           ) {
-            models.Endorsement.findOne({
-              where: {
-                post_id: req.params.id,
-                user_id: req.user.id,
-              },
-              include: [
-                {
-                  model: models.Post,
-                  attributes: ["id", "group_id"],
-                },
-              ],
+            return savePostEndorsement(models, res, {
+              post_id: Number(req.params.id),
+              user_id: req.user.id,
+              value: req.body.value,
+              data: getFingerprintDataFromBody(req.body, "endorsement"),
+              user_agent: req.useragent.source,
+              ip_address: req.clientIp,
             })
-              .then(function (endorsement) {
-                var oldEndorsementValue;
-                if (endorsement) {
-                  post = endorsement.Post;
-                  if (endorsement.value > 0) oldEndorsementValue = 1;
-                  else if (endorsement.value < 0) oldEndorsementValue = -1;
-                  endorsement.value = req.body.value;
-                  endorsement.status = "active";
-                  endorsement.set("data", {
-                    ...getFingerprintDataFromBody(req.body, "endorsement"),
-                  });
+              .then(function (saved) {
+                if (!saved) return;
+                const { endorsement, oldEndorsementValue } = saved;
+                // A concurrent device can have selected the same direction.
+                // Acknowledge it without a second activity or counter change.
+                if (res.locals.reviewedPost && oldEndorsementValue === endorsement.value) {
+                  return confirmReviewedVote(req, res, saved);
                 } else {
-                  endorsement = models.Endorsement.build({
-                    post_id: req.params.id,
-                    value: req.body.value,
-                    user_id: req.user.id,
-                    data: {
-                      ...getFingerprintDataFromBody(req.body, "endorsement"),
-                    },
-                    status: "active",
-                    user_agent: req.useragent.source,
-                    ip_address: req.clientIp,
-                  });
-                }
-                return savePostContribution(models, res, endorsement).then(function (saved) {
-                  if (!saved) return;
+                  post = endorsement.Post;
                   log.info("Endorsements Created", {
                     endorsementId: endorsement ? endorsement.id : -1,
                     userId: req.user ? req.user.id : -1,
@@ -2689,6 +2681,10 @@ router.post(
                       },
                     ],
                     function (error) {
+                      if (res.locals.reviewedPost) {
+                        if (error) log.error("Could not create activity for saved vote", { err: error, postId: endorsement.post_id });
+                        return confirmReviewedVote(req, res, saved);
+                      }
                       if (error) {
                         log.error("Endorsements Error", {
                           context: "create",
@@ -2746,7 +2742,7 @@ router.post(
                       }
                     }
                   );
-                });
+                }
               })
               .catch(function (error) {
                 log.error("Endorsements Error", {
@@ -2807,6 +2803,7 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
           return removePostEndorsement(models, res, Number(req.params.id), req.user.id, req.body?.value)
             .then(function (removed) {
               if (removed) {
+                if (res.locals.reviewedPost) return confirmReviewedVote(req, res, removed);
                 const { endorsement, oldEndorsementValue } = removed;
                 if (oldEndorsementValue > 0) {
                   changePostCounter(

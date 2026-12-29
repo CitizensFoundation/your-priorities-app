@@ -4,7 +4,7 @@ import { test } from "node:test";
 import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
-import { removePostEndorsement, savePostContribution, updateVoteCounter } from "../utils/savePostContribution.cjs";
+import { removePostEndorsement, savePostContribution, savePostEndorsement, updateVoteCounter } from "../utils/savePostContribution.cjs";
 import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
@@ -40,6 +40,72 @@ test("each vote counter finishes before a switch or a confirmation can proceed",
   assert.equal(totals.counter_endorsements_up, 25);
 });
 
+test("guarded votes read the latest selection under the post lock, including concurrent first votes", async () => {
+  const res = { locals: { reviewedPost: { id: 41, group_id: 3 } } } as unknown as Response;
+  const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
+  const events: string[] = [];
+  let current: number | undefined;
+  const totals = [0, 0];
+  let last = Promise.resolve();
+  type Lookup = { where: unknown; transaction: Transaction; lock: string };
+  const record = (value: number) => ({
+    value,
+    set() {},
+    async save({ transaction }: { transaction: Transaction }) {
+      assert.equal(transaction, tx);
+      events.push("save");
+      current = this.value;
+    },
+  });
+  const db = {
+    sequelize: { transaction(run: (transaction: Transaction) => Promise<unknown>) {
+      const next = last.then(() => run(tx));
+      last = next.then(() => { events.push("commit"); });
+      return next;
+    } },
+    Post: { async findOne(options: Lookup) {
+      assert.deepEqual(options.where, { id: 41, group_id: 3 });
+      assert.equal(options.transaction, tx);
+      assert.equal(options.lock, tx.LOCK.UPDATE);
+      events.push("post");
+      return { id: 41, async increment(delta: unknown, { transaction }: { transaction: Transaction }) {
+        assert.equal(transaction, tx);
+        events.push("count");
+        const before = totals.slice();
+        assert.deepEqual(delta, {
+          counter_endorsements_up: Number(current === 1) - before[0],
+          counter_endorsements_down: Number(current === -1) - before[1],
+        });
+        totals[0] = Number(current === 1);
+        totals[1] = Number(current === -1);
+      } };
+    } },
+    Endorsement: {
+      async findOne(options: Lookup) {
+        assert.deepEqual(options.where, { post_id: 41, user_id: 7 });
+        assert.equal(options.transaction, tx);
+        assert.equal(options.lock, tx.LOCK.UPDATE);
+        events.push("vote");
+        return current === undefined ? null : record(current);
+      },
+      build({ value }: { value: number }) {
+        assert.equal(current, undefined);
+        return record(value);
+      },
+    },
+  } as unknown as Parameters<typeof savePostEndorsement>[0];
+  const submit = (value: number) => savePostEndorsement(db, res, {
+    post_id: 41, user_id: 7, value, data: {}, user_agent: "browser", ip_address: "127.0.0.1",
+  });
+  for (const value of [1, -1, 1]) {
+    const previous = current;
+    const results = await Promise.all([submit(value), submit(value)]);
+    assert.deepEqual(results.map(r => r?.oldEndorsementValue), [previous, value]);
+    assert.equal(current, value);
+    assert.deepEqual(events.splice(0), ["post", "vote", "save", "count", "commit", "post", "vote", "commit"]);
+  }
+});
+
 test("a guarded removal compares the reviewed vote after both locks, before any save", async () => {
   const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   const events: string[] = [];
@@ -59,7 +125,14 @@ test("a guarded removal compares the reviewed vote after both locks, before any 
       // Another device committed a change while we waited on the post.
       events.push("post");
       current = next ?? 0;
-      return { id: 41 };
+      return { id: 41, async increment(delta: unknown, { transaction }: { transaction: Transaction }) {
+        assert.equal(transaction, tx);
+        assert.deepEqual(delta, {
+          counter_endorsements_up: next === 1 ? -1 : 0,
+          counter_endorsements_down: next === -1 ? -1 : 0,
+        });
+        events.push("count");
+      } };
     } },
     Endorsement: { async findOne(options: { where: unknown; transaction: Transaction; lock: string }) {
       assert.deepEqual(options.where, { post_id: 41, user_id: 7 });
@@ -94,7 +167,7 @@ test("a guarded removal compares the reviewed vote after both locks, before any 
     assert.equal(removed?.oldEndorsementValue, direction);
     assert.equal(removed?.endorsement.value, 0);
     assert.equal(current, 0);
-    assert.deepEqual(events.splice(0), ["post", "vote", "save", "commit"]);
+    assert.deepEqual(events.splice(0), ["post", "vote", "save", "count", "commit"]);
     assert.deepEqual(errors, []);
   }
 });
@@ -210,7 +283,7 @@ test("pending writes require the reviewed owner and group through persistence", 
       for (const invalid of ["", "0", "3.5", "03", "NaN"]) {
         assert.equal((await send(method, path, "7", invalid)).status, 400);
       }
-      if (method === "DELETE") {
+      if (path.endsWith("/endorse")) {
         for (const value of [0, 2, -2]) {
           assert.equal((await send(method, path, "7", "3", { post_id: 8, value })).status, 400);
         }

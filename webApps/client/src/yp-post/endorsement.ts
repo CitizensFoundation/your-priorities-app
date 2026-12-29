@@ -64,7 +64,8 @@ export function captureVoteBaseline(postId: number, groupId: number, post?: YpPo
   for (const copy of voteCopies(postId, groupId, post)) {
     counts.set(copy, { up: copy.counter_endorsements_up, down: copy.counter_endorsements_down });
   }
-  return { postId, groupId, counts };
+  const previous = window.appUser.endorsementPostsIndex[postId]?.value ?? 0;
+  return { postId, groupId, counts, previous };
 }
 
 function notifyVote(postId: number) {
@@ -83,7 +84,9 @@ export async function confirmVote(result: YpEndorseResponse, baseline: ReturnTyp
   for (const copy of counts.keys()) copies.add(copy);
   for (const copy of copies) {
     if (copy.id !== postId) continue;
-    const before = counts.get(copy);
+    // Another device may have switched the vote after our session check.
+    // Its server transition is only a valid delta for the same starting vote.
+    const before = baseline.previous === (old ?? 0) ? counts.get(copy) : undefined;
     if (!before || before.up !== copy.counter_endorsements_up || before.down !== copy.counter_endorsements_down) {
       refresh = true;
       continue;
