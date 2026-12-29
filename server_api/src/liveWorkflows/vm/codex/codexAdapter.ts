@@ -220,7 +220,7 @@ type CodexAdapterSessionState = {
   codexThreadId?: string | null;
   codexTurnId?: string | null;
   activeTurnThreadId?: string | null;
-  completedTurnIds: Set<string>;
+  completedTurnKeys: Set<string>;
   pendingTurnBillingContexts: PendingTurnBillingContext[];
   turnBillingContexts: Map<string, CodexUsageBillingContext>;
   threadBillingContexts: Map<string, CodexUsageBillingContext>;
@@ -254,7 +254,8 @@ type CodexAdapterSessionState = {
   authMaterialLastPublishedFingerprintSha256?: string | null;
   logicalTurnRetry?: CodexLogicalTurnRetryState | null;
   detachedReviewRetry?: CodexLogicalTurnRetryState | null;
-  pauseRetryInterruptPending?: boolean;
+  // Each thread reports completion using its own turn ID (the outer ID for a review).
+  pendingPauseInterrupts: Map<string, string>;
   onEvent?: CodexSessionEventHandler;
 };
 
@@ -386,7 +387,7 @@ export class CodexAdapter {
         codexThreadId: payload.codexThreadId ?? null,
         codexTurnId: null,
         activeTurnThreadId: null,
-        completedTurnIds: new Set(),
+        completedTurnKeys: new Set(),
         pendingTurnBillingContexts: [],
         turnBillingContexts: new Map(),
         threadBillingContexts: new Map(),
@@ -420,7 +421,7 @@ export class CodexAdapter {
           authMaterialBaseFingerprintSha256,
         logicalTurnRetry: null,
         detachedReviewRetry: null,
-        pauseRetryInterruptPending: false,
+        pendingPauseInterrupts: new Map(),
         onEvent: options.onEvent,
       };
       const sessionState = state;
@@ -678,7 +679,7 @@ export class CodexAdapter {
         const suspendedRetryForInterrupt = retryPending;
         if (suspendedRetryForInterrupt) {
           this.suspendLogicalTurnRetry(state);
-          state.pauseRetryInterruptPending = true;
+          state.pendingPauseInterrupts.set(activeTurnThreadId, codexTurnId);
         }
         try {
           await this.interruptPhysicalTurn(
@@ -688,7 +689,7 @@ export class CodexAdapter {
           );
         } catch (error) {
           if (suspendedRetryForInterrupt) {
-            state.pauseRetryInterruptPending = false;
+            state.pendingPauseInterrupts.delete(activeTurnThreadId);
             this.resumeLogicalTurnRetry(state);
           }
           throw error;
@@ -1116,8 +1117,16 @@ export class CodexAdapter {
           : !activeTurnId || retry.currentTurnId === activeTurnId,
       );
       const retryPending = pendingRetries.length > 0;
+      const activeTurnThreadId =
+        requested?.currentThreadId ??
+        (state.codexTurnId === activeTurnId
+          ? (state.activeTurnThreadId ?? payload.codexThreadId)
+          : payload.codexThreadId);
 
-      if (retryPending && (!activeTurnId || state.completedTurnIds.has(activeTurnId))) {
+      if (
+        retryPending &&
+        (!activeTurnId || hasCompletedTurn(state, activeTurnThreadId, activeTurnId))
+      ) {
         const interruptedTurnId =
           pendingRetries
             .map(logicalTurnRetrySourceTurnId)
@@ -1135,18 +1144,13 @@ export class CodexAdapter {
         );
       }
       await this.ensureWarmTransportReadyForCommand(state);
-      const activeTurnThreadId =
-        requested?.currentThreadId ??
-        (state.codexTurnId === activeTurnId
-          ? (state.activeTurnThreadId ?? payload.codexThreadId)
-          : payload.codexThreadId);
       const response = await this.interruptPhysicalTurn(
         state,
         activeTurnThreadId,
         activeTurnId,
       );
       for (const retry of pendingRetries) this.clearLogicalTurnRetry(state, retry);
-      if (state.codexTurnId === activeTurnId) {
+      if (isActiveTurn(state, activeTurnThreadId, activeTurnId)) {
         state.codexTurnId = null;
         state.activeTurnThreadId = null;
       }
@@ -1832,7 +1836,7 @@ export class CodexAdapter {
     turnId: string | null,
     threadId?: string | null,
   ): boolean {
-    if (!turnId || state.completedTurnIds.has(turnId)) {
+    if (!turnId || hasCompletedTurn(state, threadId, turnId)) {
       return false;
     }
 
@@ -1862,7 +1866,7 @@ export class CodexAdapter {
       !turnId ||
       state.coldThreadRestorePending ||
       state.idleThreadRestorePending ||
-      state.completedTurnIds.has(turnId) ||
+      hasCompletedTurn(state, state.activeTurnThreadId, turnId) ||
       !matchesRetryAttempt(retry, state.activeTurnThreadId, turnId)
     ) return;
 
@@ -1871,22 +1875,17 @@ export class CodexAdapter {
     retry.currentThreadId = state.activeTurnThreadId ?? null;
   }
 
-  private rememberCompletedTurnId(
+  private rememberCompletedTurn(
     state: CodexAdapterSessionState,
+    threadId: string | null | undefined,
     turnId: string | null,
   ): void {
-    if (!turnId) {
-      return;
-    }
-
-    state.completedTurnIds.add(turnId);
-    if (state.completedTurnIds.size > 128) {
-      const oldestCompletedTurnId = state.completedTurnIds
-        .values()
-        .next().value;
-      if (oldestCompletedTurnId) {
-        state.completedTurnIds.delete(oldestCompletedTurnId);
-      }
+    if (!turnId) return;
+    const keys = state.completedTurnKeys;
+    keys.add(turnKey(threadId ?? state.codexThreadId, turnId));
+    if (keys.size > 128) {
+      const oldest = keys.values().next().value;
+      if (oldest) keys.delete(oldest);
     }
   }
 
@@ -1900,17 +1899,18 @@ export class CodexAdapter {
     // A success satisfies the request. Failed or interrupted attempts leave
     // their existing scheduled retry eligible to run.
     for (const { id, status } of terminalThreadTurnsFromResponse(response)) {
-      this.rememberCompletedTurnId(state, id);
+      this.rememberCompletedTurn(state, threadId, id);
       const retry = state.logicalTurnRetry;
       if (retry?.metadata && matchesRetryAttempt(retry, threadId, id)) {
-        state.pauseRetryInterruptPending = false;
         if (status === "completed") this.clearLogicalTurnRetry(state, retry);
         else retirePhysicalAttempt(retry);
       }
+      this.resolvePauseInterrupt(state, threadId, id);
     }
     if (
       warmResume ||
-      (state.codexTurnId && state.completedTurnIds.has(state.codexTurnId))
+      (state.codexTurnId &&
+        hasCompletedTurn(state, state.activeTurnThreadId, state.codexTurnId))
     ) {
       state.codexTurnId = null;
       state.activeTurnThreadId = null;
@@ -1920,6 +1920,18 @@ export class CodexAdapter {
     const status = threadStatusFromResponse(response);
     const activeTurnId = activeThreadTurnIdFromResponse(response);
     if (status === "idle") {
+      // An idle primary thread can omit the interrupted attempt from history.
+      // Keep its ID as a cancellation alias, without waiting for another exit.
+      const retry = state.logicalTurnRetry;
+      if (
+        retry?.metadata &&
+        retry.currentTurnId &&
+        retry.currentThreadId === threadId
+      ) {
+        this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
+        retirePhysicalAttempt(retry);
+      }
+      this.resolvePauseInterrupt(state, threadId);
       state.idleThreadRestorePending = true;
       state.codexTurnId = null;
       state.activeTurnThreadId = null;
@@ -1962,16 +1974,33 @@ export class CodexAdapter {
     if (state.detachedReviewRetry === retry) {
       state.detachedReviewRetry = null;
     }
-    if (logicalTurnRetries(state).length === 0) {
-      state.pauseRetryInterruptPending = false;
-    }
   }
 
   private clearAllLogicalTurnRetries(state: CodexAdapterSessionState): void {
     for (const retry of logicalTurnRetries(state)) {
       this.clearLogicalTurnRetry(state, retry);
     }
-    state.pauseRetryInterruptPending = false;
+    state.pendingPauseInterrupts.clear();
+  }
+
+  private resolvePauseInterrupt(
+    state: CodexAdapterSessionState,
+    threadId: string,
+    turnId?: string,
+  ): void {
+    // Only an idle or closed thread can confirm a stop without a turn ID.
+    if (
+      turnId !== undefined &&
+      state.pendingPauseInterrupts.get(threadId) !== turnId
+    ) {
+      return;
+    }
+    if (
+      state.pendingPauseInterrupts.delete(threadId) &&
+      state.status === "active"
+    ) {
+      this.resumeLogicalTurnRetry(state);
+    }
   }
 
   private suspendLogicalTurnRetry(
@@ -1995,7 +2024,7 @@ export class CodexAdapter {
     state: CodexAdapterSessionState,
     target?: CodexLogicalTurnRetryState | null,
   ): void {
-    if (state.pauseRetryInterruptPending) {
+    if (state.pendingPauseInterrupts.size) {
       return;
     }
     const retries = target ? [target] : logicalTurnRetries(state);
@@ -2163,20 +2192,13 @@ export class CodexAdapter {
       return;
     }
 
-    const pauseRetryInterruptCompleted =
-      state.pauseRetryInterruptPending === true &&
-      interruptedTurnCompletion(event.payload);
-    const preservePausedRetry =
-      retry.suspended &&
+    // Cold restore installs a suspended retry while the session is already
+    // active. An interruption of the saved source is not a cancellation.
+    if (
       interruptedTurnCompletion(event.payload) &&
-      (state.status === "paused" || state.pauseRetryInterruptPending === true);
-    state.pauseRetryInterruptPending = false;
-
-    if (pauseRetryInterruptCompleted && state.status === "active") {
-      this.resumeLogicalTurnRetry(state);
-    }
-
-    if (preservePausedRetry) {
+      (retry.suspended || !retry.currentTurnId)
+    ) {
+      retirePhysicalAttempt(retry);
       return;
     }
 
@@ -2226,7 +2248,7 @@ export class CodexAdapter {
     retry.attempt = attempt;
     retry.classification = classification;
     retry.metadata = metadata;
-    if (state.status === "paused") {
+    if (state.status === "paused" || state.pendingPauseInterrupts.size) {
       retry.suspended = true;
     }
     if (!retry.suspended) {
@@ -2296,7 +2318,7 @@ export class CodexAdapter {
       if (
         !ownsLogicalTurnRetry(state, retry) ||
         retry.suspended ||
-        state.pauseRetryInterruptPending ||
+        state.pendingPauseInterrupts.size ||
         state.status !== "active"
       ) {
         return false;
@@ -2594,9 +2616,29 @@ export class CodexAdapter {
         };
       }
 
-      state.nextEventSeq += 1;
-
       const eventLogicalTurnRetry = logicalTurnRetryForEvent(state, event);
+      const threadId =
+        event.codexThreadId ?? eventLogicalTurnRetry?.currentThreadId ?? state.codexThreadId;
+      const primaryThread =
+        !threadId || !state.codexThreadId || threadId === state.codexThreadId;
+      if (event.eventType === "turn.completed" && !eventLogicalTurnRetry) {
+        // The latest saved source can still complete before its retry starts.
+        // Once replaced, its delayed exit must not end the replacement.
+        if (
+          primaryThread &&
+          event.codexTurnId &&
+          state.logicalTurnRetry?.priorTurnIds.includes(event.codexTurnId)
+        ) {
+          return;
+        }
+        if (threadId && !primaryThread) {
+          if (!state.detachedReviewThreads.has(threadId)) return;
+          // Unsubscribing on another turn's exit would lose the stop receipt.
+          const pending = state.pendingPauseInterrupts.get(threadId);
+          if (pending && pending !== event.codexTurnId) return;
+        }
+      }
+      state.nextEventSeq += 1;
       // 0.180 can announce the internal review worker in turn/started. The
       // review RPC, enteredReviewMode, errors and completion use the outer ID.
       // Only control requests use the worker ID.
@@ -2634,19 +2676,21 @@ export class CodexAdapter {
         state.detachedReviewThreads.set(event.codexThreadId, "subscribed");
       }
       const detachedReviewEvent =
-        (event.codexTurnId &&
-          event.codexTurnId === state.detachedReviewRetry?.currentTurnId) ||
+        (state.detachedReviewRetry &&
+          matchesRetryAttempt(state.detachedReviewRetry, event.codexThreadId, event.codexTurnId)) ||
         (event.codexThreadId &&
           state.detachedReviewThreads.has(event.codexThreadId));
 
       if (detachedReviewEvent) {
         event.payload = { ...event.payload, detachedReview: true };
-      } else if (event.codexThreadId) {
+      } else if (event.eventType === "thread.started" && !state.codexThreadId) {
+        // Start, resume and fork responses own the primary thread identity.
         state.codexThreadId = event.codexThreadId;
       }
 
       if (
         !detachedReviewEvent &&
+        primaryThread &&
         state.coldThreadRestorePending &&
         event.eventType === "thread.status.changed"
       ) {
@@ -2661,11 +2705,8 @@ export class CodexAdapter {
       }
 
       if (event.eventType === "turn.completed") {
-        this.rememberCompletedTurnId(state, event.codexTurnId ?? null);
-        if (
-          !state.codexTurnId ||
-          (event.codexTurnId && state.codexTurnId === event.codexTurnId)
-        ) {
+        this.rememberCompletedTurn(state, threadId, event.codexTurnId ?? null);
+        if (isActiveTurn(state, threadId, event.codexTurnId)) {
           state.codexTurnId = null;
           state.activeTurnThreadId = null;
         }
@@ -2701,7 +2742,8 @@ export class CodexAdapter {
         }
       } else if (
         event.codexTurnId &&
-        !state.completedTurnIds.has(event.codexTurnId) &&
+        (primaryThread || detachedReviewEvent) &&
+        !hasCompletedTurn(state, event.codexThreadId, event.codexTurnId) &&
         !(
           event.eventType === "metrics.updated" &&
           state.idleThreadRestorePending
@@ -2736,6 +2778,11 @@ export class CodexAdapter {
       this.logSessionEvent(event);
       this.publishAuthMaterialUpdateAfterEvent(state, event);
       this.finishLogicalTurnForEvent(state, event);
+      if (event.eventType === "turn.completed" && threadId && event.codexTurnId) {
+        this.resolvePauseInterrupt(state, threadId, event.codexTurnId);
+      } else if (event.eventType === "thread.closed" && event.codexThreadId) {
+        this.resolvePauseInterrupt(state, event.codexThreadId);
+      }
       if (detachedReviewEvent && event.codexThreadId) {
         if (event.eventType === "turn.completed")
           void this.releaseDetachedReviewThread(state, event.codexThreadId);
@@ -2778,6 +2825,10 @@ export class CodexAdapter {
     // This process can no longer send turn/completed for a pending retry.
     for (const retry of logicalTurnRetries(state)) {
       if (retry.metadata) retirePhysicalAttempt(retry);
+    }
+    if (state.pendingPauseInterrupts.size) {
+      state.pendingPauseInterrupts.clear();
+      if (state.status === "active") this.resumeLogicalTurnRetry(state);
     }
     this.markPendingApprovalRequestsStale(state);
     this.consoleEventSink?.({
@@ -3624,6 +3675,7 @@ export class CodexAdapter {
   ): void {
     this.markPendingApprovalRequestsStale(state);
     state.detachedReviewThreads.clear();
+    state.pendingPauseInterrupts.clear();
     state.transport = launched.transport;
     state.coldThreadRestorePending = Boolean(state.codexThreadId);
     state.codexCwd = launched.codexCwd;
@@ -5809,13 +5861,39 @@ function retirePhysicalAttempt(turn: CodexLogicalTurnRetryState): void {
   turn.reviewWorkerTurnId = undefined;
 }
 
+function turnKey(threadId: string | null | undefined, turnId: string): string {
+  return JSON.stringify([threadId, turnId]);
+}
+
+function hasCompletedTurn(
+  state: CodexAdapterSessionState,
+  threadId: string | null | undefined,
+  turnId: string,
+): boolean {
+  return state.completedTurnKeys.has(
+    turnKey(threadId ?? state.codexThreadId, turnId),
+  );
+}
+
+function isActiveTurn(
+  state: CodexAdapterSessionState,
+  threadId: string | null | undefined,
+  turnId: string | null | undefined,
+): boolean {
+  return Boolean(
+    turnId &&
+    state.codexTurnId === turnId &&
+    (!threadId || !state.activeTurnThreadId || state.activeTurnThreadId === threadId),
+  );
+}
+
 function hasRunningAttempt(
   state: CodexAdapterSessionState,
   turn: CodexLogicalTurnRetryState,
 ): boolean {
   return Boolean(
     turn.currentTurnId &&
-    !state.completedTurnIds.has(turn.currentTurnId) &&
+    !hasCompletedTurn(state, turn.currentThreadId, turn.currentTurnId) &&
     !state.transportClosedForRelaunch,
   );
 }

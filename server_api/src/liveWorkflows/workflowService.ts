@@ -1274,6 +1274,21 @@ export class WorkflowService {
       if (tx.state.config.hostId !== hostId) throw new ForbiddenError();
       const session = await tx.get<Session>("session", event.sessionId);
       if (!session) throw new ForbiddenError("Unknown session");
+      const detached = event.payload.detachedReview === true;
+      const primaryThread =
+        !session.threadId ||
+        !event.codexThreadId ||
+        session.threadId === event.codexThreadId;
+      // A retired attempt can finish after its replacement has started, even
+      // if the completion arrives with a newer event sequence number.
+      if (
+        event.eventType === "turn.completed" &&
+        !detached &&
+        (!primaryThread ||
+          (session.turnId && event.codexTurnId && session.turnId !== event.codexTurnId))
+      ) {
+        return;
+      }
       const inOrder =
         session.streamId !== event.vmEventStreamId ||
         event.seq > (session.sourceSeq ?? -1);
@@ -1281,8 +1296,13 @@ export class WorkflowService {
         session.streamId = event.vmEventStreamId ?? undefined;
         session.sourceSeq = event.seq;
       }
-      if (inOrder && event.payload.detachedReview !== true) {
-        if (event.codexThreadId) session.threadId = event.codexThreadId;
+      if (inOrder && !detached && primaryThread) {
+        if (
+          event.codexThreadId &&
+          (event.eventType === "thread.started" || event.eventType === "turn.started")
+        ) {
+          session.threadId ??= event.codexThreadId;
+        }
         if (event.eventType === "turn.started") {
           session.active = true;
           session.turnId = event.codexTurnId ?? undefined;

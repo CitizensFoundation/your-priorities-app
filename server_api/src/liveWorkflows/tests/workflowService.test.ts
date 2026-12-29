@@ -1223,6 +1223,43 @@ test("chat uses the active thread and the group administrator's selected Codex m
     serviceTier: "regular",
   });
 });
+test("Codex session keeps its primary retry active across foreign status and stale completions", async () => {
+  const { store, service } = await setup();
+  const workspaceId = await store.transact(1, async (tx) => {
+    tx.state.sessionId = runId;
+    await tx.put("session", runId, {
+      id: runId, ownerId: 10, status: "ready", active: false, threadId: "primary",
+    });
+    return tx.state.id;
+  });
+  service.workspaceGroups.set(workspaceId, 1);
+  const base = { sessionId: runId, workspaceId, vmHostId: hostId, payload: {} };
+  const turn = { ...base, codexThreadId: "primary", codexTurnId: "retry" };
+  await service.ingestSession(hostId, { ...turn, seq: 1, eventType: "turn.started" });
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, codexThreadId: "unrelated", eventType: "thread.status.changed",
+  });
+  const session = () => store.transact(1, (tx) =>
+    tx.get<{ threadId: string; active: boolean }>("session", runId),
+  );
+  assert.equal((await session())?.threadId, "primary");
+  await service.ingestSession(hostId, {
+    ...turn, seq: 3, codexTurnId: "old", eventType: "turn.completed",
+  });
+  await service.ingestSession(hostId, {
+    ...turn, seq: 4, codexThreadId: "unrelated", eventType: "turn.completed",
+  });
+  assert.equal((await session())?.active, true);
+  await service.ingestSession(hostId, { ...turn, seq: 5, eventType: "turn.completed" });
+  assert.equal((await session())?.active, false);
+  assert.deepEqual(
+    (await store.events(1, 0))
+      .filter((event) => event.type === "session.event" && event.data.eventType === "turn.completed")
+      .map((event) => event.data.turnId),
+    ["retry"],
+  );
+});
+
 test("live assistant settings apply on the next turn, preserve steering and reuse the thread", async () => {
   const commands: { messageType: string; data: Record<string, unknown> }[] = [];
   const { store, service } = await setup(async (command) => {
