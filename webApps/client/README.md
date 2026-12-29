@@ -51,6 +51,9 @@ Deploy the updated `/api/pending` routes, controllers and session query before o
 | New idea, online or saved | `POST /api/pending/posts/:groupId` | URL |
 | Vote or removal, online or saved | `POST` or `DELETE /api/pending/posts/:postId/endorse` | Group header |
 | Argument, online or saved | `POST /api/pending/points/:groupId` | URL and group header |
+| Standalone survey | `POST /api/pending/groups/:groupId/survey` | URL |
+
+Pass the draft owner to `postSurvey(groupId, body, owner)`. Use the numeric account ID even for signed-in guests. Only signed-out drafts send `anonymous` in `X-YP-Pending-Owner`. A session mismatch returns HTTP 412 and leaves the draft available to its owner.
 
 For votes and arguments, the controller locks the idea row, checks its group and saves the contribution in one transaction. A server version that checks only the owner cannot enforce the group check. The private session query also supplies the group for an author’s vote on a moderated idea, even while the idea is absent from public lists.
 

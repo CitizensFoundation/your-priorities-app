@@ -104,7 +104,7 @@ test("pending writes require the reviewed owner and group through persistence", 
     if (account) req.user = { id: account };
     next();
   });
-  app.use("/api/pending", pendingSubmissions(controller, controller, visibleGroup));
+  app.use("/api/pending", pendingSubmissions(controller, controller, visibleGroup, controller));
   const server = app.listen(0, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
@@ -200,4 +200,33 @@ test("pending writes require the reviewed owner and group through persistence", 
   // A point cannot use a different group's URL even if the header matches the post.
   assert.equal((await send("POST", "/points/4", "7")).status, 409);
   assert.equal(writes.length, 4);
+
+  const survey = "/groups/3/survey";
+  const answers = { structuredAnswers: [{ uniqueId: "where", value: "Crossing" }] };
+  const submit = (owner?: string) => fetch(url + survey, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(owner && { "X-YP-Pending-Owner": owner }) },
+    body: JSON.stringify(answers),
+  });
+  for (const [session, owner] of [
+    [9, "7"], [7, "anonymous"], [undefined, "7"], [undefined, undefined], [7, undefined], [7, "07"],
+  ] as const) {
+    account = session;
+    const rejected = await submit(owner);
+    assert.equal(rejected.status, 412);
+    assert.deepEqual(await rejected.json(), { code: "PENDING_OWNER_MISMATCH" });
+    assert.equal(writes.length, 4);
+  }
+  for (const id of [7, undefined]) {
+    account = id;
+    const accepted = await submit(id ? String(id) : "anonymous");
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(await accepted.json(), {
+      ...(id && { user: { id } }), body: answers, path: "/3/survey",
+    });
+  }
+  assert.equal((await send("POST", "/posts/3", "anonymous")).status, 412);
+  assert.equal((await send("POST", "/groups/3", "anonymous")).status, 404);
+  assert.equal((await send("DELETE", survey, "anonymous")).status, 404);
+  assert.equal(writes.length, 6);
 });

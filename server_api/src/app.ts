@@ -866,7 +866,7 @@ export class YourPrioritiesApi {
     this.app.use("/api/organizations", organizations);
     this.app.use("/api/communities", communities);
     this.app.use("/api/groups", groups);
-    this.app.use("/api/pending", pendingSubmissions(posts, points, auth.visiblePostGroup));
+    this.app.use("/api/pending", pendingSubmissions(posts, points, auth.visiblePostGroup, groups));
     this.app.use("/api/posts", posts);
     this.app.use(
       "/api/points/url_preview",

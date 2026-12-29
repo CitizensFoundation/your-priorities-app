@@ -227,7 +227,7 @@ export class YpSurveyGroup extends YpBaseElement {
         // Only the API uses comma-delimited checkboxes. Keep the saved draft
         // lossless if submission fails or the response is lost.
         structuredAnswers: fields.flatMap(editor => editor.getAnswer(true) ?? []),
-      });
+      }, this.owner ?? "anonymous");
       if (!confirmed) throw new Error("Unconfirmed survey");
       if (draft) this._clearState(draft);
       if (group === this.surveyGroup && this.current) this.surveyCompleted = true;

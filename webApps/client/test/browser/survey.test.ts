@@ -60,8 +60,8 @@ describe("Standalone surveys", () => {
     const selected: unknown[] = [];
     theme.setTheme = (id, configuration) => { selected.push([id, configuration]); };
     window.fetch = async (url, options) => {
-      if (String(url) !== "/api/groups/721/survey") return original(url, options);
-      return options?.method === "POST" ? new Response("OK") : Response.json(response);
+      if (url === "/api/pending/groups/721/survey" && options?.method === "POST") return new Response("OK");
+      return url === "/api/groups/721/survey" ? Response.json(response) : original(url, options);
     };
     try {
       sessionStorage.setItem(key, JSON.stringify(saved));
@@ -82,7 +82,7 @@ describe("Standalone surveys", () => {
     const form = await loadSurvey();
     const requests: { finish: (response: Response) => void; init: RequestInit }[] = [];
     window.fetch = (url, init) => {
-      if (url !== "/api/groups/721/survey" || init?.method !== "POST") return original(url, init);
+      if (url !== "/api/pending/groups/721/survey" || init?.method !== "POST") return original(url, init);
       return new Promise(finish => requests.push({ finish, init }));
     };
     await form._submit();
@@ -124,6 +124,52 @@ describe("Standalone surveys", () => {
     await form._submit();
     expect(requests).to.have.length(3);
   });
+
+  for (const kind of ["account", "numbered guest", "signed out"] as const) {
+    it(`retains the original survey draft on a session mismatch (${kind})`, async () => {
+      const previous = window.appUser.user;
+      const get = window.serverApi.getSurveyGroup;
+      const previousGroup = window.appGlobals.currentAnonymousGroup;
+      const group = surveyGroup(721);
+      group.configuration.allowAnonymousUsers = kind === "numbered guest";
+      window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+      const id = kind === "signed out" ? undefined : 42;
+      const storage = kind === "account" ? localStorage : sessionStorage;
+      const draftKey = id ? "yp-survey-v2-42-721" : key;
+      try {
+        window.appUser.user = id ? { id, profile_data: { isAnonymousUser: kind === "numbered guest" } } as YpUserData : undefined;
+        storage.setItem(draftKey, JSON.stringify(saved));
+        const form = await loadSurvey();
+        const requests: [string, string | null][] = [];
+        let session = "73";
+        window.fetch = async (url, init) => {
+          if (init?.method !== "POST") return original(url, init);
+          const owner = new Headers(init.headers).get("X-YP-Pending-Owner");
+          requests.push([String(url), owner]);
+          if (url === "/api/pending/groups/721/survey" && owner !== session) {
+            return Response.json({ code: "PENDING_OWNER_MISMATCH" }, { status: 412 });
+          }
+          return new Response("OK");
+        };
+        await form._submit();
+        expect(form.surveyCompleted).to.equal(false);
+        expect(form.surveySubmitError).to.equal("submissionFailed");
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.deep.equal(saved);
+        expect(field(form, 2).getAnswer()?.value).to.equal(0);
+        session = id ? String(id) : "anonymous";
+        expect(requests).to.deep.equal([["/api/pending/groups/721/survey", session]]);
+        await form._submit();
+        expect(form.surveyCompleted).to.equal(true);
+        expect(storage.getItem(draftKey)).to.equal(null);
+        expect(requests).to.have.length(2);
+      } finally {
+        window.appUser.user = previous;
+        window.serverApi.getSurveyGroup = get;
+        window.appGlobals.currentAnonymousGroup = previousGroup;
+        storage.removeItem(draftKey);
+      }
+    });
+  }
 
   it("uses mixed-case radio branches for restored and changed answers", async () => {
     const get = window.serverApi.getSurveyGroup;
@@ -425,7 +471,7 @@ describe("Standalone surveys", () => {
     sessionStorage.setItem(key, JSON.stringify(saved));
     const form = await loadSurvey();
     let finish!: (response: Response) => void;
-    window.fetch = (url, init) => init?.method === "POST" && url === "/api/groups/721/survey"
+    window.fetch = (url, init) => init?.method === "POST" && url === "/api/pending/groups/721/survey"
       ? new Promise(resolve => { finish = resolve; })
       : original(url, init);
     const submitting = form._submit();

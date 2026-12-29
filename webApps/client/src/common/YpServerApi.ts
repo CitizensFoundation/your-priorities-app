@@ -2,7 +2,7 @@ import { YpServerApiBase } from './YpServerApiBase.js';
 
 // Both live and reviewed writes use the guarded endpoint. The expected
 // account comes from the initiating action, never a later cookie or login.
-export function submissionHeaders(ownerId: number, groupId?: number) {
+export function submissionHeaders(ownerId: number | "anonymous", groupId?: number) {
   return {
     "X-YP-Pending-Owner": String(ownerId),
     ...(groupId != null && { "X-YP-Pending-Group": String(groupId) }),
@@ -591,19 +591,22 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public postSurvey(surveyGroupId: number, body: Record<string, unknown>) {
-    return this.writeWithAcknowledgement(`/groups/${surveyGroupId}/survey`, "POST", body);
+  public postSurvey(surveyGroupId: number, body: Record<string, unknown>, owner: number | "anonymous") {
+    return this.writeWithAcknowledgement(
+      `/pending/groups/${surveyGroupId}/survey`, "POST", body, submissionHeaders(owner)
+    );
   }
 
   // These endpoints use Express sendStatus(200). A login or proxy page
   // cannot confirm a write, even if its final HTTP status is successful.
   private async writeWithAcknowledgement(
-    path: string, method: "POST" | "DELETE", body: Record<string, unknown>
+    path: string, method: "POST" | "DELETE", body: Record<string, unknown>,
+    headers: Record<string, string> = {}
   ) {
     if (!navigator.onLine) return false;
     const response = await fetch(this.baseUrlPath + path, {
       method,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...headers },
       redirect: "error",
       body: JSON.stringify(body),
     });

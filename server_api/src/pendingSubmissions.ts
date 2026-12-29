@@ -5,14 +5,16 @@ import { rejectDestination, type ReviewedPost } from "./utils/savePostContributi
 // Keep replay on a separate path so a server without this guard cannot
 // mistake a pending submission for an ordinary, unbound write.
 export function pendingSubmissions(
-  posts: RequestHandler, points: RequestHandler, visiblePostGroup: ReturnType<typeof createVisiblePostGroupLookup>
+  posts: RequestHandler, points: RequestHandler, visiblePostGroup: ReturnType<typeof createVisiblePostGroupLookup>,
+  groups: RequestHandler
 ) {
   const router = Router();
   router.use(async (req, res, next) => {
     const create = req.method === "POST" && /^\/(posts|points)\/[1-9]\d*$/.test(req.path);
     const vote = (req.method === "POST" || req.method === "DELETE") &&
       /^\/posts\/[1-9]\d*\/endorse$/.test(req.path);
-    if (!create && !vote) {
+    const survey = req.method === "POST" && /^\/groups\/[1-9]\d*\/survey$/.test(req.path);
+    if (!create && !vote && !survey) {
       res.sendStatus(404);
       return;
     }
@@ -20,8 +22,12 @@ export function pendingSubmissions(
     // Only Passport supplies the author. The header is a precondition,
     // never a source of credentials or a replacement for controller access checks.
     const id = (req.user as { id?: number } | undefined)?.id;
-    if (!req.isAuthenticated() || !id || !Number.isSafeInteger(id) || id < 1 ||
-        req.get("X-YP-Pending-Owner") !== String(id)) {
+    const owner = req.get("X-YP-Pending-Owner");
+    // Only a signed-out survey may use the controller's anonymous author.
+    // Guest accounts with a numeric ID must still match the session exactly.
+    const anonymousSurvey = survey && owner === "anonymous" && !req.user && !req.isAuthenticated();
+    const sameAccount = req.isAuthenticated() && !!id && Number.isSafeInteger(id) && id > 0 && owner === String(id);
+    if (!anonymousSurvey && !sameAccount) {
       res.status(412).json({ code: "PENDING_OWNER_MISMATCH" });
       return;
     }
@@ -52,5 +58,6 @@ export function pendingSubmissions(
   });
   router.use("/posts", posts);
   router.use("/points", points);
+  router.use("/groups", groups);
   return router;
 }
