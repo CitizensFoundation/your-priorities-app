@@ -3,6 +3,7 @@ const { Op } = require("sequelize");
 var router = express.Router();
 var models = require("../models/index.cjs");
 const { savePostContribution } = require("../utils/savePostContribution.cjs");
+const { invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -1833,7 +1834,7 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
                               postId: post.id,
                               access: models.AcActivity.ACCESS_PUBLIC,
                             },
-                            function (error) {
+                            async function (error) {
                               if (!error && post) {
                                 post.setDataValue(
                                   "newEndorsement",
@@ -1869,6 +1870,18 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
                                   },
                                   "medium"
                                 );
+                                try {
+                                  await invalidateGroupPosts(
+                                    req.redisClient,
+                                    post.group_id
+                                  );
+                                } catch (err) {
+                                  // The post and author vote are already saved.
+                                  log.warn("Could not invalidate group posts", {
+                                    err,
+                                    groupId: post.group_id,
+                                  });
+                                }
                                 sendPostOrError(
                                   res,
                                   post,

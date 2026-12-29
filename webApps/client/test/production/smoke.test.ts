@@ -1585,6 +1585,12 @@ test("an offline legacy idea keeps its answers and credits the author once on ma
   const fields = new URLSearchParams(creations()[0].body);
   assert.equal(fields.get("structuredAnswers"), "School%!#xLight & shade");
   assert.equal(fields.get("description"), "Where?\nSchool\n\nWhy:\nLight & shade");
+  await page.waitForFunction(() => window.findYP<YpPostsList>("yp-posts-list").some(list =>
+    list.posts?.[0]?.id === 44 && list.postsCount === 4));
+  assert.deepEqual(await page.evaluate(() => [
+    window.appGlobals.cache.currentPostListForGroup[1]?.[0]?.name,
+    window.appGlobals.cache.getPostCountsForGroup(1),
+  ]), ["Crossing", 4]);
   assert.deepEqual(await page.evaluate(() => [
     window.appUser.endorsementPostsIndex[44]?.value, window.appUser.groupCurrentVoteCountIndex[1],
   ]), [1, 2]);

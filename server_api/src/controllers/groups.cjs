@@ -1,6 +1,7 @@
 var express = require("express");
 var router = express.Router();
 var models = require("../models/index.cjs");
+const { readGroupPostsPage } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -4268,12 +4269,20 @@ router.get(
   "/:id/posts/:filter/:categoryId{/:status}",
   auth.can("view group"),
   function (req, res) {
-    const redisKey = `cache:posts:${req.params.id}:${req.params.filter}:${req.params.categoryId}:${req.params.status}:${req.query.offset}:${req.query.randomSeed}`;
-    req.redisClient
-      .get(redisKey)
-      .then((postsInfo) => {
-        if (postsInfo) {
-          res.send(JSON.parse(postsInfo));
+    readGroupPostsPage(req.redisClient, req.params.id, [
+      req.params.filter,
+      req.params.categoryId,
+      req.params.status,
+      req.query.offset,
+      req.query.randomSeed,
+    ])
+      .catch((err) => {
+        log.warn("Could not read group posts cache", { err });
+        return {};
+      })
+      .then(({ page, save }) => {
+        if (page) {
+          res.send(page);
         } else {
           models.Group.findOne({
             where: {
@@ -4494,13 +4503,9 @@ router.get(
                                   posts: finalRows,
                                   totalPostsCount: totalPostsCount,
                                 };
-                                req.redisClient.setEx(
-                                  redisKey,
-                                  process.env.POSTS_CACHE_TTL
-                                    ? parseInt(process.env.POSTS_CACHE_TTL)
-                                    : 3,
-                                  JSON.stringify(postsOut)
-                                );
+                                save?.(postsOut).catch((err) => {
+                                  log.warn("Could not cache group posts", { err });
+                                });
                                 res.send(postsOut);
                               }
                             }
