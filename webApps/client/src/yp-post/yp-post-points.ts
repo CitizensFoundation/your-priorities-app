@@ -1927,7 +1927,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           (point.post_id != null && Number(point.post_id) !== postId) ||
           (point.group_id != null && Number(point.group_id) !== groupId) ||
           (point.user_id != null && Number(point.user_id) !== owner)) {
-        error("submissionFailed");
+        error(point?.code === "GROUP_DEBATE_CLOSED" ? "pendingRestricted" : "submissionFailed");
         return;
       }
       if (this.isConnected && (videoId || audioId)) window.appGlobals.showSpeechToTextInfoIfNeeded();

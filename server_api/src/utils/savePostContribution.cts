@@ -36,42 +36,67 @@ async function withReviewedPost<T>(
   return saved;
 }
 
-export async function savePostContribution(
-  models: Pick<typeof db, "Post" | "sequelize">,
-  res: Response,
-  record: Model
-) {
-  const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
-  if (!reviewed) return record.save();
-  return withReviewedPost(models, res, reviewed, ({ transaction }) => record.save({ transaction }));
-}
-
-type VoteModels = Pick<typeof db, "Post" | "sequelize" | "Endorsement">;
-
-type AllowanceModels = VoteModels & Pick<typeof db, "Group">;
-type VoteAuthor = { user_id: number; data: Record<string, unknown>; user_agent: string; ip_address: string };
-
-// Devices do not share browser locks. Take the same transaction-scoped
-// PostgreSQL lock for an author's automatic vote and a vote on any idea in
-// this group. Read the count in a separate statement after the wait.
-async function reserveGroupVote(
-  models: AllowanceModels, transaction: Transaction, userId: number, groupId: number,
-  idea?: InstanceType<typeof db.Post>
-) {
-  await models.sequelize.query("SELECT pg_advisory_xact_lock($1::int, $2::int)", {
-    bind: [userId, groupId], transaction,
-  });
+// Read participation rules after the destination (and any allowance) is
+// locked. A settings update must wait until the write has committed.
+async function lockedGroupSettings(
+  models: Pick<typeof db, "Group">, transaction: Transaction, groupId: number
+): Promise<YpGroupConfiguration | undefined> {
   const group = await models.Group.findOne({
     attributes: ["configuration"], where: { id: groupId }, transaction, lock: transaction.LOCK.SHARE,
   });
-  if (!group) return "GROUP_NOT_FOUND";
-  // Older groups can have a null configuration. Match groupAcceptsPosts:
-  // creating ideas is allowed until the group explicitly restricts it.
-  const settings: YpGroupConfiguration = group.configuration ?? {};
-  if (idea) {
-    if (settings.canAddNewPosts != null && settings.canAddNewPosts !== true) return "GROUP_POSTS_CLOSED";
-    idea.status = settings.allPostsBlockedByDefault === true ? "blocked" : "published";
+  // Legacy groups can have a null configuration. A missing row is different.
+  return group ? group.configuration ?? {} : undefined;
+}
+
+export async function savePostContribution(
+  models: Pick<typeof db, "Post" | "Group" | "sequelize">,
+  res: Response,
+  record: Model,
+  input: { value: number; audioId?: number; videoId?: number }
+) {
+  const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
+  if (!reviewed) return record.save();
+  const result = await withReviewedPost(models, res, reviewed, async ({ transaction }) => {
+    const settings = await lockedGroupSettings(models, transaction, reviewed.group_id);
+    if (!settings) return "GROUP_NOT_FOUND";
+    const { value, audioId, videoId } = input;
+    if ((value !== 1 && value !== -1) || settings.hideDebate || settings.disableDebate ||
+        (value === 1 ? settings.hidePointFor : settings.hidePointAgainst) ||
+        (audioId != null && settings.allowPointAudioUploads !== true) ||
+        (videoId != null && settings.allowPointVideoUploads !== true)) return "GROUP_DEBATE_CLOSED";
+    return record.save({ transaction });
+  });
+  return typeof result === "string" ? rejectGroupWrite(res, result) : result;
+}
+
+type VoteModels = Pick<typeof db, "Post" | "sequelize" | "Endorsement">;
+type AllowanceModels = VoteModels & Pick<typeof db, "Group">;
+type VoteAuthor = { user_id: number; data: Record<string, unknown>; user_agent: string; ip_address: string };
+
+async function checkGroupVote(
+  models: AllowanceModels, transaction: Transaction, userId: number, groupId: number,
+  action: { idea: InstanceType<typeof db.Post> } | { previous: number | undefined; value: number }
+) {
+  // Both directions on an unselected post need remaining allowance. A
+  // removal or a switch away from an upvote still needs voting permission.
+  const checkLimit = "idea" in action ||
+    (action.value !== 0 && action.previous !== 1 && action.previous !== action.value);
+  if (checkLimit) {
+    // Devices share this account/group lock with automatic author votes.
+    // Read the count in a separate statement after the wait.
+    await models.sequelize.query("SELECT pg_advisory_xact_lock($1::int, $2::int)", {
+      bind: [userId, groupId], transaction,
+    });
   }
+  const settings = await lockedGroupSettings(models, transaction, groupId);
+  if (!settings) return "GROUP_NOT_FOUND";
+  if ("idea" in action) {
+    if (settings.canAddNewPosts != null && settings.canAddNewPosts !== true) return "GROUP_POSTS_CLOSED";
+    action.idea.status = settings.allPostsBlockedByDefault === true ? "blocked" : "published";
+  } else if (settings.canVote !== true || (action.value < 0 && settings.hideDownVoteForPost)) {
+    return "GROUP_VOTING_CLOSED";
+  }
+  if (!checkLimit) return;
   const raw = settings.maxNumberOfGroupVotes;
   if (raw == null) return;
   const limit = Number(raw);
@@ -91,7 +116,7 @@ export async function saveIdeaWithAuthorVote(
   models: AllowanceModels, res: Response, post: InstanceType<typeof db.Post>, author: VoteAuthor
 ) {
   const endorsement = await models.sequelize.transaction(async transaction => {
-    const rejection = await reserveGroupVote(models, transaction, author.user_id, Number(post.group_id), post);
+    const rejection = await checkGroupVote(models, transaction, author.user_id, Number(post.group_id), { idea: post });
     if (rejection) return rejection;
     await post.save({ transaction });
     return models.Endorsement.build({
@@ -137,13 +162,11 @@ export async function savePostEndorsement(
     // first votes, when there is no endorsement row to lock yet.
     let endorsement = await findEndorsement(models, input.post_id, input.user_id, locked.transaction);
     const oldEndorsementValue = endorsement?.value ? Math.sign(endorsement.value) : undefined;
+    const rejection = await checkGroupVote(models, locked.transaction, input.user_id, target.group_id, {
+      previous: oldEndorsementValue, value: input.value,
+    });
+    if (rejection) return rejection;
     if (endorsement && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
-    // At the limit the UI blocks both directions on an unselected idea.
-    // Releasing a positive vote must always remain possible.
-    if (oldEndorsementValue !== 1 && oldEndorsementValue !== input.value) {
-      const rejection = await reserveGroupVote(models, locked.transaction, input.user_id, target.group_id);
-      if (rejection) return rejection;
-    }
     if (endorsement) {
       endorsement.value = input.value;
       endorsement.status = "active";
@@ -157,13 +180,17 @@ export async function savePostEndorsement(
 }
 
 export async function removePostEndorsement(
-  models: VoteModels, res: Response, postId: number, userId: number, direction: number | undefined,
+  models: AllowanceModels, res: Response, postId: number, userId: number, direction: number | undefined,
   groupId: number
 ) {
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
   const target = reviewed ?? { id: postId, group_id: groupId };
   const result = await withReviewedPost(models, res, target, async locked => {
     const endorsement = await findEndorsement(models, postId, userId, locked.transaction);
+    const rejection = await checkGroupVote(models, locked.transaction, userId, target.group_id, {
+      previous: endorsement?.value, value: 0,
+    });
+    if (rejection) return rejection;
     if (!endorsement || (reviewed && endorsement.value !== direction)) return null;
     // Older clients remove the current vote without specifying a direction.
     // A concurrent removal may have already cleared it under these locks.
@@ -172,6 +199,7 @@ export async function removePostEndorsement(
     endorsement.value = 0;
     return persistVote(endorsement, oldEndorsementValue, locked);
   });
+  if (typeof result === "string") return rejectGroupWrite(res, result);
   if (result === null && reviewed) res.status(409).json({ code: "PENDING_VOTE_CHANGED" });
   return result;
 }

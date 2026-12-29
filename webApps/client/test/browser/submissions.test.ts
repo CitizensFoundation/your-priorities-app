@@ -75,6 +75,25 @@ afterEach(() => {
 });
 
 describe("failed writes", () => {
+  it("reports voting closed without confirming a selection when the group changes during a write", async () => {
+    const post = idea();
+    const el = await actions(post);
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+    const writes: string[] = [];
+    window.fetch = async url => {
+      writes.push(String(url));
+      return Response.json({ code: "GROUP_VOTING_CLOSED", isError: true }, { status: 409 });
+    };
+    await el.generateEndorsement(-1);
+    await el.updateComplete;
+    expect(writes).to.eql(["/api/pending/posts/43/endorse"]);
+    expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("votingDisabled");
+    expect(el.isOpposed).to.equal(false);
+    expect(post.counter_endorsements_down).to.equal(1);
+    expect(window.appUser.endorsementPostsIndex[43]).not.to.exist;
+  });
+
   it("requires the rating endpoint's direct plain-text acknowledgement before confirming deletion", async () => {
     const redirected = new Response("OK");
     Object.defineProperty(redirected, "redirected", { value: true });
@@ -762,6 +781,28 @@ describe("offline review", () => {
     expect(await offline.send(item)).to.equal("changed");
     expect(writes).to.equal(2);
   });
+
+  for (const kind of ["vote", "point"] as const) {
+    it(`retains the reviewed ${kind} on a definitive group restriction after preflight`, async () => {
+      window.serverApi.isloggedin = async () => user();
+      window.serverApi.getGroupConfiguration = async () => ({ canVote: true, allowPointAudioUploads: true });
+      window.serverApi.getPost = async () => idea();
+      await offline.save(kind === "vote" ? { ...pending, groupId: 8 } : {
+        kind, method: "POST", targetId: 8, summary: "Recording",
+        body: JSON.stringify({ postId: 43, value: -1, audioId: 15 }),
+      }, account);
+      const [reviewed] = offline.pending();
+      const code = kind === "vote" ? "GROUP_VOTING_CLOSED" : "GROUP_DEBATE_CLOSED";
+      window.fetch = async () => Response.json({ code, isError: true }, { status: 409 });
+      expect(await offline.send(reviewed)).to.equal("closed");
+      expect(offline.pending()).to.eql([reviewed]);
+      const uncertain = { ...reviewed, status: "unconfirmed" as const };
+      localStorage.setItem(reviewed.key, JSON.stringify(uncertain));
+      expect(await offline.send(uncertain)).to.equal("closed");
+      expect(offline.pending()).to.eql([uncertain]);
+      expect(window.appUser.endorsementPostsIndex[43]).not.to.exist;
+    });
+  }
 
   it("retains an idea when the server closes posting after a successful preflight", async () => {
     window.serverApi.isloggedin = async () => user();

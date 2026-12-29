@@ -84,6 +84,32 @@ it("rebuilds a cached desktop debate as a mobile list without fetching the point
 });
 
 describe("independent argument composers", () => {
+  it("keeps text and a recording after a late debate restriction", async () => {
+    const el = await debate();
+    const field = el.$$("#down_point") as HTMLInputElement;
+    field.value = "Another location";
+    attach(el, "Down", "audio", 19);
+    const errors: string[] = [];
+    const notice = (event: Event) => errors.push((event as CustomEvent).detail.text);
+    document.addEventListener("yp-open-toast", notice);
+    const writes: string[] = [];
+    window.fetch = async url => {
+      writes.push(String(url));
+      return Response.json({ code: "GROUP_DEBATE_CLOSED", isError: true }, { status: 409 });
+    };
+    try {
+      await el.addPoint(field.value, -1, undefined, 19);
+      expect(writes).to.eql(["/api/pending/points/1"]);
+      expect(errors).to.eql([el.t("pendingRestricted")]);
+      expect(field.value).to.equal("Another location");
+      expect(el.uploadedAudioDownId).to.equal(19);
+      expect(el.addPointDisabled).to.be.false;
+      expect(el.storedPoints).to.be.empty;
+    } finally {
+      document.removeEventListener("yp-open-toast", notice);
+    }
+  });
+
   for (const side of ["Up", "Down", "Mobile"] as const) {
     it(`restores both recording controls after clearing or submitting ${side} text`, async () => {
       const el = await debate(side !== "Mobile");

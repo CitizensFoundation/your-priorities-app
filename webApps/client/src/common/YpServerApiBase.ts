@@ -61,9 +61,10 @@ export class YpServerApiBase extends YpCodeBase {
     }
     options.signal?.throwIfAborted();
     // Group settings or the remaining allowance can change after preflight.
-    if (response.status === 409 && url.startsWith(this.baseUrlPath + "/pending/posts/")) {
+    if (response.status === 409 && url.startsWith(this.baseUrlPath + "/pending/")) {
       const conflict = await response.clone().json().catch(() => null);
-      if (conflict?.code === "GROUP_VOTE_LIMIT" || conflict?.code === "GROUP_POSTS_CLOSED") {
+      if (conflict?.code === "GROUP_VOTE_LIMIT" || conflict?.code === "GROUP_POSTS_CLOSED" ||
+          conflict?.code === "GROUP_DEBATE_CLOSED" || conflict?.code === "GROUP_VOTING_CLOSED") {
         return { isError: true, code: conflict.code };
       }
     }

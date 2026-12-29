@@ -575,7 +575,11 @@ export class YpOffline extends YpCodeBase {
       const voteChanged = response.status === 409 && item.kind === "vote" &&
         item.method === "DELETE" && code === "PENDING_VOTE_CHANGED";
       const limitReached = response.status === 409 && item.kind !== "point" && code === "GROUP_VOTE_LIMIT";
-      const closed = response.status === 409 && item.kind === "post" && code === "GROUP_POSTS_CLOSED";
+      const closed = response.status === 409 && (
+        (item.kind === "post" && code === "GROUP_POSTS_CLOSED") ||
+        (item.kind === "point" && code === "GROUP_DEBATE_CLOSED") ||
+        (item.kind === "vote" && code === "GROUP_VOTING_CLOSED")
+      );
       if (accountChanged || moved || voteChanged || limitReached || closed) {
         // These rejections precede persistence. Restore any earlier uncertainty
         // without overwriting a newer draft or automatically retrying the write.

@@ -17,7 +17,7 @@ test("ordinary contributions keep their existing save path", async () => {
   } as unknown as Model;
   const response = { locals: {} } as Response;
   const db = {} as Parameters<typeof savePostContribution>[0];
-  assert.equal(await savePostContribution(db, response, record), record);
+  assert.equal(await savePostContribution(db, response, record, { value: 1 }), record);
 });
 
 test("an ordinary endorsement commits the counter before a guarded change can read the selection", async () => {
@@ -80,7 +80,7 @@ test("guarded votes read the latest selection under the post lock, including con
     },
   });
   const db = {
-    Group: { async findOne() { return { configuration: {} }; } },
+    Group: { async findOne() { return { configuration: { canVote: true } }; } },
     sequelize: { async query() {}, transaction(run: (transaction: Transaction) => Promise<unknown>) {
       const next = last.then(() => run(tx));
       last = next.then(() => { events.push("commit"); });
@@ -156,7 +156,7 @@ test("votes on different posts and automatic author votes compete for one group 
       assert.deepEqual(where, { id: 3 });
       assert.equal(transaction.locked, true);
       assert.equal(lock, "SHARE");
-      return { configuration: { maxNumberOfGroupVotes: "1" } };
+      return { configuration: { canVote: true, maxNumberOfGroupVotes: "1" } };
     } },
     Post: {
       unscoped() { return this; },
@@ -252,6 +252,66 @@ test("idea participation and publication use the locked group, including null le
   assert.deepEqual(events, ["reserved", "settings", 404]);
 });
 
+test("vote policy is checked under a shared group lock even when switching or releasing a positive vote", async () => {
+  const tx = { LOCK: { UPDATE: "UPDATE", SHARE: "SHARE" } } as Transaction;
+  const events: unknown[] = [];
+  let settings: unknown;
+  const vote = { value: 0, set() {}, async save() { events.push("saved"); } };
+  const db = {
+    sequelize: {
+      async transaction(run: (tx: Transaction) => Promise<unknown>) {
+        const result = await run(tx);
+        events.push("commit");
+        return result;
+      },
+      async query() { events.push("reserve"); },
+    },
+    Post: { async findOne() { return { async increment() { events.push("count"); } }; } },
+    Endorsement: { async findOne() { return vote; } },
+    Group: { async findOne({ transaction, lock, where }: { transaction: Transaction; lock: string; where: unknown }) {
+      assert.equal(transaction, tx);
+      assert.equal(lock, tx.LOCK.SHARE);
+      assert.deepEqual(where, { id: 3 });
+      events.push("settings");
+      return { configuration: settings };
+    } },
+  } as unknown as Parameters<typeof savePostEndorsement>[0];
+  const res = {
+    locals: { reviewedPost: { id: 41, group_id: 3 } },
+    status(code: number) { events.push(code); return this; },
+    json(body: { code: string }) { events.push(body.code); },
+  } as unknown as Response;
+  const submit = (value: number) => value === 0
+    ? removePostEndorsement(db, res, 41, 7, vote.value, 3)
+    : savePostEndorsement(db, res, { post_id: 41, user_id: 7, value,
+        data: {}, user_agent: "browser", ip_address: "127.0.0.1" }, 3);
+  for (const [initial, next, policy] of [
+    [0, 1, {}], [0, 1, { canVote: "true" }], [-1, 1, { canVote: false }],
+    [0, -1, { canVote: true, hideDownVoteForPost: true }],
+    [1, -1, { canVote: true, hideDownVoteForPost: true }],
+    [1, -1, { canVote: false }], [1, 0, { canVote: false }], [-1, 0, null],
+  ] as const) {
+    settings = policy;
+    vote.value = initial;
+    assert.equal(await submit(next), null);
+    assert.equal(vote.value, initial);
+    assert.deepEqual(events.splice(0), [
+      ...(!next || initial === 1 ? [] : ["reserve"]), "settings", "commit", 409, "GROUP_VOTING_CLOSED",
+    ]);
+  }
+  // Hiding downvotes does not prevent removing one. An exhausted quota
+  // must not prevent a switch away from a positive vote either.
+  settings = { canVote: true, hideDownVoteForPost: true, maxNumberOfGroupVotes: 1 };
+  assert.ok(await submit(0));
+  assert.equal(vote.value, 0);
+  assert.deepEqual(events.splice(0), ["settings", "saved", "count", "commit"]);
+  settings = { canVote: true, maxNumberOfGroupVotes: 1 };
+  vote.value = 1;
+  assert.ok(await submit(-1));
+  assert.equal(vote.value, -1);
+  assert.deepEqual(events, ["settings", "saved", "count", "commit"]);
+});
+
 test("a guarded removal compares the reviewed vote after both locks, before any save", async () => {
   const tx = { LOCK: { UPDATE: "UPDATE" } } as Transaction;
   const events: string[] = [];
@@ -259,6 +319,7 @@ test("a guarded removal compares the reviewed vote after both locks, before any 
   let next: number | undefined;
   let current = 1;
   const db = {
+    Group: { async findOne() { return { configuration: { canVote: true } }; } },
     sequelize: { async transaction(run: (tx: Transaction) => Promise<unknown>) {
       const result = await run(tx);
       events.push("commit");
@@ -325,6 +386,7 @@ test("an ordinary removal reads after a guarded removal and counts the transitio
   let tail = Promise.resolve();
   type Lookup = { where: unknown; transaction: Transaction; lock: string };
   const db = {
+    Group: { async findOne() { return { configuration: { canVote: true } }; } },
     sequelize: { transaction(run: (transaction: Transaction) => Promise<unknown>) {
       const result = tail.then(() => run(tx));
       tail = result.then(() => { events.push("commit"); });
@@ -369,6 +431,56 @@ test("an ordinary removal reads after a guarded removal and counts the transitio
   assert.deepEqual(events, ["post", "vote", "save", "count", "commit"]);
 });
 
+test("guarded arguments enforce the locked group's debate, direction and recording settings", async () => {
+  const tx = { LOCK: { UPDATE: "UPDATE", SHARE: "SHARE" } } as Transaction;
+  let configuration: YpGroupConfiguration | null = {};
+  const events: unknown[] = [];
+  const db = {
+    sequelize: { async transaction(run: (tx: Transaction) => Promise<unknown>) {
+      const result = await run(tx);
+      events.push("commit");
+      return result;
+    } },
+    Post: { async findOne() { events.push("post"); return { id: 41 }; } },
+    Group: { async findOne({ where, transaction, lock }: { where: unknown; transaction: Transaction; lock: string }) {
+      assert.equal(transaction, tx);
+      assert.equal(lock, tx.LOCK.SHARE);
+      assert.deepEqual(where, { id: 3 });
+      events.push("settings");
+      return { configuration };
+    } },
+  } as unknown as Parameters<typeof savePostContribution>[0];
+  const res = {
+    locals: { reviewedPost: { id: 41, group_id: 3 } },
+    status(code: number) { events.push(code); return this; },
+    json(body: { code: string }) { events.push(body.code); },
+  } as unknown as Response;
+  const point = { async save({ transaction }: { transaction: Transaction }) {
+    assert.equal(transaction, tx);
+    events.push("saved");
+    return this;
+  } } as unknown as Model;
+  const submit = (input: { value: number; audioId?: number; videoId?: number }) =>
+    savePostContribution(db, res, point, input);
+  for (const [policy, input] of [
+    [{ disableDebate: true }, { value: 1 }], [{ hideDebate: true }, { value: -1 }],
+    [{ hidePointFor: true }, { value: 1 }], [{ hidePointAgainst: true }, { value: -1 }],
+    [{ allowPointAudioUploads: false }, { value: 1, audioId: 12 }],
+    [{ allowPointAudioUploads: true }, { value: -1, audioId: 12, videoId: 13 }],
+    [{}, { value: 1, videoId: 13 }], [{}, { value: 0 }],
+  ] as const) {
+    configuration = policy;
+    assert.equal(await submit(input), null);
+    assert.deepEqual(events.splice(0), ["post", "settings", "commit", 409, "GROUP_DEBATE_CLOSED"]);
+  }
+  configuration = { hidePointFor: true, allowPointAudioUploads: true };
+  assert.equal(await submit({ value: -1, audioId: 12 }), point);
+  assert.deepEqual(events.splice(0), ["post", "settings", "saved", "commit"]);
+  configuration = null;
+  assert.equal(await submit({ value: 1 }), point);
+  assert.deepEqual(events, ["post", "settings", "saved", "commit"]);
+});
+
 test("pending writes require the reviewed owner and group through persistence", async (t) => {
   let account: number | undefined = 7;
   const writes: string[] = [];
@@ -382,7 +494,7 @@ test("pending writes require the reviewed owner and group through persistence", 
   let moveBeforeSave = false;
   let locked = false;
   const db = {
-    Group: { ACCESS_PUBLIC: 0 }, Community: {},
+    Group: { ACCESS_PUBLIC: 0, async findOne() { return { configuration: {} }; } }, Community: {},
     Post: { findOne({ where, ...options }: {
       where: { id: number; group_id: number }; transaction?: Transaction; lock?: string;
     }) {
@@ -422,7 +534,7 @@ test("pending writes require the reviewed owner and group through persistence", 
         assert.equal(options.transaction, transaction);
         return Promise.resolve(this);
       } } as unknown as Model;
-      if (!await savePostContribution(db, res, record)) return;
+      if (!await savePostContribution(db, res, record, req.body)) return;
     }
     writes.push(`${req.method} ${req.baseUrl}${req.path}`);
     res.json({ user: req.user, body: req.body, path: req.path });

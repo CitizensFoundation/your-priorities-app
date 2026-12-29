@@ -2529,11 +2529,9 @@ router.post(
       ],
     })
       .then((corePost) => {
-        if (corePost) {
-          if (
-            corePost.Group.configuration &&
-            corePost.Group.configuration.canVote === true
-          ) {
+        if (corePost?.Group) {
+          // Guarded requests get a definitive policy response from the locked group.
+          if (res.locals.reviewedPost || corePost.Group.configuration?.canVote === true) {
             return savePostEndorsement(models, res, {
               post_id: Number(req.params.id),
               user_id: req.user.id,
@@ -2677,11 +2675,8 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
     ],
   })
     .then((corePost) => {
-      if (corePost) {
-        if (
-          corePost.Group.configuration &&
-          corePost.Group.configuration.canVote === true
-        ) {
+      if (corePost?.Group) {
+        if (res.locals.reviewedPost || corePost.Group.configuration?.canVote === true) {
           return removePostEndorsement(
             models, res, Number(req.params.id), req.user.id, req.body?.value, corePost.Group.id
           )

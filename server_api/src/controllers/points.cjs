@@ -1001,7 +1001,7 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
       screen_width: req.body.screen_width,
     },
   });
-  return savePostContribution(models, res, point)
+  return savePostContribution(models, res, point, req.body)
     .then(function (saved) {
       if (!saved) return;
       log.info("Point Created", {
