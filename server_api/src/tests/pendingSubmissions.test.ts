@@ -4,7 +4,7 @@ import { test } from "node:test";
 import express, { type RequestHandler, type Response } from "express";
 import passport from "passport";
 import type { Model, Transaction } from "sequelize";
-import { removePostEndorsement, savePostContribution, savePostEndorsement, updateVoteCounter } from "../utils/savePostContribution.cjs";
+import { removePostEndorsement, saveIdeaWithAuthorVote, savePostContribution, savePostEndorsement, updateVoteCounter } from "../utils/savePostContribution.cjs";
 import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.cjs";
 import { pendingSubmissions } from "../pendingSubmissions.js";
 
@@ -58,7 +58,8 @@ test("guarded votes read the latest selection under the post lock, including con
     },
   });
   const db = {
-    sequelize: { transaction(run: (transaction: Transaction) => Promise<unknown>) {
+    Group: { async findOne() { return { configuration: {} }; } },
+    sequelize: { async query() {}, transaction(run: (transaction: Transaction) => Promise<unknown>) {
       const next = last.then(() => run(tx));
       last = next.then(() => { events.push("commit"); });
       return next;
@@ -96,13 +97,86 @@ test("guarded votes read the latest selection under the post lock, including con
   } as unknown as Parameters<typeof savePostEndorsement>[0];
   const submit = (value: number) => savePostEndorsement(db, res, {
     post_id: 41, user_id: 7, value, data: {}, user_agent: "browser", ip_address: "127.0.0.1",
-  });
+  }, 3);
   for (const value of [1, -1, 1]) {
     const previous = current;
     const results = await Promise.all([submit(value), submit(value)]);
     assert.deepEqual(results.map(r => r?.oldEndorsementValue), [previous, value]);
     assert.equal(current, value);
     assert.deepEqual(events.splice(0), ["post", "vote", "save", "count", "commit", "post", "vote", "commit"]);
+  }
+});
+
+test("votes on different posts and automatic author votes compete for one group allowance", async () => {
+  const author = { user_id: 7, user_agent: "browser", ip_address: "127.0.0.1", data: {} };
+  const votes: number[] = [];
+  const posts: number[] = [];
+  const rejected: number[] = [];
+  type Tx = { release?: () => void; locked?: boolean };
+  type Options = { transaction: Tx };
+  let tail = Promise.resolve();
+  const db = {
+    sequelize: {
+      async transaction(run: (tx: Tx) => Promise<unknown>) {
+        const tx = { LOCK: { UPDATE: "UPDATE", SHARE: "SHARE" } } as Tx;
+        try { return await run(tx); } finally { tx.release?.(); }
+      },
+      async query(sql: string, { bind, transaction }: Options & { bind: number[] }) {
+        assert.match(sql, /pg_advisory_xact_lock/);
+        assert.deepEqual(bind, [7, 3]);
+        const previous = tail;
+        tail = new Promise<void>(release => { transaction.release = release; });
+        await previous;
+        transaction.locked = true;
+      },
+    },
+    Group: { async findOne({ where, transaction, lock }: Options & { where: unknown; lock: string }) {
+      assert.deepEqual(where, { id: 3 });
+      assert.equal(transaction.locked, true);
+      assert.equal(lock, "SHARE");
+      return { configuration: { maxNumberOfGroupVotes: "1" } };
+    } },
+    Post: {
+      unscoped() { return this; },
+      async findOne() { return { async increment() {} }; },
+    },
+    Endorsement: {
+      async findOne() { return null; },
+      async count({ transaction }: Options) {
+        assert.equal(transaction.locked, true);
+        return votes.length;
+      },
+      build({ post_id, value }: { post_id: number; value: number }) {
+        return { value, async save({ transaction }: Options) {
+          assert.equal(transaction.locked, true);
+          votes.push(post_id);
+          return this;
+        } };
+      },
+    },
+  } as unknown as Parameters<typeof savePostEndorsement>[0];
+  const submit = (id: number, kind: "idea" | "vote") => {
+    const res = {
+      locals: { reviewedPost: kind === "vote" ? { id, group_id: 3 } : undefined },
+      status(code: number) { assert.equal(code, 409); return this; },
+      json(error: unknown) {
+        assert.deepEqual(error, { code: "GROUP_VOTE_LIMIT", isError: true });
+        rejected.push(id);
+      },
+    } as unknown as Response;
+    if (kind === "vote") return savePostEndorsement(db, res, { ...author, post_id: id, value: 1 }, 3);
+    const post = { id, group_id: 3, async save({ transaction }: Options) {
+      assert.equal(transaction.locked, true);
+      posts.push(id);
+    } } as unknown as Parameters<typeof saveIdeaWithAuthorVote>[2];
+    return saveIdeaWithAuthorVote(db, res, post, author);
+  };
+  for (const [first, second] of [["vote", "vote"], ["idea", "vote"], ["idea", "idea"]] as const) {
+    const results = await Promise.all([submit(41, first), submit(42, second)]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.deepEqual(votes.splice(0), [41]);
+    assert.deepEqual(rejected.splice(0), [42]);
+    assert.deepEqual(posts.splice(0), first === "idea" ? [41] : []);
   }
 });
 

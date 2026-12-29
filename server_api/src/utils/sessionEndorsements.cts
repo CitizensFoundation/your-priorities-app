@@ -1,5 +1,25 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import type db from "../models/index.cjs";
+
+function sessionPostScope(userId: number) {
+  return {
+    deleted: false,
+    [Op.or]: [{ status: "published" }, { status: "blocked", user_id: userId }],
+  };
+}
+
+export function countGroupVotes(
+  models: Pick<typeof db, "Endorsement" | "Post">, userId: number, groupId: number, transaction: Transaction
+) {
+  return models.Endorsement.count({
+    where: { user_id: userId, value: { [Op.gt]: 0 } },
+    include: [{
+      model: models.Post.unscoped(), required: true, attributes: [],
+      where: { ...sessionPostScope(userId), group_id: groupId },
+    }],
+    transaction,
+  });
+}
 
 // The automatic author vote consumes an allowance even before publication.
 // Return its group in the same snapshot as the other votes. The public Post
@@ -14,10 +34,7 @@ export function getSessionEndorsements(
       model: includeOwnModerated ? models.Post.unscoped() : models.Post,
       required: true,
       attributes: ["group_id"],
-      where: includeOwnModerated ? {
-        deleted: false,
-        [Op.or]: [{ status: "published" }, { status: "blocked", user_id: userId }],
-      } : undefined,
+      where: includeOwnModerated ? sessionPostScope(userId) : undefined,
     }],
   });
 }

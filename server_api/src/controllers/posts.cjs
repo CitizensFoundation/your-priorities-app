@@ -4,6 +4,7 @@ var router = express.Router();
 var models = require("../models/index.cjs");
 const {
   removePostEndorsement,
+  saveIdeaWithAuthorVote,
   savePostEndorsement,
   updateVoteCounter,
 } = require("../utils/savePostContribution.cjs");
@@ -1779,9 +1780,14 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
 
       updatePostData(req, post);
 
-      post
-        .save()
-        .then(function () {
+      return saveIdeaWithAuthorVote(models, res, post, {
+        user_id: req.user.id,
+        user_agent: req.useragent.source,
+        ip_address: req.clientIp,
+        data: getFingerprintDataFromBody(req.body, "post"),
+      })
+        .then(function (endorsement) {
+          if (!endorsement) return;
           log.info("Post Created", {
             id: post ? post.id : -1,
             userId: req.user ? req.user.id : -1,
@@ -1803,99 +1809,85 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
                   req,
                   function () {
                     post.setupImages(req.body, function (error) {
-                      models.Endorsement.build({
-                        post_id: post.id,
-                        value: 1,
-                        user_id: req.user.id,
-                        status: "active",
-                        user_agent: req.useragent.source,
-                        ip_address: req.clientIp,
-                        data: {
-                          ...getFingerprintDataFromBody(req.body, "post"),
+                      models.AcActivity.createActivity(
+                        {
+                          type: "activity.post.new",
+                          userId: post.user_id,
+                          domainId:
+                            group && group.Community
+                              ? group.Community.domain_id
+                              : req.ypDomain.id,
+                          groupId: post.group_id,
+                          //                communityId: req.ypCommunity ?  req.ypCommunity.id : null,
+                          postId: post.id,
+                          access: models.AcActivity.ACCESS_PUBLIC,
                         },
-                      })
-                        .save()
-                        .then(function (endorsement) {
-                          models.AcActivity.createActivity(
-                            {
-                              type: "activity.post.new",
-                              userId: post.user_id,
-                              domainId:
-                                group && group.Community
-                                  ? group.Community.domain_id
-                                  : req.ypDomain.id,
-                              groupId: post.group_id,
-                              //                communityId: req.ypCommunity ?  req.ypCommunity.id : null,
-                              postId: post.id,
-                              access: models.AcActivity.ACCESS_PUBLIC,
-                            },
-                            async function (error) {
-                              if (!error && post) {
-                                post.setDataValue(
-                                  "newEndorsement",
-                                  endorsement
-                                );
-                                log.info(
-                                  "process-moderation post toxicity in post controller"
-                                );
-                                const skipModerationForAgentFabric =
-                                  !req.query.skipModerationForAgentFabric &&
-                                  process.env
-                                    .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-                                  req.headers["x-api-key"] ===
-                                    process.env
-                                      .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY;
+                        async function (error) {
+                          if (!error && post) {
+                            post.setDataValue(
+                              "newEndorsement",
+                              endorsement
+                            );
+                            log.info(
+                              "process-moderation post toxicity in post controller"
+                            );
+                            const skipModerationForAgentFabric =
+                              !req.query.skipModerationForAgentFabric &&
+                              process.env
+                                .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
+                              req.headers["x-api-key"] ===
+                                process.env
+                                  .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY;
 
-                                if (!skipModerationForAgentFabric) {
-                                  queue.add(
-                                    "process-moderation",
-                                    {
-                                      type: "estimate-post-toxicity",
-                                      postId: post.id,
-                                    },
-                                    "high"
-                                  );
-                                }
-
-                                queue.add(
-                                  "process-moderation",
-                                  {
-                                    type: "post-review-and-annotate-images",
-                                    postId: post.id,
-                                  },
-                                  "medium"
-                                );
-                                try {
-                                  await invalidateGroupPosts(
-                                    req.redisClient,
-                                    post.group_id
-                                  );
-                                } catch (err) {
-                                  // The post and author vote are already saved.
-                                  log.warn("Could not invalidate group posts", {
-                                    err,
-                                    groupId: post.group_id,
-                                  });
-                                }
-                                sendPostOrError(
-                                  res,
-                                  post,
-                                  "setupImages",
-                                  req.user,
-                                  error
-                                );
-                              } else {
-                                sendPostOrError(
-                                  res,
-                                  post,
-                                  "setupImages",
-                                  req.user,
-                                  error
-                                );
-                              }
+                            if (!skipModerationForAgentFabric) {
+                              queue.add(
+                                "process-moderation",
+                                {
+                                  type: "estimate-post-toxicity",
+                                  postId: post.id,
+                                },
+                                "high"
+                              );
                             }
-                          );
-                        });
+
+                            queue.add(
+                              "process-moderation",
+                              {
+                                type: "post-review-and-annotate-images",
+                                postId: post.id,
+                              },
+                              "medium"
+                            );
+                            try {
+                              await invalidateGroupPosts(
+                                req.redisClient,
+                                post.group_id
+                              );
+                            } catch (err) {
+                              // The post and author vote are already saved.
+                              log.warn("Could not invalidate group posts", {
+                                err,
+                                groupId: post.group_id,
+                              });
+                            }
+                            sendPostOrError(
+                              res,
+                              post,
+                              "setupImages",
+                              req.user,
+                              error
+                            );
+                          } else {
+                            sendPostOrError(
+                              res,
+                              post,
+                              "setupImages",
+                              req.user,
+                              error
+                            );
+                          }
+                        }
+                      );
                     });
                   }
                 );
@@ -2603,7 +2595,7 @@ router.post(
               data: getFingerprintDataFromBody(req.body, "endorsement"),
               user_agent: req.useragent.source,
               ip_address: req.clientIp,
-            })
+            }, corePost.Group.id)
               .then(function (saved) {
                 if (!saved) return;
                 const { endorsement, oldEndorsementValue } = saved;

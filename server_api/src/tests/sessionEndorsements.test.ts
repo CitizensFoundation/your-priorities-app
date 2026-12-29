@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { DataTypes, Sequelize } from "sequelize";
-import { getSessionEndorsements } from "../utils/sessionEndorsements.cjs";
+import { DataTypes, Sequelize, Transaction } from "sequelize";
+import { countGroupVotes, getSessionEndorsements } from "../utils/sessionEndorsements.cjs";
 
 test("a private session counts its author's moderated ideas without exposing other hidden posts", async t => {
   // Exercise Sequelize's actual scope handling and join on a local database.
@@ -29,7 +29,12 @@ test("a private session counts its author's moderated ideas without exposing oth
   `);
   const models = { Endorsement, Post } as unknown as Parameters<typeof getSessionEndorsements>[0];
   let statement: string;
-  t.mock.method(sequelize, "query", async (query: string) => {
+  const tx = new Transaction(sequelize, {});
+  t.mock.method(sequelize, "query", async (query: string, options: { transaction?: unknown }) => {
+    if (/count\(/i.test(query)) {
+      assert.equal(options.transaction, tx);
+      return sql.prepare(query).get();
+    }
     statement = query;
     return [];
   });
@@ -41,4 +46,7 @@ test("a private session counts its author's moderated ideas without exposing oth
   };
   assert.deepEqual(await votes(true), [[41, 1, 1], [42, 1, 1], [46, 2, -1]]);
   assert.deepEqual(await votes(false), [[41, 1, 1], [46, 2, -1]]);
+  assert.equal(await countGroupVotes(models, 7, 1, tx), 2);
+  assert.equal(await countGroupVotes(models, 7, 2, tx), 0);
+  assert.equal(await countGroupVotes(models, 8, 1, tx), 1);
 });

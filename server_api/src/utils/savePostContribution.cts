@@ -1,6 +1,7 @@
 import type { Response } from "express";
 import type { Model, Transaction } from "sequelize";
 import type db from "../models/index.cjs";
+import { countGroupVotes } from "./sessionEndorsements.cjs";
 
 export type ReviewedPost = {
   id: number;
@@ -20,7 +21,7 @@ type LockedPost = { transaction: Transaction; post: InstanceType<typeof db.Post>
 async function withReviewedPost<T>(
   models: Pick<typeof db, "Post" | "sequelize">,
   res: Response,
-  reviewed: ReviewedPost,
+  reviewed: Pick<ReviewedPost, "id" | "group_id"> & Partial<Pick<ReviewedPost, "visibleGroup">>,
   write: (locked: LockedPost) => Promise<T>
 ) {
   const saved = await models.sequelize.transaction(async transaction => {
@@ -31,7 +32,7 @@ async function withReviewedPost<T>(
     if (post) return write({ transaction, post });
   });
   // A move can also revoke access. Recheck after releasing the transaction.
-  if (saved === undefined) rejectDestination(res, await reviewed.visibleGroup());
+  if (saved === undefined) rejectDestination(res, await reviewed.visibleGroup?.());
   return saved;
 }
 
@@ -47,6 +48,49 @@ export async function savePostContribution(
 
 type VoteModels = Pick<typeof db, "Post" | "sequelize" | "Endorsement">;
 
+type AllowanceModels = VoteModels & Pick<typeof db, "Group">;
+type VoteAuthor = { user_id: number; data: Record<string, unknown>; user_agent: string; ip_address: string };
+
+// Devices do not share browser locks. Take the same transaction-scoped
+// PostgreSQL lock for an author's automatic vote and a vote on any idea in
+// this group. Read the count in a separate statement after the wait.
+async function hasVoteAvailable(
+  models: AllowanceModels, transaction: Transaction, userId: number, groupId: number
+) {
+  await models.sequelize.query("SELECT pg_advisory_xact_lock($1::int, $2::int)", {
+    bind: [userId, groupId], transaction,
+  });
+  const group = await models.Group.findOne({
+    attributes: ["configuration"], where: { id: groupId }, transaction, lock: transaction.LOCK.SHARE,
+  });
+  if (!group?.configuration) throw new Error("Cannot verify group vote settings");
+  const raw = group.configuration.maxNumberOfGroupVotes;
+  if (raw == null) return true;
+  const limit = Number(raw);
+  if ((typeof raw !== "string" && typeof raw !== "number") || !Number.isSafeInteger(limit) || limit < 0) {
+    throw new Error("Invalid group vote limit");
+  }
+  return limit === 0 || await countGroupVotes(models, userId, groupId, transaction) < limit;
+}
+
+function rejectLimit(res: Response) {
+  res.status(409).json({ code: "GROUP_VOTE_LIMIT", isError: true });
+}
+
+export async function saveIdeaWithAuthorVote(
+  models: AllowanceModels, res: Response, post: InstanceType<typeof db.Post>, author: VoteAuthor
+) {
+  const endorsement = await models.sequelize.transaction(async transaction => {
+    if (!await hasVoteAvailable(models, transaction, author.user_id, Number(post.group_id))) return null;
+    await post.save({ transaction });
+    return models.Endorsement.build({
+      ...author, post_id: post.id, value: 1, status: "active",
+    }).save({ transaction });
+  });
+  if (!endorsement) rejectLimit(res);
+  return endorsement;
+}
+
 function findEndorsement(models: VoteModels, postId: number, userId: number, transaction?: Transaction) {
   return models.Endorsement.findOne({
     where: { post_id: postId, user_id: userId },
@@ -59,10 +103,11 @@ function findEndorsement(models: VoteModels, postId: number, userId: number, tra
 // is still creating its activity. Commit the selection and both counters
 // together so the second device immediately reads the corresponding totals.
 async function persistVote(
-  endorsement: InstanceType<typeof db.Endorsement>, oldEndorsementValue: number | undefined, locked?: LockedPost
+  endorsement: InstanceType<typeof db.Endorsement>, oldEndorsementValue: number | undefined,
+  locked?: { transaction: Transaction; post?: InstanceType<typeof db.Post> }
 ) {
   await endorsement.save(locked && { transaction: locked.transaction });
-  if (locked) {
+  if (locked?.post) {
     const old = oldEndorsementValue ?? 0;
     await locked.post.increment({
       counter_endorsements_up: Number(endorsement.value > 0) - Number(old > 0),
@@ -73,27 +118,34 @@ async function persistVote(
 }
 
 export async function savePostEndorsement(
-  models: VoteModels, res: Response,
-  input: { post_id: number; user_id: number; value: number; data: Record<string, unknown>;
-    user_agent: string; ip_address: string }
+  models: AllowanceModels, res: Response, input: VoteAuthor & { post_id: number; value: number }, groupId: number
 ) {
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
-  const save = async (locked?: LockedPost) => {
+  // Ordinary clients share the same quota. A move after authorization is
+  // treated as a missing post unless there is a reviewed visibility check.
+  const target = reviewed ?? { id: input.post_id, group_id: groupId };
+  const result = await withReviewedPost(models, res, target, async locked => {
     // Read only after locking the post. The post lock also serializes two
     // first votes, when there is no endorsement row to lock yet.
-    let endorsement = await findEndorsement(models, input.post_id, input.user_id, locked?.transaction);
+    let endorsement = await findEndorsement(models, input.post_id, input.user_id, locked.transaction);
     const oldEndorsementValue = endorsement?.value ? Math.sign(endorsement.value) : undefined;
+    if (reviewed && endorsement && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
+    // At the limit the UI blocks both directions on an unselected idea.
+    // Releasing a positive vote must always remain possible.
+    if (oldEndorsementValue !== 1 && oldEndorsementValue !== input.value &&
+        !await hasVoteAvailable(models, locked.transaction, input.user_id, target.group_id)) return null;
     if (endorsement) {
-      if (reviewed && oldEndorsementValue === input.value) return { endorsement, oldEndorsementValue };
       endorsement.value = input.value;
       endorsement.status = "active";
       endorsement.set("data", input.data);
     } else {
       endorsement = models.Endorsement.build({ ...input, status: "active" });
     }
-    return persistVote(endorsement, oldEndorsementValue, locked);
-  };
-  return reviewed ? withReviewedPost(models, res, reviewed, save) : save();
+    // The original endpoint still runs its own counter callback.
+    return persistVote(endorsement, oldEndorsementValue, reviewed ? locked : { transaction: locked.transaction });
+  });
+  if (result === null) rejectLimit(res);
+  return result;
 }
 
 export async function removePostEndorsement(
