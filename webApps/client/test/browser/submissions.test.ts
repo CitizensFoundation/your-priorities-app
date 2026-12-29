@@ -652,6 +652,29 @@ describe("offline review", () => {
     window.serverApi.getPost = async id => idea(id);
   });
 
+  it("applies fresh totals even when the replaying voter has no prior selection", async () => {
+    const card = await actions();
+    const cache = window.appGlobals.cache = new YpCache();
+    const row = idea();
+    row.counter_points = 9;
+    cache.setCurrentPostListForGroup(8, [row]);
+    const reads: unknown[] = [];
+    window.serverApi.getPost = async (id, fresh) => {
+      reads.push([id, fresh]);
+      return { ...idea(id), counter_endorsements_up: 6, counter_endorsements_down: 3 };
+    };
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+    window.fetch = async () => Response.json(vote());
+    await offline.save({ ...pending, groupId: 8 }, account);
+    expect(await offline.send(offline.pending()[0])).to.equal("sent");
+    expect(reads).to.eql([[43, true]]);
+    for (const post of [card.post, row]) {
+      expect([post.counter_endorsements_up, post.counter_endorsements_down]).to.eql([7, 3]);
+    }
+    expect(row.counter_points).to.equal(9);
+  });
+
   it("identifies duplicate summaries by group, idea, argument side and recording without exposing the request", async () => {
     const summary = "Safer crossing";
     for (const targetId of [8, 9]) {
@@ -1391,6 +1414,8 @@ describe("offline review", () => {
     cache.cachedPostItem = selected;
     row.counter_endorsements_up = 9;
     selected.counter_endorsements_up = 7;
+    const serverCounts = [12, 15]; // Two other votes arrive between the send and undo.
+    window.serverApi.getPost = async id => ({ ...idea(id), counter_endorsements_up: serverCounts.shift()! });
     window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
     window.serverApi.isloggedin = async () => window.appUser.user;
     window.fetch = async (_, init) => Response.json(init?.method === "DELETE"
@@ -1398,7 +1423,7 @@ describe("offline review", () => {
     const totals = () => [original, row, selected, other].map(post => post.counter_endorsements_up);
     expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("sent");
-    expect(totals()).to.eql([5, 10, 8, 4]);
+    expect(totals()).to.eql([13, 13, 13, 4]);
     expect(cache.getPostFromCache(43)).to.equal(original);
     expect(cache.getCurrentPostListRequestForGroup(8)).to.equal(request);
     const controls = await actions(row);
@@ -1408,7 +1433,8 @@ describe("offline review", () => {
     cache.cachedPostItem = row;
     expect(offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("sent");
-    expect(totals()).to.eql([4, 9, 8, 4]);
+    expect(totals()).to.eql([14, 14, 13, 4]);
+    expect(serverCounts).to.be.empty;
     expect(controls.isEndorsed).to.be.false;
   });
 

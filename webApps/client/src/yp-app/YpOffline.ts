@@ -330,7 +330,6 @@ export class YpOffline extends YpCodeBase {
       const settings = groupId ? await window.serverApi.getGroupConfiguration(groupId, true) : undefined;
       const reason = stale();
       if (reason) return reason;
-      const previous = item.kind === "vote" ? appUser.endorsementPostsIndex[item.targetId]?.value ?? 0 : 0;
       if (check) {
         const postId = item.kind === "vote" ? item.targetId : undefined;
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
@@ -338,10 +337,9 @@ export class YpOffline extends YpCodeBase {
       const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
         : item.kind === "point" ? checkPoint(item, settings)
         : checkVote(item, JSON.parse(item.body).value, settings, !!user.Endorsements);
-      // A switch must subtract the prior selection from the fresh post's
-      // totals, even when the local copy never included that selection.
-      if (item.kind === "vote" && groupId && (restriction === "recorded" ||
-          previous !== (appUser.endorsementPostsIndex[item.targetId]?.value ?? 0))) {
+      // Other voters may have changed the totals while this user's own
+      // selection stayed the same. Start the delta from the fresh post.
+      if (item.kind === "vote" && groupId) {
         if (!applyVoteTotals(destinationPost ?? null, item.targetId, groupId)) window.appGlobals.groupNeedsRefresh = true;
       }
       if (restriction) return restriction;
