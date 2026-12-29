@@ -1462,6 +1462,14 @@ export class YpPostEdit extends YpEditBase {
       if (!current) event.stopPropagation();
       if (!post?.id) return;
       if (post.newEndorsement) registerAuthorEndorsement(post, groupId);
+      if (!current && creating && groupId && window.appUser.user?.id === ownerId &&
+          (post.user_id == null || Number(post.user_id) === ownerId) &&
+          (post.group_id == null || Number(post.group_id) === groupId)) {
+        // The list may already have loaded without this idea. The group
+        // defers the refresh if a replacement editor is open.
+        window.appGlobals.groupNeedsRefresh = true;
+        if (window.appGlobals.currentGroup?.id === groupId) this.fireGlobal("yp-refresh-group");
+      }
       if (recording) {
         const completion = this.attachRecording(post.id, recording.type, recording.body, ownerId);
         if (current) this.recordingCompletion = completion;

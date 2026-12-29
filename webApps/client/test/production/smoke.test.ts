@@ -1308,17 +1308,58 @@ test("leaving an online idea before confirmation keeps the last vote spent in th
     });
     await waitFor(page, ".up-vote-icon");
     assert.equal(await page.evaluate(() => window.findYP("yp-post-edit").length), 0);
+    assert.equal(await page.evaluate(() => window.findYP<YpPostsList>("yp-posts-list")[0].posts!.some(post => post.id === 44)), false);
   } finally {
     hold.resolve();
   }
   assert.deepEqual(await submission, [false, false, true]);
+  await page.waitForFunction(() => window.findYP<YpPostActions>("yp-post-actions").some(control => control.post.id === 44));
   await settle(page);
   assert.deepEqual(writes(), [path]);
   assert.deepEqual(await page.evaluate(() => [
     location.pathname, window.appUser.groupCurrentVoteCountIndex[1],
     window.appUser.endorsementPostsIndex[44]?.value,
-    window.findYP<YpPostActions>("yp-post-actions").every(control => control.votingStateDisabled),
+    // Only the new idea can still be clicked, to undo its author vote.
+    window.findYP<YpPostActions>("yp-post-actions").every(control =>
+      control.post.id === 44 ? control.isEndorsed && !control.votingStateDisabled : control.votingStateDisabled),
   ]), ["/group/1", 1, 1, true]);
+});
+
+test("a late confirmation defers the group refresh while a replacement idea editor is open", async t => {
+  const { page, state, writes } = await ideaDrafts(t, false, "3");
+  const path = "/api/pending/posts/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+  const submission = page.evaluate(() => window.findYP<YpPostEdit>("yp-post-edit")[0].customSubmit());
+  const navigate = (url: string) => page.evaluate(url => {
+    history.pushState({}, "", url);
+    window.dispatchEvent(new CustomEvent("location-changed"));
+  }, url);
+  try {
+    await issued;
+    await navigate("/group/1");
+    await waitFor(page, ".up-vote-icon");
+    await navigate("/group/1/new_post");
+    await waitFor(page, "#description");
+    await page.evaluate(() => {
+      const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+      (editor.$$("#name") as HTMLInputElement).value = "Another draft";
+      (editor.$$("#description") as HTMLInputElement).value = "Keep this explanation";
+    });
+  } finally {
+    hold.resolve();
+  }
+  await submission;
+  await settle(page);
+  assert.deepEqual(await page.evaluate(() => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    return [location.pathname, window.appGlobals.groupNeedsRefresh,
+      (editor.$$("#name") as HTMLInputElement).value, (editor.$$("#description") as HTMLInputElement).value];
+  }), ["/group/1/new_post", true, "Another draft", "Keep this explanation"]);
+  await navigate("/group/1");
+  await page.waitForFunction(() => window.findYP<YpPostsList>("yp-posts-list")[0]?.posts?.some(post => post.id === 44));
+  assert.deepEqual(writes(), [path]);
 });
 
 test("a cached idea editor can save again after confirmation on another page", async t => {
