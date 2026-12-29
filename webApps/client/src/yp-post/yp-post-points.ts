@@ -164,6 +164,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   private lastRefreshedPointId?: number;
   private changesWhileLoading?: {
     sentPointId?: number;
+    initialCount: number;
     added: YpPointData[];
     replacements: Map<number, YpPointData>;
   };
@@ -1185,6 +1186,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   _loadNewPointsIfNeeded = (event: CustomEvent<{ postId: number; point?: YpPointData }>) => {
     const { postId, point } = event.detail;
     if (!this.post || this.post.id !== postId || this.post.Group?.configuration?.hideDebate) return;
+    if (point?.id && this.loadedPointIds[point.id]) return;
     if (point?.id && (point.value === 1 || point.value === -1) &&
         (point.content || point.PointRevisions?.length || point.PointVideos?.length || point.PointAudios?.length)) {
       void this._insertNewPoint(point, false);
@@ -1418,7 +1420,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const additions: YpPointData[] = [];
     const replacements = new Map<number, YpPointData>();
     const sentPointId = this.lastSentPointId;
-    this.changesWhileLoading = { added: additions, replacements, sentPointId };
+    this.changesWhileLoading = {
+      added: additions, replacements, sentPointId, initialCount: this.post.counter_points ?? 0,
+    };
     this.fetchActive = true;
     let pointsWithCount: YpGetPointsResponse | void;
 
@@ -1754,7 +1758,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.storedPoints = [point, ...(this.storedPoints ?? [])];
     if (point.value > 0) this.storedUpPointsCount++;
     else this.storedDownPointsCount++;
-    this.totalCount = (this.totalCount ?? this.post.counter_points ?? 0) + 1;
+    // A detached composer may already have updated the shared post object
+    // while this replacement debate was still loading its initial snapshot.
+    this.totalCount = (this.totalCount ?? this.changesWhileLoading?.initialCount ?? this.post.counter_points ?? 0) + 1;
     this._processStoredPoints();
     this._updateCounterInfo();
 
@@ -1922,18 +1928,21 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         return;
       }
       const point = await window.serverApi.addPoint(groupId, body, owner);
-      if (!current()) return;
+      if (owner !== window.appUser.user?.id) return;
       if (!point?.id || point.error || point.isError ||
           (point.post_id != null && Number(point.post_id) !== postId) ||
           (point.group_id != null && Number(point.group_id) !== groupId) ||
           (point.user_id != null && Number(point.user_id) !== owner)) {
-        error(point?.code === "GROUP_DEBATE_CLOSED" ? "pendingRestricted" : "submissionFailed");
+        if (current()) error(point?.code === "GROUP_DEBATE_CLOSED" ? "pendingRestricted" : "submissionFailed");
         return;
       }
-      if (this.isConnected && (videoId || audioId)) window.appGlobals.showSpeechToTextInfoIfNeeded();
-      this._completeNewPointResponse(point);
-      this.clearSubmittedDraft(composer, content, videoId, audioId);
-      this.requestUpdate();
+      if (current()) {
+        if (this.isConnected && (videoId || audioId)) window.appGlobals.showSpeechToTextInfoIfNeeded();
+        this._completeNewPointResponse(point);
+        this.clearSubmittedDraft(composer, content, videoId, audioId);
+        this.requestUpdate();
+      }
+      window.appGlobals.offline.confirmPoint(postId, point);
     } catch {
       if (current()) error("submissionFailed");
     } finally {

@@ -355,6 +355,13 @@ export class YpOffline extends YpCodeBase {
     return this.sentPointIds.get(postId);
   }
 
+  // A confirmation may outlive the initiating composer. Notify live
+  // debates and let cached ones detect a missed confirmation on reconnect.
+  confirmPoint(postId: number, point: YpPointData) {
+    this.sentPointIds.set(postId, point.id);
+    this.fireGlobal("yp-update-points-for-post", { postId, point });
+  }
+
   constructor() {
     super();
     window.addEventListener("online", () => {
@@ -609,8 +616,7 @@ export class YpOffline extends YpCodeBase {
       if (baseline) await confirmVote(result, baseline);
       if (item.kind === "post") registerAuthorEndorsement(result, item.targetId);
       if (item.kind === "point" && request.postId) {
-        this.sentPointIds.set(request.postId, result.id);
-        this.fireGlobal("yp-update-points-for-post", { postId: request.postId, point: result });
+        this.confirmPoint(request.postId, result);
       }
       window.appGlobals.groupNeedsRefresh = true;
       if (!vote && window.appGlobals.currentGroup?.id === item.targetId) {

@@ -1872,6 +1872,44 @@ for (const change of ["account", "group"]) {
   });
 }
 
+test("an online argument reaches the replacement debate after switching to News and back", async t => {
+  const { page, state, go } = await fixture(t, 1280, 920);
+  state.userId = 7;
+  state.posts[0].counter_points = 0;
+  await go("/post/41", "#up_point");
+  await signedIn(page);
+  await page.waitForFunction(() => window.findYP<YpPostPoints>("yp-post-points")[0].totalCount === 0);
+  const old = await page.evaluateHandle(() => window.findYP<YpPostPoints>("yp-post-points")[0]);
+  const path = "/api/pending/points/1";
+  const hold = Promise.withResolvers<void>();
+  state.holdResponses.set(path, hold.promise);
+  const writing = page.waitForRequest(req => new URL(req.url()).pathname === path && req.method() === "POST");
+  const saving = page.evaluate(el => el.addPoint("More shade", 1, undefined, undefined), old);
+  const tab = (index: number) => page.evaluate(value => {
+    window.findYP<HTMLElement & { selectedTab: number }>("yp-post")[0].selectedTab = value;
+  }, index);
+  try {
+    await writing;
+    await tab(1);
+    await page.waitForFunction(el => !el.isConnected && !!window.findYP("#postNews").length, {}, old);
+    await tab(0);
+    await page.waitForFunction(el => {
+      const current = window.findYP<YpPostPoints>("yp-post-points")[0];
+      return current && current !== el && current.totalCount === 0;
+    }, {}, old);
+    await page.evaluate(() => { window.findYP<HTMLInputElement>("#up_point")[0].value = "Next argument"; });
+  } finally {
+    hold.resolve();
+    await saving;
+  }
+  assert.deepEqual(await page.evaluate(() => {
+    const debate = window.findYP<YpPostPoints>("yp-post-points")[0];
+    return [debate.storedPoints?.map(point => point.content), debate.totalCount, debate.post.counter_points,
+      (debate.$$("#up_point") as HTMLInputElement).value];
+  }), [["More shade"], 1, 1, "Next argument"]);
+  assert.equal(state.requests.filter(req => req.url === path && req.method === "POST").length, 1);
+});
+
 test("an argument confirmed after returning to the group is reconciled on the cached post", async t => {
   const { page, state, go } = await fixture(t, 1280, 920);
   state.userId = 7;

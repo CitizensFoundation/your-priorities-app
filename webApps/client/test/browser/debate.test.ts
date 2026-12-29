@@ -378,6 +378,57 @@ describe("independent argument composers", () => {
     expect(el.scrollToId).not.to.equal(32);
   });
 
+  for (const included of [true, false]) {
+    it(`counts an online argument once during a replacement debate load (in snapshot: ${included})`, async () => {
+      const first = await debate();
+      let finish!: (point: YpPointData) => void;
+      window.serverApi.addPoint = () => new Promise(resolve => { finish = resolve; });
+      const saving = first.addPoint("More shade", 1, undefined, undefined);
+      await waitUntil(() => !!finish);
+      first.remove();
+      let reply!: (result: YpGetPointsResponse) => void;
+      window.serverApi.getPoints = () => new Promise(resolve => { reply = resolve; });
+      const next = await fixture<YpPostPoints>(html`<yp-post-points .post=${first.post}></yp-post-points>`);
+      await waitUntil(() => !!reply);
+      const point = newPoint(314, 1);
+      finish(point);
+      await saving;
+      expect(next.totalCount).to.equal(1);
+      reply({ points: included ? [point] : [], count: included ? 1 : 0 });
+      await waitUntil(() => !next.fetchActive);
+      expect(next.storedPoints?.map(item => item.id)).to.eql([314]);
+      expect(next.totalCount).to.equal(1);
+      expect(next.post.counter_points).to.equal(1);
+    });
+  }
+
+  it("publishes an online argument to the debate that replaced its submitting editor", async () => {
+    const first = await debate();
+    const field = first.$$("#up_point") as HTMLInputElement;
+    field.value = "More shade";
+    let finish!: (point: YpPointData) => void;
+    window.serverApi.addPoint = () => new Promise(resolve => { finish = resolve; });
+    const saving = first.addPoint(field.value, 1, undefined, undefined);
+    await waitUntil(() => !!finish);
+    first.remove();
+    const replacement = await debate();
+    const unrelated = await debate(true, 2);
+    const otherDraft = replacement.$$("#up_point") as HTMLInputElement;
+    otherDraft.value = "Keep typing";
+    const point = newPoint(313, 1);
+    finish(point);
+    await saving;
+    expect(replacement.storedPoints?.map(item => item.id)).to.eql([313]);
+    expect(replacement.totalCount).to.equal(1);
+    expect(unrelated.storedPoints).to.be.empty;
+    expect(first.totalCount).to.equal(1);
+    expect(field.value).to.equal("");
+    expect(otherDraft.value).to.equal("Keep typing");
+    document.dispatchEvent(new CustomEvent("yp-update-points-for-post", { detail: { postId: 1, point } }));
+    expect(replacement.storedPoints).to.have.length(1);
+    expect(replacement.post.counter_points).to.equal(1);
+  });
+
   it("keeps a replacement draft and upload while updating a cached debate exactly once", async () => {
     const el = await debate();
     const field = el.$$("#down_point") as HTMLInputElement;
