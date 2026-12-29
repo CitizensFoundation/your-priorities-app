@@ -196,7 +196,7 @@ type CodexLogicalTurnRetryState = {
   attempt: number;
   currentTurnId: string | null;
   currentThreadId: string | null;
-  priorTurnIds?: Set<string>;
+  priorTurnIds: string[];
   reviewWorkerTurnId?: string;
   startedFromRetry: VmPendingLogicalTurnRetry | null;
   classification: CodexRetryClassification | null;
@@ -456,6 +456,25 @@ export class CodexAdapter {
       );
       this.throwIfChatGptAuthInvalid(sessionState);
 
+      const initialTurnMode = payload.initialTurnMode ?? "start";
+      let initialTurnRetryScheduled = false;
+      const pendingLogicalTurnRetries = payload.pendingLogicalTurnRetries
+        ?.length
+        ? payload.pendingLogicalTurnRetries
+        : payload.pendingLogicalTurnRetry
+          ? [payload.pendingLogicalTurnRetry]
+          : [];
+      if (pendingLogicalTurnRetries.length && initialTurnMode !== "deferred") {
+        throw new Error(
+          "A restored logical turn retry requires a deferred initial turn",
+        );
+      }
+      // The app-server can deliver the saved attempt's completion before
+      // replying to thread/resume. Install the suspended retries first.
+      for (const pending of pendingLogicalTurnRetries) {
+        this.restoreLogicalTurnRetry(sessionState, pending);
+      }
+
       const threadResponse = payload.codexThreadId
         ? await this.requestThreadWithChatGptAuthInvalidHandling(
             sessionState,
@@ -479,26 +498,10 @@ export class CodexAdapter {
       }
 
       sessionState.codexThreadId = codexThreadId;
-      this.finishColdThreadRestore(sessionState, threadResponse, codexThreadId);
-
-      const initialTurnMode = payload.initialTurnMode ?? "start";
-      let initialTurnRetryScheduled = false;
-      let logicalTurnRetryRestored = false;
-      const pendingLogicalTurnRetries = payload.pendingLogicalTurnRetries
-        ?.length
-        ? payload.pendingLogicalTurnRetries
-        : payload.pendingLogicalTurnRetry
-          ? [payload.pendingLogicalTurnRetry]
-          : [];
-
-      if (
-        pendingLogicalTurnRetries.length > 0 &&
-        initialTurnMode !== "deferred"
-      ) {
-        throw new Error(
-          "A restored logical turn retry requires a deferred initial turn",
-        );
+      for (const retry of logicalTurnRetries(sessionState)) {
+        retry.params.threadId = codexThreadId;
       }
+      this.finishThreadRestore(sessionState, threadResponse, codexThreadId);
 
       if (initialTurnMode !== "deferred") {
         const initialTurnParams = {
@@ -557,14 +560,6 @@ export class CodexAdapter {
 
       sessionState.status = "active";
       sessionState.pausedAt = null;
-      for (const pendingLogicalTurnRetry of pendingLogicalTurnRetries) {
-        this.restoreLogicalTurnRetry(
-          sessionState,
-          pendingLogicalTurnRetry,
-          codexThreadId,
-        );
-        logicalTurnRetryRestored = true;
-      }
       await this.tryPublishAuthMaterialUpdateIfChanged(
         sessionState,
         "session_started",
@@ -599,7 +594,7 @@ export class CodexAdapter {
           activeLane: sessionState.activeLane,
           initialTurnMode,
           initialTurnRetryScheduled,
-          logicalTurnRetryRestored,
+          logicalTurnRetryRestored: pendingLogicalTurnRetries.length > 0,
           ...launched.runtimeMetadata,
         },
         events,
@@ -655,9 +650,7 @@ export class CodexAdapter {
         Boolean(retry.timer || retry.metadata),
       );
       const activeTarget =
-        requested?.currentTurnId && !state.completedTurnIds.has(requested.currentTurnId)
-          ? requested
-          : undefined;
+        requested && hasRunningAttempt(state, requested) ? requested : undefined;
       const codexTurnId =
         activeTarget?.currentTurnId ??
         (retryPending ? null : payload.codexTurnId) ??
@@ -785,11 +778,15 @@ export class CodexAdapter {
         activationRequestSucceeded = true;
         const codexThreadId =
           extractThreadId(response) ?? payload.codexThreadId;
-        const codexTurnId = extractTurnId(response) ?? null;
         state.status = "active";
         state.codexThreadId = codexThreadId;
-        state.codexTurnId = codexTurnId;
-        state.activeTurnThreadId = codexTurnId ? codexThreadId : null;
+        this.finishThreadRestore(
+          state,
+          response,
+          codexThreadId,
+          !state.threadResumeRequired,
+        );
+        const codexTurnId = state.codexTurnId ?? null;
         state.threadResumeRequired = false;
         state.pausedAt = null;
         this.resumeLogicalTurnRetry(state);
@@ -1814,6 +1811,7 @@ export class CodexAdapter {
       attempt: 0,
       currentTurnId: null,
       currentThreadId: null,
+      priorTurnIds: [],
       startedFromRetry: null,
       classification: null,
       metadata: null,
@@ -1849,7 +1847,28 @@ export class CodexAdapter {
     state.codexTurnId = turnId;
     state.activeTurnThreadId =
       threadId ?? state.activeTurnThreadId ?? state.codexThreadId ?? null;
+    if (!retry) this.rebindRestoredRetry(state);
     return true;
+  }
+
+  private rebindRestoredRetry(state: CodexAdapterSessionState): void {
+    // Only the latest saved source on the resumed primary thread can still
+    // be running. Earlier aliases and ephemeral reviews are historical.
+    const retry = state.logicalTurnRetry;
+    const turnId = state.codexTurnId;
+    if (
+      !retry ||
+      retry.currentTurnId ||
+      !turnId ||
+      state.coldThreadRestorePending ||
+      state.idleThreadRestorePending ||
+      state.completedTurnIds.has(turnId) ||
+      !matchesRetryAttempt(retry, state.activeTurnThreadId, turnId)
+    ) return;
+
+    retry.priorTurnIds.pop();
+    retry.currentTurnId = turnId;
+    retry.currentThreadId = state.activeTurnThreadId ?? null;
   }
 
   private rememberCompletedTurnId(
@@ -1871,20 +1890,35 @@ export class CodexAdapter {
     }
   }
 
-  private finishColdThreadRestore(
+  private finishThreadRestore(
     state: CodexAdapterSessionState,
     response: unknown,
     threadId: string,
+    warmResume = false,
   ): void {
-    if (!state.coldThreadRestorePending) {
-      return;
+    // A resumed thread can report a terminal outcome only in its history.
+    // A success satisfies the request. Failed or interrupted attempts leave
+    // their existing scheduled retry eligible to run.
+    for (const { id, status } of terminalThreadTurnsFromResponse(response)) {
+      this.rememberCompletedTurnId(state, id);
+      const retry = state.logicalTurnRetry;
+      if (retry?.metadata && matchesRetryAttempt(retry, threadId, id)) {
+        state.pauseRetryInterruptPending = false;
+        if (status === "completed") this.clearLogicalTurnRetry(state, retry);
+        else retirePhysicalAttempt(retry);
+      }
     }
+    if (
+      warmResume ||
+      (state.codexTurnId && state.completedTurnIds.has(state.codexTurnId))
+    ) {
+      state.codexTurnId = null;
+      state.activeTurnThreadId = null;
+    }
+    if (!warmResume && !state.coldThreadRestorePending) return;
 
     const status = threadStatusFromResponse(response);
     const activeTurnId = activeThreadTurnIdFromResponse(response);
-    for (const completedTurnId of terminalThreadTurnIdsFromResponse(response)) {
-      this.rememberCompletedTurnId(state, completedTurnId);
-    }
     if (status === "idle") {
       state.idleThreadRestorePending = true;
       state.codexTurnId = null;
@@ -1896,6 +1930,7 @@ export class CodexAdapter {
       }
     }
     state.coldThreadRestorePending = false;
+    this.rebindRestoredRetry(state);
   }
 
   private throwIfLogicalTurnRetryPending(
@@ -1992,13 +2027,7 @@ export class CodexAdapter {
       return null;
     }
 
-    const turnId = logicalTurnRetrySourceTurnId(retry);
-    return {
-      method: retry.method,
-      params: { ...retry.params },
-      metadata: { ...retry.metadata },
-      ...(turnId ? { turnId } : {}),
-    };
+    return retrySnapshot(retry, retry.metadata);
   }
 
   private pendingLogicalTurnRetrySnapshots(
@@ -2027,19 +2056,24 @@ export class CodexAdapter {
   private restoreLogicalTurnRetry(
     state: CodexAdapterSessionState,
     pending: VmPendingLogicalTurnRetry,
-    codexThreadId: string,
   ): void {
     if (!pending.metadata.scheduled) {
       throw new Error("A restored logical turn retry must be scheduled");
     }
 
     const metadata = { ...pending.metadata };
+    const priorTurnIds = [...(pending.priorTurnIds ?? [])];
+    if (pending.turnId) priorTurnIds.push(pending.turnId);
     const retry: CodexLogicalTurnRetryState = {
       method: pending.method,
-      params: { ...pending.params, threadId: codexThreadId },
+      params: {
+        ...pending.params,
+        threadId: state.codexThreadId ?? pending.params.threadId,
+      },
       attempt: metadata.attempt,
-      currentTurnId: pending.turnId ?? null,
+      currentTurnId: null,
       currentThreadId: null,
+      priorTurnIds,
       startedFromRetry: null,
       classification: metadata.classification,
       metadata,
@@ -2097,10 +2131,6 @@ export class CodexAdapter {
       return event;
     }
 
-    if (!logicalTurnCompletionMatchesEvent(retry, event)) {
-      return event;
-    }
-
     const classification =
       retry.classification ?? codexRetryClassification(event.payload);
     if (!classification) {
@@ -2129,7 +2159,7 @@ export class CodexAdapter {
     }
 
     const retry = logicalTurnRetryForEvent(state, event);
-    if (!retry || !logicalTurnCompletionMatchesEvent(retry, event)) {
+    if (!retry) {
       return;
     }
 
@@ -2258,41 +2288,31 @@ export class CodexAdapter {
     state: CodexAdapterSessionState,
     retry: CodexLogicalTurnRetryState,
   ): Promise<void> {
-    if (!this.ownsSessionState(state)) {
-      this.clearLogicalTurnRetry(state, retry);
-      return;
-    }
-
-    if (
-      !ownsLogicalTurnRetry(state, retry) ||
-      retry.suspended ||
-      state.pauseRetryInterruptPending ||
-      state.status === "paused" ||
-      state.status === "failed"
-    ) {
-      return;
-    }
-
-    if (state.codexTurnId) {
-      this.armLogicalTurnRetry(state, retry, CodexRetryActiveTurnPollMs);
-      return;
-    }
-
-    await this.withSessionOperationLock(state, async () => {
+    const readyToRetry = () => {
+      if (!this.ownsSessionState(state)) {
+        this.clearLogicalTurnRetry(state, retry);
+        return false;
+      }
       if (
-        !this.ownsSessionState(state) ||
         !ownsLogicalTurnRetry(state, retry) ||
         retry.suspended ||
         state.pauseRetryInterruptPending ||
-        state.status === "paused" ||
-        state.status === "failed"
+        state.status !== "active"
       ) {
-        return;
+        return false;
       }
-      if (state.codexTurnId) {
+      // Ending a detached review can clear the session's turn ID while the
+      // original chat is still waiting for turn/completed.
+      if (state.codexTurnId || hasRunningAttempt(state, retry)) {
         this.armLogicalTurnRetry(state, retry, CodexRetryActiveTurnPollMs);
-        return;
+        return false;
       }
+      return true;
+    };
+    if (!readyToRetry()) return;
+
+    await this.withSessionOperationLock(state, async () => {
+      if (!readyToRetry()) return;
 
       try {
         this.throwIfChatGptAuthInvalid(state);
@@ -2321,24 +2341,11 @@ export class CodexAdapter {
             );
           }
         }
-        if (!this.ownsSessionState(state)) {
-          return;
-        }
-        const sourceTurnId = logicalTurnRetrySourceTurnId(retry);
-        // turn/started clears scheduling metadata before the API necessarily
-        // observes the replacement. Keep aliases only for this logical turn.
-        if (sourceTurnId) (retry.priorTurnIds ??= new Set()).add(sourceTurnId);
+        if (!readyToRetry()) return;
         retry.startedFromRetry = retry.metadata
-          ? {
-              method: retry.method,
-              params: { ...retry.params },
-              metadata: { ...retry.metadata },
-              ...(sourceTurnId ? { turnId: sourceTurnId } : {}),
-            }
+          ? retrySnapshot(retry, retry.metadata)
           : null;
-        retry.currentTurnId = null;
-        retry.currentThreadId = null;
-        retry.reviewWorkerTurnId = undefined;
+        retirePhysicalAttempt(retry);
         retry.metadata = null;
         retry.classification = null;
         if (!isDetachedReviewRetry(retry)) {
@@ -2718,6 +2725,7 @@ export class CodexAdapter {
             state.coldThreadRestorePending = false;
           }
           state.idleThreadRestorePending = false;
+          this.rebindRestoredRetry(state);
         }
       }
 
@@ -2766,6 +2774,11 @@ export class CodexAdapter {
     }
     this.publishSyntheticTransportExitError(state, exit);
     state.codexTurnId = null;
+    state.activeTurnThreadId = null;
+    // This process can no longer send turn/completed for a pending retry.
+    for (const retry of logicalTurnRetries(state)) {
+      if (retry.metadata) retirePhysicalAttempt(retry);
+    }
     this.markPendingApprovalRequestsStale(state);
     this.consoleEventSink?.({
       source: "codex",
@@ -3273,7 +3286,7 @@ export class CodexAdapter {
       targetLane,
     );
     state.codexThreadId = extractThreadId(response) ?? threadId;
-    state.codexTurnId = extractTurnId(response) ?? null;
+    this.finishThreadRestore(state, response, state.codexThreadId);
     state.threadResumeRequired = false;
   }
 
@@ -3590,7 +3603,7 @@ export class CodexAdapter {
       ),
     );
     state.codexThreadId = extractThreadId(response) ?? threadId;
-    state.codexTurnId = extractTurnId(response) ?? null;
+    this.finishThreadRestore(state, response, state.codexThreadId);
     state.threadResumeRequired = false;
   }
 
@@ -3612,6 +3625,7 @@ export class CodexAdapter {
     this.markPendingApprovalRequestsStale(state);
     state.detachedReviewThreads.clear();
     state.transport = launched.transport;
+    state.coldThreadRestorePending = Boolean(state.codexThreadId);
     state.codexCwd = launched.codexCwd;
     state.resolvedNetworkMode = launched.networkMode ?? null;
     state.transportClosedForRelaunch = false;
@@ -5669,11 +5683,11 @@ function activeThreadTurnIdFromResponse(value: unknown): string | null {
   return null;
 }
 
-function terminalThreadTurnIdsFromResponse(value: unknown): string[] {
+function terminalThreadTurnsFromResponse(value: unknown) {
   const response = jsonRecord(value);
   const thread = jsonRecord(response.thread);
   const turns = Array.isArray(thread.turns) ? thread.turns : [];
-  const turnIds: string[] = [];
+  const terminal: { id: string; status: "completed" | "interrupted" | "failed" }[] = [];
   for (const value of turns) {
     const turn = jsonRecord(value);
     const status = optionalString(turn.status);
@@ -5686,10 +5700,10 @@ function terminalThreadTurnIdsFromResponse(value: unknown): string[] {
     }
     const turnId = optionalString(turn.id);
     if (turnId) {
-      turnIds.push(turnId);
+      terminal.push({ id: turnId, status });
     }
   }
-  return turnIds;
+  return terminal;
 }
 
 function optionalString(value: unknown): string | undefined {
@@ -5787,6 +5801,25 @@ function logicalTurnRetries(
   );
 }
 
+function retirePhysicalAttempt(turn: CodexLogicalTurnRetryState): void {
+  // The API may still address an earlier attempt after its replacement starts.
+  if (turn.currentTurnId) turn.priorTurnIds.push(turn.currentTurnId);
+  turn.currentTurnId = null;
+  turn.currentThreadId = null;
+  turn.reviewWorkerTurnId = undefined;
+}
+
+function hasRunningAttempt(
+  state: CodexAdapterSessionState,
+  turn: CodexLogicalTurnRetryState,
+): boolean {
+  return Boolean(
+    turn.currentTurnId &&
+    !state.completedTurnIds.has(turn.currentTurnId) &&
+    !state.transportClosedForRelaunch,
+  );
+}
+
 function interruptTarget(
   turns: CodexLogicalTurnRetryState[],
   turnId: string | null | undefined,
@@ -5794,7 +5827,7 @@ function interruptTarget(
   if (!turnId) return undefined;
   return (
     turns.find((turn) => turn.currentTurnId === turnId) ??
-    turns.find((turn) => turn.priorTurnIds?.has(turnId))
+    turns.find((turn) => turn.priorTurnIds.includes(turnId))
   );
 }
 
@@ -5816,7 +5849,24 @@ function isDetachedReviewRetry(retry: CodexLogicalTurnRetryState): boolean {
 function logicalTurnRetrySourceTurnId(
   retry: CodexLogicalTurnRetryState,
 ): string | null {
-  return retry.currentTurnId ?? retry.startedFromRetry?.turnId ?? null;
+  return retry.currentTurnId ?? retry.priorTurnIds.at(-1) ?? null;
+}
+
+function retrySnapshot(
+  retry: CodexLogicalTurnRetryState,
+  metadata: CodexHarnessRetryMetadata,
+): VmPendingLogicalTurnRetry {
+  // With no active attempt (cold restore or a rejected turn/start), the
+  // latest history entry is already represented by turnId.
+  const priorTurnIds = [...retry.priorTurnIds];
+  const turnId = retry.currentTurnId ?? priorTurnIds.pop();
+  return {
+    method: retry.method,
+    params: { ...retry.params },
+    metadata: { ...metadata },
+    ...(turnId ? { turnId } : {}),
+    ...(priorTurnIds.length ? { priorTurnIds } : {}),
+  };
 }
 
 function logicalTurnRetryForEvent(
@@ -5824,6 +5874,15 @@ function logicalTurnRetryForEvent(
   event: VmSessionEventPayload,
 ): CodexLogicalTurnRetryState | null {
   const retries = logicalTurnRetries(state);
+  // A completion can be the first notification after restore. Resolve it
+  // before any thread-only fallback, without marking a saved ID as running.
+  if (event.eventType === "turn.completed") {
+    return (
+      retries.find((retry) =>
+        matchesRetryAttempt(retry, event.codexThreadId, event.codexTurnId),
+      ) ?? null
+    );
+  }
   if (event.codexTurnId) {
     const turnMatch = retries.find(
       (retry) => retry.currentTurnId === event.codexTurnId,
@@ -5865,17 +5924,30 @@ function logicalTurnMatchesEvent(
     return !event.codexTurnId || retry.currentTurnId === event.codexTurnId;
   }
 
+  if (event.eventType === "session.error" && retry.metadata) {
+    return matchesRetryAttempt(retry, event.codexThreadId, event.codexTurnId);
+  }
   return !retry.metadata && !retry.timer && !retry.suspended;
 }
 
-function logicalTurnCompletionMatchesEvent(
+function matchesRetryAttempt(
   retry: CodexLogicalTurnRetryState,
-  event: VmSessionEventPayload,
+  threadId: string | null | undefined,
+  turnId: string | null | undefined,
 ): boolean {
+  if (!turnId) return false;
+  if (retry.currentTurnId) {
+    return (
+      retry.currentTurnId === turnId &&
+      (!threadId || !retry.currentThreadId || retry.currentThreadId === threadId)
+    );
+  }
   return Boolean(
-    retry.currentTurnId &&
-    event.codexTurnId &&
-    retry.currentTurnId === event.codexTurnId,
+    retry.metadata &&
+    !isDetachedReviewRetry(retry) &&
+    threadId &&
+    retry.params.threadId === threadId &&
+    retry.priorTurnIds.at(-1) === turnId,
   );
 }
 

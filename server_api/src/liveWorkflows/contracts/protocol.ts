@@ -1217,6 +1217,7 @@ export type VmPendingLogicalTurnRetry = {
   params: Record<string, Json>;
   metadata: CodexHarnessRetryMetadata;
   turnId?: string;
+  priorTurnIds?: string[];
 };
 
 export const CodexRetryClassificationSchema = z.enum([
@@ -1244,6 +1245,7 @@ export const VmPendingLogicalTurnRetrySchema = z
     params: z.record(z.string(), JsonSchema),
     metadata: CodexHarnessRetryMetadataSchema,
     turnId: z.string().min(1).optional(),
+    priorTurnIds: z.array(z.string().min(1)).optional(),
   })
   .strict() satisfies z.ZodType<VmPendingLogicalTurnRetry>;
 
