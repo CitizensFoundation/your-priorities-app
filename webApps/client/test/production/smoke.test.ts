@@ -2215,6 +2215,98 @@ test("two tabs without Web Locks can claim an idea or argument revision only onc
   }
 });
 
+test("a second tab without Web Locks cannot resend or discard an in-flight unconfirmed revision", async t => {
+  const site = await fixture(t);
+  const { page, state, origin } = site;
+  state.userId = 7;
+  await site.go("/domain/1", "yp-domain");
+  const other = await site.newPage();
+  await other.goto(origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  for (const tab of [page, other]) {
+    await signedIn(tab);
+    await tab.evaluate(() => {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    });
+  }
+  for (const kind of ["post", "point"] as const) {
+    const saved = await page.evaluate(async kind => {
+      const queue = window.appGlobals.offline;
+      await queue.save({ kind, targetId: 1, method: "POST", summary: "One idea",
+        body: kind === "post" ? "name=One+idea" : JSON.stringify({ postId: 41, value: 1, content: "One idea" }),
+      }, 7);
+      return queue.pending()[0];
+    }, kind);
+    const path = "/api/pending/" + kind + "s/1";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const posting = page.waitForRequest(req => new URL(req.url()).pathname === path && req.method() === "POST");
+    const first = page.evaluate(item => window.appGlobals.offline.send(item), saved);
+    try {
+      await posting;
+      await other.waitForFunction(() => window.appGlobals.offline.pending()[0]?.status === "unconfirmed");
+      const attempt = await other.evaluate(() => window.appGlobals.offline.pending()[0]);
+      assert.notEqual(attempt.revision, saved.revision);
+      const result = await other.evaluate(item => Promise.race([
+        (async () => {
+          const queue = window.appGlobals.offline;
+          return [await queue.discard(item), await queue.send(item)];
+        })(),
+        new Promise(resolve => setTimeout(() => resolve("waited for send"), 2500)),
+      ]), attempt);
+      assert.deepEqual(result, [false, "changed"]);
+      assert.deepEqual(await other.evaluate(() => window.appGlobals.offline.pending()), [attempt]);
+    } finally {
+      hold.resolve();
+      state.holdResponses.delete(path);
+      await first;
+    }
+    assert.equal(await first, "sent");
+    await other.waitForFunction(() => !window.appGlobals.offline.pending().length);
+    assert.equal(state.requests.filter(r => r.method === "POST" && r.url === path).length, 1);
+  }
+});
+
+test("closing the sender without Web Locks leaves an interrupted argument available for review", async t => {
+  const site = await fixture(t);
+  const { page, state } = site;
+  state.userId = 7;
+  await site.go("/domain/1", "yp-domain");
+  const sender = await site.newPage();
+  await sender.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
+  for (const tab of [page, sender]) {
+    await signedIn(tab);
+    await tab.evaluate(() => {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    });
+  }
+  await sender.evaluate(async () => {
+    const queue = window.appGlobals.offline;
+    await queue.save({ kind: "point", targetId: 1, method: "POST", summary: "More trees",
+      body: JSON.stringify({ postId: 41, value: 1, content: "More trees" }),
+    }, 7);
+    const started = Promise.withResolvers<void>();
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (url !== "/api/pending/points/1") return fetch(url, options);
+      started.resolve();
+      return new Promise<Response>(() => {});
+    };
+    void queue.send(queue.pending()[0]);
+    await started.promise;
+  });
+  await page.waitForFunction(() => window.appGlobals.offline.pending()[0]?.status === "unconfirmed");
+  await sender.close();
+  const writes = () => state.requests.filter(r => r.url === "/api/pending/points/1" && r.method === "POST");
+  assert.equal(writes().length, 0);
+  const delivery = await page.evaluate(async () => {
+    const queue = window.appGlobals.offline;
+    const [item] = queue.pending();
+    return [item.status, await queue.send(item), queue.pending().length];
+  });
+  assert.deepEqual(delivery, ["unconfirmed", "sent", 0]);
+  assert.equal(writes().length, 1);
+});
+
 test("two tabs reviewing the same uncertain vote make only one request per reviewed revision", async t => {
   const site = await fixture(t);
   const { page, state } = site;
@@ -2295,6 +2387,9 @@ test("discard cannot erase a submission while another tab is sending it", async 
         const queue = window.appGlobals.offline;
         return queue.discard(queue.pending()[0]);
       }), true);
+      // The discard completes in the other tab. Wait for the browser to
+      // propagate its storage change back to the original sender.
+      await page.waitForFunction(key => localStorage.getItem(key) === null, {}, saved.key);
     } else {
       assert.equal(await sending, "sent");
     }

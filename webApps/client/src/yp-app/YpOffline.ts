@@ -62,6 +62,61 @@ function draftToken(item: YpPendingSubmission) {
   return item.revision ?? `${item.key}:${item.createdAt}`;
 }
 
+// Other tabs can see the new unconfirmed revision while its request is
+// still running. Without Web Locks, keep an empty database connection open
+// for that revision. Deletion is blocked while the sender is alive. Closing
+// the tab releases the connection, so an interrupted write remains reviewable
+// without a timeout, heartbeat, or long-running read/write transaction.
+const checkingAttempts = new Map<string, Promise<boolean>>();
+
+function attemptName(id: string) {
+  return prefix + "sending-" + id;
+}
+
+function attemptReleased(item: YpPendingSubmission) {
+  if (item.status !== "unconfirmed" || !item.revision) return true;
+  const name = attemptName(item.revision);
+  const pending = checkingAttempts.get(name);
+  if (pending) return pending;
+  const request = indexedDB.deleteDatabase(name);
+  const check = new Promise<boolean>((resolve, reject) => {
+    request.onblocked = () => resolve(false);
+    request.onerror = () => {
+      checkingAttempts.delete(name);
+      reject(request.error);
+    };
+    request.onsuccess = () => {
+      checkingAttempts.delete(name);
+      resolve(true);
+    };
+  });
+  checkingAttempts.set(name, check);
+  return check;
+}
+
+async function sendWithoutLocks(item: YpPendingSubmission, send: (id: string) => Promise<SendResult>): Promise<SendResult> {
+  if (!await attemptReleased(item)) return "changed";
+  const id = revision();
+  const connection = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(attemptName(id));
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    return await send(id);
+  } finally {
+    connection.close();
+    // Drain any blocked probes before another explicit review can start.
+    // A cleanup error cannot change the outcome of the server request.
+    try {
+      const release = indexedDB.deleteDatabase(connection.name);
+      await new Promise<void>(resolve => {
+        release.onsuccess = release.onerror = release.onblocked = () => resolve();
+      });
+    } catch { /* storage disabled */ }
+  }
+}
+
 // Without Web Locks, serialize the localStorage check and replacement in a
 // read/write transaction. A second tab may still see stale localStorage, so
 // remember recently consumed revisions in the same transaction. Only tokens
@@ -316,7 +371,8 @@ export class YpOffline extends YpCodeBase {
       // A confirmed online vote can clear its exact revision before handing
       // the group lock to the next tab. Manual discards never wait behind a send.
       const name = this.lockName(item);
-      if (!navigator.locks || heldLock?.name === name) return await remove();
+      if (!navigator.locks) return await attemptReleased(item) && await remove();
+      if (heldLock?.name === name) return await remove();
       return await navigator.locks.request(name, { ifAvailable: true },
         lock => !!lock && remove());
     } catch {
@@ -336,7 +392,8 @@ export class YpOffline extends YpCodeBase {
       if (navigator.locks) {
         return await navigator.locks.request(this.lockName(item), () => this.sendReviewed(item));
       }
-      return await this.sendReviewed(item);
+      if (!this.isCurrent(item)) return "changed";
+      return await sendWithoutLocks(item, id => this.sendReviewed(item, id));
     } catch {
       return "failed";
     } finally {
@@ -346,7 +403,7 @@ export class YpOffline extends YpCodeBase {
     }
   }
 
-  private async sendReviewed(item: YpPendingSubmission): Promise<SendResult> {
+  private async sendReviewed(item: YpPendingSubmission, attemptId = revision()): Promise<SendResult> {
     const request = requestFor(item);
     if (!request || !navigator.onLine || !this.isCurrent(item)) return "changed";
     const appUser = window.appUser;
@@ -408,7 +465,7 @@ export class YpOffline extends YpCodeBase {
     // A lost response (or closed tab) can leave the outcome unknown. Never
     // automatically retry a write. Persist that warning before starting it.
     const baseline = item.kind === "vote" && groupId ? captureVoteBaseline(item.targetId, groupId) : undefined;
-    const attempt: YpPendingSubmission = { ...item, status: "unconfirmed", revision: revision() };
+    const attempt: YpPendingSubmission = { ...item, status: "unconfirmed", revision: attemptId };
     if (!await replaceDraft(item, attempt, () => !stale())) return stale() ?? "changed";
     const response = await fetch(request.path, {
       method: item.method,
