@@ -1957,6 +1957,72 @@ for (const timing of ["after reply", "before reply", "also in history", "before 
   });
 }
 
+for (const recovery of ["thread closure", "transport exit"] as const) {
+  for (const scenario of ["deferred source", "long history", "replayed usage", "early success"] as const) {
+    test(`Codex adapter retains the surviving worker after ${recovery} (${scenario})`, async (t) => {
+      const first = new FakeCodexTransport();
+      const transport = recovery === "transport exit" ? new FakeCodexTransport() : first;
+      const transports = [first, transport];
+      const adapter = new CodexAdapter({
+        env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+        transportFactory: () => transports.shift()!,
+      });
+      t.after(() => adapter.closeAll());
+      const events: VmSessionEventPayload[] = [];
+      const chat = await adapter.startSession(vmSessionStartPayload(), {
+        onEvent: (event) => { events.push(event); },
+      });
+      const threadId = chat.codexThreadId;
+      const source = chat.codexTurnId!;
+      const worker = "surviving-worker";
+      const usage = (turnId: string) => transport.emit({
+        method: "thread/tokenUsage/updated",
+        params: { threadId, turnId, tokenUsage: { total: { totalTokens: 21 } } },
+      });
+      const complete = (id: string) => transport.emit({
+        method: "turn/completed", params: { threadId, turn: { id, status: "completed" } },
+      });
+      const usageOnly = scenario === "deferred source" || scenario === "long history";
+      // Older completions in a long history can fill the adapter's bounded cache.
+      const turns = scenario === "long history"
+        ? Array.from({ length: 150 }, (_, i) => ({ id: `old-${i}`, status: "completed" }))
+        : usageOnly ? [] : [{ id: worker, status: "inProgress" }];
+      transport.threadResumeResponse = { thread: { id: threadId, status: { type: "active" }, turns } };
+      transport.requestHook = (method) => {
+        if (method !== "thread/resume") return;
+        if (usageOnly) {
+          transport.emit({ method: "turn/started", params: { threadId, turn: { id: source, status: "inProgress" } } });
+          complete(source);
+          usage(worker);
+        } else if (scenario === "early success") {
+          complete(source);
+        }
+      };
+      first.emit({
+        method: "error",
+        params: { threadId, turnId: source, willRetry: false, error: { message: "429 rate limit exceeded" } },
+      });
+      if (recovery === "transport exit") first.emitExit({ exitCode: 137, signal: null });
+      else first.emit({ method: "thread/closed", params: { threadId } });
+      await waitFor(() => transport.requests.some(({ method }) => method === "thread/resume"));
+      if (scenario === "replayed usage") {
+        usage("historical");
+        complete(source);
+        assert.ok(events.some((event) => event.eventType === "metrics.updated" && event.codexTurnId === "historical"));
+      }
+      const completions = events.filter((event) => event.eventType === "turn.completed");
+      assert.deepEqual(completions.map((event) => [event.codexTurnId, event.payload.activeTurnId]), [[source, worker]]);
+      complete(worker);
+      const paused = await adapter.pauseSession({
+        sessionId: chat.sessionId, codexThreadId: threadId, commandId: "inspect", interruptActiveTurn: false,
+      });
+      assert.equal(paused.codexTurnId, null);
+      assert.equal(paused.result?.pendingLogicalTurnRetry, null);
+      assert.equal(transport.requests.filter(({ method }) => method === "turn/start").length, first === transport ? 1 : 0);
+    });
+  }
+}
+
 test("Codex adapter resumes a closed primary thread and reports its surviving worker on retry cancellation", async (t) => {
   const transport = new FakeCodexTransport();
   const adapter = new CodexAdapter({
