@@ -81,6 +81,8 @@ interface Session {
   active: boolean;
   /** The logical turn still owns the session, but has no steerable worker. */
   retryPending?: boolean;
+  /** Cancelled retry sources can still send events after the interrupt acknowledgement. */
+  retiredTurnIds?: string[];
   status: "starting" | "ready" | "closed" | "error";
   streamId?: string;
   sourceSeq?: number;
@@ -131,10 +133,18 @@ const cancelledRetry = z.object({
     codexTurnId: z.string().min(1).nullable(),
     result: z.object({
       interruptedRetry: z.literal(true),
+      interruptedTurnId: z.string().min(1).nullish(),
       vmEventStreamId: z.string().min(1),
       vmEventSeqBoundary: z.number().int().nonnegative(),
     }),
   }),
+});
+const pendingRetryTarget = z.object({
+  turnId: z.string().min(1).optional(),
+  params: z.object({
+    threadId: z.string().optional(),
+    delivery: z.string().optional(),
+  }).optional(),
 });
 const confirmedPause = z.object({
   data: z.object({
@@ -1288,6 +1298,13 @@ export class WorkflowService {
       if (session.streamId !== vmEventStreamId || (session.sourceSeq ?? -1) < vmEventSeqBoundary) {
         session.streamId = vmEventStreamId;
         session.sourceSeq = vmEventSeqBoundary - 1;
+        // An already stopped source can still emit its exit after a new
+        // request has reserved the session but before its ID is known.
+        if (result.interruptedTurnId && result.interruptedTurnId !== codexTurnId) {
+          session.retiredTurnIds = [
+            ...(session.retiredTurnIds ?? []), result.interruptedTurnId,
+          ].slice(-128);
+        }
         session.retryPending = false;
         session.active = codexTurnId !== null;
         session.turnId = codexTurnId ?? undefined;
@@ -1317,9 +1334,15 @@ export class WorkflowService {
         !session.threadId ||
         !event.codexThreadId ||
         session.threadId === event.codexThreadId;
+      const inOrder =
+        session.streamId !== event.vmEventStreamId ||
+        event.seq > (session.sourceSeq ?? -1);
+      // Keep pre-interrupt events in history, but never forward a newly
+      // emitted start or completion for a cancelled attempt to a new chat.
+      const retired = event.codexTurnId && session.retiredTurnIds?.includes(event.codexTurnId);
       if (
         !detached &&
-        !primaryThread &&
+        (!primaryThread || (inOrder && retired)) &&
         (event.eventType === "turn.started" || event.eventType === "turn.completed")
       ) {
         return;
@@ -1335,9 +1358,6 @@ export class WorkflowService {
       ) {
         return;
       }
-      const inOrder =
-        session.streamId !== event.vmEventStreamId ||
-        event.seq > (session.sourceSeq ?? -1);
       if (inOrder) {
         session.streamId = event.vmEventStreamId ?? undefined;
         session.sourceSeq = event.seq;
@@ -1350,9 +1370,25 @@ export class WorkflowService {
           session.threadId ??= event.codexThreadId;
         }
         if (event.eventType === "turn.started") {
+          // A worker on the resumed thread may be blocking the retry. Keep
+          // the logical source as the interrupt target until dispatch.
+          const pending = pendingRetryTarget.safeParse(event.payload.pendingLogicalTurnRetry).data;
+          const blocking = pending && !event.payload.logicalTurnRetryStarted &&
+            pending.params?.delivery !== "detached" &&
+            (!pending.params?.threadId || pending.params.threadId === session.threadId);
+          session.retryPending = !!blocking;
+          session.active = true;
+          session.turnId = blocking
+            ? pending.turnId ?? session.turnId
+            : event.codexTurnId ?? undefined;
+        } else if (
+          event.eventType === "turn.completed" &&
+          event.payload.recoveredFromHistory === true &&
+          typeof event.payload.activeTurnId === "string" && event.payload.activeTurnId
+        ) {
           session.retryPending = false;
           session.active = true;
-          session.turnId = event.codexTurnId ?? undefined;
+          session.turnId = event.payload.activeTurnId;
         } else if (
           event.eventType === "turn.completed" ||
           event.eventType === "thread.closed" ||

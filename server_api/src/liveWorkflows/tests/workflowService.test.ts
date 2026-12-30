@@ -1342,6 +1342,95 @@ for (const eventType of ["thread.closed", "turn.completed"] as const) {
   });
 }
 
+test("Codex session transfers a recovered completion directly to the worker still active", async () => {
+  const { service, base, actor } = await retryingChat();
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, eventType: "turn.completed", codexTurnId: "original",
+    payload: {
+      recoveredFromHistory: true, turn: { id: "original", status: "completed" },
+      activeTurnId: "other-worker",
+    },
+  });
+  const snapshot = await service.snapshot(1, actor);
+  assert.equal(snapshot.assistantSession?.turnId, "other-worker");
+  await assert.rejects(service.chat(1, actor, "Too early", false), /working/i);
+  await assert.rejects(
+    service.restoreRevision(1, actor, "a".repeat(64), snapshot.workspace.revision),
+    /stop the Codex turn/,
+  );
+  await service.ingestSession(hostId, {
+    ...base, seq: 3, eventType: "turn.completed", codexTurnId: "other-worker", payload: {},
+  });
+  assert.equal((await service.ensureSession(1, actor)).active, false);
+});
+
+test("Codex session ignores a cancelled attempt ending between the next request and its start", async () => {
+  const { service, base, actor, store } = await retryingChat();
+  await service.sessionControl(1, actor, "interrupt", {});
+  await service.chat(1, actor, "Next request", false);
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, eventType: "turn.completed", codexTurnId: "original",
+    payload: { turn: { id: "original", status: "interrupted" } },
+  });
+  assert.ok(!(await store.events(1, 0)).some((event) => event.data.eventType === "turn.completed"));
+  const snapshot = await service.snapshot(1, actor);
+  assert.equal(snapshot.assistantSession?.active, true);
+  assert.equal(snapshot.assistantSession?.turnId, undefined);
+  await assert.rejects(service.chat(1, actor, "Too early", false), /working/i);
+  await assert.rejects(
+    service.restoreRevision(1, actor, "a".repeat(64), snapshot.workspace.revision),
+    /stop the Codex turn/,
+  );
+  await service.ingestSession(hostId, {
+    ...base, seq: 3, eventType: "turn.started", codexTurnId: "new", payload: {},
+  });
+  await service.ingestSession(hostId, {
+    ...base, seq: 4, eventType: "turn.completed", codexTurnId: "new", payload: {},
+  });
+  assert.equal((await service.ensureSession(1, actor)).active, false);
+});
+
+test("Codex session observes the cancelled source's exit when the interrupt still reports it running", async () => {
+  const { service, base, actor } = await retryingChat({ activeTurnId: "original" });
+  await service.sessionControl(1, actor, "interrupt", {});
+  assert.equal((await service.ensureSession(1, actor)).active, true);
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, eventType: "turn.completed", codexTurnId: "original", payload: {},
+  });
+  assert.equal((await service.ensureSession(1, actor)).active, false);
+});
+
+test("Codex session keeps the original retry target while a worker blocks the replacement", async () => {
+  const { service, actor, base, commands } = await retryingChat();
+  const pendingLogicalTurnRetry = {
+    method: "turn/start", turnId: "original", params: { threadId: "primary" },
+    metadata: {
+      owner: "yp-live-workflow", scheduled: true, classification: "server_overloaded",
+      attempt: 1, nominalDelayMs: 100, delayMs: 100, nextRetryAt: new Date().toISOString(),
+    },
+  };
+  await service.ingestSession(hostId, {
+    ...base, seq: 2, eventType: "turn.started", codexTurnId: "other-worker",
+    payload: { pendingLogicalTurnRetry },
+  });
+  const current = await service.ensureSession(1, actor);
+  assert.equal(current.turnId, "original");
+  assert.equal(current.retryPending, true);
+  assert.equal((await service.snapshot(1, actor)).assistantSession?.turnId, undefined);
+  await assert.rejects(service.chat(1, actor, "Steer", true, "other-worker"), /recover/i);
+  await service.ingestSession(hostId, {
+    ...base, seq: 3, eventType: "turn.completed", codexTurnId: "other-worker", payload: {},
+  });
+  await assert.rejects(service.chat(1, actor, "Too early", false), /recover/i);
+  assert.equal(commands.length, 0);
+  await service.ingestSession(hostId, {
+    ...base, seq: 4, eventType: "turn.started", codexTurnId: "replacement",
+    payload: { pendingLogicalTurnRetry: null, logicalTurnRetryStarted: pendingLogicalTurnRetry },
+  });
+  await service.chat(1, actor, "Now steer", true, "replacement");
+  assert.equal(commands.at(-1)?.data.codexTurnId, "replacement");
+});
+
 test("Codex session keeps the surviving worker reserved after cancelling a retry", async () => {
   const { service, base, actor } = await retryingChat({ activeTurnId: "other-worker" });
   await service.sessionControl(1, actor, "interrupt", {});
