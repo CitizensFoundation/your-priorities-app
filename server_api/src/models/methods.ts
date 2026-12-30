@@ -34,6 +34,16 @@ import type { Attributes } from "./attributes.js";
 import type { BulkConfig } from "./documents.js";
 export type Done<T = void> = (error?: unknown, result?: T) => void;
 export type DbId = string | number;
+export type ContributionGroup = Pick<
+  Group,
+  | "community_id"
+  | "user_id"
+  | "access"
+  | "configuration"
+  | "getCommunity"
+  | "hasGroupUsers"
+  | "hasGroupAdmins"
+>;
 export type ReportContext = Pick<YpRequest, "user" | "disableNotification">;
 
 export interface ImageSelection {
@@ -329,6 +339,10 @@ export interface StaticMethods {
       req: Pick<YpRequest, "user"> & { ypDomain: Pick<Domain, "id"> },
       done: Done,
       transaction?: Transaction,
+      canJoin?: (
+        group: ContributionGroup,
+        transaction: Transaction,
+      ) => Promise<boolean>,
     ): void;
     ACCESS_PUBLIC: number;
     ACCESS_CLOSED: number;

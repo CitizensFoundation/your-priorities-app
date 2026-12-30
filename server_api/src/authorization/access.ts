@@ -3,7 +3,7 @@ import type { Request, RequestHandler } from "express";
 import models from "../models/index.cjs";
 import type { Community, Group } from "../models/instances.js";
 import { communityGroupAccess } from "./subscribers.js";
-import type { DbId } from "../models/methods.js";
+import type { ContributionGroup, DbId } from "../models/methods.js";
 import log from "../utils/loggerTs.js";
 
 export interface Entity {
@@ -75,9 +75,18 @@ export type AccessGroup = Pick<
   "access" | "configuration" | "hasGroupAdmins" | "hasGroupUsers"
 > & { Community?: AccessCommunity | null };
 
+// Hold the grant used to authorize a write until the write commits. Route
+// checks outside a transaction still use ordinary reads.
+function grantOptions(transaction?: Transaction) {
+  return transaction
+    ? { transaction, lock: transaction.LOCK.KEY_SHARE }
+    : undefined;
+}
+
 export async function onLoginList(
   community: Pick<Community, "configuration">,
   req: Request,
+  transaction?: Transaction,
 ) {
   const id = community.configuration?.ssnLoginListDataId;
   if (!id || !req.user?.ssn) return false;
@@ -88,12 +97,15 @@ export async function onLoginList(
   return !!(await models.GeneralDataStore.findOne({
     where,
     attributes: ["id"],
+    transaction,
+    lock: transaction?.LOCK.SHARE,
   }));
 }
 
 export async function correctProvider(
   req: Request,
   group?: AccessGroup | null,
+  transaction?: Transaction,
 ) {
   if (!group || !isAuthenticated(req, group) || !req.user) return false;
   const community = group.Community;
@@ -102,10 +114,11 @@ export async function correctProvider(
     !community?.configuration?.forceSecureSamlLogin
   )
     return true;
-  if (await group.hasGroupAdmins([req.user.id])) return true;
+  if (await group.hasGroupAdmins([req.user.id], grantOptions(transaction)))
+    return true;
   // In a community with a configured login list, membership determines access.
   if (community?.configuration?.ssnLoginListDataId && req.user.ssn)
-    return onLoginList(community, req);
+    return onLoginList(community, req, transaction);
   if (req.user.loginProvider !== "saml") return false;
   return (
     !group.configuration?.forceSecureSamlEmployeeLogin ||
@@ -116,29 +129,36 @@ export async function correctProvider(
 export async function communityAccess(
   community: AccessCommunity,
   req: Request,
+  transaction?: Transaction,
 ) {
   if (!req.user) return false;
+  const options = grantOptions(transaction);
   return (
-    (await community.hasCommunityUsers([req.user.id])) ||
-    (await community.hasCommunityAdmins([req.user.id])) ||
-    onLoginList(community, req)
+    (await community.hasCommunityUsers([req.user.id], options)) ||
+    (await community.hasCommunityAdmins([req.user.id], options)) ||
+    onLoginList(community, req, transaction)
   );
 }
 
-export async function groupAccess(group: AccessGroup, req: Request) {
+export async function groupAccess(
+  group: AccessGroup,
+  req: Request,
+  transaction?: Transaction,
+) {
   const community = group.Community;
   const open = group.access === models.Group.ACCESS_OPEN_TO_COMMUNITY;
   if (open && community?.access === models.Community.ACCESS_PUBLIC) return true;
   if (!isAuthenticated(req)) return hasAgentKey(req);
   if (!req.user) return false;
-  if (await group.hasGroupUsers([req.user.id])) return true;
+  const options = grantOptions(transaction);
+  if (await group.hasGroupUsers([req.user.id], options)) return true;
   if (community && communityGroupAccess(models).includes(group.access)) {
     return (
       community.access === models.Community.ACCESS_PUBLIC ||
-      communityAccess(community, req)
+      communityAccess(community, req, transaction)
     );
   }
-  return group.hasGroupAdmins([req.user.id]);
+  return group.hasGroupAdmins([req.user.id], options);
 }
 
 export const accessColumns = [
@@ -153,6 +173,57 @@ export const communityInclude = (required = true) => ({
   attributes: accessColumns,
 });
 
+// Creation permits the group owner. Voting permits the post's author.
+// In either case use the owner of the row just read under the lock.
+export async function canContribute(
+  req: Request,
+  group: AccessGroup,
+  owner: number | null,
+  transaction?: Transaction,
+) {
+  if (hasAgentKey(req)) return true;
+  if (!(await correctProvider(req, group, transaction))) return false;
+  return (
+    group.access === models.Group.ACCESS_PUBLIC ||
+    owner === req.user?.id ||
+    groupAccess(group, req, transaction)
+  );
+}
+
+export type Contribution =
+  | { type: "create" }
+  | { type: "reviewedPoint" | "vote"; author: number | null };
+
+// The caller already holds the group lock. Look up the current parent in
+// a separate statement so a concurrent transfer cannot leave a stale join.
+export async function canContributeUnderLock(
+  req: Request,
+  group: ContributionGroup,
+  transaction: Transaction,
+  action: Contribution,
+) {
+  const Community = await group.getCommunity({
+    attributes: accessColumns,
+    transaction,
+    lock:
+      action.type === "vote"
+        ? transaction.LOCK.SHARE
+        : transaction.LOCK.NO_KEY_UPDATE,
+  });
+  if (!Community) return false;
+  // A reviewed point requires both permission to create in the group
+  // and visibility of the original post.
+  let owner = group.user_id;
+  if (action.type === "vote") owner = action.author;
+  if (action.type === "reviewedPoint" && action.author !== owner) owner = null;
+  return canContribute(
+    req,
+    Object.assign(group, { Community }),
+    owner,
+    transaction,
+  );
+}
+
 export const groupForCreate: Rule = async ({ id }, req) => {
   if (hasAgentKey(req)) return true;
   const group = await models.Group.findOne({
@@ -160,12 +231,7 @@ export const groupForCreate: Rule = async ({ id }, req) => {
     attributes: accessColumns,
     include: [communityInclude()],
   });
-  if (!group || !(await correctProvider(req, group))) return false;
-  return (
-    group.access === models.Group.ACCESS_PUBLIC ||
-    group.user_id === req.user?.id ||
-    groupAccess(group, req)
-  );
+  return !!group && canContribute(req, group, group.user_id);
 };
 
 export function administersGroup(

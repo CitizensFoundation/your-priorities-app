@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
 import { deletionFixture } from "../workers/deletion.js";
 import { overlap } from "../workers/overlap.js";
+import { checkContributionAccess } from "./contributionAccess.js";
+import { checkSessionEndorsements } from "./sessionEndorsements.js";
 
 export async function checkPendingSubmissions(fixture: HttpFixture) {
   const { ctx, db, user, origin, request, redisClient, jobs } = fixture;
@@ -30,6 +32,78 @@ export async function checkPendingSubmissions(fixture: HttpFixture) {
     assert.equal(res.status, 409, code);
     assert.equal(((await res.json()) as { code: string }).code, code);
   };
+  async function sessionVote(post_id: number) {
+    const session = await request("/users/loggedInUser/isloggedin");
+    assert.equal(session.status, 200);
+    const { Endorsements } = (await session.json()) as {
+      Endorsements: {
+        post_id: number;
+        value: number;
+        Post: { group_id: number };
+      }[];
+    };
+    return Endorsements.find((vote) => vote.post_id === post_id);
+  }
+  async function confirmVote(res: Response, value: number, previous?: number) {
+    assert.equal(res.status, 200);
+    const { endorsement, oldEndorsementValue } = (await res.json()) as {
+      endorsement: { value: number };
+      oldEndorsementValue?: number;
+    };
+    assert.equal(endorsement.value, value);
+    assert.equal(oldEndorsementValue, previous);
+  }
+  function voteActivities(start: number, direction: number) {
+    const type =
+      direction > 0
+        ? "activity.post.endorsement.new"
+        : "activity.post.opposition.new";
+    return jobs.slice(start).filter((job) => {
+      const data = job.data as { workData?: { type: string } };
+      return data.workData?.type === type;
+    });
+  }
+
+  await checkContributionAccess(fixture, send);
+  await checkSessionEndorsements(fixture);
+  await ctx.test(
+    "non-unit endorsements have the same direction in sessions, confirmations and reviewed withdrawals",
+    async () => {
+      const { group, post } = await deletionFixture(fixture, "non-unit");
+      await group.addGroupUser(user);
+      await group.update({ configuration: { canVote: true } });
+      const path = "/posts/" + post.id + "/endorse";
+      for (const value of [2, -3]) {
+        const direction = Math.sign(value);
+        const start = jobs.length;
+        await confirmVote(await request(path, "POST", { value }), direction);
+        assert.equal((await sessionVote(post.id))?.value, direction);
+        const body = { post_id: post.id, value: direction };
+        await confirmVote(
+          await send(path, body, group.id),
+          direction,
+          direction,
+        );
+        const stored = await db.Endorsement.findOne({
+          where: { user_id: user.id, post_id: post.id },
+        });
+        assert.equal(stored?.value, value);
+        assert.equal(voteActivities(start, direction).length, 1);
+        await conflict(
+          await send(path, { ...body, value: -direction }, group.id, "DELETE"),
+          "PENDING_VOTE_CHANGED",
+        );
+        const removed = await send(path, body, group.id, "DELETE");
+        await confirmVote(removed, 0, direction);
+        assert.equal((await sessionVote(post.id))?.value, 0);
+        await post.reload();
+        assert.deepEqual(
+          [post.counter_endorsements_up, post.counter_endorsements_down],
+          [1, 0],
+        );
+      }
+    },
+  );
   await ctx.test(
     "pending votes update cached rankings exactly once and refuse stale removals",
     async () => {
@@ -73,12 +147,7 @@ export async function checkPendingSubmissions(fixture: HttpFixture) {
         [200, 200],
       );
       assert.equal(await redisClient.get(key), null);
-      const actions = jobs
-        .slice(start)
-        .filter((j) =>
-          JSON.stringify(j.data).includes("activity.post.endorsement.new"),
-        );
-      assert.equal(actions.length, 1);
+      assert.equal(voteActivities(start, 1).length, 1);
       await page(2, 0);
       assert.equal((await vote(-1)).status, 200);
       await page(1, 1);
@@ -194,14 +263,7 @@ export async function checkPendingSubmissions(fixture: HttpFixture) {
         }),
         1,
       );
-      const session = await request("/users/loggedInUser/isloggedin");
-      const { Endorsements } = (await session.json()) as {
-        Endorsements: { post_id: number; Post: { group_id: number } }[];
-      };
-      assert.equal(
-        Endorsements.find((e) => e.post_id === id)?.Post.group_id,
-        group.id,
-      );
+      assert.equal((await sessionVote(id))?.Post.group_id, group.id);
       await conflict(
         await request("/posts/" + post.id + "/endorse", "POST", { value: 1 }),
         "GROUP_VOTE_LIMIT",
@@ -217,6 +279,26 @@ export async function checkPendingSubmissions(fixture: HttpFixture) {
         }),
         1,
       );
+      const { moderate } =
+        await import("../../src/services/engine/moderation/process_moderation_items.js");
+      await moderate(
+        { key: "groupId", id: group.id },
+        "block",
+        [{ modelType: "post", id }],
+        false,
+      );
+      assert.equal(await sessionVote(id), undefined);
+      assert.equal(
+        (await request("/posts/" + post.id + "/endorse", "POST", { value: 1 }))
+          .status,
+        200,
+      );
+      assert.equal(
+        (await request("/posts/" + post.id + "/endorse", "DELETE")).status,
+        200,
+      );
+      await group.update({ configuration });
+      assert.equal((await send(path, idea())).status, 200);
     },
   );
   await ctx.test(

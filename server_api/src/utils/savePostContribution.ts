@@ -1,5 +1,10 @@
-import type { Response } from "express";
+import type { Request, Response } from "express";
 import type { Transaction } from "sequelize";
+import {
+  accessColumns,
+  canContributeUnderLock,
+  type Contribution,
+} from "../authorization/access.js";
 import type db from "../models/index.cjs";
 import type { Post } from "../models/instances.js";
 import type { Selected } from "../models/queries.js";
@@ -20,7 +25,7 @@ export function rejectDestination(
   else res.status(409).json({ code: "PENDING_GROUP_CHANGED" });
 }
 
-const postColumns = ["id", "group_id", "counter_points"] as const;
+const postColumns = ["id", "group_id", "user_id", "counter_points"] as const;
 type LockedPost = {
   transaction: Transaction;
   post: Selected<Post, typeof postColumns>;
@@ -54,22 +59,29 @@ async function withReviewedPost<T>(
 // locked. A settings update must wait until the write has committed.
 async function lockedGroup(
   models: Pick<typeof db, "Group">,
+  req: Request,
   transaction: Transaction,
   groupId: number,
-  updateCounters: boolean,
+  action: Contribution,
 ) {
   // Ideas and arguments update collection counters in this transaction.
   // Take the write lock up front so concurrent saves never upgrade SHARE.
   const group = await models.Group.findOne({
-    attributes: ["id", "configuration"],
+    attributes: [...accessColumns, "community_id"],
     where: { id: groupId },
     transaction,
-    lock: updateCounters
-      ? transaction.LOCK.NO_KEY_UPDATE
-      : transaction.LOCK.SHARE,
+    lock:
+      action.type === "vote"
+        ? transaction.LOCK.SHARE
+        : transaction.LOCK.NO_KEY_UPDATE,
   });
+  if (
+    !group ||
+    !(await canContributeUnderLock(req, group, transaction, action))
+  )
+    return;
   // Legacy groups can have a null configuration. A missing row is different.
-  return group ? { group, settings: group.configuration ?? {} } : undefined;
+  return { group, settings: group.configuration ?? {} };
 }
 
 export async function savePostContribution<T extends object>(
@@ -90,15 +102,18 @@ export async function savePostContribution<T extends object>(
     res,
     reviewed ?? target,
     async (discussion) => {
-      if (!reviewed) return write(discussion);
       const { transaction } = discussion;
       const locked = await lockedGroup(
         models,
+        res.req,
         transaction,
-        reviewed.group_id,
-        true,
+        target.group_id,
+        reviewed
+          ? { type: "reviewedPoint", author: discussion.post.user_id }
+          : { type: "create" },
       );
       if (!locked) return "GROUP_NOT_FOUND";
+      if (!reviewed) return write(discussion);
       const { group, settings } = locked;
       const { value, audioId, videoId } = input;
       if (
@@ -143,12 +158,13 @@ type VoteAuthor = {
 
 async function checkGroupVote(
   models: AllowanceModels,
+  req: Request,
   transaction: Transaction,
   userId: number,
   groupId: number,
   action:
     | { idea: InstanceType<typeof db.Post> }
-    | { previous: number | undefined; value: number },
+    | { previous: number | undefined; value: number; author: number | null },
 ) {
   // Both directions on an unselected post need remaining allowance. A
   // removal or a switch away from an upvote still needs voting permission.
@@ -170,9 +186,12 @@ async function checkGroupVote(
   }
   const locked = await lockedGroup(
     models,
+    req,
     transaction,
     groupId,
-    "idea" in action,
+    "idea" in action
+      ? { type: "create" }
+      : { type: "vote", author: action.author },
   );
   if (!locked) return "GROUP_NOT_FOUND";
   const { settings } = locked;
@@ -226,6 +245,7 @@ export async function saveIdeaWithAuthorVote(
       if (!post.group_id) return "GROUP_NOT_FOUND";
       const rejection = await checkGroupVote(
         models,
+        res.req,
         transaction,
         author.user_id,
         post.group_id,
@@ -303,10 +323,12 @@ export async function savePostEndorsement(
     const oldEndorsementValue = voteDirection(endorsement?.value);
     const rejection = await checkGroupVote(
       models,
+      res.req,
       locked.transaction,
       input.user_id,
       target.group_id,
       {
+        author: locked.post.user_id,
         previous: oldEndorsementValue,
         value: Math.sign(input.value),
       },
@@ -345,10 +367,12 @@ export async function removePostEndorsement(
     );
     const rejection = await checkGroupVote(
       models,
+      res.req,
       locked.transaction,
       userId,
       target.group_id,
       {
+        author: locked.post.user_id,
         previous: endorsement?.value,
         value: 0,
       },

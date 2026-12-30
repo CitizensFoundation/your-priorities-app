@@ -10,6 +10,24 @@ export const ordinaryGroup: { is_group_folder: { [Op.not]: true } } = {
   is_group_folder: { [Op.not]: true },
 };
 
+// A moderator's decision ends the pending state, even if it leaves the
+// status blocked. Older ideas rely on their group's current review setting.
+export function pendingIdea(
+  ideaType: number,
+  legacyGroup: NonNullable<WhereOptions<Attributes["Post"]>>,
+): NonNullable<WhereOptions<Attributes["Post"]>> {
+  const selection = {
+    status: "blocked",
+    content_type: ideaType,
+    status_changed_at: null,
+    [Op.or]: [
+      { data: { [Op.contains]: { submittedBlocked: true } } },
+      legacyGroup,
+    ],
+  };
+  return selection;
+}
+
 // Callers must also match the parent post. Older replies can lack their
 // own group key, but a different explicit group must never be counted.
 export function replyGroup(

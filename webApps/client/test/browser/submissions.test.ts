@@ -1500,7 +1500,8 @@ describe("offline review", () => {
     expect(JSON.parse(String(calls[0].body))).to.eql({ post_id: 43, value: 1, testId: "abc" });
     send();
     send();
-    await waitUntil(() => offline.pending().length === 0);
+    // The draft disappears before the replay releases this account's vote lock.
+    await waitUntil(() => offline.pending().length === 0 && !el.votingStateDisabled);
     expect(calls).to.have.length(2);
     expect(calls[1].body).to.equal(calls[0].body);
     expect(el.isEndorsed).to.be.true;

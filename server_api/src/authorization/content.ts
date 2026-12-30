@@ -4,12 +4,12 @@ import { createVisiblePostGroupLookup } from "../utils/visiblePostGroup.js";
 import {
   type AccessGroup,
   accessColumns,
+  canContribute,
   defineRules,
   ownerId,
   communityInclude,
   correctProvider,
   groupAccess,
-  hasAgentKey,
   isAuthenticated,
   type Rule,
 } from "./access.js";
@@ -61,10 +61,7 @@ function postAction(action: "vote" | "admin" | "status"): Rule {
       );
     }
     if (!group) return false;
-    const allowed =
-      hasAgentKey(req) ||
-      ((await correctProvider(req, group)) &&
-        (await canView(group, post.user_id, req)));
+    const allowed = await canContribute(req, group, post.user_id);
     if (allowed) req.authorizedVoteGroupId = group.id;
     return allowed;
   };

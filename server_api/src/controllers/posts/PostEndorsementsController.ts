@@ -11,7 +11,12 @@ import {
   type ReviewedPost,
 } from "../../utils/savePostContribution.js";
 import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
-import { voteDirection, voteValue } from "../shared/votes.js";
+import { updateContributorMembership } from "../shared/contributionMembership.js";
+import {
+  serializeEndorsement,
+  voteDirection,
+  voteValue,
+} from "../shared/votes.js";
 
 export class PostEndorsementsController {
   private static change(remove: boolean): ApiHandler {
@@ -95,16 +100,7 @@ export class PostEndorsementsController {
             }),
           );
         }
-        if (changed)
-          await completed((done) =>
-            models.Group.addUserToGroupIfNeeded(groupId, req, done),
-          ).catch((error: unknown) =>
-            log.error("Could not update membership for saved vote", {
-              error,
-              postId,
-              groupId,
-            }),
-          );
+        if (changed) await updateContributorMembership(req, groupId, postId);
         const Post = {
           id: postId,
           group_id: groupId,
@@ -117,7 +113,7 @@ export class PostEndorsementsController {
           }),
         };
         res.send({
-          endorsement: { ...endorsement.toJSON(), Post },
+          endorsement: { ...serializeEndorsement(endorsement), Post },
           oldEndorsementValue,
         });
       } catch (error) {

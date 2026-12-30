@@ -2,6 +2,7 @@ import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import { hasAgentKey } from "../../authorization/access.js";
 import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
+import { updateContributorMembership } from "../shared/contributionMembership.js";
 import { completed } from "../../utils/callback.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
 import queue from "../../services/workers/queue.cjs";
@@ -71,9 +72,7 @@ export class PostCreationController {
         { type: "update-collection", postId: post.id },
         "low",
       );
-      await completed((done) =>
-        models.Group.addUserToGroupIfNeeded(group.id, req, done),
-      );
+      await updateContributorMembership(req, group.id, post.id);
       await completed((done) => post.setupImages(req.body, done));
       await completed((done) =>
         models.AcActivity.createActivity(

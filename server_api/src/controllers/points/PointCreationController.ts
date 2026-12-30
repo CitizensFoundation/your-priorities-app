@@ -20,6 +20,7 @@ import {
   queueVideoTranscript,
 } from "./transcription.js";
 import { voteValue } from "../shared/votes.js";
+import { updateContributorMembership } from "../shared/contributionMembership.js";
 import { loadPointWithAll } from "./details.js";
 import { addRevision, recordPointActivity } from "./revisions.js";
 import { sendPointOrError } from "./responses.js";
@@ -142,9 +143,7 @@ export class PointCreationController {
       if (!saved) return;
       await Promise.all([
         recordPointActivity(req, point, "activity.point.new"),
-        completed((done) =>
-          models.Group.addUserToGroupIfNeeded(groupId, req, done),
-        ),
+        updateContributorMembership(req, groupId, postId),
         attachVideo(req, res, point, videoId),
         attachAudio(req, res, point, audioId),
       ]);

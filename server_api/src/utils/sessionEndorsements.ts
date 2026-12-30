@@ -1,15 +1,29 @@
-import { Op, type Transaction } from "sequelize";
+import { literal, Op, type Transaction } from "sequelize";
 import type db from "../models/index.cjs";
+import { serializeEndorsement } from "../controllers/shared/votes.js";
+import { pendingIdea } from "./contentSelection.js";
 
-function sessionPostScope(userId: number) {
+type VoteModels = Pick<typeof db, "Endorsement" | "Post">;
+
+function sessionPostScope(models: VoteModels, userId: number) {
+  // Keep the fallback in the same query as the votes. A session can span
+  // many groups and only unmarked legacy submissions need this lookup.
+  const pending = pendingIdea(
+    models.Post.CONTENT_IDEA,
+    literal(`EXISTS (
+      SELECT 1 FROM groups g
+      WHERE g.id = "Post".group_id AND NOT g.deleted
+        AND g.configuration @> '{"allPostsBlockedByDefault":true}'
+    )`),
+  );
   return {
     deleted: false,
-    [Op.or]: [{ status: "published" }, { status: "blocked", user_id: userId }],
+    [Op.or]: [{ status: "published" }, { ...pending, user_id: userId }],
   };
 }
 
 export function countGroupVotes(
-  models: Pick<typeof db, "Endorsement" | "Post">,
+  models: VoteModels,
   userId: number,
   groupId: number,
   transaction: Transaction,
@@ -21,7 +35,7 @@ export function countGroupVotes(
         model: models.Post.unscoped(),
         required: true,
         attributes: [],
-        where: { ...sessionPostScope(userId), group_id: groupId },
+        where: { ...sessionPostScope(models, userId), group_id: groupId },
       },
     ],
     transaction,
@@ -31,21 +45,22 @@ export function countGroupVotes(
 // The automatic author vote consumes an allowance even before publication.
 // Return its group in the same snapshot as the other votes. The public Post
 // scope and non-session lookups (e.g. password reset) stay published-only.
-export function getSessionEndorsements(
-  models: Pick<typeof db, "Endorsement" | "Post">,
+export async function getSessionEndorsements(
+  models: VoteModels,
   userId: number,
-  includeOwnModerated: boolean,
+  includeOwnPending: boolean,
 ) {
-  return models.Endorsement.findAll({
+  const votes = await models.Endorsement.findAll({
     where: { user_id: userId },
     attributes: ["id", "value", "post_id"],
     include: [
       {
-        model: includeOwnModerated ? models.Post.unscoped() : models.Post,
+        model: includeOwnPending ? models.Post.unscoped() : models.Post,
         required: true,
         attributes: ["group_id"],
-        where: includeOwnModerated ? sessionPostScope(userId) : undefined,
+        where: includeOwnPending ? sessionPostScope(models, userId) : undefined,
       },
     ],
   });
+  return votes.map(serializeEndorsement);
 }

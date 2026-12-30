@@ -359,7 +359,13 @@ export default function defineGroup(
     done();
   };
 
-  Group.addUserToGroupIfNeeded = async (groupId, req, done, transaction) => {
+  Group.addUserToGroupIfNeeded = async (
+    groupId,
+    req,
+    done,
+    transaction,
+    canJoin,
+  ) => {
     const userId = req.user?.id;
     if (!userId) return done(new Error("Missing user"));
     try {
@@ -380,13 +386,22 @@ export default function defineGroup(
         };
         const group = await Group.findByPk(groupId, {
           ...parent,
-          attributes: ["id", "community_id", "name", "in_group_folder_id"],
+          attributes: [
+            "id",
+            "community_id",
+            "name",
+            "in_group_folder_id",
+            "user_id",
+            "access",
+            "configuration",
+          ],
         });
         if (
           !group ||
           group.name === "hidden_public_group_for_domain_level_points"
         )
           return;
+        if (canJoin && !(await canJoin(group, transaction))) return;
         const [, joinedGroup] = await sequelize
           .model("GroupUser")
           .findOrCreate({

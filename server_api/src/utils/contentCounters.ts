@@ -1,6 +1,7 @@
 import {
   ContentChanged,
   ordinaryGroup,
+  pendingIdea,
   replyGroup,
   withStableContent,
 } from "./contentSelection.js";
@@ -110,15 +111,9 @@ export function groupPostSelection(
   blockedByDefault: number[],
 ): { posts: PostScope; pending: PostScope } {
   const live = { group_id: groupIds, deleted: false };
-  const pending = {
-    status: "blocked",
-    content_type: models.Post.CONTENT_IDEA,
-    status_changed_at: null,
-    [Op.or]: [
-      { data: { [Op.contains]: { submittedBlocked: true } } },
-      { group_id: blockedByDefault },
-    ],
-  };
+  const pending = pendingIdea(models.Post.CONTENT_IDEA, {
+    group_id: blockedByDefault,
+  });
   return {
     pending: { ...live, ...pending },
     posts: {
