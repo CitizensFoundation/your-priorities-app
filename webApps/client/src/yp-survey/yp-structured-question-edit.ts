@@ -29,7 +29,12 @@ import { Radio } from "@material/web/radio/internal/radio.js";
 type Choice = Pick<YpRadioButtonData, "text" | "originalText" | "isSpecify">;
 
 // Drafts can retain choice boundaries that the submission format cannot express.
-export type StructuredDraftAnswer = YpStructuredAnswer | { uniqueId: string; value: string[] };
+export interface StructuredDraftAnswer {
+  uniqueId: string;
+  value: YpStructuredAnswer["value"] | string[];
+  // Only needed when a survey reuses an ID for more than one question.
+  questionIndex?: number;
+}
 
 @customElement("yp-structured-question-edit")
 export class YpStructuredQuestionEdit extends YpBaseElement {
@@ -87,7 +92,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           YpSurveyHelpers.questionType(previous) !== this.questionType))) {
       clearTimeout(this.debunceChangeEventTimer);
       this.draft = this.structuredAnswers?.find(answer =>
-        answer?.uniqueId === this.question.uniqueId)?.value ?? this.question.value;
+        answer?.uniqueId === this.question.uniqueId &&
+        (answer.questionIndex === undefined || answer.questionIndex === this.index))?.value ?? this.question.value;
     }
   }
 

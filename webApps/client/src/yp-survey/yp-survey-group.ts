@@ -37,7 +37,8 @@ export class YpSurveyGroup extends YpBaseElement {
 
   liveQuestionIds: Array<number> = [];
 
-  uniqueIdsToElementIndexes: Record<string, number> = Object.create(null);
+  // An ID alone cannot identify the originating field when it occurs twice.
+  uniqueIdsToElementIndexes: Record<string, number | null> = Object.create(null);
 
   liveUniqueIds: Array<string> = [];
 
@@ -199,7 +200,13 @@ export class YpSurveyGroup extends YpBaseElement {
   }
 
   _serializeAnswers() {
-    this.structuredAnswers = this.visibleFields.flatMap(editor => editor.getDraftAnswer() ?? []);
+    this.structuredAnswers = this.visibleFields.flatMap(editor => {
+      if (YpSurveyHelpers.hasPasswordField(editor.question)) return [];
+      const answer = editor.getDraftAnswer();
+      if (!answer) return [];
+      return this.uniqueIdsToElementIndexes[answer.uniqueId] === null
+        ? { ...answer, questionIndex: editor.index } : answer;
+    });
   }
 
   private get current() {
@@ -269,11 +276,6 @@ export class YpSurveyGroup extends YpBaseElement {
     return undefined;
   }
 
-  private isPasswordAnswer(id: string) {
-    const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[id]];
-    return YpSurveyHelpers.hasPasswordField(question);
-  }
-
   private persistDraft() {
     if (!this.surveyGroup || this.sending || this.surveyCompleted) return;
     this._serializeAnswers();
@@ -281,7 +283,7 @@ export class YpSurveyGroup extends YpBaseElement {
     try {
       const storage = this.draftStorage;
       const key = this.draftKey;
-      const value = JSON.stringify(this.structuredAnswers!.filter(answer => !this.isPasswordAnswer(answer.uniqueId)));
+      const value = JSON.stringify(this.structuredAnswers);
       storage.setItem(key, value);
       return { storage, key, value };
     } catch {
@@ -305,14 +307,20 @@ export class YpSurveyGroup extends YpBaseElement {
       const raw = storage.getItem(key);
       const answers: unknown = JSON.parse(raw ?? "null");
       if (!Array.isArray(answers)) return;
-      const safe = answers.filter(answer => !this.isPasswordAnswer(answer?.uniqueId));
-      this.initiallyLoadedAnswers = this.structuredAnswers = safe.filter(answer => {
-        if (typeof answer?.uniqueId !== "string" || !this.liveUniqueIds.includes(answer.uniqueId)) return false;
+      const safe = answers.filter(answer => {
+        if (typeof answer?.uniqueId !== "string") return false;
+        // Old drafts only have an ID. Discard ambiguous entries instead of
+        // guessing which question (possibly a password) produced the value.
+        const index = answer.questionIndex ?? this.uniqueIdsToElementIndexes[answer.uniqueId];
+        if (!Number.isSafeInteger(index)) return false;
+        const question = this.structuredQuestions?.[index];
+        if (!question || question.uniqueId !== answer.uniqueId || !YpSurveyHelpers.isAnswerQuestion(question) ||
+            YpSurveyHelpers.hasPasswordField(question)) return false;
         if (!Array.isArray(answer.value)) return ["string", "number", "boolean"].includes(typeof answer.value);
-        const question = this.structuredQuestions?.[this.uniqueIdsToElementIndexes[answer.uniqueId]];
-        return question && YpSurveyHelpers.questionType(question) === "checkboxes" &&
+        return YpSurveyHelpers.questionType(question) === "checkboxes" &&
           answer.value.every((choice: unknown) => typeof choice === "string");
       });
+      this.initiallyLoadedAnswers = this.structuredAnswers = safe;
       // Clean older copies without replacing edits made in another tab.
       if (safe.length !== answers.length && storage.getItem(key) === raw) {
         storage.setItem(key, JSON.stringify(safe));
@@ -366,7 +374,7 @@ export class YpSurveyGroup extends YpBaseElement {
         const { uniqueId } = question;
         if (!uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return;
         this.liveQuestionIds.push(index);
-        this.uniqueIdsToElementIndexes[uniqueId] = index;
+        this.uniqueIdsToElementIndexes[uniqueId] = uniqueId in this.uniqueIdsToElementIndexes ? null : index;
         this.liveUniqueIds.push(uniqueId);
         this.liveUniqueIdsAll.push({ uniqueId, atIndex: index });
       });

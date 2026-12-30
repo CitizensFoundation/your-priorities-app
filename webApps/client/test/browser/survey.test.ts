@@ -385,6 +385,60 @@ describe("Standalone surveys", () => {
       }
     });
 
+    it(`keeps passwords out of ${signedIn ? "local" : "session"} drafts when questions share IDs`, async () => {
+      const { getSurveyGroup, postSurvey } = window.serverApi;
+      const previous = window.appUser.user;
+      const storage = signedIn ? localStorage : sessionStorage;
+      const draftKey = signedIn ? "yp-survey-v2-42-721" : key;
+      const group = surveyGroup(721);
+      group.configuration.structuredQuestionsJson = [
+        { uniqueId: "shared", type: "textField", text: "Code", subType: "password" },
+        { uniqueId: "shared", type: "textField", text: "Town" },
+        { uniqueId: "other", type: "textField", text: "Street" },
+        { uniqueId: "other", type: "checkboxes", text: "Access",
+          checkboxes: [{ text: "Code", isSpecify: true, subType: "password" }] },
+        { uniqueId: "safe", type: "textField", text: "Comment" },
+      ];
+      const submitted: unknown[] = [];
+      window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+      window.serverApi.postSurvey = async (_, body) => { submitted.push(body.structuredAnswers); return false; };
+      try {
+        window.appUser.user = signedIn ? { id: 42 } as YpUserData : undefined;
+        const safe = { uniqueId: "safe", value: "Unrelated" };
+        storage.setItem(draftKey, JSON.stringify([
+          { uniqueId: "shared", value: "old-secret" }, { uniqueId: "shared", value: "Old town" },
+          { uniqueId: "other", value: ["Code:old-secret"] }, safe,
+        ]));
+        const form = await loadSurvey();
+        expect(JSON.parse(storage.getItem(draftKey)!)).to.eql([safe]);
+        expect(field(form, 0).getAnswer()?.value).to.equal("");
+        expect(field(form, 1).getAnswer()?.value).to.equal("");
+        field(form, 0).setAnswer("new-secret");
+        field(form, 1).setAnswer("Reykjavik");
+        field(form, 2).setAnswer("Main street");
+        field(form, 3).setAnswer(["Code:detail-secret"]);
+        await form._submit();
+        expect(submitted).to.eql([[
+          { uniqueId: "shared", value: "new-secret" }, { uniqueId: "shared", value: "Reykjavik" },
+          { uniqueId: "other", value: "Main street" }, { uniqueId: "other", value: "Code:detail-secret" }, safe,
+        ]]);
+        const raw = storage.getItem(draftKey)!;
+        expect(raw).not.to.contain("secret");
+        expect(JSON.parse(raw).map((entry: YpStructuredAnswer) => entry.value)).to.eql(["Reykjavik", "Main street", "Unrelated"]);
+        form.remove();
+        const restored = await loadSurvey();
+        expect(field(restored, 0).getAnswer()?.value).to.equal("");
+        expect(field(restored, 1).getAnswer()?.value).to.equal("Reykjavik");
+        expect(field(restored, 2).getAnswer()?.value).to.equal("Main street");
+        expect(field(restored, 3).getAnswer()).to.equal(undefined);
+        expect(field(restored, 4).getAnswer()).to.eql(safe);
+      } finally {
+        window.appUser.user = previous;
+        window.serverApi.getSurveyGroup = getSurveyGroup;
+        window.serverApi.postSurvey = postSurvey;
+      }
+    });
+
     it(`excludes password details from ${signedIn ? "local" : "session"} storage without removing them from submission`, async () => {
       const { getSurveyGroup, postSurvey } = window.serverApi;
       const previous = window.appUser.user;
