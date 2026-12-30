@@ -71,6 +71,7 @@ afterEach(() => {
   fixtureCleanup();
   window.fetch = realFetch;
   Reflect.deleteProperty(navigator, "onLine");
+  Reflect.deleteProperty(navigator, "locks");
   clearPending();
 });
 
@@ -455,7 +456,7 @@ describe("confirmed votes", () => {
     expect(window.appUser.groupCurrentVoteCountIndex[8]).to.equal(1);
     expect(el.shadowRoot!.querySelector('[role="status"]')!.textContent).to.contain("pendingLimit");
     // A confirmed online vote should also remove the matching saved revision.
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     settings = { canVote: true, maxNumberOfGroupVotes: null };
     await el.generateEndorsement(1);
     expect(writes).to.eql(["POST"]);
@@ -469,13 +470,13 @@ describe("confirmed votes", () => {
       post.Group.configuration.maxNumberOfGroupVotes = 2;
       currentGroupVotes(2);
       const el = await actions(post);
-      expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+      expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
       let reply!: (response: Response) => void;
       window.fetch = () => new Promise(resolve => { reply = resolve; });
       const voting = el.generateEndorsement(1);
       await waitUntil(() => !!reply);
       if (replaced) {
-        expect(offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+        expect(await offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
       }
       const before = offline.pending();
       // Another tab's next operation must see the queue after confirmation,
@@ -494,13 +495,13 @@ describe("confirmed votes", () => {
     it(`keeps a newer saved vote when the online action waits for its ${during} in an unlimited group`, async () => {
       const el = await actions();
       const initial = { ...pending, groupId: 8 };
-      expect(offline.save(initial, account)).to.be.true;
+      expect(await offline.save(initial, account)).to.be.true;
       const replacement = () => offline.save({ ...initial, body: JSON.stringify({ post_id: 43, value: -1 }) }, account);
       currentGroupVotes(0);
       if (during === "fingerprint") {
-        window.appUser.getBrowserFingerprintData = async () => { replacement(); return {}; };
+        window.appUser.getBrowserFingerprintData = async () => { await replacement(); return {}; };
       } else {
-        window.serverApi.getGroupConfiguration = async () => { replacement(); return { canVote: true }; };
+        window.serverApi.getGroupConfiguration = async () => { await replacement(); return { canVote: true }; };
       }
       let writes = 0;
       window.fetch = async () => { writes++; return Response.json(vote()); };
@@ -691,8 +692,75 @@ describe("confirmed votes", () => {
 });
 
 describe("offline review", () => {
+  const peer = new YpOffline();
+  peer.showToast = () => {};
+
   beforeEach(() => {
     window.serverApi.getPost = async id => idea(id);
+  });
+
+  for (const locks of [true, false]) {
+    for (const operation of ["discard", "claim", "confirmation"]) {
+      it(`keeps a vote saved by another tab during ${operation} using ${locks ? "Web Locks" : "IndexedDB"}`, async () => {
+        if (!locks) Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+        const initial = { ...pending, groupId: 8 };
+        await offline.save(initial, account);
+        const [reviewed] = offline.pending();
+        const next = { ...initial, body: JSON.stringify({ post_id: 43, value: -1 }) };
+        window.serverApi.isloggedin = async () => user();
+        window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
+        window.fetch = async () => Response.json(vote());
+        // Start the other tab's edit after the revision check but immediately
+        // before the original mutation touches the shared storage key.
+        const { setItem, removeItem } = Storage.prototype;
+        let saving: Promise<boolean> | undefined;
+        Storage.prototype.removeItem = function (key) {
+          if (key === reviewed.key && operation !== "claim") saving = Promise.resolve(peer.save(next, account));
+          return removeItem.call(this, key);
+        };
+        Storage.prototype.setItem = function (key, value) {
+          if (key === reviewed.key && operation === "claim" && JSON.parse(value).status === "unconfirmed") {
+            saving = Promise.resolve(peer.save(next, account));
+          }
+          return setItem.call(this, key, value);
+        };
+        try {
+          if (operation === "discard") expect(await offline.discard(reviewed)).to.be.true;
+          else expect(await offline.send(reviewed)).to.equal("sent");
+          expect(await saving).to.equal(true);
+          expect(offline.pendingVote(43)?.body).to.equal(next.body);
+          expect(await offline.discard(reviewed)).to.equal(false);
+          expect(offline.pendingVote(43)?.status).to.equal("pending");
+        } finally {
+          Object.assign(Storage.prototype, { setItem, removeItem });
+        }
+      });
+    }
+
+    it(`rechecks the account when the vote save acquires ${locks ? "Web Locks" : "IndexedDB"}`, async () => {
+      if (!locks) Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+      const saving = offline.save({ ...pending, groupId: 8 }, account);
+      window.appUser.user = user(322);
+      expect(await saving).to.equal(false);
+      window.appUser.user = user();
+      expect(offline.pendingVote(43)).to.equal(undefined);
+    });
+  }
+
+  it("reports a failed offline vote when the fallback cannot serialize its save", async () => {
+    const card = await actions();
+    setOnline(false);
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    const open = indexedDB.open;
+    indexedDB.open = () => { throw new DOMException("Storage blocked", "SecurityError"); };
+    try {
+      await card.generateEndorsement(1);
+      await card.updateComplete;
+      expect(card.$$("[role=status]")!.textContent).to.include("pendingSaveFailed");
+      expect(offline.pendingVote(43)).to.equal(undefined);
+    } finally {
+      indexedDB.open = open;
+    }
   });
 
   it("applies fresh totals even when the replaying voter has no prior selection", async () => {
@@ -950,9 +1018,9 @@ describe("offline review", () => {
         body: JSON.stringify({ postId: 43, value, ...media, fingerprint: "private" }),
       }, account)).to.be.true;
     }
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
     // Older votes may have only the idea ID, and some have no summary.
-    expect(offline.save({
+    expect(await offline.save({
       ...pending, method: "DELETE", targetId: 44, summary: "", body: JSON.stringify({ post_id: 44, value: -1 }),
     }, account)).to.be.true;
 
@@ -1039,7 +1107,7 @@ describe("offline review", () => {
   it("isolates destination numbers in right-to-left names, including older moved drafts", async () => {
     for (const groupId of [8, 9]) {
       const targetId = 40 + groupId;
-      expect(offline.save({
+      expect(await offline.save({
         ...pending, groupId, targetId, groupName: "شوارع آمنة",
         body: JSON.stringify({ post_id: targetId, value: -1 }),
       }, account)).to.be.true;
@@ -1061,7 +1129,7 @@ describe("offline review", () => {
       const action: YpPendingAction = kind === "vote" ? { ...pending, groupId: 8, groupVoteLimit: 3 } : {
         kind, targetId: 8, method: "POST", body: JSON.stringify({ postId: 43, value: 1, content: "My point" }), summary: "My point",
       };
-      expect(offline.save(action, account)).to.equal(true);
+      expect(await offline.save(action, account)).to.equal(true);
       const [original] = offline.pending();
       const writes: string[] = [], settings: string[] = [];
       let limit = 1;
@@ -1109,7 +1177,7 @@ describe("offline review", () => {
         kind: "point", method: "POST", targetId: 8, summary: "More trees",
         body: JSON.stringify({ postId: 43, content: "More trees", value: 1 }),
       } : { ...pending, method: operation === "undo" ? "DELETE" : "POST", groupId: 8 };
-      expect(offline.save(action, account)).to.equal(true);
+      expect(await offline.save(action, account)).to.equal(true);
       const [item] = offline.pending();
       const reviewed = { ...item, status: operation === "undo" ? "unconfirmed" as const : item.status };
       localStorage.setItem(item.key, JSON.stringify(reviewed));
@@ -1160,7 +1228,7 @@ describe("offline review", () => {
   }
 
   it("does not overwrite a newer vote or clear an uncertain result on an unrelated conflict", async () => {
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();
     window.serverApi.getGroupConfiguration = async () => ({ canVote: true });
     let replaced = false;
@@ -1188,7 +1256,7 @@ describe("offline review", () => {
     expect(offline.save({
       kind: "post", method: "POST", targetId: 8, body: "name=Idea", summary: "Idea",
     }, account)).to.equal(true);
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const items = offline.pending();
     const draft = items.find(item => item.kind === "post")!;
     const pendingVote = items.find(item => item.kind === "vote")!;
@@ -1382,7 +1450,7 @@ describe("offline review", () => {
       writes++;
       return Response.json(vote(43, -1));
     };
-    expect(offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.save({ ...pending, groupId: 8, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
     const [saved] = offline.pending();
     expect(await offline.send(saved)).to.equal("closed");
     expect(writes).to.equal(0);
@@ -1394,7 +1462,7 @@ describe("offline review", () => {
 
   it("does not write or replace the draft if membership cannot be verified or the account changes", async () => {
     window.serverApi = new YpServerApi();
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();
     const writes: string[] = [];
     let change = () => {};
@@ -1433,7 +1501,7 @@ describe("offline review", () => {
     ];
     window.serverApi.getGroupConfiguration = async () => ({ canVote: true, canAddNewPosts: true });
     for (const action of actions) {
-      expect(offline.save(action, account)).to.equal(true);
+      expect(await offline.save(action, account)).to.equal(true);
       const [item] = offline.pending();
       let replace = false;
       const calls: string[] = [];
@@ -1555,7 +1623,7 @@ describe("offline review", () => {
       writes++;
       return Response.json(vote());
     };
-    expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 3 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8, groupVoteLimit: 3 }, account)).to.equal(true);
     const [item] = offline.pending();
     expect(await offline.send(item)).to.equal("limit");
     settings = { canVote: false, maxNumberOfGroupVotes: null };
@@ -1566,7 +1634,7 @@ describe("offline review", () => {
     const group = idea().Group;
     group.configuration.maxNumberOfGroupVotes = 1;
     window.appGlobals.currentGroup = group;
-    expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 1 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8, groupVoteLimit: 1 }, account)).to.equal(true);
     settings = { canVote: true, maxNumberOfGroupVotes: null };
     expect(await offline.send(offline.pending()[0])).to.equal("sent");
     expect(writes).to.equal(1);
@@ -1583,7 +1651,7 @@ describe("offline review", () => {
         writes.push(init!.method!);
         return Response.json(vote(43, method === "POST" ? 1 : 0));
       };
-      expect(offline.save({ ...pending, groupId: 8, method }, account)).to.equal(true);
+      expect(await offline.save({ ...pending, groupId: 8, method }, account)).to.equal(true);
       const [item] = offline.pending();
       for (const settings of [{}, { canVote: null }, { canVote: "true" }, { canVote: 1 }, { canVote: false }]) {
         window.serverApi.getGroupConfiguration = async () => settings;
@@ -1599,7 +1667,7 @@ describe("offline review", () => {
   }
 
   it("keeps the exact vote pending when group settings cannot be verified", async () => {
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();
     let writes = 0;
     for (const response of [new Response(null, { status: 503 }), Response.json({}, { status: 429 }),
@@ -1618,7 +1686,7 @@ describe("offline review", () => {
   });
 
   it("checks the account and reviewed version again after the group settings arrive", async () => {
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.equal(true);
     const [item] = offline.pending();
     let writes = 0;
     let change: () => void;
@@ -1669,7 +1737,7 @@ describe("offline review", () => {
     for (const value of [-1, 1]) {
       sessionVotes = [{ ...vote(43, value).endorsement, group_id: 8 }];
       if (value < 0) sessionVotes.push(other);
-      expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 1, method: "DELETE",
+      expect(await offline.save({ ...pending, groupId: 8, groupVoteLimit: 1, method: "DELETE",
         body: JSON.stringify({ post_id: 43, value }) }, account)).to.equal(true);
       expect(await offline.send(offline.pending()[0])).to.equal("sent");
       expect(el.endorseValue).to.equal(0);
@@ -1681,7 +1749,7 @@ describe("offline review", () => {
     const down = { ...pending, groupId: 8, groupVoteLimit: 1,
       body: JSON.stringify({ post_id: 43, value: -1 }) };
     window.appUser.updateEndorsementForPost(44, { ...vote(44).endorsement, group_id: 8 });
-    expect(offline.save(down, account)).to.equal(true);
+    expect(await offline.save(down, account)).to.equal(true);
     window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 1 });
     let writes = 0;
     window.fetch = async url => {
@@ -1716,7 +1784,7 @@ describe("offline review", () => {
     window.fetch = async (_, init) => Response.json(init?.method === "DELETE"
       ? { ...vote(43, 0), oldEndorsementValue: 1 } : vote());
     const totals = () => [original, row, selected, other].map(post => post.counter_endorsements_up);
-    expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+    expect(await offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("sent");
     expect(totals()).to.eql([13, 13, 13, 4]);
     expect(cache.getPostFromCache(43)).to.equal(original);
@@ -1726,7 +1794,7 @@ describe("offline review", () => {
 
     // When the same object is selected, in the list and mounted, count it once.
     cache.cachedPostItem = row;
-    expect(offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.be.true;
+    expect(await offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("sent");
     expect(totals()).to.eql([14, 14, 13, 4]);
     expect(serverCounts).to.be.empty;
@@ -1754,7 +1822,7 @@ describe("offline review", () => {
       let reply!: (response: Response) => void;
       let writes = 0;
       window.fetch = () => new Promise(resolve => { writes++; reply = resolve; });
-      expect(offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
+      expect(await offline.save({ ...pending, groupId: 8 }, account)).to.be.true;
       const sending = offline.send(offline.pending()[0]);
       await waitUntil(() => !!reply);
       selected.counter_endorsements_up = 5;
@@ -1793,7 +1861,7 @@ describe("offline review", () => {
       // A recorded vote may only identify the post. The reviewed item still knows its group.
       const current = vote().endorsement;
       window.serverApi.getPost = async id => ({ ...idea(id), counter_endorsements_up: recorded ? 8 : 4 });
-      expect(offline.save({ ...pending, groupId: 8, groupVoteLimit: 2 }, account)).to.equal(true);
+      expect(await offline.save({ ...pending, groupId: 8, groupVoteLimit: 2 }, account)).to.equal(true);
       window.serverApi.getGroupConfiguration = async () => ({ canVote: true, maxNumberOfGroupVotes: 2 });
       let writes = 0;
       window.fetch = async url => {
@@ -1854,7 +1922,7 @@ describe("offline review", () => {
       appUser.updateEndorsementForPost(44, previous);
       const voting = await actions(idea(44));
       window.serverApi.getPost = async id => ({ ...idea(id), group_id: 9, Group: { ...idea().Group, id: 9 } });
-      expect(offline.save({ ...pending, groupId: 9 }, account)).to.equal(true);
+      expect(await offline.save({ ...pending, groupId: 9 }, account)).to.equal(true);
       let reply!: (response: Response) => void;
       window.fetch = async url => {
         if (String(url).endsWith("/isloggedin")) return new Promise(resolve => { reply = resolve; });
@@ -1878,7 +1946,7 @@ describe("offline review", () => {
   it("reconciles already removed votes without using a different account's session", async () => {
     const el = await actions();
     window.appUser.updateEndorsementForPost(43, { ...vote().endorsement, group_id: 8 });
-    expect(offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.equal(true);
+    expect(await offline.save({ ...pending, method: "DELETE", groupId: 8 }, account)).to.equal(true);
     window.serverApi.getGroupConfiguration = async () => ({});
     const [item] = offline.pending();
     window.fetch = async () => Response.json(user(322));
@@ -1929,9 +1997,9 @@ describe("offline review", () => {
       requests++;
       return Response.json({ id: account, Endorsements: [vote().endorsement] });
     };
-    expect(offline.save(pending, account)).to.be.true;
+    expect(await offline.save(pending, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("recorded");
-    expect(offline.save({ ...pending, method: "DELETE", body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.save({ ...pending, method: "DELETE", body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
     expect(await offline.send(offline.pending()[0])).to.equal("changed");
     expect(requests).to.equal(2);
     expect(offline.pending()).to.have.length(1);
@@ -1945,8 +2013,8 @@ describe("offline review", () => {
     expect(await window.serverApi.submitForm("/users/login", "POST", {}, "password=test")
       .catch(error => error.message)).to.equal("offline");
     expect(offline.pending()).to.have.length(0);
-    expect(offline.save({ ...pending, targetId: -1 }, account)).to.be.false;
-    expect(offline.save(pending, account)).to.be.true;
+    expect(await offline.save({ ...pending, targetId: -1 }, account)).to.be.false;
+    expect(await offline.save(pending, account)).to.be.true;
     const original = offline.pending()[0];
     window.appUser.user = user(322);
     expect(offline.pending()).to.have.length(0);
@@ -1957,7 +2025,7 @@ describe("offline review", () => {
     expect(await offline.discard(original)).to.be.false;
     window.appUser.user = user();
     expect(offline.pending()).to.have.length(1);
-    expect(offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
     expect(await offline.send(original)).to.equal("changed");
     expect(calls).to.equal(0);
     expect(offline.pending()).to.have.length(1);
@@ -1978,7 +2046,7 @@ describe("offline review", () => {
     discard();
     await ui.updateComplete;
     expect(shadow.textContent).to.include("pendingConfirmDiscard");
-    expect(offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
+    expect(await offline.save({ ...pending, body: JSON.stringify({ post_id: 43, value: -1 }) }, account)).to.be.true;
     await ui.updateComplete;
     expect(shadow.textContent).not.to.include("pendingConfirmDiscard");
     discard();

@@ -2518,6 +2518,54 @@ test("a confirmed idea stays out of review across tabs and reloads when local st
   assert.equal(state.requests.filter(r => r.method === "POST" && r.url === "/api/pending/posts/1").length, 1);
 });
 
+for (const locks of [true, false]) {
+  test(`a second tab can replace an in-flight vote using ${locks ? "Web Locks" : "IndexedDB"}`, async t => {
+    const { go, page, state, newPage, origin } = await fixture(t);
+    state.userId = 7;
+    await go("/domain/1", "yp-domain");
+    const other = await newPage();
+    await other.goto(origin + "/group/1", { waitUntil: "domcontentloaded" });
+    for (const tab of [page, other]) {
+      await signedIn(tab);
+      if (!locks) await tab.evaluate(() => {
+        Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+      });
+    }
+    await waitFor(other, ".down-vote-icon");
+    const original = await page.evaluate(async () => {
+      const queue = window.appGlobals.offline;
+      await queue.save({ kind: "vote", method: "POST", groupId: 1, targetId: 41, summary: "Crossing",
+        body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
+      return queue.pendingVote(41)!;
+    });
+    const path = "/api/pending/posts/41/endorse";
+    const hold = Promise.withResolvers<void>();
+    state.holdResponses.set(path, hold.promise);
+    const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    const sending = page.evaluate(item => window.appGlobals.offline.send(item), original);
+    try {
+      await issued;
+      await other.waitForFunction(() => window.appGlobals.offline.pendingVote(41)?.status === "unconfirmed");
+      await other.setOfflineMode(true);
+      await other.waitForFunction(() => !navigator.onLine);
+      await click(other, ".down-vote-icon");
+      await waitFor(other, ".voteStatus[saved]");
+      await page.waitForFunction(() => window.appGlobals.offline.pendingVote(41)?.status === "pending", { polling: 50 });
+    } finally {
+      hold.resolve();
+      await sending;
+    }
+    assert.equal(await sending, "sent");
+    for (const tab of [page, other]) {
+      const saved = await tab.evaluate(() => window.appGlobals.offline.pendingVote(41)!);
+      assert.equal(JSON.parse(saved.body).value, -1);
+      assert.equal(saved.status, "pending");
+      assert.notEqual(saved.revision, original.revision);
+    }
+    assert.deepEqual(state.requests.filter(r => r.url === path).map(r => JSON.parse(r.body).value), [1]);
+  });
+}
+
 test("two tabs reviewing the same uncertain vote make only one request per reviewed revision", async t => {
   const site = await fixture(t);
   const { page, state } = site;
@@ -2561,9 +2609,9 @@ test("discard cannot erase a submission while another tab is sending it", async 
   await signedIn(other);
   for (const kind of ["vote", "point"] as const) {
     const path = kind === "vote" ? "/api/pending/posts/41/endorse" : "/api/pending/points/1";
-    const saved = await page.evaluate(kind => {
+    const saved = await page.evaluate(async kind => {
       const queue = window.appGlobals.offline;
-      queue.save(kind === "vote" ? {
+      await queue.save(kind === "vote" ? {
         kind, targetId: 41, groupId: 1, method: "POST",
         body: JSON.stringify({ post_id: 41, value: 1 }), summary: "Crossing",
       } : {
@@ -2726,9 +2774,9 @@ for (const replayFirst of [true, false]) {
     const other = await site.newPage();
     await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
     await signedIn(other);
-    const saved = await other.evaluate(() => {
+    const saved = await other.evaluate(async () => {
       const queue = window.appGlobals.offline;
-      queue.save({ kind: "vote", method: "POST", groupId: 1, targetId: 41, summary: "School crossing",
+      await queue.save({ kind: "vote", method: "POST", groupId: 1, targetId: 41, summary: "School crossing",
         body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
       return queue.pending()[0];
     });
@@ -2892,9 +2940,9 @@ test("a pending switch uses the downvote total another tab just changed", async 
   assert.equal(state.posts[0].counter_endorsements_down, 6);
   await page.bringToFront();
   // This tab has not refreshed its selection or totals since the downvote.
-  const saved = await page.evaluate(() => {
+  const saved = await page.evaluate(async () => {
     const queue = window.appGlobals.offline;
-    queue.save({ kind: "vote", targetId: 41, groupId: 1, method: "POST",
+    await queue.save({ kind: "vote", targetId: 41, groupId: 1, method: "POST",
       body: JSON.stringify({ post_id: 41, value: 1 }), summary: "School crossing" }, 7);
     return queue.pending()[0];
   });
@@ -2952,7 +3000,7 @@ test("pending votes reconcile the other tab's selection and disable both directi
   const results = await page.evaluate(async () => {
     const offline = window.appGlobals.offline;
     for (const [id, value] of [[42, 1], [43, -1]]) {
-      offline.save({
+      await offline.save({
         kind: "vote", groupId: 1, targetId: id, groupVoteLimit: 2, method: "POST",
         body: JSON.stringify({ post_id: id, value }), summary: "Idea " + id,
       }, 7);
@@ -2986,10 +3034,10 @@ for (const first of ["post", "vote"] as const) {
     const other = await site.newPage();
     await other.goto(site.origin + "/domain/1", { waitUntil: "domcontentloaded" });
     await signedIn(other);
-    const saved = await page.evaluate(() => {
+    const saved = await page.evaluate(async () => {
       const queue = window.appGlobals.offline;
       queue.save({ kind: "post", method: "POST", targetId: 1, summary: "Draft", body: "name=Draft" }, 7);
-      queue.save({ kind: "vote", method: "POST", targetId: 41, groupId: 1, summary: "Crossing",
+      await queue.save({ kind: "vote", method: "POST", targetId: 41, groupId: 1, summary: "Crossing",
         body: JSON.stringify({ post_id: 41, value: 1 }) }, 7);
       return queue.pending();
     });
@@ -3074,8 +3122,8 @@ test("two tabs cannot spend the last group vote twice while reviewing offline wo
   const other = await site.newPage();
   await other.goto(site.origin + "/group/1", { waitUntil: "domcontentloaded" });
   await signedIn(other);
-  const saved = await page.evaluate(() => {
-    for (const id of [41, 42]) window.appGlobals.offline.save({
+  const saved = await page.evaluate(async () => {
+    for (const id of [41, 42]) await window.appGlobals.offline.save({
       kind: "vote", targetId: id, groupId: 1, groupVoteLimit: 1, method: "POST",
       body: JSON.stringify({ post_id: id, value: 1 }), summary: "Idea " + id,
     }, 7);

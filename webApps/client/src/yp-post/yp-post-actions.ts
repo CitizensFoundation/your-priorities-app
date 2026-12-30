@@ -618,13 +618,13 @@ export class YpPostActions extends YpBaseElement {
       if (signal.aborted || !current() || !this.isConnected) return;
       const body = { post_id: post.id, value, ...fingerprint };
       if (!navigator.onLine) {
-        const saved = offline?.save({
+        const saved = await offline?.save({
           kind: "vote", targetId: post.id, groupId: post.group_id, method,
           groupName: post.Group?.id === post.group_id ? post.Group.name : undefined,
           groupVoteLimit: this.maxNumberOfGroupVotes || undefined,
           body: JSON.stringify(body), summary: post.name,
         }, ownerId);
-        this.voteMessage = saved ? "pendingSaved" : "pendingSaveFailed";
+        if (current()) this.voteMessage = saved ? "pendingSaved" : "pendingSaveFailed";
         return;
       }
       const send = async (reservation?: OnlineGroupVote) => {

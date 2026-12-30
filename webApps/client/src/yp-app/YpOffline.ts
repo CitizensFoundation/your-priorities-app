@@ -150,13 +150,33 @@ function editDraftStore(key: string, edit: (value: unknown, store: IDBObjectStor
   });
 }
 
-// Other tabs can see stale localStorage. Compare and replace the reviewed
-// revision in one serialized turn, recording which tokens have been spent.
-function serializeDraftEdit(edit: () => boolean, previous?: YpPendingSubmission, next?: YpPendingSubmission) {
+// A vote keeps its key even if its post moves to another group. Serialize
+// every mutation of that key, including saves, independently of the longer
+// group reservation held during a send. A new choice can still replace an
+// in-flight vote without its confirmation erasing the replacement.
+async function serializeDraftEdit(
+  edit: () => boolean, previous: YpPendingSubmission | undefined, next?: YpPendingSubmission
+) {
+  const item = previous ?? next;
+  if (!item) return false;
+  if (navigator.locks) {
+    return item.kind === "vote" ? navigator.locks.request(item.key + "-edit", edit) : edit();
+  }
+  // Other tabs can see stale localStorage. Record spent revisions within
+  // the transaction, including the one superseded by a new vote.
   return editDraftStore("recent", (value, store) => {
     const recent: string[] = Array.isArray(value) ? value : [];
-    const token = previous && draftToken(previous);
+    let token = previous && draftToken(previous);
     if (token && recent.includes(token)) return false;
+    if (!previous) {
+      const raw = localStorage.getItem(item.key);
+      if (raw) {
+        try {
+          const prior = JSON.parse(raw);
+          if (prior?.key === item.key) token = draftToken(prior);
+        } catch { /* a corrupt vote can still be replaced */ }
+      }
+    }
     if (!edit()) return false;
     if (token) {
       // A definite server rejection can restore a reviewed revision.
@@ -174,7 +194,7 @@ function replaceDraft(item: YpPendingSubmission, next?: YpPendingSubmission, all
     else localStorage.removeItem(item.key);
     return true;
   };
-  return navigator.locks ? edit() : serializeDraftEdit(edit, item, next);
+  return serializeDraftEdit(edit, item, next);
 }
 
 // Once delivery is confirmed, a cleanup failure must never invite a retry.
@@ -184,8 +204,9 @@ const confirmedDrafts = new Set<string>();
 function alreadyConfirmed(item: YpPendingSubmission) {
   if (item.status !== "unconfirmed" || !item.revision) return false;
   if (confirmedDrafts.has(item.revision)) return true;
+  const key = prefix + "sent-" + item.revision;
   try {
-    return sessionStorage.getItem(prefix + "sent-" + item.revision) === "1";
+    return (item.kind === "vote" && localStorage.getItem(key) === "1") || sessionStorage.getItem(key) === "1";
   } catch {
     return false;
   }
@@ -227,11 +248,15 @@ async function forgetConfirmed(attempt: YpPendingSubmission) {
     await replaceDraft(attempt);
     return;
   } catch {
-    // IndexedDB may have become unavailable during the request. A newer
-    // vote can reuse the same key, so check the exact record before removal.
+    // IndexedDB may have become unavailable during the request. Never
+    // remove a reusable vote key outside the serialized edit.
   }
   try {
     if (localStorage.getItem(attempt.key) !== JSON.stringify(attempt)) return;
+    if (attempt.kind === "vote") {
+      localStorage.setItem(prefix + "sent-" + draftToken(attempt), "1");
+      return;
+    }
     try {
       localStorage.removeItem(attempt.key);
     } catch {
@@ -435,6 +460,10 @@ export class YpOffline extends YpCodeBase {
     return items.sort((a, b) => a.createdAt - b.createdAt);
   }
 
+  // Ideas and arguments have unique keys and are saved synchronously.
+  // Callers saving votes must await the result before reporting success.
+  save(action: YpPendingAction & { kind: "post" | "point" }, ownerId: number): boolean;
+  save(action: YpPendingAction, ownerId: number): boolean | Promise<boolean>;
   save(action: YpPendingAction, ownerId: number) {
     if (!validId(ownerId) || ownerId !== owner()) return false;
     try {
@@ -444,12 +473,23 @@ export class YpOffline extends YpCodeBase {
         ...action, ownerId, key, createdAt: Date.now(), status: "pending", revision: revision(),
       };
       if (!requestFor(item) || this.sending.has(key)) return false;
+      if (item.kind === "vote") return this.saveVote(item);
       localStorage.setItem(key, JSON.stringify(item));
     } catch {
       return false;
     }
     this.notify();
     return true;
+  }
+
+  private async saveVote(item: YpPendingSubmission) {
+    const saved = await serializeDraftEdit(() => {
+      if (owner() !== item.ownerId || this.sending.has(item.key)) return false;
+      localStorage.setItem(item.key, JSON.stringify(item));
+      return true;
+    }, undefined, item).catch(() => false);
+    if (saved) this.notify();
+    return saved;
   }
 
   private isCurrent(item: YpPendingSubmission) {
