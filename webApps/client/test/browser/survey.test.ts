@@ -608,6 +608,129 @@ describe("Standalone surveys", () => {
     }
   });
 
+  for (const result of ["confirmed", "failed", "replaced element"] as const) {
+    it(`follows the original submission when returning to the same survey draft (${result})`, async () => {
+      const { getSurveyGroup, postSurvey } = window.serverApi;
+      const confirmations: Array<(success: boolean) => void> = [];
+      window.serverApi.getSurveyGroup = async id => ({ surveyGroup: surveyGroup(id) });
+      window.serverApi.postSurvey = () => new Promise<boolean>(resolve => confirmations.push(resolve));
+      try {
+        sessionStorage.setItem(key, JSON.stringify(saved));
+        let form = await loadSurvey();
+        const first = form._submit();
+        if (result === "replaced element") {
+          form.remove();
+          form = await loadSurvey();
+        } else {
+          form.surveyGroupId = 722;
+          await waitUntil(() => form.surveyGroup?.id === 722 && !!form.$$("#submitButton"));
+          expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+          form.surveyGroupId = 721;
+          await waitUntil(() => form.surveyGroup?.id === 721 && !!form.$$("#submitButton"));
+        }
+        expect(field(form, 2).getAnswer()?.value).to.equal(0);
+        expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(true);
+        expect(form.$$("#surveyContainer")!.inert).to.equal(true);
+        void form._submit();
+        expect(confirmations).to.have.length(1);
+        confirmations[0](result !== "failed");
+        await first;
+        await form.updateComplete;
+        if (result === "failed") {
+          expect(form.surveySubmitError).to.equal("submissionFailed");
+          expect(JSON.parse(sessionStorage.getItem(key)!)).to.eql(saved);
+          expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+          const retry = form._submit();
+          expect(confirmations).to.have.length(2);
+          confirmations[1](true);
+          await retry;
+        }
+        expect(form.surveyCompleted).to.equal(true);
+        expect(sessionStorage.getItem(key)).to.equal(null);
+      } finally {
+        confirmations.forEach(finish => finish(false));
+        Object.assign(window.serverApi, { getSurveyGroup, postSurvey });
+      }
+    });
+  }
+
+  it("keeps a newer submission active when the same survey has a different draft", async () => {
+    const { getSurveyGroup, postSurvey } = window.serverApi;
+    const confirmations: Array<(success: boolean) => void> = [];
+    window.serverApi.getSurveyGroup = async id => ({ surveyGroup: surveyGroup(id) });
+    window.serverApi.postSurvey = () => new Promise<boolean>(resolve => confirmations.push(resolve));
+    try {
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      const form = await loadSurvey();
+      const first = form._submit();
+      form.surveyGroupId = 722;
+      await waitUntil(() => form.surveyGroup?.id === 722);
+      const next = [saved[0], { uniqueId: "count", value: 12 }, saved[2]];
+      sessionStorage.setItem(key, JSON.stringify(next));
+      form.surveyGroupId = 721;
+      await waitUntil(() => form.surveyGroup?.id === 721 && !!form.$$("#submitButton"));
+      expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+      const second = form._submit();
+      expect(confirmations).to.have.length(2);
+      confirmations[0](true);
+      await first;
+      await form.updateComplete;
+      expect(form.surveyCompleted).to.equal(false);
+      expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(true);
+      expect(field(form, 2).getAnswer()?.value).to.equal(12);
+      expect(JSON.parse(sessionStorage.getItem(key)!).answers).to.eql(next);
+      confirmations[1](true);
+      await second;
+      expect(form.surveyCompleted).to.equal(true);
+      expect(sessionStorage.getItem(key)).to.equal(null);
+    } finally {
+      confirmations.forEach(finish => finish(false));
+      Object.assign(window.serverApi, { getSurveyGroup, postSurvey });
+    }
+  });
+
+  it("restores a tagged draft without an active request and never submits it automatically", async () => {
+    sessionStorage.setItem(key, JSON.stringify({ revision: "interrupted", answers: saved }));
+    const form = await loadSurvey();
+    expect(form.initiallyLoadedAnswers).to.eql(saved);
+    expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+    expect(field(form, 2).getAnswer()?.value).to.equal(0);
+  });
+
+  it("does not attach a pending submission to another account or a fresh copy of the same answers", async () => {
+    const previous = window.appUser.user;
+    const post = window.serverApi.postSurvey;
+    const accountKey = "yp-survey-v2-42-721";
+    let finish!: (success: boolean) => void;
+    window.serverApi.postSurvey = () => new Promise(resolve => { finish = resolve; });
+    try {
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      const form = await loadSurvey();
+      const first = form._submit();
+      // Even the same revision in a different owner's storage is independent.
+      localStorage.setItem(accountKey, sessionStorage.getItem(key)!);
+      const original = field(form, 0);
+      window.appUser.user = { id: 42 } as YpUserData;
+      form.fireGlobal("yp-logged-in", window.appUser.user);
+      await waitUntil(() => !!field(form, 0) && field(form, 0) !== original);
+      expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+      const other = field(form, 0);
+      sessionStorage.setItem(key, JSON.stringify(saved));
+      window.appUser.user = previous;
+      form.fireGlobal("yp-logged-in", previous);
+      await waitUntil(() => !!field(form, 0) && field(form, 0) !== other);
+      expect((form.$$("#submitButton") as HTMLButtonElement).disabled).to.equal(false);
+      finish(true);
+      await first;
+      expect(form.surveyCompleted).to.equal(false);
+      expect(sessionStorage.getItem(key)).to.equal(JSON.stringify(saved));
+    } finally {
+      finish?.(false);
+      window.serverApi.postSurvey = post;
+      window.appUser.user = previous;
+    }
+  });
+
   it("retains a newer draft when a slow confirmation arrives for a previous survey", async () => {
     sessionStorage.setItem(key, JSON.stringify(saved));
     const form = await loadSurvey();

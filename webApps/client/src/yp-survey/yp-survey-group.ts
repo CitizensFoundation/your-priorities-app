@@ -9,6 +9,13 @@ import "./yp-structured-question-edit.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
 import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
 
+type SurveyDraft = { storage: Storage; key: string; value: string | null; answers: StructuredDraftAnswer[] };
+type SurveySubmission = { draft?: SurveyDraft; result: Promise<boolean> };
+
+// The same route can return with a new group object or a new element. Only
+// share in-flight requests within this tab, never replay one from storage.
+const pendingSurveys = new Map<string, SurveySubmission>();
+
 @customElement("yp-survey-group")
 export class YpSurveyGroup extends YpBaseElement {
   @property({ type: Number })
@@ -44,7 +51,8 @@ export class YpSurveyGroup extends YpBaseElement {
 
   liveUniqueIdsAll: Array<{ uniqueId: string; atIndex: number }> = [];
 
-  @state() private sending = false;
+  @state() private submission?: SurveySubmission;
+  private get sending() { return !!this.submission; }
   @state() private loadFailed = false;
   private request?: AbortController;
   private owner?: number;
@@ -226,27 +234,51 @@ export class YpSurveyGroup extends YpBaseElement {
       return;
     }
 
-    const draft = this._saveState();
     if (!navigator.onLine) {
+      this._saveState();
       this.surveySubmitError = "youAreOfflineCantSend";
       return;
     }
-    this.sending = true;
-    this.surveySubmitError = undefined;
+    const key = this.submissionKey(group.id);
+    const draft = this.persistDraft(crypto.getRandomValues(new Uint32Array(3)).join("-"));
+    const submission = { draft, result: this.sendSurvey(group.id, fields, draft) };
+    pendingSurveys.set(key, submission);
     try {
-      const confirmed = await window.serverApi.postSurvey(group.id, {
+      await this.followSubmission(submission);
+    } finally {
+      if (pendingSurveys.get(key) === submission) pendingSurveys.delete(key);
+    }
+  }
+
+  private submissionKey(id: number) {
+    const user = this.surveyUser;
+    return `${user?.profile_data?.isAnonymousUser ? "guest" : "user"}-${user?.id ?? "anonymous"}-${id}`;
+  }
+
+  private async followSubmission(submission: SurveySubmission) {
+    this.submission = submission;
+    this.surveySubmitError = undefined;
+    const confirmed = await submission.result;
+    if (this.submission !== submission) return;
+    this.submission = undefined;
+    if (!this.current) return;
+    if (confirmed) this.surveyCompleted = true;
+    else this.surveySubmitError = "submissionFailed";
+  }
+
+  private async sendSurvey(id: number, fields: YpStructuredQuestionEdit[], draft?: SurveyDraft) {
+    let confirmed = false;
+    try {
+      confirmed = await window.serverApi.postSurvey(id, {
         // Only the API uses comma-delimited checkboxes. Keep the saved draft
         // lossless if submission fails or the response is lost.
         structuredAnswers: fields.flatMap(editor => editor.getAnswer(true) ?? []),
       }, this.owner ?? "anonymous");
-      if (!confirmed) throw new Error("Unconfirmed survey");
-      if (draft) this._clearState(draft);
-      if (group === this.surveyGroup && this.current) this.surveyCompleted = true;
     } catch {
-      if (group === this.surveyGroup && this.current) this.surveySubmitError = "submissionFailed";
-    } finally {
-      if (group === this.surveyGroup) this.sending = false;
+      // A failed submission remains available for an explicit retry.
     }
+    if (draft) this.finishDraft(draft, confirmed);
+    return confirmed;
   }
 
   private dirty = false;
@@ -276,25 +308,35 @@ export class YpSurveyGroup extends YpBaseElement {
     return undefined;
   }
 
-  private persistDraft() {
+  private persistDraft(revision?: string) {
     if (!this.surveyGroup || this.sending || this.surveyCompleted) return;
     this._serializeAnswers();
     this.dirty = false;
     try {
       const storage = this.draftStorage;
       const key = this.draftKey;
-      const value = JSON.stringify(this.structuredAnswers);
+      // A fresh draft can contain exactly the same answers. Tag only the
+      // pending copy, keeping the revision out of the submitted answers.
+      const answers = this.structuredAnswers ?? [];
+      const value = JSON.stringify(revision ? { revision, answers } : answers);
       storage.setItem(key, value);
-      return { storage, key, value };
+      return { storage, key, value, answers };
     } catch {
       // Storage can be denied. The live form still works.
       return;
     }
   }
 
-  _clearState({ storage, key, value }: { storage: Storage; key: string; value: string }) {
+  private finishDraft(draft: SurveyDraft, confirmed: boolean) {
     try {
-      if (storage.getItem(key) === value) storage.removeItem(key);
+      const { storage, key, value, answers } = draft;
+      if (storage.getItem(key) !== value) return;
+      // A view already loading this draft can finish after the response.
+      // Keep the exact storage value that it should see in either case.
+      const next = confirmed ? null : JSON.stringify(answers);
+      if (next === null) storage.removeItem(key);
+      else storage.setItem(key, next);
+      draft.value = next;
     } catch {
       // A storage failure must not turn a confirmed post into a retry.
     }
@@ -305,8 +347,11 @@ export class YpSurveyGroup extends YpBaseElement {
       const storage = this.draftStorage;
       const key = this.draftKey;
       const raw = storage.getItem(key);
-      const answers: unknown = JSON.parse(raw ?? "null");
-      if (!Array.isArray(answers)) return;
+      if (raw === null) return null;
+      const stored = JSON.parse(raw);
+      // An interrupted submission can leave a tagged draft after a reload.
+      const answers: unknown = Array.isArray(stored) ? stored : stored?.answers;
+      if (!Array.isArray(answers)) return undefined;
       const safe = answers.filter(answer => {
         if (typeof answer?.uniqueId !== "string") return false;
         // Old drafts only have an ID. Discard ambiguous entries instead of
@@ -325,8 +370,10 @@ export class YpSurveyGroup extends YpBaseElement {
       if (safe.length !== answers.length && storage.getItem(key) === raw) {
         storage.setItem(key, JSON.stringify(safe));
       }
+      return raw;
     } catch {
       // Invalid or unavailable browser storage should not prevent a fresh survey.
+      return undefined;
     }
   }
 
@@ -338,10 +385,13 @@ export class YpSurveyGroup extends YpBaseElement {
     this.request?.abort();
     this.surveyGroup = this.structuredQuestions = this.structuredAnswers = this.initiallyLoadedAnswers = undefined;
     this.surveySubmitError = undefined;
-    this.loadFailed = this.surveyCompleted = this.sending = this.dirty = false;
+    this.submission = undefined;
+    this.loadFailed = this.surveyCompleted = this.dirty = false;
     if (!id || !this.isConnected) return;
 
     const { signal } = this.request = new AbortController();
+    const enteringKey = this.submissionKey(id);
+    const entering = pendingSurveys.get(enteringKey);
     try {
       const app = window.appUser;
       // Leaving an anonymous group can deactivate a guest locally while
@@ -378,7 +428,12 @@ export class YpSurveyGroup extends YpBaseElement {
         this.liveUniqueIds.push(uniqueId);
         this.liveUniqueIdsAll.push({ uniqueId, atIndex: index });
       });
-      this._checkAndLoadState();
+      const restored = this._checkAndLoadState();
+      const key = this.submissionKey(id);
+      const pending = pendingSurveys.get(key) ?? (key === enteringKey ? entering : undefined);
+      if (pending && (pending.draft ? pending.draft.value === restored : restored == null)) {
+        void this.followSubmission(pending);
+      }
       this.refresh();
       await this.updateComplete;
       if (!signal.aborted) this.updateBranches();

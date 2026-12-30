@@ -11,6 +11,7 @@ import type { YpPostEdit } from "../../src/yp-post/yp-post-edit.js";
 import type { YpPostPoints } from "../../src/yp-post/yp-post-points.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
 import type { YpPostsList } from "../../src/yp-post/yp-posts-list.js";
+import type { YpSurveyGroup } from "../../src/yp-survey/yp-survey-group.js";
 import type { YpLogin } from "../../src/yp-user/yp-login.js";
 import type { YpGroup } from "../../src/yp-collection/yp-group.js";
 import { pathToFileURL } from "node:url";
@@ -3176,6 +3177,56 @@ test("project lists keep long titles and controls within tablet and desktop widt
     assert.ok(card.left >= 0 && card.right <= width, JSON.stringify(card));
   }
 });
+
+for (const early of [false, true]) {
+  test(`returning to a survey follows the original send when it settles ${early ? "during" : "after"} loading`, async t => {
+    const { go, page, state } = await fixture(t);
+    state.userId = 7;
+    state.group.configuration.structuredQuestionsJson = [
+      { type: "textField", uniqueId: "where", text: "Where?", required: true },
+    ];
+    const path = "/api/pending/groups/1/survey";
+    const sending = Promise.withResolvers<void>(), loading = Promise.withResolvers<void>();
+    state.holdResponses.set(path, sending.promise);
+    await go("/survey/1", "#structuredQuestion_0");
+    await page.evaluate(() => window.findYP("#structuredQuestion_0")[0].focus());
+    await page.keyboard.type("School gate");
+    const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+    try {
+      await click(page, "#submitButton", "yp-survey-group");
+      await issued;
+      await page.evaluate(() => {
+        history.pushState({}, "", "/survey/2");
+        window.dispatchEvent(new CustomEvent("location-changed"));
+      });
+      await page.waitForFunction(() => window.findYP<YpSurveyGroup>("yp-survey-group")[0]?.surveyGroup?.id === 2);
+      assert.equal(await page.evaluate(() => window.findYP<HTMLButtonElement>("#submitButton")[0].disabled), false);
+      const get = "/api/groups/1/survey";
+      if (early) state.holdResponses.set(get, loading.promise);
+      const returning = page.waitForRequest(req => new URL(req.url()).pathname === get);
+      await page.evaluate(() => history.back());
+      await returning;
+      if (early) {
+        sending.resolve();
+        await page.waitForFunction(() => localStorage.getItem("yp-survey-v2-7-1") === null);
+      } else {
+        await page.waitForFunction(() => window.findYP<HTMLInputElement>("#structuredQuestion_0")[0]?.value === "School gate");
+        assert.equal(await page.evaluate(() => {
+          const button = window.findYP<HTMLButtonElement>("#submitButton")[0];
+          button.click();
+          return button.disabled;
+        }), true);
+      }
+    } finally {
+      sending.resolve();
+      loading.resolve();
+    }
+    await waitFor(page, ".surveyCompleted");
+    const submissions = state.requests.filter(req => req.url === path);
+    assert.equal(submissions.length, 1);
+    assert.deepEqual(JSON.parse(submissions[0].body), { structuredAnswers: [{ uniqueId: "where", value: "School gate" }] });
+  });
+}
 
 for (const owner of [7, "anonymous"] as const) {
   test(`a direct survey link restores and submits the ${owner === 7 ? "account" : "signed-out"} draft on reload`, async t => {

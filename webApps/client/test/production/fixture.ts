@@ -131,6 +131,7 @@ export async function startFixture() {
         });
       }
       if (survey && req.method === "GET") return json(res, { surveyGroup: group });
+      if (path === "/api/groups/2/survey" && req.method === "GET") return json(res, { surveyGroup: { ...group, id: 2 } });
       if (survey && req.method === "POST") {
         res.writeHead(200, { "Content-Type": "text/plain" });
         res.end("OK");
