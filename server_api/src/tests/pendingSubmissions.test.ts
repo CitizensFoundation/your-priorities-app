@@ -434,6 +434,7 @@ test("an ordinary removal reads after a guarded removal and counts the transitio
 test("guarded arguments enforce the locked group's debate, direction and recording settings", async () => {
   const tx = { LOCK: { UPDATE: "UPDATE", SHARE: "SHARE" } } as Transaction;
   let configuration: YpGroupConfiguration | null = {};
+  let admin = false;
   const events: unknown[] = [];
   const db = {
     sequelize: { async transaction(run: (tx: Transaction) => Promise<unknown>) {
@@ -447,7 +448,13 @@ test("guarded arguments enforce the locked group's debate, direction and recordi
       assert.equal(lock, tx.LOCK.SHARE);
       assert.deepEqual(where, { id: 3 });
       events.push("settings");
-      return { configuration };
+      return { configuration, async hasGroupAdmin(id: number, options: { transaction: Transaction; lock: string }) {
+        assert.equal(id, 7);
+        assert.equal(options.transaction, tx);
+        assert.equal(options.lock, tx.LOCK.SHARE);
+        events.push("admin");
+        return admin;
+      } };
     } },
   } as unknown as Parameters<typeof savePostContribution>[0];
   const res = {
@@ -455,7 +462,8 @@ test("guarded arguments enforce the locked group's debate, direction and recordi
     status(code: number) { events.push(code); return this; },
     json(body: { code: string }) { events.push(body.code); },
   } as unknown as Response;
-  const point = { async save({ transaction }: { transaction: Transaction }) {
+  const point = { get(key: string) { assert.equal(key, "user_id"); return 7; },
+    async save({ transaction }: { transaction: Transaction }) {
     assert.equal(transaction, tx);
     events.push("saved");
     return this;
@@ -473,6 +481,29 @@ test("guarded arguments enforce the locked group's debate, direction and recordi
     assert.equal(await submit(input), null);
     assert.deepEqual(events.splice(0), ["post", "settings", "commit", 409, "GROUP_DEBATE_CLOSED"]);
   }
+  configuration = { disableDebate: true, allowAdminsToDebate: true };
+  // Only the authenticated author on the server-built point can qualify.
+  const forged = { value: 1, user_id: 99, isAdmin: true };
+  assert.equal(await submit(forged), null);
+  assert.deepEqual(events.splice(0), ["post", "settings", "admin", "commit", 409, "GROUP_DEBATE_CLOSED"]);
+  admin = true;
+  assert.equal(await submit({ value: -1 }), point);
+  assert.deepEqual(events.splice(0), ["post", "settings", "admin", "saved", "commit"]);
+  for (const restriction of [
+    { hideDebate: true }, { hidePointFor: true }, { allowAdminsToDebate: false },
+  ]) {
+    configuration = { disableDebate: true, allowAdminsToDebate: true, ...restriction };
+    assert.equal(await submit({ value: 1 }), null);
+    assert.ok(!events.includes("saved"));
+    events.length = 0;
+  }
+  configuration = { disableDebate: true, allowAdminsToDebate: true };
+  assert.equal(await submit({ value: -1, videoId: 4 }), null);
+  assert.ok(!events.includes("saved"));
+  events.length = 0;
+  admin = false;
+  assert.equal(await submit({ value: -1 }), null);
+  assert.deepEqual(events.splice(0), ["post", "settings", "admin", "commit", 409, "GROUP_DEBATE_CLOSED"]);
   configuration = { hidePointFor: true, allowPointAudioUploads: true };
   assert.equal(await submit({ value: -1, audioId: 12 }), point);
   assert.deepEqual(events.splice(0), ["post", "settings", "saved", "commit"]);

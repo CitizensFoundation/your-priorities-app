@@ -309,15 +309,23 @@ export function checkIdeaSubmission(groupId: number, settings: unknown) {
   return undefined;
 }
 
-function checkPoint(item: YpPendingSubmission, settings: unknown): SendResult | undefined {
+async function checkPoint(item: YpPendingSubmission, settings: unknown): Promise<SendResult | undefined> {
   if (!validSettings(settings)) return "failed";
   const { value, audioId, videoId } = JSON.parse(item.body);
   if (value !== 1 && value !== -1) return "failed";
-  if (settings.hideDebate || settings.disableDebate ||
+  if (settings.hideDebate ||
       (audioId != null && settings.allowPointAudioUploads !== true) ||
       (videoId != null && settings.allowPointVideoUploads !== true) ||
       (value === 1 ? settings.hidePointFor : settings.hidePointAgainst)) return "closed";
-  return undefined;
+  let isAdmin = false;
+  if (settings.disableDebate && settings.allowAdminsToDebate === true) {
+    // A draft can outlive the cached rights, or move to another group.
+    const rights = await window.serverApi.getAdminRights();
+    if (rights == null) return "failed";
+    isAdmin = Array.isArray(rights.GroupAdmins) &&
+      rights.GroupAdmins.some((group: YpCollectionData) => group.id === item.targetId);
+  }
+  return YpAccessHelpers.debateDisabled(settings, isAdmin) ? "closed" : undefined;
 }
 
 export function checkVote(
@@ -548,7 +556,7 @@ export class YpOffline extends YpCodeBase {
         appUser.reconcileEndorsements(user, postId, item.groupId, check.changed);
       }
       const restriction = item.kind === "post" ? checkIdeaSubmission(item.targetId, settings)
-        : item.kind === "point" ? checkPoint(item, settings)
+        : item.kind === "point" ? await checkPoint(item, settings)
         : checkVote(item, JSON.parse(item.body).value, settings, !!user.Endorsements);
       // Other voters may have changed the totals while this user's own
       // selection stayed the same. Start the delta from the fresh post.

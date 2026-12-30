@@ -44,8 +44,10 @@ export const PostTabTypes: Record<string, number> = {
 
 @customElement("yp-post")
 export class YpPost extends YpCollection {
-  @property({ type: Boolean })
-  isAdmin = false;
+  get isAdmin() {
+    // The rights request may finish after the post has rendered.
+    return !!this.post && !!window.appUser?.user && YpAccessHelpers.checkPostAdminOnlyAccess(this.post);
+  }
 
   @property({ type: Boolean })
   isGalleryMode = false;
@@ -1024,7 +1026,6 @@ export class YpPost extends YpCollection {
         this._processRecommendation.bind(this)
       );
 
-      this.isAdmin = YpAccessHelpers.checkPostAdminOnlyAccess(this.post);
       this.isGalleryMode =
         !!(
           this.post.Group &&

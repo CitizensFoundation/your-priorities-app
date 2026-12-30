@@ -41,8 +41,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   @property({ type: Boolean })
   isAdmin = false;
 
-  @property({ type: Boolean })
-  disableDebate = false;
+  get disableDebate() {
+    return YpAccessHelpers.debateDisabled(this.post?.Group?.configuration, this.isAdmin);
+  }
 
   @property({ type: Array })
   points: Array<YpPointData> | undefined;
@@ -210,10 +211,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
     if (changedProperties.has("post")) {
       this._postChanged();
-    }
-
-    if (changedProperties.has("isAdmin")) {
-      this._isAdminChanged();
     }
 
     if (
@@ -746,7 +743,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       ? html`
           <h2
             class="pointMainHeader layout horizontal"
-            ?hidden="${this.post.Group.configuration?.disableDebate}"
+            ?hidden="${this.disableDebate}"
           >
             ${this.renderHeaderIcon(headerTextType)} ${header}
             ${pointsLengthText}
@@ -822,7 +819,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
             id="point${type}Material"
             class="pointInputMaterial
                     layout vertical"
-            ?hidden="${this.post.Group.configuration?.disableDebate}"
+            ?hidden="${this.disableDebate}"
           >
             <div class="layout vertical">
               ${window.appUser.user
@@ -944,7 +941,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         class="pointInfo layout vertical center-center"
         ?hidden="${(this.post.Group.configuration?.hidePointAgainst &&
           this.post.Group.configuration?.hidePointFor) ||
-        this.post.Group.configuration?.disableDebate}"
+        this.disableDebate}"
       >
         <div>
           ${this.t("upvote")}
@@ -1377,32 +1374,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _isAdminChanged() {
-    if (
-      this.post &&
-      this.post.Group &&
-      this.post.Group.configuration &&
-      this.post.Group.configuration?.hideDebate
-    ) {
-      this.disableDebate = true;
-      return;
-    }
-    if (
-      this.post &&
-      this.post.Group &&
-      this.post.Group.configuration &&
-      this.post.Group.configuration?.disableDebate
-    ) {
-      if (this.isAdmin && this.post.Group.configuration?.allowAdminsToDebate) {
-        this.disableDebate = false;
-      } else {
-        this.disableDebate = true;
-      }
-    } else {
-      this.disableDebate = false;
-    }
-  }
-
   async _getPoints() {
     const postId = this.post?.id;
 
@@ -1489,23 +1460,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.storedDownPointsCount = 0;
 
     if (this.post) {
-      if (
-        this.post.Group &&
-        this.post.Group.configuration &&
-        this.post.Group.configuration?.hideDebate
-      ) {
-        this.disableDebate = true;
-        return;
-      }
-      if (
-        this.post.Group &&
-        this.post.Group.configuration &&
-        this.post.Group.configuration?.disableDebate
-      ) {
-        this.disableDebate = true;
-      } else {
-        this.disableDebate = false;
-      }
+      if (this.post.Group?.configuration?.hideDebate) return;
 
       if (
         this.post &&

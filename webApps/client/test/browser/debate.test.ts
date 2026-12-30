@@ -84,6 +84,33 @@ it("rebuilds a cached desktop debate as a mobile list without fetching the point
 });
 
 describe("independent argument composers", () => {
+  it("shows the draft only to eligible administrators when debate is disabled", async () => {
+    const el = await debate();
+    const permissions = { disableDebate: true, allowAdminsToDebate: true };
+    Object.assign(el.post.Group.configuration, permissions);
+    const hidden = () => (el.$$("#pointUpMaterial") as HTMLElement).hidden;
+    const input = el.$$("#up_point") as HTMLInputElement;
+    input.value = "Draft";
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(hidden()).to.be.true;
+    el.isAdmin = true;
+    await el.updateComplete;
+    expect(hidden()).to.be.false;
+    expect((el.$$("#up_point") as HTMLInputElement).value).to.equal("Draft");
+    el.wide = false;
+    await el.updateComplete;
+    expect((el.$$("#pointMobileMaterial") as HTMLElement).hidden).to.be.false;
+    el.post.Group.configuration.allowAdminsToDebate = false;
+    el.requestUpdate();
+    await el.updateComplete;
+    expect((el.$$("#pointMobileMaterial") as HTMLElement).hidden).to.be.true;
+    Object.assign(el.post.Group.configuration, { ...permissions, hideDebate: true });
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(el.$$("#pointMobileMaterial")).to.equal(null);
+  });
+
   it("keeps text and a recording after a late debate restriction", async () => {
     const el = await debate();
     const field = el.$$("#down_point") as HTMLInputElement;

@@ -38,14 +38,14 @@ async function withReviewedPost<T>(
 
 // Read participation rules after the destination (and any allowance) is
 // locked. A settings update must wait until the write has committed.
-async function lockedGroupSettings(
+async function lockedGroup(
   models: Pick<typeof db, "Group">, transaction: Transaction, groupId: number
-): Promise<YpGroupConfiguration | undefined> {
+) {
   const group = await models.Group.findOne({
-    attributes: ["configuration"], where: { id: groupId }, transaction, lock: transaction.LOCK.SHARE,
+    attributes: ["id", "configuration"], where: { id: groupId }, transaction, lock: transaction.LOCK.SHARE,
   });
   // Legacy groups can have a null configuration. A missing row is different.
-  return group ? group.configuration ?? {} : undefined;
+  return group ? { group, settings: group.configuration ?? {} } : undefined;
 }
 
 export async function savePostContribution(
@@ -57,13 +57,24 @@ export async function savePostContribution(
   const reviewed: ReviewedPost | undefined = res.locals.reviewedPost;
   if (!reviewed) return record.save();
   const result = await withReviewedPost(models, res, reviewed, async ({ transaction }) => {
-    const settings = await lockedGroupSettings(models, transaction, reviewed.group_id);
-    if (!settings) return "GROUP_NOT_FOUND";
+    const locked = await lockedGroup(models, transaction, reviewed.group_id);
+    if (!locked) return "GROUP_NOT_FOUND";
+    const { group, settings } = locked;
     const { value, audioId, videoId } = input;
-    if ((value !== 1 && value !== -1) || settings.hideDebate || settings.disableDebate ||
+    if ((value !== 1 && value !== -1) || settings.hideDebate ||
         (value === 1 ? settings.hidePointFor : settings.hidePointAgainst) ||
         (audioId != null && settings.allowPointAudioUploads !== true) ||
         (videoId != null && settings.allowPointVideoUploads !== true)) return "GROUP_DEBATE_CLOSED";
+    if (settings.disableDebate) {
+      // The point author comes from Passport. Never take an admin flag or
+      // user ID from the request body. Lock the membership through commit.
+      const author = record.get("user_id");
+      if (settings.allowAdminsToDebate !== true || typeof author !== "number" ||
+          !Number.isSafeInteger(author) || author < 1 ||
+          !await group.hasGroupAdmin(author, { transaction, lock: transaction.LOCK.SHARE })) {
+        return "GROUP_DEBATE_CLOSED";
+      }
+    }
     return record.save({ transaction });
   });
   return typeof result === "string" ? rejectGroupWrite(res, result) : result;
@@ -88,8 +99,9 @@ async function checkGroupVote(
       bind: [userId, groupId], transaction,
     });
   }
-  const settings = await lockedGroupSettings(models, transaction, groupId);
-  if (!settings) return "GROUP_NOT_FOUND";
+  const locked = await lockedGroup(models, transaction, groupId);
+  if (!locked) return "GROUP_NOT_FOUND";
+  const { settings } = locked;
   if ("idea" in action) {
     if (settings.canAddNewPosts != null && settings.canAddNewPosts !== true) return "GROUP_POSTS_CLOSED";
     action.idea.status = settings.allPostsBlockedByDefault === true ? "blocked" : "published";

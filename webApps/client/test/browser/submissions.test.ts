@@ -1272,7 +1272,39 @@ describe("offline review", () => {
     expect(offline.pending()).to.be.empty;
   });
 
+  it("checks the destination's current administrators before replaying a restricted debate", async () => {
+    const body = JSON.stringify({ postId: 43, content: "Still open for admins", value: 1 });
+    await offline.save({ kind: "point", targetId: 8, method: "POST", body, summary: "Mine" }, account);
+    const [item] = offline.pending();
+    const settings = { disableDebate: true, allowAdminsToDebate: true, hidePointFor: false };
+    window.serverApi.isloggedin = async () => user();
+    window.serverApi.getGroupConfiguration = async () => settings;
+    let adminGroup = 9;
+    const writes: unknown[] = [];
+    window.fetch = async (url, options) => {
+      if (url === "/api/users/loggedInUser/adminRights") {
+        expect(options?.cache).to.equal("no-store");
+        return Response.json({ GroupAdmins: [{ id: adminGroup }], CommunityAdmins: [{ id: 8 }] });
+      }
+      writes.push([url, options?.body]);
+      return Response.json({ id: 27, group_id: 8, post_id: 43 });
+    };
+    window.appUser.adminRights = { GroupAdmins: [{ id: 8 }] } as YpAdminRights;
+    expect(await offline.send(item)).to.equal("closed");
+    expect(offline.pending()).to.eql([item]);
+    window.appUser.adminRights = undefined;
+    adminGroup = 8;
+    settings.hidePointFor = true;
+    expect(await offline.send(item)).to.equal("closed");
+    expect(writes).to.be.empty;
+    settings.hidePointFor = false;
+    expect(await offline.send(item)).to.equal("sent");
+    expect(writes).to.eql([["/api/pending/points/8", body]]);
+    expect(offline.pending()).to.be.empty;
+  });
+
   it("checks current debate and side restrictions before sending a saved argument", async () => {
+    window.serverApi.getAdminRights = async () => 0;
     const writes: string[] = [];
     let configuration: unknown;
     let checks = 0;

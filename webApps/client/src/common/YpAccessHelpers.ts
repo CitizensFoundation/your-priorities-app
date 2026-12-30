@@ -163,6 +163,11 @@ export class YpAccessHelpers {
     }
   }
 
+  static debateDisabled(settings: YpGroupConfiguration | undefined, isAdmin: boolean) {
+    return !!settings?.hideDebate ||
+      (!!settings?.disableDebate && !(isAdmin && settings.allowAdminsToDebate === true));
+  }
+
   static groupAcceptsPosts(configuration: YpGroupConfiguration) {
     // Older groups with no explicit setting accept new ideas.
     return configuration.canAddNewPosts == null || configuration.canAddNewPosts === true;

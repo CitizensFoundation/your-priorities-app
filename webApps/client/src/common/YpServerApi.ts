@@ -23,7 +23,7 @@ export class YpServerApi extends YpServerApiBase {
 
   public getAdminRights() {
     return this.fetchWrapper(
-      this.baseUrlPath + '/users/loggedInUser/adminRights'
+      this.baseUrlPath + '/users/loggedInUser/adminRights', { cache: 'no-store' }
     );
   }
 

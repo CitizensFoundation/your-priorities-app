@@ -2,6 +2,7 @@
 
 import type {
   Sequelize as SequelizeBaseType,
+  BelongsToManyHasAssociationMixin,
   Model,
   ModelStatic,
 } from "sequelize";
@@ -32,7 +33,9 @@ type EndorsementInstance          = ModelInstance<YpEndorsement & {
   user_agent: string;
   ip_address: string;
 }>;
-type GroupInstance                = ModelInstance<YpGroupData>;
+type GroupInstance                = ModelInstance<YpGroupData> & {
+  hasGroupAdmin: BelongsToManyHasAssociationMixin<UserInstance, number>;
+};
 type ImageInstance                = ModelInstance<YpImageData>;
 type PageInstance                 = ModelInstance<YpHelpPageData>;
 type PointInstance                = ModelInstance<YpPointData>;
