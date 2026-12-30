@@ -24,7 +24,7 @@ describe('YpPostEdit', () => {
       ></yp-post-edit>
     `);
     await aTimeout(100);
-    element.open(true, {})
+    await element.open(true, {});
   });
 
   for (const kind of ['video', 'audio'] as const) {
@@ -115,6 +115,87 @@ describe('YpPostEdit', () => {
       window.serverApi.createPresignUrl = presign;
     }
   });
+
+  for (const during of ['answers', 'fingerprint', 'offline fingerprint', 'vote check']) {
+    it(`does not submit a replacement draft after waiting for ${during}`, async () => {
+      const user = window.appUser;
+      const api = window.serverApi;
+      const offline = window.appGlobals.offline;
+      const original = { user: user.user, getBrowserFingerprintData: user.getBrowserFingerprintData };
+      const requests = { isloggedin: api.isloggedin, getGroupConfiguration: api.getGroupConfiguration };
+      const save = offline.save;
+      const owner = { ...YpTestHelpers.getUser(), Endorsements: [] };
+      const form = element.formElement!;
+      const group = element.group!;
+      const draft = element.post;
+      let release!: () => void;
+      let waiting = false;
+      const paused = new Promise<void>(resolve => { release = resolve; });
+      const hold = () => { waiting = true; return paused; };
+      let writes = 0;
+      try {
+        element.new = element.newPost = true;
+        group.configuration.hideNewPointOnNewIdea = true;
+        user.user = owner;
+        user.getBrowserFingerprintData = async prefix => {
+          if (during.endsWith('fingerprint') && prefix === 'point') await hold();
+          return { [prefix + 'BaseId']: 'previous draft' };
+        };
+        api.isloggedin = async () => owner;
+        api.getGroupConfiguration = async () => {
+          if (during === 'vote check') await hold();
+          return group.configuration;
+        };
+        if (during === 'answers') {
+          group.configuration.structuredQuestionsJson = [];
+          element._collectStructuredAnswers = async () => {
+            await hold();
+            return [{ uniqueId: 'where', value: 'Previous answer' }];
+          };
+        }
+        if (during === 'offline fingerprint') {
+          Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+          element.disableDialog = true;
+        }
+        form.validate = () => true;
+        form.submit = async () => { writes++; return false; };
+        offline.save = () => { writes++; return false; };
+        const submission = element.customSubmit();
+        await waitUntil(() => waiting);
+        if (during.endsWith('fingerprint')) {
+          // A cached view can reconnect with the same form. The inline editor
+          // also runs setup() and clears the draft on reconnect.
+          const parent = element.parentNode!;
+          element.remove();
+          parent.appendChild(element);
+          if (element.disableDialog) await waitUntil(() => element.post !== draft);
+        } else {
+          element.clear();
+        }
+        await element.updateComplete;
+        expect(element.formElement).to.equal(form);
+        const name = element.$$('#name') as HTMLInputElement;
+        name.value = 'Replacement idea';
+        release();
+        await submission;
+        expect(writes).to.equal(0);
+        expect(name.value).to.equal('Replacement idea');
+        expect(element.structuredAnswersJson).not.to.include('Previous answer');
+        if (during.endsWith('fingerprint')) {
+          expect((element.$$('input[name="pointBaseId"]') as HTMLInputElement).value).to.equal('');
+        }
+        expect(element.submitDisabled).to.be.false;
+        expect(element.$$('#spinner')!.hidden).to.be.true;
+        expect(votePending(owner.id, undefined, group.id)).to.be.false;
+      } finally {
+        release();
+        if (during === 'offline fingerprint') Reflect.deleteProperty(navigator, 'onLine');
+        Object.assign(user, original);
+        Object.assign(api, requests);
+        offline.save = save;
+      }
+    });
+  }
 
   it('reserves every new online author vote, releases failures and leaves edits unlocked', async () => {
     const group = YpTestHelpers.getGroup();

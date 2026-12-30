@@ -1362,6 +1362,53 @@ test("a late confirmation defers the group refresh while a replacement idea edit
   assert.deepEqual(writes(), [path]);
 });
 
+test("a cached idea editor needs a fresh Save after navigating away during fingerprint collection", async t => {
+  const { page, state, writes } = await ideaDrafts(t);
+  const attempt = await page.evaluateHandle(() => {
+    const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
+    const post = editor.post;
+    const user = window.appUser, fingerprint = user.getBrowserFingerprintData;
+    const hold = Promise.withResolvers<void>();
+    let started = false;
+    user.getBrowserFingerprintData = async prefix => {
+      user.getBrowserFingerprintData = fingerprint;
+      started = true;
+      await hold.promise;
+      return fingerprint.call(user, prefix);
+    };
+    const saving = editor.customSubmit();
+    return { editor, post, get started() { return started; }, finish() { hold.resolve(); return saving; } };
+  });
+  try {
+    await page.waitForFunction(value => value.started, {}, attempt);
+    await page.evaluate(() => {
+      history.pushState({}, "", "/domain/1");
+      window.dispatchEvent(new CustomEvent("location-changed"));
+    });
+    await page.waitForFunction(({ editor }) => !editor.isConnected, {}, attempt);
+    await page.evaluate(() => history.back());
+    await page.waitForFunction(({ editor, post }) => editor.isConnected && editor.post !== post, {}, attempt);
+    await settle(page);
+    await attempt.evaluate(({ editor }) => {
+      for (const [selector, value] of [["#name", "Replacement idea"], ["#description", "Keep this explanation"]]) {
+        const field = editor.$$(selector) as HTMLInputElement;
+        field.value = value;
+        field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      }
+    });
+  } finally {
+    await attempt.evaluate(value => value.finish());
+    await attempt.dispose();
+  }
+  assert.deepEqual(writes(), []);
+  await click(page, ".primarySaveButton md-filled-button", "yp-post-edit");
+  await page.waitForFunction(() => location.pathname === "/post/44");
+  const path = "/api/pending/posts/1";
+  assert.deepEqual(writes(), [path]);
+  const request = state.requests.find(row => row.method === "POST" && row.url === path)!;
+  assert.equal(new URLSearchParams(request.body).get("name"), "Replacement idea");
+});
+
 test("a cached idea editor can save again after confirmation on another page", async t => {
   const { page, state, writes } = await ideaDrafts(t, false, "2");
   const path = "/api/pending/posts/1";

@@ -1298,9 +1298,11 @@ export class YpPostEdit extends YpEditBase {
     }
   }
 
-  private async _populateFraudDetectionInputs() {
+  private async _populateFraudDetectionInputs(current: () => boolean) {
     const postData = await window.appUser.getBrowserFingerprintData("post");
+    if (!current()) return;
     const pointData = await window.appUser.getBrowserFingerprintData("point");
+    if (!current()) return;
 
     Object.entries({ ...postData, ...pointData }).forEach(([name, value]) => {
       this._setHiddenInputValue(name, value);
@@ -1331,13 +1333,30 @@ export class YpPostEdit extends YpEditBase {
     void this.customSubmit();
   }
 
+  // A cached editor can reconnect with the same form and group. Keep edits
+  // to this draft live, but never let an earlier Save act on a new draft.
+  private captureDraft() {
+    const signal = this.connectionSignal;
+    const form = this.formElement;
+    const post = this.post;
+    const version = this.draftVersion;
+    const creating = this.new;
+    const groupId = this.group?.id;
+    const id = creating ? groupId : post?.id;
+    const ownerId = window.appUser.user?.id;
+    const current = () =>
+      !signal.aborted && this.isConnected && this.formElement === form &&
+      this.post === post && this.draftVersion === version && this.new === creating &&
+      this.group?.id === groupId && (creating || this.post?.id === id) &&
+      window.appUser.user?.id === ownerId;
+    return { form, creating, id, ownerId, current };
+  }
+
   // The author automatically votes for a new idea. Hold the reservation through
   // the form response, which indexes that vote before another send can start.
-  private async submitWithAuthorVote(form: YpForm, ownerId: number, groupId: number) {
+  private async submitWithAuthorVote(form: YpForm, ownerId: number, groupId: number, current: () => boolean) {
     const release = claimVote(ownerId, undefined, groupId);
     if (!release) return false;
-    const current = () => this.isConnected && this.new && this.group?.id === groupId &&
-      this.activeUploads === 0 && this.formElement === form;
     try {
       return await withOnlineGroupVote({
         ownerId, groupId, signal: this.connectionSignal, current,
@@ -1350,7 +1369,7 @@ export class YpPostEdit extends YpEditBase {
         }
         // The lock and permission checks can outlast the answer debounce.
         // Read and validate the live editors again before serializing the form.
-        if (!await this.prepareStructuredAnswers() || !active()) return false;
+        if (!await this.prepareStructuredAnswers(active) || !active()) return false;
         return this.submitPostForm(form, ownerId);
       });
     } finally {
@@ -1363,8 +1382,8 @@ export class YpPostEdit extends YpEditBase {
       this.submitDisabled = false;
       return;
     }
-    const creating = this.new;
-    const id = creating ? this.group?.id : this.post?.id;
+    const { form, creating, id, ownerId, current } = this.captureDraft();
+    const ready = () => current() && this.activeUploads === 0;
     if (!id) {
       this._showErrorDialog(this.t("submissionFailed"));
       this.submitDisabled = false;
@@ -1374,22 +1393,18 @@ export class YpPostEdit extends YpEditBase {
     this.action = `/posts/${id}`;
     this.method = this.new ? "POST" : "PUT";
     this.validationErrorMessage = undefined;
-    const ownerId = window.appUser.user?.id;
     let spinner: Progress | undefined;
     try {
-      await this._populateFraudDetectionInputs();
+      if (!form || !ownerId || !ready()) return;
+      await this._populateFraudDetectionInputs(ready);
       await this.updateComplete;
-      const form = this.$$("#form") as YpForm;
-      const current = () => this.activeUploads === 0 && this.isConnected && this.formElement === form &&
-        window.appUser.user?.id === ownerId && this.new === creating &&
-        id === (creating ? this.group?.id : this.post?.id);
-      if (!ownerId || !current()) return;
+      if (!ready()) return;
       const canSaveOffline = () => !navigator.onLine && creating && !this.uploadedAudioId &&
         !this.uploadedVideoId && !this.hasPasswordQuestions;
       const saveOffline = canSaveOffline();
       // A draft can change during fingerprint lookup. Rebuild the encoded
       // answers from the live editors and recheck ownership before storage.
-      if (saveOffline && (!await this.prepareStructuredAnswers() || !current() || !canSaveOffline())) return;
+      if (saveOffline && (!await this.prepareStructuredAnswers(ready) || !ready() || !canSaveOffline())) return;
       if ((validate || saveOffline) && !form.validate()) {
         this.fire("yp-form-invalid");
         return;
@@ -1400,13 +1415,13 @@ export class YpPostEdit extends YpEditBase {
       }
       spinner = this.$$("#spinner") as Progress;
       spinner.hidden = false;
-      if (this.needsAuthorVote) await this.submitWithAuthorVote(form, ownerId, id);
+      if (this.needsAuthorVote) await this.submitWithAuthorVote(form, ownerId, id, ready);
       else await this.submitPostForm(form, ownerId);
       // While attached, keep Save disabled through the recording request
       // without holding the group's vote reservation during the upload.
       if (this.recordingCompletion) await this.recordingCompletion;
     } catch {
-      this._formError();
+      if (current()) this._formError();
     } finally {
       // A cached editor can outlive its navigation and response listeners.
       this.recordingCompletion = undefined;
@@ -1963,10 +1978,11 @@ export class YpPostEdit extends YpEditBase {
     this.requestUpdate();
   }
 
-  private async prepareStructuredAnswers() {
+  private async prepareStructuredAnswers(current: () => boolean) {
     const json = this.group?.configuration?.structuredQuestionsJson;
     if (!json && !this.structuredQuestions?.length) return true;
     const answers = json ? await this._collectStructuredAnswers() : undefined;
+    if (!current()) return false;
     if (!this.customValidation()) {
       this.fire("yp-form-invalid");
       return false;
@@ -1980,8 +1996,9 @@ export class YpPostEdit extends YpEditBase {
 
   async customSubmit() {
     if (this.saveDisabled) return;
+    const { current } = this.captureDraft();
     this.submitDisabled = true;
-    if (!await this.prepareStructuredAnswers()) {
+    if (!await this.prepareStructuredAnswers(current) || !current()) {
       this.submitDisabled = false;
       return;
     }
