@@ -635,6 +635,37 @@ describe("reviewing a queued argument on the open post", () => {
     expect(el.storedDownPointsCount).to.equal(1);
   });
 
+  it("discards an old detached snapshot that missed a confirmed point and refreshes on return", async () => {
+    const el = await debate();
+    const parent = el.parentElement!;
+    const second = await debate();
+    const point = newPoint(203, 1);
+    const pending = await queuePoint(el, point);
+    let finish!: (result: YpGetPointsResponse) => void;
+    window.serverApi.getPoints = async () => new Promise(resolve => { finish = resolve; });
+    const reading = el._getPoints();
+    el.remove();
+    const counts: number[] = [];
+    const listener = (event: Event) => counts.push((event as CustomEvent).detail.count);
+    document.addEventListener("yp-debate-info", listener);
+    try {
+      expect(await offline.send(pending)).to.equal("sent");
+      expect(second.totalCount).to.equal(1);
+      finish({ points: [], count: 0 });
+      await reading;
+      expect(counts).to.eql([1]);
+      let reads = 0;
+      window.serverApi.getPoints = async () => { reads++; return { points: [point], count: 1 }; };
+      parent.append(el);
+      await waitUntil(() => el.totalCount === 1);
+      expect(counts).to.eql([1, 1]);
+      expect(reads).to.equal(1);
+      expect(el.storedPoints?.map(p => p.id)).to.eql([203]);
+    } finally {
+      document.removeEventListener("yp-debate-info", listener);
+    }
+  });
+
   it("retains the confirmation when an earlier read finishes later", async () => {
     const el = await debate();
     const pending = await queuePoint(el, newPoint());

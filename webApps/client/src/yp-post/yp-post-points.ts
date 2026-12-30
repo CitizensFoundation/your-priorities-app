@@ -1149,20 +1149,18 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);
     this.addGlobalListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
-    // The parent post page was not listening while it was cached.
-    if (this.detachedCounterPost && this.detachedCounterPost === this.post) {
-      this._processStoredPoints();
-      this._updateCounterInfo();
-    }
-    this.detachedCounterPost = undefined;
-
     // Cached pages miss the live event. A successful ranked snapshot can
     // account for a sent point even if the point itself is outside the page.
     const sentPointId = this.lastSentPointId;
     if (this.hasUpdated && sentPointId && !this.loadedPointIds[sentPointId] &&
-        sentPointId !== this.lastRefreshedPointId && sentPointId !== this.changesWhileLoading?.sentPointId) {
-      void this._getPoints();
+        sentPointId !== this.lastRefreshedPointId) {
+      if (sentPointId !== this.changesWhileLoading?.sentPointId) void this._getPoints();
+    } else if (this.detachedCounterPost && this.detachedCounterPost === this.post) {
+      // Only republish a cached count if no later confirmation was missed.
+      this._processStoredPoints();
+      this._updateCounterInfo();
     }
+    this.detachedCounterPost = undefined;
   }
 
   override disconnectedCallback() {
@@ -1410,6 +1408,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
     if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId ||
         !Array.isArray(pointsWithCount?.points)) return;
+
+    // A cached debate can miss the event entirely. Do not let its older
+    // read overwrite a live debate's count. Reconnect will fetch a new page.
+    const latest = this.lastSentPointId;
+    if (latest && latest !== sentPointId && !additions.some(point => point.id === latest) &&
+        !pointsWithCount.points.some(point => point.id === latest)) return;
 
     this.lastRefreshedPointId = sentPointId;
     // A write can finish after the server took this snapshot.
