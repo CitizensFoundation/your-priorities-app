@@ -296,6 +296,47 @@ describe("Structured idea responses", () => {
     });
   }
 
+  for (const nextSegment of ["South", "North"]) {
+    it(`requires a new registration choice when another group uses the ${nextSegment} segment`, async () => {
+      const group = (id: number, segmentName: string) => {
+        const data = YpTestHelpers.getGroup();
+        data.id = id;
+        data.configuration.registrationQuestionsJson = [
+          { type: "segment", text: segmentName, segmentName },
+          { uniqueId: "street", type: "textField", text: "Street", segmentName, required: true },
+        ];
+        return data;
+      };
+      const form = await fixture<YpRegistrationQuestions>(html`
+        <yp-registration-questions .group=${group(1, "North")}></yp-registration-questions>`);
+      await form.updateComplete;
+      const radio = () => form.$$("#segmentRadio_0") as HTMLInputElement;
+      const field = () => form.$$("#structuredQuestionContainer_0") as YpStructuredQuestionEdit;
+      const choose = async () => {
+        radio().checked = true;
+        radio().dispatchEvent(new Event("change"));
+        await form.updateComplete;
+        await field().updateComplete;
+      };
+      await choose();
+      const previous = field();
+      previous.setAnswer("First street");
+      expect(form.validate()).to.equal(true);
+      form.group = group(2, nextSegment);
+      await form.updateComplete;
+      expect(form.validate()).to.equal(false);
+      expect(form.selectedSegment).to.equal(undefined);
+      expect(radio().checked).to.equal(false);
+      expect(form.getAnswers()).to.eql([]);
+      await choose();
+      expect(field()).not.to.equal(previous);
+      expect(form.validate()).to.equal(false);
+      field().setAnswer("Second street");
+      expect(form.validate()).to.equal(true);
+      expect(form.getAnswers()).to.eql([{ Street: "Second street" }]);
+    });
+  }
+
   it("restores repeated registration labels in order and leaves unmatched questions empty", async () => {
     const group = YpTestHelpers.getGroup();
     group.configuration.registrationQuestionsJson = [
@@ -311,6 +352,35 @@ describe("Structured idea responses", () => {
     await Promise.all(fields.map(field => field.updateComplete));
     expect(fields.map(field => field.getAnswer()?.value)).to.eql(["First", "South", "Second", ""]);
     expect(saved).to.eql([{ Street: "First" }, { District: "South" }, { Street: "Second" }]);
+  });
+
+  it("keeps the live answer for a refreshed group and isolates identical fields across groups", async () => {
+    const group = YpTestHelpers.getGroup();
+    group.configuration.registrationQuestionsJson = [
+      { uniqueId: "street", type: "textField", text: "Street", required: true },
+    ];
+    const form = await fixture<YpRegistrationQuestions>(html`
+      <yp-registration-questions .group=${group} .structuredAnswers=${[{ Street: "Saved" }]}>
+      </yp-registration-questions>`);
+    const field = () => form.$$("#structuredQuestionContainer_0") as YpStructuredQuestionEdit;
+    const original = field();
+    expect(form.getAnswers()).to.eql([{ Street: "Saved" }]);
+    original.setAnswer("Edited");
+    form.group = { ...group };
+    await form.updateComplete;
+    await field().updateComplete;
+    expect(field()).to.equal(original);
+    expect(form.getAnswers()).to.eql([{ Street: "Edited" }]);
+    form.group = { ...group, id: 2 };
+    await form.updateComplete;
+    await field().updateComplete;
+    expect(field()).not.to.equal(original);
+    expect(form.validate()).to.equal(false);
+    form.group = { ...group, id: 3 };
+    form.structuredAnswers = [{ Street: "Another street" }];
+    await form.updateComplete;
+    await field().updateComplete;
+    expect(form.getAnswers()).to.eql([{ Street: "Another street" }]);
   });
 
   it("cancels registration translations on group changes and resets the original questions", async () => {

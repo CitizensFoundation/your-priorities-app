@@ -26,7 +26,15 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
   protected override willUpdate(changes: Map<PropertyKey, unknown>) {
     super.willUpdate(changes);
-    if (changes.has("group") || changes.has("structuredAnswers") || changes.has("selectedSegment")) {
+    const previous = changes.get("group") as YpGroupData | undefined;
+    const changedGroup = changes.has("group") && previous?.id !== this.group?.id;
+    if (changedGroup) {
+      this.selectedSegment = undefined;
+      this.translatedQuestions = undefined;
+      // Labels and question IDs can repeat in the next group's form.
+      if (previous && !changes.has("structuredAnswers")) this.structuredAnswers = undefined;
+    }
+    if (changedGroup || changes.has("structuredAnswers") || changes.has("selectedSegment")) {
       // Registration records use labels, so each occurrence can fill only one field.
       const byLabel = new Map<string, string[]>();
       for (const entry of this.structuredAnswers ?? []) {
@@ -53,8 +61,14 @@ export class YpRegistrationQuestions extends YpBaseElement {
   @property({ type: String })
   selectedSegment: string | undefined;
 
-  @property({ type: Array })
-  segments: Array<YpStructuredQuestionData> | undefined;
+  get segments() {
+    const segments = this.structuredQuestions?.filter(question => YpSurveyHelpers.questionType(question) === "segment");
+    return segments?.length ? segments : undefined;
+  }
+
+  private segmentValue(segment: YpStructuredQuestionData) {
+    return segment.segmentName ?? segment.originalText ?? segment.text;
+  }
 
   liveQuestionIds: Array<number> = [];
 
@@ -193,18 +207,20 @@ export class YpRegistrationQuestions extends YpBaseElement {
   }
 
   override render() {
+    const segments = this.segments;
+    const questions = this.filteredQuestions;
     return this.group
-      ? html` ${
-          this.segments
+      ? keyed(this.group.id, html` ${
+          segments
             ? html`
                 <div class="segmentQuestionIntro">${this.t("choose")}</div>
 
-                ${this.segments.map((radioButton, buttonIndex) => {
+                ${segments.map((radioButton, buttonIndex) => {
                   return html`
                     <label>
                       <md-radio
                         @change="${this._radioChanged}"
-                        .value=${radioButton.segmentName ?? radioButton.originalText ?? radioButton.text}
+                        .value=${this.segmentValue(radioButton)}
                         id="segmentRadio_${buttonIndex}"
                         name="registration-segment"
                       >
@@ -217,9 +233,9 @@ export class YpRegistrationQuestions extends YpBaseElement {
             : nothing
         }
         ${
-          this.filteredQuestions
+          questions
             ? keyed(this.selectedSegment, html`<div id="surveyContainer" class="layout vertical center-center">
-                ${this.filteredQuestions.map((question, index) => {
+                ${questions.map((question, index) => {
                   return html`
                     <yp-structured-question-edit
                       .index="${index}"
@@ -234,7 +250,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
                 })}
               </div>`)
             : nothing
-        }</div>`
+        }`)
       : nothing;
   }
 
@@ -251,22 +267,12 @@ export class YpRegistrationQuestions extends YpBaseElement {
   }
 
   get filteredQuestions() {
-    if (this.structuredQuestions) {
-      const filteredQuestions: Array<YpStructuredQuestionData> = [];
-      this.structuredQuestions.forEach((question) => {
-        if (
-          !this.segments ||
-          (this.selectedSegment &&
-            YpSurveyHelpers.questionType(question) !== "segment" &&
-            question.segmentName === this.selectedSegment)
-        ) {
-          filteredQuestions.push(question);
-        }
-      });
-      return filteredQuestions;
-    } else {
-      return null;
-    }
+    const questions = this.structuredQuestions;
+    if (!questions) return null;
+    if (!this.segments) return questions;
+    if (!this.selectedSegment) return [];
+    return questions.filter(question =>
+      YpSurveyHelpers.questionType(question) !== "segment" && question.segmentName === this.selectedSegment);
   }
 
   _autoTranslateEvent(event: CustomEvent) {
@@ -325,48 +331,17 @@ export class YpRegistrationQuestions extends YpBaseElement {
   }
 
   _setupQuestions() {
-    if (this.filteredQuestions) {
-      const liveQuestionIds: Array<number> = [];
-      const liveUniqueIds: Array<string> = [];
-      const liveUniqueIdsAll: Array<any> = [];
-      const uniqueIdsToElementIndexes: Record<string, number> = {};
-      this.filteredQuestions.forEach((question, index) => {
-        if (YpSurveyHelpers.isAnswerQuestion(question)) {
-          if (
-            !this.segments ||
-            (this.selectedSegment &&
-              question.segmentName === this.selectedSegment)
-          ) {
-            liveQuestionIds.push(index);
-            uniqueIdsToElementIndexes[question.uniqueId!] = index;
-            liveUniqueIds.push(question.uniqueId!);
-            liveUniqueIdsAll.push({
-              uniqueId: question.uniqueId,
-              atIndex: index,
-            });
-          }
-        }
-      });
-      this.liveQuestionIds = liveQuestionIds;
-      this.liveUniqueIds = liveUniqueIds;
-      this.liveUniqueIdsAll = liveUniqueIdsAll;
-      this.uniqueIdsToElementIndexes = uniqueIdsToElementIndexes;
-    }
-  }
-
-  _checkForSegments() {
-    if (this.structuredQuestions) {
-      const segments: Array<YpStructuredQuestionData> = [];
-      this.structuredQuestions.forEach((question, index) => {
-        if (YpSurveyHelpers.questionType(question) === "segment") {
-          segments.push(question);
-        }
-      });
-
-      this.segments = segments.length ? segments : undefined;
-    } else {
-      this.segments = undefined;
-    }
+    this.liveQuestionIds = [];
+    this.liveUniqueIds = [];
+    this.liveUniqueIdsAll = [];
+    this.uniqueIdsToElementIndexes = {};
+    this.filteredQuestions?.forEach((question, index) => {
+      if (!YpSurveyHelpers.isAnswerQuestion(question)) return;
+      this.liveQuestionIds.push(index);
+      this.uniqueIdsToElementIndexes[question.uniqueId!] = index;
+      this.liveUniqueIds.push(question.uniqueId!);
+      this.liveUniqueIdsAll.push({ uniqueId: question.uniqueId!, atIndex: index });
+    });
   }
 
   getAnswers() {
@@ -393,6 +368,9 @@ export class YpRegistrationQuestions extends YpBaseElement {
   }
 
   validate() {
+    const segments = this.segments;
+    if (segments && (!this.selectedSegment ||
+        !segments.some(segment => this.segmentValue(segment) === this.selectedSegment))) return false;
     let valid = true;
     let hasFoundOne = false;
     this.liveQuestionIds.forEach((liveIndex) => {
@@ -411,9 +389,6 @@ export class YpRegistrationQuestions extends YpBaseElement {
       questionElement.requestUpdate();
     });
 
-    if (this.segments && !this.selectedSegment) {
-      valid = false;
-    }
     return valid;
   }
 
@@ -422,16 +397,15 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
     if (
       changedProperties.has("group") ||
+      changedProperties.has("selectedSegment") ||
       changedProperties.has("translatedQuestions")
     ) {
-      this._checkForSegments();
       this._setupQuestions();
     }
   }
 
   _radioChanged(event: CustomEvent) {
     this.selectedSegment = (event.currentTarget as HTMLInputElement).value;
-    this._setupQuestions();
     setTimeout(() => {
       this.fire("questions-changed");
     });
