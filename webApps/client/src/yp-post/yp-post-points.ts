@@ -599,7 +599,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 .buttonText="${uploadAudioPointHeader}"
                 method="POST"
                 @success=${(event: CustomEvent) => this.setComposerUpload(type, "audio", event.detail.audioId)}
-                @file-upload-starting=${() => { this[`audioUploadStarted${type}`] = true; }}
+                @file-upload-starting=${() => this.startComposerUpload(type, "audio")}
                 @file-upload-complete=${() => { this[`audioUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
@@ -648,7 +648,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 .buttonText="${uploadVideoHeader}"
                 @success=${(event: CustomEvent) => this.setComposerUpload(type, "video", event.detail.videoId)}
                 @error="${(event: CustomEvent) => this._videoUploadError(event, type)}"
-                @file-upload-starting=${() => { this[`videoUploadStarted${type}`] = true; }}
+                @file-upload-starting=${() => this.startComposerUpload(type, "video")}
                 @file-upload-complete=${() => { this[`videoUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
@@ -1085,6 +1085,13 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   _openLogin() {
     this.fire("yp-open-login");
+  }
+
+  private startComposerUpload(type: PointComposer, kind: "audio" | "video") {
+    // The composer can retain an ID across a layout change even though
+    // the newly mounted uploader has no record of the previous file.
+    this.setComposerUpload(type, kind, null);
+    this[`${kind}UploadStarted${type}`] = true;
   }
 
   private setComposerUpload(type: PointComposer, kind: "audio" | "video", id: number | null) {

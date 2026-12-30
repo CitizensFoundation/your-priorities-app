@@ -319,6 +319,42 @@ describe("independent argument composers", () => {
     });
   }
 
+  for (const kind of ["audio", "video"] as const) {
+    it(`invalidates the retained ${kind} ID when replacing a recording after a layout change`, async () => {
+      const el = await debate();
+      const first = attach(el, "Up", kind, 37);
+      attach(el, "Down", "audio", 42);
+      const selection = () => kind === "audio" ? el.uploadedAudioUpId : el.uploadedVideoUpId;
+      el.wide = false;
+      await el.updateComplete;
+      el.wide = true;
+      await el.updateComplete;
+      const uploader = el.$$("#" + kind + "FileUploadUp") as YpFileUpload;
+      expect(uploader).not.to.equal(first);
+      expect(uploader.files).to.be.empty;
+      uploader._fileChange({ target: { files: [] } });
+      expect(selection()).to.equal(37);
+      const file = new File(["replacement"], "new.mp4", { type: kind + "/mp4" }) as YpUploadFileData;
+      let finish!: (value: Response) => void;
+      window.fetch = () => new Promise(resolve => { finish = resolve; });
+      uploader.addEventListener("error", event => event.stopPropagation());
+      if (kind === "audio") uploader._dataFromMediaRecorder(file);
+      else uploader._fileChange({ target: { files: [file] } });
+      try {
+        expect(selection()).to.equal(undefined);
+        expect(el[`${kind}UploadStartedUp`]).to.equal(true);
+      } finally {
+        finish(Response.json({}));
+      }
+      await waitUntil(() => file.error);
+      await el.updateComplete;
+      expect(selection()).to.equal(undefined);
+      expect(el.uploadedAudioDownId).to.equal(42);
+      expect(el[`${kind}UploadStartedUp`]).to.equal(false);
+      expect((el.$$(".submitButton[is-up]") as HTMLButtonElement).disabled).to.equal(true);
+    });
+  }
+
   it("only releases submitted media, including on mobile", async () => {
     const el = await debate();
     attach(el, "Up", "audio", 20);
