@@ -81,6 +81,8 @@ interface Session {
   active: boolean;
   /** The logical turn still owns the session, but has no steerable worker. */
   retryPending?: boolean;
+  /** Another worker can occupy the primary thread while turnId targets the retry source. */
+  blockingTurnId?: string;
   /** Cancelled retry sources can still send events after the interrupt acknowledgement. */
   retiredTurnIds?: string[];
   status: "starting" | "ready" | "closed" | "error";
@@ -1306,6 +1308,7 @@ export class WorkflowService {
           ].slice(-128);
         }
         session.retryPending = false;
+        delete session.blockingTurnId;
         session.active = codexTurnId !== null;
         session.turnId = codexTurnId ?? undefined;
         await tx.put("session", session.id, session);
@@ -1347,20 +1350,24 @@ export class WorkflowService {
       ) {
         return;
       }
-      // A retired attempt can finish after its replacement has started, even
-      // if the completion arrives with a newer event sequence number.
-      if (
-        event.eventType === "turn.completed" &&
-        !detached &&
-        session.turnId &&
-        event.codexTurnId &&
-        session.turnId !== event.codexTurnId
-      ) {
-        return;
-      }
       if (inOrder) {
         session.streamId = event.vmEventStreamId ?? undefined;
         session.sourceSeq = event.seq;
+      }
+      // Only the source can resolve a pending retry. A rejected turn/start
+      // has no source ID, so no physical completion can resolve it.
+      if (
+        event.eventType === "turn.completed" &&
+        !detached &&
+        (session.retryPending
+          ? !session.turnId || session.turnId !== event.codexTurnId
+          : session.turnId && event.codexTurnId && session.turnId !== event.codexTurnId)
+      ) {
+        if (inOrder && event.codexTurnId && event.codexTurnId === session.blockingTurnId) {
+          delete session.blockingTurnId;
+          await tx.put("session", session.id, session);
+        }
+        return;
       }
       if (inOrder && !detached && primaryThread) {
         if (
@@ -1378,17 +1385,10 @@ export class WorkflowService {
             (!pending.params?.threadId || pending.params.threadId === session.threadId);
           session.retryPending = !!blocking;
           session.active = true;
-          session.turnId = blocking
-            ? pending.turnId ?? session.turnId
-            : event.codexTurnId ?? undefined;
-        } else if (
-          event.eventType === "turn.completed" &&
-          event.payload.recoveredFromHistory === true &&
-          typeof event.payload.activeTurnId === "string" && event.payload.activeTurnId
-        ) {
-          session.retryPending = false;
-          session.active = true;
-          session.turnId = event.payload.activeTurnId;
+          session.turnId = blocking ? pending.turnId : event.codexTurnId ?? undefined;
+          session.blockingTurnId = blocking && event.codexTurnId !== session.turnId
+            ? event.codexTurnId ?? undefined
+            : undefined;
         } else if (
           event.eventType === "turn.completed" ||
           event.eventType === "thread.closed" ||
@@ -1397,7 +1397,21 @@ export class WorkflowService {
         ) {
           session.retryPending = codexSessionEventWillRetry(event.payload);
           session.active = session.retryPending;
+          if (event.eventType === "thread.closed") delete session.blockingTurnId;
+          if (session.retryPending && event.eventType === "turn.completed") {
+            session.turnId ??= event.codexTurnId ?? undefined;
+          }
           if (!session.retryPending) {
+            // A live or recovered success can leave another worker running.
+            // The VM can also explicitly confirm an idle thread with null.
+            const worker = event.payload.activeTurnId === undefined
+              ? session.blockingTurnId
+              : event.payload.activeTurnId;
+            if (event.eventType === "turn.completed" && typeof worker === "string" && worker) {
+              session.turnId = worker;
+              session.active = true;
+            }
+            delete session.blockingTurnId;
             if (event.eventType === "thread.closed") session.status = "closed";
             if (event.eventType === "session.error") session.status = "error";
           }
