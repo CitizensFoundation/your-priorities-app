@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countNewPoint, invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.cjs";
+import { countNewPoint, countPublishedPoints, invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.cjs";
+
+test("the live debate count includes exactly the two published sides of this post", async () => {
+  const db = { Point: { async count(options: unknown) {
+    assert.deepEqual(options, { where: { post_id: 43, status: "published", value: [1, -1] } });
+    return 102;
+  } } } as unknown as Parameters<typeof countPublishedPoints>[0];
+  assert.equal(await countPublishedPoints(db, 43), 102);
+});
 
 function pageCache() {
   const entries = new Map<string, string>();

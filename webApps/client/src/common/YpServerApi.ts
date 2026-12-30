@@ -391,8 +391,11 @@ export class YpServerApi extends YpServerApiBase {
     );
   }
 
-  public getPoints(postId: number) {
-    return this.fetchWrapper(this.baseUrlPath + `/posts/${postId}/points`);
+  public getPoints(postId: number, countOnly = false) {
+    const path = this.baseUrlPath + `/posts/${postId}/points`;
+    return countOnly
+      ? this.fetchWrapper(path + "?countOnly=true", { cache: "no-store", redirect: "error" }, false)
+      : this.fetchWrapper(path);
   }
 
   public getMorePoints(postId: number, offsetUp: number, offsetDown: number) {

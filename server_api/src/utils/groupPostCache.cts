@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type db from "../models/index.cjs";
 
 interface PageCache {
   readonly isReady: boolean;
@@ -22,6 +23,12 @@ export async function invalidateGroupPosts(cache: PageCache, groupId: GroupId) {
   // A completed write must not wait in Redis's offline queue for a reconnect.
   if (!cache.isReady) throw new Error("Group posts cache is disconnected");
   await cache.del(groupKey(groupId));
+}
+
+// A ranked page can omit a recently confirmed argument. Read the same
+// published sides as the page, without loading its rows or using a cached page.
+export function countPublishedPoints(models: Pick<typeof db, "Point">, postId: number) {
+  return models.Point.count({ where: { post_id: postId, status: "published", value: [1, -1] } });
 }
 
 // The point is already saved. Finish its count and invalidate every page

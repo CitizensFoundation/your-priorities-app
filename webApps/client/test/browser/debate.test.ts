@@ -1,6 +1,7 @@
 import { expect, fixture, fixtureCleanup, html, waitUntil } from "@open-wc/testing/pure";
 import { YpTestHelpers } from "../../src/common/test/setup-app.js";
 import { YpOffline } from "../../src/yp-app/YpOffline.js";
+import { YpServerApi } from "../../src/common/YpServerApi.js";
 import type { YpFileUpload } from "../../src/yp-file-upload/yp-file-upload.js";
 import type { YpPoint } from "../../src/yp-point/yp-point.js";
 import type { YpPostActions } from "../../src/yp-post/yp-post-actions.js";
@@ -624,10 +625,12 @@ describe("reviewing a queued argument on the open post", () => {
   });
 
   it("keeps the full debate count when only one page was loaded on mobile", async () => {
-    window.serverApi.getPoints = async () => ({ points: [newPoint(13)], count: 8 });
+    window.serverApi.getPoints = async (_id, countOnly) => countOnly
+      ? { count: 9 } : { points: [newPoint(13)], count: 8 };
     const el = await debate(false);
     const pending = await queuePoint(el, newPoint(14, 1));
     expect(await offline.send(pending)).to.equal("sent");
+    await waitUntil(() => el.totalCount === 9);
     expect(el.points?.map(p => p.id)).to.deep.equal([14, 13]);
     expect(el.totalCount).to.equal(9);
     expect(el.post.counter_points).to.equal(9);
@@ -717,19 +720,125 @@ describe("reviewing a queued argument on the open post", () => {
     expect(el.post.counter_points).to.equal(2);
   });
 
-  it("keeps the server count if the new argument ranks below the returned page", async () => {
-    window.serverApi.getPoints = async () => ({ points: [newPoint(11)], count: 120 });
+  for (const alreadyCounted of [true, false]) {
+    it(`reconciles an unseen confirmation against the current ranked count (counted: ${alreadyCounted})`, async () => {
+      const ranked = Array.from({ length: 100 }, (_, i) => newPoint(1000 + i, 1));
+      const point = newPoint(1200, 1);
+      window.serverApi.getPoints = async () => ({ points: ranked, count: alreadyCounted ? 102 : 101 });
+      const el = await debate();
+      const draft = el.$$("#up_point") as HTMLInputElement;
+      draft.value = "Keep typing";
+      const counts: number[] = [];
+      el.addEventListener("yp-debate-info", event => counts.push((event as CustomEvent).detail.count));
+      const reads: unknown[] = [];
+      window.serverApi.getPoints = async (id, countOnly) => {
+        reads.push([id, countOnly]);
+        return { count: 102 };
+      };
+      offline.confirmPoint(1, point);
+      await waitUntil(() => counts.length === 1);
+      expect(el.totalCount).to.equal(102);
+      expect(el.post.counter_points).to.equal(102);
+      expect(counts).not.to.include(103);
+      expect(el.storedPoints?.filter(p => p.id === point.id)).to.have.length(1);
+      expect(draft.value).to.equal("Keep typing");
+      offline.confirmPoint(1, point);
+      expect(reads).to.eql([[1, true]]);
+    });
+  }
+
+  it("retries a failed ranked count on reconnect without resending or duplicating the argument", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint(110)], count: 101 });
     const el = await debate();
-    const pending = await queuePoint(el, newPoint());
-    let finish!: (value: YpGetPointsResponse) => void;
-    window.serverApi.getPoints = async () => new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
-    const read = el._getPoints();
-    expect(await offline.send(pending)).to.equal("sent");
-    finish({ points: [newPoint(11)], count: 121 });
-    await read;
-    expect(el.storedPoints?.map(p => p.id)).to.deep.equal([15, 11]);
-    expect(el.post.counter_points).to.equal(121);
+    const parent = el.parentElement!;
+    const refresh = window.appGlobals.groupNeedsRefresh;
+    const counts: number[] = [];
+    el.addEventListener("yp-debate-info", event => counts.push((event as CustomEvent).detail.count));
+    let requests = 0;
+    window.serverApi.getPoints = async (_id, countOnly) => {
+      expect(countOnly).to.equal(true);
+      return ++requests === 1 ? null : { count: 102 };
+    };
+    try {
+      window.appGlobals.groupNeedsRefresh = false;
+      offline.confirmPoint(1, newPoint(111));
+      await waitUntil(() => window.appGlobals.groupNeedsRefresh);
+      expect(counts).to.be.empty;
+      el.remove();
+      parent.append(el);
+      await waitUntil(() => el.totalCount === 102);
+      expect(counts).to.eql([102]);
+      expect(el.storedPoints?.map(p => p.id)).to.eql([111, 110]);
+      el.remove();
+      parent.append(el);
+      expect(requests).to.equal(2);
+    } finally {
+      window.appGlobals.groupNeedsRefresh = refresh;
+    }
   });
+
+  it("ignores a delayed count after a newer confirmation or a missed event in a cached debate", async () => {
+    window.serverApi.getPoints = async () => ({ points: [newPoint(710)], count: 101 });
+    const el = await debate();
+    const parent = el.parentElement!;
+    const requests: { url: string; cache?: RequestCache; reply: (value: Response) => void }[] = [];
+    const api = new YpServerApi();
+    window.serverApi.getPoints = api.getPoints.bind(api);
+    window.fetch = (url, options) => new Promise(resolve => {
+      requests.push({ url: String(url), cache: options?.cache, reply: resolve });
+    });
+    const counts: number[] = [];
+    const listener = (event: Event) => counts.push((event as CustomEvent).detail.count);
+    document.addEventListener("yp-debate-info", listener);
+    try {
+      offline.confirmPoint(1, newPoint(711));
+      offline.confirmPoint(1, newPoint(712));
+      expect(requests.map(({ url, cache }) => [url, cache])).to.eql([
+        ["/api/posts/1/points?countOnly=true", "no-store"], ["/api/posts/1/points?countOnly=true", "no-store"],
+      ]);
+      expect(counts).to.be.empty;
+      requests[1].reply(Response.json({ count: 103 }));
+      await waitUntil(() => el.totalCount === 103);
+      requests[0].reply(Response.json({ count: 102 }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(counts).to.eql([103]);
+      offline.confirmPoint(1, newPoint(713));
+      el.remove();
+      offline.confirmPoint(1, newPoint(714));
+      requests[2].reply(Response.json({ count: 104 }));
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(counts).to.eql([103]);
+      parent.append(el);
+      await waitUntil(() => requests.length === 4);
+      expect(requests[3].url).to.equal("/api/posts/1/points");
+      requests[3].reply(Response.json({ points: [newPoint(714)], count: 105 }));
+      await waitUntil(() => el.totalCount === 105);
+      expect(counts).to.eql([103, 105]);
+    } finally {
+      document.removeEventListener("yp-debate-info", listener);
+    }
+  });
+
+  for (const snapshotCount of [120, 121]) {
+    it(`publishes only the reconciled count when a ranked snapshot with ${snapshotCount} arguments misses the confirmation`, async () => {
+      window.serverApi.getPoints = async () => ({ points: [newPoint(11)], count: 120 });
+      const el = await debate();
+      const pending = await queuePoint(el, newPoint());
+      const counts: number[] = [];
+      el.addEventListener("yp-debate-info", event => counts.push((event as CustomEvent).detail.count));
+      let finish!: (value: YpGetPointsResponse) => void;
+      window.serverApi.getPoints = async (_id, countOnly) => countOnly
+        ? { count: 121 } : new Promise<YpGetPointsResponse>(resolve => { finish = resolve; });
+      const read = el._getPoints();
+      expect(await offline.send(pending)).to.equal("sent");
+      finish({ points: [newPoint(11)], count: snapshotCount });
+      await read;
+      await waitUntil(() => counts.includes(121));
+      expect(counts).to.eql([121]);
+      expect(el.storedPoints?.map(p => p.id)).to.deep.equal([15, 11]);
+      expect(el.post.counter_points).to.equal(121);
+    });
+  }
 
   it("refreshes the ranked page when newer points include an already-counted argument", async () => {
     const ranked = Array.from({ length: 100 }, (_, index) => ({

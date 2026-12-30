@@ -7,7 +7,7 @@ const {
   saveIdeaWithAuthorVote,
   savePostEndorsement,
 } = require("../utils/savePostContribution.cjs");
-const { invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
+const { countPublishedPoints, invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -1478,6 +1478,11 @@ const shouldDisablePointRedisCache = (req, done) => {
 };
 
 router.get("/:id/points", auth.can("view post"), function (req, res) {
+  if (req.query.countOnly === "true") {
+    return countPublishedPoints(models, Number(req.params.id))
+      .then((count) => res.send({ count }))
+      .catch((error) => sendPostOrError(res, null, "viewPoints", req.user, error));
+  }
   const redisKey =
     "cache:post_points:" +
     req.params.id +

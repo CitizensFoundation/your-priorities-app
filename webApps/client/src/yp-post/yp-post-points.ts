@@ -161,6 +161,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   noMorePoints = false;
 
   private pointRequestSerial = 0;
+  // A symbol identifies the current read. A failed read is retried on
+  // reconnect, without replaying the confirmed submission or replacing drafts.
+  private countRequest?: symbol | "retry";
   private detachedCounterPost?: YpPostData;
   private lastRefreshedPointId?: number;
   private changesWhileLoading?: {
@@ -1155,7 +1158,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (this.hasUpdated && sentPointId && !this.loadedPointIds[sentPointId] &&
         sentPointId !== this.lastRefreshedPointId) {
       if (sentPointId !== this.changesWhileLoading?.sentPointId) void this._getPoints();
-    } else if (this.detachedCounterPost && this.detachedCounterPost === this.post) {
+    } else if (this.countRequest === "retry" && !this.changesWhileLoading) {
+      void this.refreshRankedCount();
+    } else if (!this.countRequest && this.detachedCounterPost && this.detachedCounterPost === this.post) {
       // Only republish a cached count if no later confirmation was missed.
       this._processStoredPoints();
       this._updateCounterInfo();
@@ -1406,15 +1411,19 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       }
     }
 
-    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId ||
-        !Array.isArray(pointsWithCount?.points)) return;
+    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId) return;
 
     // A cached debate can miss the event entirely. Do not let its older
     // read overwrite a live debate's count. Reconnect will fetch a new page.
     const latest = this.lastSentPointId;
-    if (latest && latest !== sentPointId && !additions.some(point => point.id === latest) &&
-        !pointsWithCount.points.some(point => point.id === latest)) return;
+    const missed = latest && latest !== sentPointId && !additions.some(point => point.id === latest);
+    if (!Array.isArray(pointsWithCount?.points)) {
+      if (!missed && (additions.length || this.countRequest === "retry")) void this.refreshRankedCount();
+      return;
+    }
+    if (missed && !pointsWithCount.points.some(point => point.id === latest)) return;
 
+    this.countRequest = undefined;
     this.lastRefreshedPointId = sentPointId;
     // A write can finish after the server took this snapshot.
     const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
@@ -1424,9 +1433,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points])
       .map(point => replacements.get(point.id) ?? point);
     // A ranked page can omit the confirmed point even when its count includes it.
-    this.totalCount = missing.length
-      ? Math.max(pointsWithCount.count, this.storedPoints.length, this.totalCount ?? 0)
-      : pointsWithCount.count;
+    const needsCount = missing.length > 0 && pointsWithCount.count > pointsWithCount.points.length;
+    if (!needsCount) this.totalCount = Math.max(pointsWithCount.count, this.storedPoints.length);
     this.storedUpPointsCount = 0;
     this.storedDownPointsCount = 0;
     for (const point of this.storedPoints) {
@@ -1436,13 +1444,15 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
     this._processStoredPoints();
     this.removeElementsByClass(this, "inserted-outside-list");
-    this._updateCounterInfo();
+    if (needsCount) void this.refreshRankedCount();
+    else this._updateCounterInfo();
     this._scrollPointIntoView();
     this._checkForMultipleLanguages();
   }
 
   _postChanged() {
     this.pointRequestSerial += 1;
+    this.countRequest = undefined;
     this.lastRefreshedPointId = undefined;
     this.changesWhileLoading = undefined;
     this.fetchActive = false;
@@ -1709,19 +1719,45 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     });
   }
 
+  private async refreshRankedCount() {
+    // A newer insertion or full page supersedes this read. A detached
+    // instance can also miss a confirmation received by another composer.
+    const token = this.countRequest = Symbol();
+    const sent = this.lastSentPointId;
+    const post = this.post;
+    const result = await window.serverApi.getPoints(post.id, true).catch(() => undefined);
+    if (this.countRequest !== token || this.post !== post) return;
+    this.countRequest = undefined;
+    const latest = this.lastSentPointId;
+    if (latest && latest !== sent && !this.loadedPointIds[latest]) return;
+    if (!Number.isSafeInteger(result?.count) || result.count < (this.storedPoints?.length ?? 0)) {
+      this.countRequest = "retry";
+      window.appGlobals.groupNeedsRefresh = true;
+      return;
+    }
+    this.totalCount = result.count;
+    this._updateCounterInfo();
+  }
+
   async _insertNewPoint(point: YpPointData, scroll = true) {
     if (this.loadedPointIds[point.id]) return;
+    // A detached composer may already have updated the shared post while
+    // this replacement debate was still loading its initial snapshot.
+    const previous = this.totalCount ?? this.changesWhileLoading?.initialCount ?? this.post.counter_points ?? 0;
+    const incomplete = !!this.countRequest || (this.storedPoints?.length ?? 0) < previous;
     this._preProcessPoints([point]);
     this.loadedPointIds[point.id] = true;
     this.changesWhileLoading?.added.unshift(point);
     this.storedPoints = [point, ...(this.storedPoints ?? [])];
     if (point.value > 0) this.storedUpPointsCount++;
     else this.storedDownPointsCount++;
-    // A detached composer may already have updated the shared post object
-    // while this replacement debate was still loading its initial snapshot.
-    this.totalCount = (this.totalCount ?? this.changesWhileLoading?.initialCount ?? this.post.counter_points ?? 0) + 1;
+    // An unseen ID on a partial page can already be included in its total.
+    // Show the confirmed point immediately, but never publish a guessed count.
+    if (!incomplete) this.totalCount = previous + 1;
     this._processStoredPoints();
-    this._updateCounterInfo();
+    if (!incomplete) this._updateCounterInfo();
+    else if (this.changesWhileLoading) this.countRequest = "retry";
+    else void this.refreshRankedCount();
 
     if (!scroll) return;
     const post = this.post;
