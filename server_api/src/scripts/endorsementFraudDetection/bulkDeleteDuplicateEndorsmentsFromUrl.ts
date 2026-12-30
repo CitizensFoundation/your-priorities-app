@@ -1,6 +1,6 @@
 import { parse } from "csv-parse/sync";
 import type { Database } from "../../models/types.js";
-import type { Endorsement } from "../../models/instances.js";
+import type { User } from "../../models/instances.js";
 import {
   type Args,
   integer,
@@ -8,8 +8,10 @@ import {
   CommandError,
   runCommand,
 } from "../command.js";
+import { withStableContent } from "../contentSelection.js";
 import { inputText } from "../csvInput.js";
 import { createdOrder } from "../reports/csv.js";
+import { inGroup } from "../reports/scope.js";
 import { buckets, duplicateKey, postScope } from "./grouping.js";
 
 function selection(text: string) {
@@ -33,7 +35,9 @@ function selection(text: string) {
   return selected;
 }
 
-function keeper(votes: Endorsement[]) {
+function keeper<
+  T extends { User?: Pick<User, "email" | "profile_data"> | null },
+>(votes: T[]) {
   // Prefer the earliest registered voter, or keep the latest anonymous vote.
   return (
     votes.find(
@@ -65,11 +69,32 @@ export async function bulkDeleteDuplicateEndorsmentsFromUrl(
     throw new CommandError("Use --allow-singles to remove single votes");
   const selected = selection(await inputText(source));
   if (!selected.size) return 0;
-  const { refreshPost, refreshCommunity } =
-    await import("../../utils/contentCounters.js");
-  return db.sequelize.transaction(async (transaction) => {
+  const postIds = [
+    ...new Set(
+      Array.from(selected.values(), (row) => positiveInt(row[9], "post ID")),
+    ),
+  ];
+  const {
+    refreshPost,
+    lockRecountGroups,
+    verifyRecountGroups,
+    refreshCommunityGroups,
+  } = await import("../../utils/contentCounters.js");
+  return withStableContent(db, async (transaction) => {
+    // Match the HTTP voting order. Only lock parents in the requested
+    // community, then recheck every CSV detail against the locked votes.
+    const parents = await db.Post.findAll({
+      attributes: ["id", "group_id"],
+      where: { id: postIds },
+      include: [inGroup(db, { communityId })],
+      order: [["id", "asc"]],
+      transaction,
+      lock: { level: transaction.LOCK.UPDATE, of: db.Post },
+    });
+    if (parents.length !== postIds.length)
+      throw new CommandError("Missing vote or vote outside selected community");
     const votes = await db.Endorsement.unscoped().findAll({
-      where: { id: [...selected.keys()] },
+      where: { id: [...selected.keys()], post_id: postIds },
       order: createdOrder,
       transaction,
       lock: { level: transaction.LOCK.UPDATE, of: db.Endorsement },
@@ -96,7 +121,7 @@ export async function bulkDeleteDuplicateEndorsmentsFromUrl(
         throw new CommandError("Stale or mismatched endorsement details");
       }
     }
-    const remove: Endorsement[] = [];
+    const remove: typeof votes = [];
     // Group before filtering previously processed rows. A retry with
     // --allow-singles must not classify the previous survivor as a single.
     for (const group of buckets(votes, duplicateKey)) {
@@ -106,13 +131,36 @@ export async function bulkDeleteDuplicateEndorsmentsFromUrl(
       for (const vote of active) if (vote !== retain) remove.push(vote);
     }
     if (!remove.length) return 0;
+    // The post locks pin group_id, but a group can still change community.
+    // Lock the owners together with the other groups we will recount.
+    const owners = new Set<number>();
+    for (const post of parents) {
+      if (!post.group_id) throw new CommandError("Missing vote group");
+      owners.add(post.group_id);
+    }
+    const ordinary = await lockRecountGroups(communityId, transaction, {
+      owners,
+      changed: new CommandError("Vote group changed community"),
+    });
+
+    const community = await db.Community.findByPk(communityId, {
+      attributes: ["id", "configuration"],
+      lock: transaction.LOCK.NO_KEY_UPDATE,
+      transaction,
+    });
+    if (!community) throw new CommandError("Community not found");
+    await verifyRecountGroups(communityId, ordinary, transaction);
+
     const [count] = await db.Endorsement.update(
       { deleted: true },
       { where: { id: remove.map((row) => row.id) }, transaction },
     );
     for (const id of new Set(remove.map((vote) => vote.post_id)))
       if (id !== null) await refreshPost(id, transaction);
-    await refreshCommunity(communityId, transaction);
+    await refreshCommunityGroups(
+      [{ community, groups: ordinary }],
+      transaction,
+    );
     return count;
   });
 }

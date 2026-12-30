@@ -10,6 +10,7 @@
     "test/backendBuild.test.ts",
     "test/backendCommands.test.ts",
     "test/backend.test.ts",
+    "test/modelTypes.ts",
     "test/backend.integration.ts",
     "test/isolated.ts",
     "test/aoi-analysis.test.ts",

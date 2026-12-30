@@ -1,3 +1,4 @@
+import { isNavigationStatus } from "../posts/navigation.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import _ from "lodash";
@@ -107,7 +108,7 @@ export class GroupCategoriesController {
 
   static readonly count: ApiHandler = async (req, res) => {
     const { tabName, id } = req.params;
-    if (!["open", "failed", "successful", "in_progress"].includes(tabName))
+    if (!isNavigationStatus(tabName))
       return sendGroupOrError(
         res,
         null,

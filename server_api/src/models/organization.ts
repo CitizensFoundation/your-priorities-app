@@ -106,10 +106,11 @@ export default function defineOrganization(
     direction,
     column,
     done,
+    transaction,
   ) {
     try {
-      if (direction === "up") await req.ypDomain.increment(column);
-      else await req.ypDomain.decrement(column);
+      const method = direction === "up" ? "increment" : "decrement";
+      await req.ypDomain[method](column, { transaction });
     } catch (error) {
       return done(error);
     }

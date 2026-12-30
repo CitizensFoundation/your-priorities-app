@@ -112,13 +112,7 @@ export class GroupDetailsController {
                 required: false,
                 as: "CategoryIconImages",
                 attributes: models.Image.defaultAttributesPublic,
-                order: [
-                  [
-                    { model: models.Image, as: "CategoryIconImages" },
-                    "updated_at",
-                    "asc",
-                  ],
-                ],
+                order: [["updated_at", "asc"]],
               },
             ],
           },

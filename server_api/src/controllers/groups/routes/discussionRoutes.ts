@@ -48,7 +48,7 @@ export function registerDiscussionRoutes(router: Router) {
   );
   router.put(
     "/:id/:groupId/mergeWithGroup",
-    auth.can("edit post"),
+    auth.can("edit group"),
     GroupCopyController.merge,
   );
 }

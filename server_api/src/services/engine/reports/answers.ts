@@ -13,12 +13,14 @@ function choiceCode(value: string, options?: Option[]) {
 }
 
 function format(
-  value: YpStructuredAnswer["value"] | null | undefined,
+  value: unknown,
   question: YpStructuredQuestionData,
   codes: boolean,
-) {
-  if (value == null) return "";
-  if (typeof value !== "string") return value;
+): YpStructuredAnswer["value"] {
+  // Stored JSON predates validation. ExcelJS treats objects as cell instructions.
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string") return "";
   if (!codes) return value.trim();
   switch (question.type) {
     case "radios":
@@ -42,7 +44,10 @@ export interface AnswerColumn {
   question?: YpStructuredQuestionData;
 }
 
-export function answerColumns(group: Group): AnswerColumn[] {
+export function answerColumns(
+  group: Pick<Group, "configuration">,
+): AnswerColumn[] {
+  const description = { key: "description", header: "Description", label: "" };
   const { structuredQuestions, structuredQuestionsJson } =
     group.configuration ?? {};
   if (Array.isArray(structuredQuestionsJson)) {
@@ -54,7 +59,7 @@ export function answerColumns(group: Group): AnswerColumn[] {
         label: question.text,
         question,
       }));
-    if (columns.length) return columns;
+    return [description, ...columns];
   }
   if (typeof structuredQuestions === "string" && structuredQuestions) {
     return structuredQuestions
@@ -62,17 +67,17 @@ export function answerColumns(group: Group): AnswerColumn[] {
       .filter((_, i) => i % 2 === 0)
       .map((label, i) => ({ key: "answer_" + i, header: label, label }));
   }
-  return [{ key: "description", header: "Description", label: "" }];
+  return [description];
 }
 
 export function answers(
   columns: AnswerColumn[],
-  post: Post,
+  post: Pick<Post, "public_data">,
   description: string,
   useCodes = false,
 ) {
   const data = post.public_data;
-  const values = new Map<string, YpStructuredAnswer["value"]>();
+  const values = new Map<string, unknown>();
   if (Array.isArray(data?.structuredAnswersJson))
     for (const answer of data.structuredAnswersJson)
       if (answer?.uniqueId) values.set(answer.uniqueId, answer.value);
@@ -82,7 +87,7 @@ export function answers(
       : [];
   return columns.map(({ question, key }, index) => {
     if (key === "description") return description;
-    if (question?.uniqueId && values.size)
+    if (question?.uniqueId)
       return format(values.get(question.uniqueId), question, useCodes);
     return legacy[index]?.trim() ?? (index === 0 ? description : "");
   });

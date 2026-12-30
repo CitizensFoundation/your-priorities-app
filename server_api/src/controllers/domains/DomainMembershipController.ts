@@ -1,29 +1,35 @@
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
-import type { Domain, User } from "../../models/instances.js";
+import type { Domain } from "../../models/instances.js";
 
-import { membershipActions } from "../shared/MembershipActions.js";
+import {
+  membershipActions,
+  type MembershipCounter,
+} from "../shared/MembershipActions.js";
 
 const change = membershipActions("domainId", (id) =>
   models.Domain.findByPk(id),
 );
 export class DomainMembershipController {
-  static readonly removeAdmin = change("id", async (domain, user) => {
-    await domain.removeDomainAdmin(user);
+  static readonly removeAdmin = change("id", async (domain, userId) => {
+    await domain.removeDomainAdmin(userId);
   });
-  static readonly addAdmin = change("email", async (domain, user) => {
-    await domain.addDomainAdmin(user);
+  static readonly addAdmin = change("email", async (domain, userId) => {
+    await domain.addDomainAdmin(userId);
   });
-  private static async remove(domain: Domain, user: User) {
-    await domain.removeDomainUser(user);
+  private static async remove(
+    domain: Pick<Domain, "removeDomainUser"> & MembershipCounter,
+    userId: number,
+  ) {
+    await domain.removeDomainUser(userId);
     if ((domain.counter_users ?? 0) > 0)
       await domain.decrement("counter_users");
   }
   static readonly removeUser = change("id", DomainMembershipController.remove);
   static readonly removeWithContent = change(
     "id",
-    async (domain, user, req) => {
-      await domain.removeDomainUser(user);
+    async (domain, userId, req) => {
+      await domain.removeDomainUser(userId);
       queue.add(
         "process-deletion",
         {

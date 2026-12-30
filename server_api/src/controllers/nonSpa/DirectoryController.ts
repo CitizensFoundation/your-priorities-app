@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import type { Attributes } from "../../models/attributes.js";
 import { Op, type WhereOptions } from "sequelize";
 import type { YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
@@ -11,7 +12,7 @@ import {
   translatedDetails,
 } from "./page.js";
 
-export const publicGroups: WhereOptions = {
+export const publicGroups: WhereOptions<Attributes["Group"]> = {
   access: {
     [Op.in]: [
       models.Group.ACCESS_PUBLIC,

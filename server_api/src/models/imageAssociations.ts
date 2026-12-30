@@ -1,3 +1,4 @@
+import type { Alias } from "./joins.js";
 import type { Image } from "./instances.js";
 import type { DbId, Done } from "./methods.js";
 import type { Table } from "./types.js";
@@ -18,7 +19,10 @@ export function attachImage(
     );
 }
 
-export function lastImageUrl(images: Image[] | undefined, formatId: number) {
+export function lastImageUrl(
+  images: Pick<Image, "formats">[] | undefined,
+  formatId: number,
+) {
   const formats = images?.at(-1)?.formats;
   if (!formats) return "";
   const urls: string[] = JSON.parse(formats);
@@ -34,7 +38,7 @@ export async function hasRemainingCollectionAssociations(
     ([, association]) => association.associationType === "BelongsToMany",
   );
   const includes = associations.map(([associationName]) => ({
-    association: associationName,
+    association: associationName as Alias<Image>,
     required: false,
     through: { attributes: [] },
   }));
@@ -53,7 +57,7 @@ export async function hasRemainingCollectionAssociations(
   }
 
   return includes.some(({ association }) => {
-    const associatedRecords = Reflect.get(imageWithAssociations, association);
+    const associatedRecords = imageWithAssociations[association];
     return Array.isArray(associatedRecords) && associatedRecords.length > 0;
   });
 }

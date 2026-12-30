@@ -7,7 +7,12 @@ import { progress, type ReportBuilder } from "./commonUtils.js";
 import { sheet, workbook, spreadsheet, reportName } from "./workbook.js";
 import { registrationColumns, registrationAnswers } from "./registration.js";
 
-async function addMembers(book: ExcelJS.Workbook, owner: Community | Group) {
+async function addMembers(
+  book: ExcelJS.Workbook,
+  owner:
+    | Pick<Community, "id" | "name" | "configuration" | "getCommunityUsers">
+    | Pick<Group, "id" | "name" | "configuration" | "getGroupUsers">,
+) {
   const community = "getCommunityUsers" in owner;
   const registration = registrationColumns(
     owner.configuration?.registrationQuestionsJson,
@@ -36,10 +41,10 @@ async function addMembers(book: ExcelJS.Workbook, owner: Community | Group) {
         "name",
         "private_profile_data",
         "created_at",
-      ],
+      ] as const,
       joinTableAttributes: [],
       where: { id: { [Op.gt]: cursor } },
-      order: [["id", "ASC"]] as [string, "ASC"][],
+      order: [["id", "ASC"]] as const,
       limit,
     };
     const users = community

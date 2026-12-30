@@ -1,6 +1,7 @@
 import "./offline.js";
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { Op, Transaction } from "sequelize";
 import models from "../models/index.cjs";
 import { compress } from "../services/engine/moderation/fraud/compress.js";
 import { scanGroups } from "../services/engine/moderation/fraud/scoring.js";
@@ -200,8 +201,11 @@ test("rating fraud deletion preserves one row per custom rating dimension", () =
 });
 
 test("fraud deletion and audit log share one transaction", async (t) => {
-  const transaction = { id: "tx" };
-  type Options = { transaction: typeof transaction };
+  const transaction = { id: "tx", LOCK: Transaction.LOCK };
+  type Options = {
+    transaction: typeof transaction;
+    lock?: boolean | string | { level: string; of: unknown };
+  };
   type Audit = {
     deleteData: { idsToDelete: number[]; requestedIdsToDelete: number[] };
   };
@@ -235,16 +239,31 @@ test("fraud deletion and audit log share one transaction", async (t) => {
       };
     },
   );
+  t.mock.method(models.Endorsement, "findAll", async (options: Options) => {
+    record(options.lock ? "lock votes" : "locate votes", options);
+    if (options.lock)
+      assert.deepEqual(options.lock, {
+        level: Transaction.LOCK.UPDATE,
+        of: models.Endorsement,
+      });
+    return [1, 2].map((id) => ({
+      get: () =>
+        makeFraudItem({
+          id,
+          created_at: new Date(Date.UTC(2026, 0, id)),
+          Post: { id: 10, name: "Post", Group: { id: 7 } },
+        }),
+    }));
+  });
   t.mock.method(
-    models.Endorsement,
+    models.Post,
     "findAll",
-    async (options: Options & { lock: boolean }) => {
-      record("load votes", options);
-      assert.equal(options.lock, true);
-      return [1, 2].map((id) => ({
-        get: () =>
-          makeFraudItem({ id, created_at: new Date(Date.UTC(2026, 0, id)) }),
-      }));
+    async (options: Options & { order: unknown; where: object }) => {
+      record("lock posts", options);
+      assert.equal(options.lock, Transaction.LOCK.UPDATE);
+      assert.deepEqual(options.order, [["id", "asc"]]);
+      assert.deepEqual(options.where, { id: [10] });
+      return [{ id: 10 }];
     },
   );
   t.mock.method(models.User, "findAll", async (options: Options) => {
@@ -277,10 +296,14 @@ test("fraud deletion and audit log share one transaction", async (t) => {
   );
   t.mock.method(models.Community, "findOne", async (options: Options) => {
     record("load community", options);
+    assert.equal(options.lock, Transaction.LOCK.NO_KEY_UPDATE);
     return {
       data: {},
       async save(options: Options) {
         record("link audit", options);
+      },
+      async update(_values: object, options: Options) {
+        record("save counters", options);
       },
     };
   });
@@ -300,37 +323,47 @@ test("fraud deletion and audit log share one transaction", async (t) => {
     },
   );
   t.mock.method(
-    models.Community,
-    "findByPk",
-    async (_id: number, options: Options) => {
-      record("recount community", options);
-      return {
-        async update(_values: object, options: Options) {
-          record("save counters", options);
-        },
-      };
+    models.Group,
+    "findAll",
+    async (options: Options & { order: unknown }) => {
+      record("load groups", options);
+      assert.equal(options.lock, Transaction.LOCK.NO_KEY_UPDATE);
+      assert.deepEqual(options.order, [["id", "asc"]]);
+      // Historical posts can be attached to a folder. The folder must be
+      // locked for ownership, but its counters come from its children.
+      return [{ id: 7, is_group_folder: true }];
     },
   );
-  t.mock.method(models.Group, "findAll", async (options: Options) => {
-    record("load groups", options);
-    return [];
-  });
+  t.mock.method(
+    models.Group,
+    "count",
+    async (options: Options & { where: object }) => {
+      record("verify groups", options);
+      assert.deepEqual(options.where, {
+        community_id: 3,
+        is_group_folder: { [Op.not]: true },
+      });
+      return 0;
+    },
+  );
   await new FraudDelete(action).deleteItems();
   assert.deepEqual(calls, [
     "load job",
-    "load votes",
+    "locate votes",
+    "lock posts",
+    "lock votes",
     "load voters",
+    "load groups",
+    "load community",
+    "verify groups",
     "delete",
     "load admin",
     "write audit",
-    "load community",
     "link audit",
     "count votes",
     "count votes",
     "count points",
     "recount post",
-    "recount community",
-    "load groups",
     "save counters",
     "complete",
   ]);

@@ -5,6 +5,7 @@ import {
   positiveInt,
   runCommand,
 } from "../../scripts/command.js";
+import { withStableContent } from "../../scripts/contentSelection.js";
 import { inputRows } from "../../scripts/csvInput.js";
 const types = new Set([
   "communityName",
@@ -25,7 +26,7 @@ export async function replaceTranslationText(
   const { locale, sourceTexts } =
     await import("../models/translation/editor.js");
   const language = locale(localeName);
-  return db.sequelize.transaction(async (transaction) => {
+  return withStableContent(db, async (transaction) => {
     const { items } = await sourceTexts(
       { kind: "community", id },
       language,

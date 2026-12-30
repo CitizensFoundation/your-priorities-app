@@ -1,28 +1,113 @@
+import type { Transaction } from "sequelize";
+import { groupSubscriberIds } from "../../../authorization/subscribers.js";
+import type { AcActivity, Point } from "../../../models/instances.js";
+import { hiddenPointGroup } from "./deliveryFilter.js";
 import models from "../../../models/index.cjs";
-import type {
-  AcActivity,
-  AcNotification,
-  User,
-  Group,
-  Domain,
-  Community,
-} from "../../../models/instances.js";
 import type { EmailJob } from "../../workers/jobTypes.js";
 import type { DbId } from "../../../models/methods.js";
 
-export interface Delivery {
-  notification: AcNotification;
-  activity: AcActivity;
-  domain?: Domain | null;
-  community?: Community | null;
-  group?: Group | null;
-  user?: User | null;
+export type Delivery = Awaited<ReturnType<typeof loadDelivery>>;
+
+const domainFields = ["id", "name", "default_locale", "domain_name"] as const;
+const collection = ["id", "name", "default_locale", "hostname"] as const;
+const groupFields = {
+  attributes: ["id", "name", "access", "community_id"],
+  include: [
+    {
+      model: models.Community,
+      required: false,
+      attributes: [...collection, "access"],
+      include: [
+        { model: models.Domain, attributes: domainFields, required: false },
+      ],
+    },
+  ],
+} as const;
+
+type Discussion = { postId: number } | { groupId: number };
+type PointLocation = Pick<Point, "post_id" | "group_id">;
+
+// Some comments have only a point key. Standalone group news has no post.
+export function pointDiscussion(
+  point: PointLocation,
+  fallbackGroupId?: number | null,
+): Discussion | undefined {
+  if (point.post_id != null) return { postId: point.post_id };
+  const groupId = point.group_id ?? fallbackGroupId;
+  if (groupId != null) return { groupId };
 }
 
-const domainFields = ["id", "name", "default_locale", "domain_name"];
-const collection = ["id", "name", "default_locale", "hostname"];
+export function notificationTarget(
+  type: string,
+  activity: Pick<AcActivity, "post_id" | "group_id"> & {
+    Point?: PointLocation | null;
+  },
+): Discussion | undefined {
+  if (
+    type !== "notification.post.new" &&
+    type !== "notification.post.status.change" &&
+    !type.startsWith("notification.point.")
+  )
+    return;
+  if (activity.post_id != null) return { postId: activity.post_id };
+  if (activity.Point) return pointDiscussion(activity.Point, activity.group_id);
+}
 
-export async function loadDelivery(id: DbId): Promise<Delivery> {
+/** Creation events can predate collection keys, and a discussion can move
+ * between jobs. Resolve subscriptions, access and links from the same post. */
+export async function discussionAudience(
+  target: Discussion,
+  transaction?: Transaction,
+) {
+  const group =
+    "postId" in target
+      ? (
+          await models.Post.findByPk(target.postId, {
+            attributes: ["id"],
+            transaction,
+            include: [{ model: models.Group, required: true, ...groupFields }],
+          })
+        )?.Group
+      : await models.Group.findByPk(target.groupId, {
+          ...groupFields,
+          transaction,
+        });
+  if (!group) return;
+  const community = group.Community;
+  // Community and domain news share an unowned placeholder. Those stories
+  // keep their direct subscriptions and are excluded from group mail.
+  if (
+    !community &&
+    ("postId" in target ||
+      group.community_id != null ||
+      group.name !== hiddenPointGroup)
+  )
+    return;
+  return {
+    group,
+    community,
+    domain: community?.Domain,
+    subscriberIds: (ids: number[]) =>
+      community
+        ? groupSubscriberIds(models, group.id, community.id, ids, transaction)
+        : new Set(ids),
+  };
+}
+
+export async function recipientDiscussion(
+  target: Discussion,
+  userId?: number | null,
+) {
+  if (userId == null) return;
+  const audience = await discussionAudience(target);
+  if (
+    audience?.community &&
+    (await audience.subscriberIds([userId])).has(userId)
+  )
+    return audience;
+}
+
+export async function loadDelivery(id: DbId) {
   const notification = await models.AcNotification.findByPk(id, {
     include: [
       {
@@ -55,31 +140,18 @@ export async function loadDelivery(id: DbId): Promise<Delivery> {
               },
             ],
           },
-          {
-            model: models.Group,
-            attributes: ["id", "name"],
-            required: false,
-            include: [
-              {
-                model: models.Community,
-                attributes: collection,
-                required: false,
-                include: [
-                  {
-                    model: models.Domain,
-                    attributes: domainFields,
-                    required: false,
-                  },
-                ],
-              },
-            ],
-          },
+          { model: models.Group, required: false, ...groupFields },
           { model: models.Post.unscoped(), required: false },
           { model: models.PostStatusChange, required: false },
           {
             model: models.Point.unscoped(),
             required: false,
             include: [
+              {
+                model: models.Post,
+                attributes: ["id", "status", "deleted"],
+                required: false,
+              },
               {
                 model: models.Community,
                 attributes: ["id", "name"],
@@ -177,6 +249,7 @@ export function content({
       ? {
           id: point.id,
           content: point.content,
+          Post: point.Post ? { id: point.Post.id } : undefined,
           User: point.User,
           Community: point.Community,
           Group: point.Group,

@@ -115,7 +115,7 @@ export default function definePage(
   };
 
   Page.newPage = (_req, options, done) => {
-    Page.create(options).then(
+    Page.create({ title: {}, content: {}, ...options }).then(
       () => done(),
       (error) => done(error),
     );

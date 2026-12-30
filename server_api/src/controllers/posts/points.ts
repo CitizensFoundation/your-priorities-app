@@ -1,7 +1,8 @@
 import models from "../../models/index.cjs";
 import { Op } from "sequelize";
 import type { YpRequest } from "../../httpTypes.js";
-import type { Point } from "../../models/instances.js";
+import type { VideoOwner } from "../../models/contentVideos.js";
+import type { WithAuthor } from "../../models/organizationUsers.js";
 import { completed } from "../../utils/callback.js";
 
 function pointPage(id: string, value: number, offset: unknown) {
@@ -18,7 +19,9 @@ function pointPage(id: string, value: number, offset: unknown) {
   });
 }
 
-export async function attachPointMediaAndOrganizations(points: Point[]) {
+export async function attachPointMediaAndOrganizations(
+  points: (VideoOwner & WithAuthor)[],
+) {
   await Promise.all([
     completed((done) => models.Point.setVideosForPoints(points, done)),
     completed((done) =>

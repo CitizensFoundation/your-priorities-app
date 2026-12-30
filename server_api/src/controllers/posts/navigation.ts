@@ -1,3 +1,4 @@
+import type { ScopeName } from "../../models/scopes.js";
 import type { Group } from "../../models/instances.js";
 export const allowedPostNavigationFilters = [
   "oldest",
@@ -8,18 +9,24 @@ export const allowedPostNavigationFilters = [
   "alphabetical",
 ];
 
-export const allowedPostNavigationStatuses = [
+const allowedPostNavigationStatuses = [
   "open",
   "failed",
   "successful",
   "in_progress",
-];
+] as const satisfies readonly ScopeName<"Post">[];
+export type NavigationStatus = (typeof allowedPostNavigationStatuses)[number];
+export function isNavigationStatus(
+  status: unknown,
+): status is NavigationStatus {
+  return allowedPostNavigationStatuses.some((value) => value === status);
+}
 
 export const postNavigationPageSize = 20;
 
 export const officialStatusToPostNavigationStatus = (
   officialStatus: number | null,
-) => {
+): NavigationStatus | undefined => {
   const status = Number.parseInt(String(officialStatus));
 
   if (status === 0) {
@@ -35,7 +42,9 @@ export const officialStatusToPostNavigationStatus = (
   }
 };
 
-export const defaultPostNavigationFilterForGroup = (group: Group) => {
+export const defaultPostNavigationFilterForGroup = (
+  group: Pick<Group, "configuration">,
+) => {
   if (
     group.configuration &&
     group.configuration.forcePostSortMethodAs &&
@@ -63,7 +72,7 @@ export const defaultPostNavigationFilterForGroup = (group: Group) => {
   }
 };
 
-export const getPostNavigationStatusSql = (statusFilter: string) => {
+export const getPostNavigationStatusSql = (statusFilter: NavigationStatus) => {
   if (statusFilter === "open") {
     return "p.official_status = 0";
   } else if (statusFilter === "successful") {

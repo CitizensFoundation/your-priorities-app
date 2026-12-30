@@ -1,7 +1,8 @@
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import type { Request, RequestHandler } from "express";
 import models from "../models/index.cjs";
 import type { Community, Group } from "../models/instances.js";
+import { communityGroupAccess } from "./subscribers.js";
 import type { DbId } from "../models/methods.js";
 import log from "../utils/loggerTs.js";
 
@@ -34,7 +35,10 @@ export function ownerId(record: object) {
     : null;
 }
 
-export function isAuthenticated(req: Request, group?: Group | null) {
+export function isAuthenticated(
+  req: Request,
+  group?: Pick<Group, "configuration"> | null,
+) {
   if (req.user?.profile_data?.isAnonymousUser === true) {
     return !!(
       group?.configuration?.allowAnonymousUsers ||
@@ -62,7 +66,19 @@ export function hasAgentKey(req: Request) {
   return !!key && req.headers["x-api-key"] === key;
 }
 
-export async function onLoginList(community: Community, req: Request) {
+type AccessCommunity = Pick<
+  Community,
+  "access" | "configuration" | "hasCommunityAdmins" | "hasCommunityUsers"
+>;
+export type AccessGroup = Pick<
+  Group,
+  "access" | "configuration" | "hasGroupAdmins" | "hasGroupUsers"
+> & { Community?: AccessCommunity | null };
+
+export async function onLoginList(
+  community: Pick<Community, "configuration">,
+  req: Request,
+) {
   const id = community.configuration?.ssnLoginListDataId;
   if (!id || !req.user?.ssn) return false;
   const where = {
@@ -75,7 +91,10 @@ export async function onLoginList(community: Community, req: Request) {
   }));
 }
 
-export async function correctProvider(req: Request, group?: Group | null) {
+export async function correctProvider(
+  req: Request,
+  group?: AccessGroup | null,
+) {
   if (!group || !isAuthenticated(req, group) || !req.user) return false;
   const community = group.Community;
   if (
@@ -94,7 +113,10 @@ export async function correctProvider(req: Request, group?: Group | null) {
   );
 }
 
-export async function communityAccess(community: Community, req: Request) {
+export async function communityAccess(
+  community: AccessCommunity,
+  req: Request,
+) {
   if (!req.user) return false;
   return (
     (await community.hasCommunityUsers([req.user.id])) ||
@@ -103,14 +125,14 @@ export async function communityAccess(community: Community, req: Request) {
   );
 }
 
-export async function groupAccess(group: Group, req: Request) {
+export async function groupAccess(group: AccessGroup, req: Request) {
   const community = group.Community;
   const open = group.access === models.Group.ACCESS_OPEN_TO_COMMUNITY;
   if (open && community?.access === models.Community.ACCESS_PUBLIC) return true;
   if (!isAuthenticated(req)) return hasAgentKey(req);
   if (!req.user) return false;
   if (await group.hasGroupUsers([req.user.id])) return true;
-  if (community && (open || group.access === models.Group.ACCESS_PUBLIC)) {
+  if (community && communityGroupAccess(models).includes(group.access)) {
     return (
       community.access === models.Community.ACCESS_PUBLIC ||
       communityAccess(community, req)
@@ -119,7 +141,12 @@ export async function groupAccess(group: Group, req: Request) {
   return group.hasGroupAdmins([req.user.id]);
 }
 
-export const accessColumns = ["id", "access", "user_id", "configuration"];
+export const accessColumns = [
+  "id",
+  "access",
+  "user_id",
+  "configuration",
+] as const;
 export const communityInclude = (required = true) => ({
   model: models.Community,
   required,
@@ -141,18 +168,28 @@ export const groupForCreate: Rule = async ({ id }, req) => {
   );
 };
 
+export function administersGroup(
+  group: Pick<Group, "user_id" | "hasGroupAdmins">,
+  userId: number,
+  transaction?: Transaction,
+) {
+  if (group.user_id === userId) return true;
+  // The group lock protects its owner. Keep a separate admin grant
+  // from being revoked during a transactional move.
+  return group.hasGroupAdmins([userId], {
+    transaction,
+    lock: transaction?.LOCK.KEY_SHARE,
+  });
+}
+
 export const groupAdminForCreate: Rule = async ({ id }, req) => {
   const group = await models.Group.findOne({
     where: { id },
-    attributes: ["id", "access", "user_id"],
+    attributes: accessColumns,
     include: [communityInclude()],
   });
   if (!group || !isAuthenticated(req, group) || !req.user) return false;
-  if (
-    group.user_id === req.user.id ||
-    (await group.hasGroupAdmins([req.user.id]))
-  )
-    return true;
+  if (await administersGroup(group, req.user.id)) return true;
   return (
     !!group.Community &&
     group.access === models.Group.ACCESS_OPEN_TO_COMMUNITY &&

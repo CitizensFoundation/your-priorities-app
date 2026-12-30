@@ -1,12 +1,16 @@
-import type { YpRequest } from "../../httpTypes.js";
+import { clientFields, type YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import { completed } from "../../utils/callback.js";
 import { action } from "../shared/action.js";
 
-const logo = { model: models.Image, as: "OrgLogoImgs", required: false };
+const logo = {
+  model: models.Image,
+  as: "OrgLogoImgs" as const,
+  required: false,
+};
 const header = {
   model: models.Image,
-  as: "OrganizationHeaderImages",
+  as: "OrganizationHeaderImages" as const,
   required: false,
 };
 const domain = {
@@ -56,8 +60,7 @@ export class OrganizationController {
         ...details(req),
         domain_id: Number(req.params.domainId),
         user_id: req.user.id,
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
+        ...clientFields(req),
       });
       await organization.addOrganizationAdmin(req.user.id);
       await completed((done) =>

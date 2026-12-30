@@ -1,5 +1,5 @@
 import models from "../../models/index.cjs";
-import { groupAdminForCreate } from "../../authorization/access.js";
+import { discussionMove } from "../shared/discussionMoves.js";
 import type { ApiHandler } from "../../httpTypes.js";
 import { copyGroup } from "../../utils/copy_utils.js";
 import { sendGroupOrError } from "./responses.js";
@@ -42,51 +42,5 @@ export class GroupCopyController {
   static readonly clone = GroupCopyController.duplicate(false);
   static readonly cloneToCommunity = GroupCopyController.duplicate(true);
 
-  static readonly merge: ApiHandler = async (req, res) => {
-    const { id, groupId } = req.params;
-    try {
-      // Check both groups before moving any content. Keep the original route
-      // middleware in place until its separate post permission is reviewed.
-      if (
-        !(await groupAdminForCreate({ id }, req)) ||
-        !(await groupAdminForCreate({ id: groupId }, req))
-      )
-        return res.sendStatus(401);
-      const destination = await models.Group.findByPk(groupId, {
-        attributes: ["id"],
-        include: [
-          {
-            model: models.Community,
-            required: true,
-            attributes: ["id"],
-            include: [
-              { model: models.Domain, required: true, attributes: ["id"] },
-            ],
-          },
-        ],
-      });
-      if (!destination?.Community?.Domain) return res.sendStatus(404);
-      const target = {
-        group_id: destination.id,
-        community_id: destination.Community.id,
-        domain_id: destination.Community.Domain.id,
-      };
-      await models.sequelize.transaction(async (transaction) => {
-        const posts = await models.Post.findAll({
-          where: { group_id: id },
-          transaction,
-        });
-        for (const post of posts) {
-          await post.update({ group_id: target.group_id }, { transaction });
-          await models.AcActivity.update(target, {
-            where: { post_id: post.id },
-            transaction,
-          });
-        }
-      });
-      res.sendStatus(200);
-    } catch (error) {
-      sendGroupOrError(res, null, "merge", req.user, error);
-    }
-  };
+  static readonly merge = discussionMove("Group");
 }

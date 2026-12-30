@@ -1,5 +1,4 @@
-import { YpAgentProduct } from "../agentProduct.js";
-import { YpSubscriptionPlan } from "../subscriptionPlan.js";
+import { YpAgentProduct, YpSubscriptionPlan } from "../registry.js";
 import log from "../../../utils/loggerTs.js";
 
 async function setupAgentProductsConfiguration() {
@@ -79,22 +78,14 @@ async function setupAgentProductsConfiguration() {
 
   const competitorAgentFreeTrial = await YpAgentProduct.findByPk(1);
   if (competitorAgentFreeTrial) {
-    competitorAgentFreeTrial.set(
-      "configuration.workflow",
-      competitionAgentWorkflow
-    );
-    competitorAgentFreeTrial.changed("configuration", true);
-
-    await competitorAgentFreeTrial.save();
+    await competitorAgentFreeTrial.update({configuration: {...competitorAgentFreeTrial.configuration, workflow: competitionAgentWorkflow}});
   } else {
     log.info("CompetitorAgentFreeTrial not found");
   }
 
   const competitorAgentPaid = await YpAgentProduct.findByPk(2);
   if (competitorAgentPaid) {
-    competitorAgentPaid.set("configuration.workflow", competitionAgentWorkflow);
-    competitorAgentPaid.changed("configuration", true);
-    await competitorAgentPaid.save();
+    await competitorAgentPaid.update({configuration: {...competitorAgentPaid.configuration, workflow: competitionAgentWorkflow}});
   }
 
   const fundingAgent = await YpAgentProduct.findByPk(6);
@@ -168,15 +159,12 @@ async function setupAgentProductsConfiguration() {
       ],
     };
 
-    fundingAgent.set("configuration.workflow", fundingAgentWorkflow);
-    fundingAgent.changed("configuration", true);
-    await fundingAgent.save();
+    await fundingAgent.update({configuration: {...fundingAgent.configuration, workflow: fundingAgentWorkflow}});
   }
 
   const fundingSubscriptionPlan = await YpSubscriptionPlan.findByPk(6);
   if (fundingSubscriptionPlan) {
-    fundingSubscriptionPlan.set("configuration.structuredAnswersOverride", []);
-    fundingSubscriptionPlan.set("configuration.requiredStructuredQuestions", [
+    await fundingSubscriptionPlan.update({configuration: {...fundingSubscriptionPlan.configuration, structuredAnswersOverride: [],requiredStructuredQuestions: [
       {
         uniqueId: "businessDescription",
         type: "textAreaLong",
@@ -211,9 +199,7 @@ async function setupAgentProductsConfiguration() {
         charCounter: true,
         text: "Investor Industry Focus",
       },
-    ]);
-    fundingSubscriptionPlan.changed("configuration", true);
-    await fundingSubscriptionPlan.save();
+    ]}});
   } else {
     log.info("FundingSubscriptionPlan not found");
   }
@@ -222,18 +208,7 @@ async function setupAgentProductsConfiguration() {
   for (let planId = 2; planId <= 5; planId++) {
     const subscriptionPlan = await YpSubscriptionPlan.findByPk(planId);
     if (subscriptionPlan) {
-      subscriptionPlan.set(
-        "configuration.type",
-        "coming_soon" as YpSubscriptionPlanType
-      );
-      if (planId == 2) {
-        subscriptionPlan.set(
-          "configuration.type",
-          "paid" as YpSubscriptionPlanType
-        );
-      }
-      subscriptionPlan.changed("configuration", true);
-      await subscriptionPlan.save();
+      await subscriptionPlan.update({configuration: {...subscriptionPlan.configuration, type: planId === 2 ? "paid" : "coming_soon"}});
     } else {
       log.info(`SubscriptionPlan ${planId} not found`);
     }
@@ -242,7 +217,7 @@ async function setupAgentProductsConfiguration() {
   for (let planId = 1; planId <= 2; planId++) {
     const subscriptionPlan = await YpSubscriptionPlan.findByPk(planId);
     if (subscriptionPlan) {
-      subscriptionPlan.set("configuration.requiredStructuredQuestions", [
+      await subscriptionPlan.update({configuration: {...subscriptionPlan.configuration, requiredStructuredQuestions: [
         {
           uniqueId: "businessDescription",
           type: "textAreaLong",
@@ -255,9 +230,7 @@ async function setupAgentProductsConfiguration() {
           charCounter: true,
           text: "Business Description",
         },
-      ]);
-      subscriptionPlan.changed("configuration", true);
-      await subscriptionPlan.save();
+      ]}});
     } else {
       log.info(`SubscriptionPlan ${planId} not found`);
     }

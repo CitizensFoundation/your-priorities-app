@@ -1,18 +1,22 @@
 import { postOrderSql } from "../shared/postOrder.js";
 import { QueryTypes } from "sequelize";
 import type { Group, Post } from "../../models/instances.js";
+import models from "../../models/index.cjs";
+import {
+  getPostNavigationStatusSql,
+  type NavigationStatus,
+} from "./navigation.js";
+
 interface RankedPost {
   id: number;
   row_number: string;
   total_count: string;
 }
-import models from "../../models/index.cjs";
-import { getPostNavigationStatusSql } from "./navigation.js";
 
 export const getWindowPostNavigationInfo = async (
-  group: Group,
-  currentPost: Post,
-  statusFilter: string,
+  group: Pick<Group, "id" | "configuration">,
+  currentPost: Pick<Post, "id">,
+  statusFilter: NavigationStatus,
   filter: string,
   categoryId?: number,
 ) => {

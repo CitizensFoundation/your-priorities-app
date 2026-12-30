@@ -1,9 +1,11 @@
-import type { Group } from "../../models/instances.js";
 import type { Done } from "../../models/methods.js";
 import models from "../../models/index.cjs";
 import _ from "lodash";
 
-export const addVideosToGroup = (group: Group, done: Done) => {
+export const addVideosToGroup = (
+  group: { id: number; dataValues: object },
+  done: Done,
+) => {
   models.Video.findAll({
     attributes: ["id", "formats", "viewable", "created_at", "public_meta"],
     include: [

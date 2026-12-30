@@ -1,3 +1,5 @@
+import type { Transaction } from "sequelize";
+import type { Editable } from "../../models/queries.js";
 import type { DbId, Done } from "../../models/methods.js";
 import type {
   AcActivity,
@@ -44,10 +46,13 @@ export interface ActivityMethods {
   ACCESS_COMMUNITY: number;
   ACCESS_GROUP: number;
   ACCESS_PRIVATE: number;
-  setOrganizationUsersForActivities(activities: AcActivity[], done: Done): void;
+  setOrganizationUsersForActivities(
+    activities: import("../../models/organizationUsers.js").WithAuthor[],
+    done: Done,
+  ): void;
   createActivity(options: ActivityOptions, done: Done): void;
   createPasswordRecovery(
-    user: User,
+    user: Pick<User, "id" | "email">,
     domain: { id: number },
     community: { id: number | null } | null | undefined,
     token: string,
@@ -75,7 +80,7 @@ export interface NotificationMethods {
   FREQUENCY_MONTHLY: number;
   ENDORSEMENT_GROUPING_TTL: number;
   processNotification(
-    notification: AcNotification,
+    notification: Editable<AcNotification, "id" | "viewed" | "changed">,
     user: NotificationRecipient,
     activity: AcActivity,
     done?: Done,
@@ -92,6 +97,7 @@ export interface NotificationMethods {
     setting: string,
     priority: number,
     done: Done,
+    transaction?: Transaction,
   ): void;
 }
 

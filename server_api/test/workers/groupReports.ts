@@ -9,6 +9,10 @@ import type ExcelJS from "exceljs";
 import type { ReportJob } from "../../src/services/workers/jobTypes.js";
 import type { WorkerFixture } from "./index.js";
 import { deletionFixture } from "./deletion.js";
+import {
+  answerColumns,
+  answers,
+} from "../../src/services/engine/reports/answers.js";
 
 interface ReportTest {
   base: string;
@@ -116,6 +120,74 @@ export async function checkGroupReports(
   });
 
   await ctx.test(
+    "JSON questions ignore stale positional answers even when the JSON list is empty",
+    () => {
+      const row = db.Post.build({
+        ...postFields,
+        name: "Unanswered",
+        public_data: {
+          structuredAnswers: "Region A%!#x123%!#xyes",
+          structuredAnswersJson: [],
+        },
+      });
+      assert.deepEqual(
+        answers(answerColumns(group), row, postFields.description),
+        ["Fallback", "", "", ""],
+      );
+    },
+  );
+  await ctx.test(
+    "empty and password-only JSON forms export just the description",
+    () => {
+      const password: YpStructuredQuestionData = {
+        uniqueId: "secret",
+        type: "password",
+        text: "Password",
+      };
+      for (const structuredQuestionsJson of [[], [password]]) {
+        const columns = answerColumns({
+          configuration: {
+            structuredQuestionsJson,
+            structuredQuestions: JSON.stringify(structuredQuestionsJson),
+          },
+        });
+        assert.deepEqual(columns, [
+          { key: "description", header: "Description", label: "" },
+        ]);
+        assert.deepEqual(answers(columns, post, "Summary"), ["Summary"]);
+      }
+      const legacy = answerColumns({
+        configuration: { structuredQuestions: "First,text,Second,text" },
+      });
+      assert.deepEqual(
+        legacy.map((column) => column.header),
+        ["First", "Second"],
+      );
+    },
+  );
+  await ctx.test(
+    "structured answers accept only strings, booleans and finite numbers",
+    () => {
+      const columns = answerColumns(group);
+      for (const value of [NaN, Infinity, -Infinity]) {
+        const row = {
+          public_data: { structuredAnswersJson: [{ uniqueId: "zero", value }] },
+        };
+        assert.deepEqual(answers(columns, row, ""), ["", "", "", ""]);
+      }
+      const row = {
+        public_data: {
+          structuredAnswersJson: [
+            { uniqueId: "radio", value: "  =1+1  " },
+            { uniqueId: "zero", value: -3.5 },
+            { uniqueId: "check", value: true },
+          ],
+        },
+      };
+      assert.deepEqual(answers(columns, row, ""), ["", "=1+1", -3.5, true]);
+    },
+  );
+  await ctx.test(
     "group workbook separates points, sorts categories and includes the latest revisions with admin comments",
     async () => {
       const book = await spreadsheet(
@@ -135,6 +207,10 @@ export async function checkGroupReports(
       };
       assert.equal(read("Post name"), post.name);
       assert.equal(read("Post name", 3), "Uncategorized");
+      assert.equal(read("radio-Which?", 3) ?? "", "");
+      assert.equal(read("zero-Estimate", 3) ?? "", "");
+      assert.equal(read("check-Confirmed", 3) ?? "", "");
+      assert.equal(read("Description", 3), "Fallback");
       assert.equal(read("Category"), "Transport");
       assert.equal(read("Region"), "South");
       assert.equal(read("radio-Which?"), "A");
@@ -158,6 +234,58 @@ export async function checkGroupReports(
     },
   );
 
+  await ctx.test(
+    "stored survey objects cannot turn into Excel formula or hyperlink cells",
+    async () => {
+      // Load legacy JSON through the database, bypassing the form parser.
+      const unsafe = await db.Post.create({
+        ...postFields,
+        name: "Stored answer objects",
+        public_data: JSON.parse(
+          JSON.stringify({
+            structuredAnswersJson: [
+              { uniqueId: "radio", value: { formula: "1+1", result: 2 } },
+              {
+                uniqueId: "zero",
+                value: { hyperlink: "https://example.invalid", text: "link" },
+              },
+              { uniqueId: "check", value: [1, 2] },
+            ],
+          }),
+        ),
+      });
+      try {
+        const book = await spreadsheet(
+          await makeJob({
+            type: "start-xls-report-generation",
+            groupId: group.id,
+            exportType: "xls",
+          }),
+        );
+        const sheet = book.worksheets[0];
+        const headers = sheet.getRow(1).values as string[];
+        const row = sheet
+          .getRows(2, sheet.rowCount - 1)
+          ?.find(
+            (row) =>
+              row.getCell(headers.indexOf("Post name")).value === unsafe.name,
+          );
+        assert.ok(row);
+        for (const header of [
+          "radio-Which?",
+          "zero-Estimate",
+          "check-Confirmed",
+        ]) {
+          const cell = row.getCell(headers.indexOf(header));
+          assert.equal(cell.formula, undefined);
+          assert.equal(cell.hyperlink, undefined);
+          assert.equal(cell.value ?? "", "");
+        }
+      } finally {
+        await unsafe.destroy();
+      }
+    },
+  );
   await ctx.test(
     "queued Word report embeds the logo, falls back on missing translations and contains each category",
     async (t) => {
@@ -206,6 +334,7 @@ export async function checkGroupReports(
         assert.ok(text.includes(expected), "Missing " + expected);
       }
       assert.doesNotMatch(text, /Secret title|First point draft/);
+      assert.equal(text.match(/Which\?/g)?.length, 1);
       assert.equal(file.file(/^word\/media\/.*\.png$/).length, 1);
     },
   );

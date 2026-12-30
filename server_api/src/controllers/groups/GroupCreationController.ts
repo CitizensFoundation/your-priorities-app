@@ -1,7 +1,7 @@
 import { completed } from "../../utils/callback.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import { type ApiHandler, userSummary } from "../../httpTypes.js";
+import { clientFields, type ApiHandler, userSummary } from "../../httpTypes.js";
 import { v4 as uuidv4 } from "uuid";
 import { createGroup } from "./creation.js";
 
@@ -28,8 +28,7 @@ export class GroupCreationController {
         onlyAdminsCanCreateGroups: true,
       },
       hostname: req.body.hostname || `${uuidv4()}.${req.ypDomain.domain_name}`,
-      user_agent: req.useragent?.source,
-      ip_address: req.clientIp,
+      ...clientFields(req),
     });
 
     try {

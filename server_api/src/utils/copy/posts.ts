@@ -1,9 +1,5 @@
-import models from "../../models/index.cjs";
-import type { Post } from "../../models/instances.js";
-import type { DbId } from "../../models/methods.js";
-import { cloneTranslationForPost } from "../../services/utils/translation_cloning.js";
-import { refreshPost } from "../contentCounters.js";
 import {
+  ids as associationIds,
   fields,
   media,
   notify,
@@ -11,6 +7,11 @@ import {
   type Destination,
   type PostDestination,
 } from "./context.js";
+import models from "../../models/index.cjs";
+import type { Post } from "../../models/instances.js";
+import type { DbId } from "../../models/methods.js";
+import { cloneTranslationForPost } from "../../services/utils/translation_cloning.js";
+import { refreshPost } from "../contentCounters.js";
 import { copyPoints } from "./points.js";
 import { copyVotes } from "./votes.js";
 
@@ -34,18 +35,41 @@ async function copyActivities(
   if (rows.length) await models.AcActivity.bulkCreate(rows, { transaction });
 }
 
-async function copyPostMedia(ctx: CopyContext, source: Post, target: Post) {
+async function copyPostMedia(
+  ctx: CopyContext,
+  source: Partial<
+    Record<
+      | "PostHeaderImages"
+      | "PostUserImages"
+      | "PostImages"
+      | "PostVideos"
+      | "PostAudios",
+      { id: number }[]
+    >
+  >,
+  target: Post,
+) {
   const { transaction } = ctx;
   if (source.PostImages?.length)
-    await target.addPostImages(source.PostImages, { transaction });
+    await target.addPostImages(associationIds(source.PostImages), {
+      transaction,
+    });
   if (source.PostUserImages?.length)
-    await target.addPostUserImages(source.PostUserImages, { transaction });
+    await target.addPostUserImages(associationIds(source.PostUserImages), {
+      transaction,
+    });
   if (source.PostHeaderImages?.length)
-    await target.addPostHeaderImages(source.PostHeaderImages, { transaction });
+    await target.addPostHeaderImages(associationIds(source.PostHeaderImages), {
+      transaction,
+    });
   if (source.PostVideos?.length)
-    await target.addPostVideos(source.PostVideos, { transaction });
+    await target.addPostVideos(associationIds(source.PostVideos), {
+      transaction,
+    });
   if (source.PostAudios?.length)
-    await target.addPostAudios(source.PostAudios, { transaction });
+    await target.addPostAudios(associationIds(source.PostAudios), {
+      transaction,
+    });
 }
 
 export async function duplicatePost(
@@ -56,13 +80,15 @@ export async function duplicatePost(
 ) {
   const { transaction, options } = ctx;
   const source = await models.Post.findByPk(id, {
-    include: [
-      "PostImages",
-      "PostUserImages",
-      "PostHeaderImages",
-      "PostVideos",
-      "PostAudios",
-    ].map(media),
+    include: (
+      [
+        "PostImages",
+        "PostUserImages",
+        "PostHeaderImages",
+        "PostVideos",
+        "PostAudios",
+      ] as const
+    ).map(media),
     transaction,
   });
   if (!source) throw new Error("Source post not found");

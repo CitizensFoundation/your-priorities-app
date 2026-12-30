@@ -1,5 +1,5 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
-import type { ApiHandler } from "../../httpTypes.js";
 import { hasAgentKey } from "../../authorization/access.js";
 import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
 import { completed } from "../../utils/callback.js";
@@ -20,10 +20,11 @@ export class PostCreationController {
       if (!group) return res.sendStatus(404);
       const client = {
         user_id: req.user.id,
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
+        ...clientFields(req),
       };
       const post = models.Post.build({
+        name: req.body.name,
+        description: req.body.description || "",
         ...client,
         group_id: group.id,
         status:
@@ -34,10 +35,13 @@ export class PostCreationController {
         content_type: models.Post.CONTENT_IDEA,
       });
       applyPostForm(req, post);
+      // The group may disable pre-moderation before the next recount.
+      if (post.status === "blocked")
+        post.data = { ...post.data, submittedBlocked: true };
       const endorsement = await models.sequelize.transaction(
         async (transaction) => {
           await post.save({ transaction });
-          return models.Endorsement.create(
+          const vote = await models.Endorsement.create(
             {
               ...client,
               post_id: post.id,
@@ -47,16 +51,27 @@ export class PostCreationController {
             },
             { transaction },
           );
+          // A move recount must see either the complete discussion and
+          // its counters or none of them. Publish work only after commit.
+          await completed((done) =>
+            post.setupAfterSave(req, res, done, transaction),
+          );
+          await completed((done) =>
+            post.updateAllExternalCounters(
+              req,
+              "up",
+              "counter_posts",
+              done,
+              transaction,
+            ),
+          );
+          return vote;
         },
       );
       queue.add(
         "process-similarities",
         { type: "update-collection", postId: post.id },
         "low",
-      );
-      await completed((done) => post.setupAfterSave(req, res, done));
-      await completed((done) =>
-        post.updateAllExternalCounters(req, "up", "counter_posts", done),
       );
       await completed((done) =>
         models.Group.addUserToGroupIfNeeded(group.id, req, done),

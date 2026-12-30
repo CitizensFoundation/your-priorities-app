@@ -1,3 +1,6 @@
+import type { AcActivity } from "../src/models/instances.js";
+import { attachedVideos } from "../src/models/contentVideos.js";
+import { checkModelQueries } from "./modelQueries.js";
 import { checkWorkerStartup } from "./workers/startup.js";
 import { checkCommands } from "./scripts/index.js";
 import { checkStartup } from "./http/startup.js";
@@ -5,6 +8,8 @@ import type { YpRequest } from "../src/httpTypes.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { Transaction } from "sequelize";
+import { completed } from "../src/utils/callback.js";
 import { checkWorkers } from "./workers/index.js";
 import { checkHttp, type QueuedJob } from "./backendHttp.js";
 
@@ -93,6 +98,11 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     else process.env["YP_DEV_" + key] = value;
   }
   process.env.YP_DEV_DATABASE_HOST ??= "127.0.0.1";
+  // The agent connection uses the PolicySynth environment variable names.
+  for (const key of ["PSQL_DB_NAME", "PSQL_DB_USER", "PSQL_DB_PASS"])
+    delete process.env[key];
+  process.env.DB_HOST = process.env.YP_DEV_DATABASE_HOST;
+  process.env.DB_PORT = process.env.YP_DEV_DATABASE_PORT ?? "5432";
   process.env.DB_POOL_MIN = "0";
   const { default: models } = await import("../src/models/index.cjs");
   const { sequelize } = models;
@@ -104,35 +114,102 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       [],
       "Integration database must be empty",
     );
+    const { ensureBulkDispatchTable, runLocalMigrations } =
+      await import("../src/migration.js");
+    const startup = () =>
+      runLocalMigrations({
+        sequelize,
+        initialization: sequelize.sync().then(() => {}),
+      });
+    const checkPrivateAccess = async () => {
+      assert.equal(
+        (await query.describeTable("groups")).private_access_configuration
+          ?.type,
+        "JSONB",
+      );
+      const [indexes] = await sequelize.query(
+        `SELECT indexname FROM pg_indexes
+         WHERE schemaname = 'public' AND tablename = 'groups'
+           AND indexdef LIKE '%USING gin (private_access_configuration jsonb_path_ops)%'`,
+      );
+      assert.deepEqual(indexes, [
+        { indexname: "groups_private_access_configuration_idx" },
+      ]);
+    };
     await ctx.test(
       "first startup waits for sync and a restart keeps one private access index",
       async () => {
-        const { runLocalMigrations } = await import("../src/migration.js");
-        const startup = {
-          sequelize,
-          initialization: sequelize.sync().then(() => {}),
-        };
-        await runLocalMigrations(startup);
-        await runLocalMigrations(startup);
+        await assert.rejects(
+          runLocalMigrations({ sequelize }),
+          /table "domains" does not exist/,
+        );
+        await startup();
+        await startup();
         const columns = await query.describeTable("domains");
         assert.ok(columns.user_id);
         assert.ok(columns.only_admins_can_create_communities);
+        await checkPrivateAccess();
+      },
+    );
+    await ctx.test(
+      "startup upgrades existing groups before syncing indexes and preserves their data",
+      async () => {
+        const legacy = await models.Group.create({
+          name: "Existing group",
+          access: 0,
+        });
+        await query.removeColumn("groups", "private_access_configuration");
+        try {
+          await startup();
+          await startup();
+          await checkPrivateAccess();
+          assert.equal((await legacy.reload()).name, "Existing group");
+        } finally {
+          await runLocalMigrations({ sequelize });
+          await legacy.destroy();
+        }
+      },
+    );
+    await ctx.test(
+      "parallel worker and API startup safely create a missing dispatch table",
+      async () => {
+        await query.dropTable("bulk_status_dispatches");
+        await Promise.all([
+          runLocalMigrations({ sequelize }),
+          ensureBulkDispatchTable(sequelize),
+          ensureBulkDispatchTable(sequelize),
+        ]);
+        const columns = await query.describeTable("bulk_status_dispatches");
         assert.ok(
-          (await query.describeTable("groups")).private_access_configuration,
-        );
-        const indexes = await query.showIndex("groups");
-        assert.ok(Array.isArray(indexes));
-        assert.equal(
-          indexes.filter(
-            (index: { name: string }) =>
-              index.name === "groups_private_access_configuration_idx",
-          ).length,
-          1,
+          columns.activity_id.primaryKey &&
+            columns.bulk_status_update_id.primaryKey,
         );
       },
     );
+    await ctx.test(
+      "startup without model sync upgrades existing tables and indexes",
+      async () => {
+        await query.dropTable("bulk_status_dispatches");
+        await query.removeColumn(
+          "domains",
+          "only_admins_can_create_communities",
+        );
+        await query.removeColumn("groups", "private_access_configuration");
+        await runLocalMigrations({ sequelize });
+        const outbox = await query.describeTable("bulk_status_dispatches");
+        assert.ok(
+          outbox.activity_id.primaryKey &&
+            outbox.bulk_status_update_id.primaryKey,
+        );
+        assert.ok(
+          (await query.describeTable("domains"))
+            .only_admins_can_create_communities,
+        );
+        await checkPrivateAccess();
+      },
+    );
     const tables = await query.showAllTables();
-    assert.equal(tables.length, 81);
+    assert.equal(tables.length, 82);
     for (const model of Object.values(sequelize.models))
       assert.ok(tables.includes(model.tableName), model.tableName);
 
@@ -193,6 +270,68 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
       [image.id],
     );
 
+    await ctx.test(
+      "simultaneous first contributions add one membership per group, community and domain",
+      async () => {
+        const voter = await models.User.create({
+          name: "First voter",
+          status: "active",
+        });
+        const scope = await models.Domain.create({
+          ...client,
+          name: "Joining",
+          domain_name: "joining.invalid",
+          default_locale: "en",
+          access: 0,
+        });
+        const collection = await models.Community.create({
+          ...client,
+          name: "Joining",
+          hostname: "joining",
+          access: 0,
+          domain_id: scope.id,
+        });
+        const groups = await Promise.all(
+          ["First", "Second"].map((name) =>
+            models.Group.create({
+              name,
+              access: 0,
+              community_id: collection.id,
+            }),
+          ),
+        );
+        const join = (groupId: number, transaction?: Transaction) =>
+          completed((done) =>
+            models.Group.addUserToGroupIfNeeded(
+              groupId,
+              { user: { id: voter.id }, ypDomain: scope },
+              done,
+              transaction,
+            ),
+          );
+        await assert.rejects(
+          sequelize.transaction(async (transaction) => {
+            await join(groups[0].id, transaction);
+            throw new Error("roll back first contribution");
+          }),
+          /roll back first contribution/,
+        );
+        assert.equal(await groups[0].hasGroupUser(voter), false);
+        assert.equal(await collection.hasCommunityUser(voter), false);
+        assert.equal(await scope.hasDomainUser(voter), false);
+        const results = await Promise.allSettled(
+          groups.flatMap(({ id }) => [join(id), join(id)]),
+        );
+        for (const result of results)
+          if (result.status === "rejected") throw result.reason;
+        for (const row of [...groups, collection, scope]) {
+          assert.equal((await row.reload()).counter_users, 1);
+        }
+        for (const group of groups) assert.ok(await group.hasGroupUser(voter));
+        assert.ok(await collection.hasCommunityUser(voter));
+        assert.ok(await scope.hasDomainUser(voter));
+      },
+    );
     await ctx.test(
       "memberships are idempotent and media is scoped to the owner",
       async () => {
@@ -318,17 +457,35 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
     ctx.after(() => applicationQueue.close());
     const deliveries: string[] = [];
     const jobs: QueuedJob[] = [];
-    ctx.mock.method(
+    const record = (
+      name: string,
+      data: unknown,
+      priority?: string,
+      options?: unknown,
+    ) => {
+      deliveries.push(name);
+      jobs.push({ name, data, priority, options });
+    };
+    ctx.mock.method(applicationQueue, "add", record);
+    const enqueueJob = applicationQueue.enqueue.bind(applicationQueue);
+    const enqueue = ctx.mock.method(
       applicationQueue,
-      "add",
-      (name: string, data: unknown, priority?: string, options?: unknown) => {
-        deliveries.push(name);
-        jobs.push({ name, data, priority, options });
+      "enqueue",
+      async (...args: Parameters<typeof enqueueJob>) => {
+        const [name, data, priority, options] = args;
+        if (!options?.jobId?.startsWith("approval-"))
+          return enqueueJob(...args);
+        record(
+          name,
+          data,
+          typeof priority === "string" ? priority : priority?.priority,
+          options,
+        );
       },
     );
     await user.addOrganizationUser(organization);
     await community.addCommunityAdmin(user);
-    const activity = await models.AcActivity.create({
+    const activity: AcActivity = await models.AcActivity.create({
       user_id: user.id,
       community_id: community.id,
       group_id: group.id,
@@ -480,13 +637,16 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
         await waitFor((done) => models.Post.setVideosForPosts([post], done));
         await waitFor((done) => models.Point.setVideosForPoints([point], done));
         assert.deepEqual(
-          post.PostVideos?.map((v) => v.id),
+          attachedVideos(post, "PostVideos")?.map((v) => v.id),
           [video.id],
         );
+        const videos = attachedVideos(point, "PointVideos");
         assert.deepEqual(
-          point.PointVideos?.map((v) => v.id),
+          videos?.map((v) => v.id),
           [video.id],
         );
+        assert.ok("PointVideos" in point);
+        assert.equal(point.PointVideos, videos);
         deliveries.length = 0;
         await waitFor((done) =>
           models.Point.createComment(
@@ -752,15 +912,17 @@ test("PostgreSQL sync, joins, category images, background jobs and transaction c
           (error) => (error ? reject(error) : resolve()),
         );
       }),
-      /sms/,
+      /ac_list_users\.sms column/,
     );
     assert.equal(await models.AcListUser.count(), 0);
     await checkStartup(ctx);
     await checkHttp(ctx, models, user, domain, community, group, jobs);
     const fixture = { ctx, db: models, user, domain, community, group, jobs };
     await checkWorkers(fixture);
+    enqueue.mock.restore();
     await checkCommands(fixture);
-    await checkWorkerStartup(ctx);
+    await checkWorkerStartup(fixture);
+    await checkModelQueries(fixture);
   } finally {
     await sequelize.close();
   }

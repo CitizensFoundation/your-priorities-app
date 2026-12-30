@@ -1,8 +1,14 @@
-import type { Group, Point, Post } from "../../../models/instances.js";
 import models from "../../../models/index.cjs";
 import type { TranslationSource } from "../../models/translation/types.js";
 import { resultOf } from "../../../utils/callback.js";
-import { latestText, postLinks, reportRows } from "./reportRows.js";
+import {
+  type ReportGroup,
+  type ReportPost,
+  type ReportPoint,
+  latestText,
+  postLinks,
+  reportRows,
+} from "./reportRows.js";
 import { progress } from "./commonUtils.js";
 
 function translator(targetLanguage?: string) {
@@ -28,12 +34,12 @@ function translator(targetLanguage?: string) {
 }
 
 export interface ExportPoint {
-  row: Point;
+  row: ReportPoint;
   text: string;
   comment: string;
 }
 export interface ExportPost extends ReturnType<typeof postLinks> {
-  row: Post;
+  row: ReportPost;
   category: string;
   name: string;
   description: string;
@@ -41,7 +47,7 @@ export interface ExportPost extends ReturnType<typeof postLinks> {
 }
 
 export async function groupReport(
-  group: Group,
+  group: ReportGroup,
   options: {
     hostname?: string;
     translateLanguage?: string;
@@ -105,7 +111,7 @@ export async function groupReport(
       last = percent;
     }
   }
-  const score = (row: Post) =>
+  const score = (row: ReportPost) =>
     (row.counter_endorsements_up ?? 0) - (row.counter_endorsements_down ?? 0);
   posts.sort((a, b) => {
     if (a.category === b.category) return score(b.row) - score(a.row);

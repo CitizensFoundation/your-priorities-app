@@ -1,4 +1,8 @@
-import type { Transaction } from "sequelize";
+import { Op, type Transaction } from "sequelize";
+import {
+  ContentChanged,
+  selectCommunityGroups,
+} from "../../../utils/contentSelection.js";
 import models from "../../../models/index.cjs";
 import type { Community, Group, Post } from "../../../models/instances.js";
 import { groupTextFields } from "./content.js";
@@ -34,14 +38,16 @@ export function contentId(value: unknown) {
   return Number(value);
 }
 
-const communityFields = ["id", "name", "description"];
-const groupFields = ["id", "name", "objectives", "configuration"];
-const postFields = ["id", "name", "description", "public_data"];
+const communityFields = ["id", "name", "description"] as const;
+const groupFields = ["id", "name", "objectives", "configuration"] as const;
+const postFields = ["id", "name", "description", "public_data"] as const;
 
-export function communityTexts(row: Community) {
+export function communityTexts(
+  row: Pick<Community, (typeof communityFields)[number]>,
+) {
   return { communityName: row.name, communityContent: row.description };
 }
-export function groupTexts(row: Group) {
+export function groupTexts(row: Pick<Group, (typeof groupFields)[number]>) {
   const conf = row.configuration;
   const aoi = conf?.allOurIdeas?.earl?.configuration;
   const result: Record<string, unknown> = {
@@ -57,13 +63,23 @@ export function groupTexts(row: Group) {
   }
   return result;
 }
-export function postTexts(row: Post) {
+export function postTexts(row: Pick<Post, (typeof postFields)[number]>) {
   return {
     postName: row.name,
     postContent: row.description,
     postTags: row.public_data?.tags,
     PostAnswer: answerTexts(row.public_data?.structuredAnswersJson).join(""),
   };
+}
+
+function sourcePosts(group_id: number[], transaction?: Transaction) {
+  return models.Post.findAll({
+    attributes: postFields,
+    transaction,
+    lock: transaction?.LOCK.SHARE,
+    where: { group_id },
+    order: [["id", "asc"]],
+  });
 }
 
 export async function sourceTexts(
@@ -86,11 +102,21 @@ export async function sourceTexts(
       });
     }
   };
+  // The replacement command needs a stable set of current translation keys.
+  // Discover the scope without locking it, then take the same lock order
+  // as moves and deletions: posts, ordinary groups, folders and community.
+  const selected =
+    transaction && scope.kind === "community"
+      ? await selectCommunityGroups(models, scope.id, transaction)
+      : undefined;
+  const ids = selected?.ids ?? [scope.id];
+  const locked = transaction ? await sourcePosts(ids, transaction) : undefined;
+  if (selected && transaction) await selected.lock(transaction.LOCK.SHARE);
+
   if (scope.kind === "community") {
     const community = await models.Community.findByPk(scope.id, {
       attributes: communityFields,
       transaction,
-      lock: transaction?.LOCK.SHARE,
     });
     if (!community) throw new TranslationError(404, "Community not found");
     add(scope.id, communityTexts(community));
@@ -98,9 +124,10 @@ export async function sourceTexts(
   const groups = await models.Group.findAll({
     attributes: groupFields,
     transaction,
-    lock: transaction?.LOCK.SHARE,
-    where:
-      scope.kind === "community"
+    lock: scope.kind === "group" ? transaction?.LOCK.SHARE : undefined,
+    where: selected
+      ? { id: selected.ids }
+      : scope.kind === "community"
         ? { community_id: scope.id }
         : { id: scope.id },
     order: [["id", "asc"]],
@@ -108,13 +135,15 @@ export async function sourceTexts(
   if (scope.kind === "group" && !groups.length)
     throw new TranslationError(404, "Group not found");
   for (const group of groups) add(group.id, groupTexts(group));
-  const posts = await models.Post.findAll({
-    attributes: postFields,
-    transaction,
-    lock: transaction?.LOCK.SHARE,
-    where: { group_id: groups.map((g) => g.id) },
-    order: [["id", "asc"]],
-  });
+  // Locked posts cannot leave. If another arrived, release the parent
+  // locks and restart before locking or writing any translation cache rows.
+  if (
+    locked &&
+    locked.length !==
+      (await models.Post.count({ where: { group_id: ids }, transaction }))
+  )
+    throw new ContentChanged();
+  const posts = locked ?? (await sourcePosts(groups.map((g) => g.id)));
   for (const post of posts) add(post.id, postTexts(post));
   return { items, groups };
 }
@@ -142,29 +171,59 @@ export async function listSources(scope: Scope, targetLocale: string) {
   };
 }
 
-export async function scopedPost(
+async function scopedPost(
+  scope: Scope,
+  id: number,
+  transaction: Transaction,
+  textType: keyof ReturnType<typeof postTexts>,
+) {
+  // Survey responses are deliberately stored as blocked posts. Only an
+  // answer edit can use this exception to the published-post scope.
+  const eligible =
+    textType === "PostAnswer"
+      ? {
+          [Op.or]: [
+            { status: "published" },
+            { status: "blocked", content_type: models.Post.CONTENT_SURVEY },
+          ],
+        }
+      : { status: "published" };
+  const post = await models.Post.unscoped().findOne({
+    attributes: [...postFields, "group_id"],
+    where: {
+      id,
+      deleted: false,
+      ...eligible,
+      ...(scope.kind === "group" && { group_id: scope.id }),
+    },
+    transaction,
+    lock: transaction.LOCK.UPDATE,
+  });
+  // A community transfer can commit while this request waits on the post.
+  // Recheck and pin its current group before writing the translation.
+  const group =
+    post?.group_id &&
+    (await models.Group.findOne({
+      attributes: ["id"],
+      where: {
+        id: post.group_id,
+        ...(scope.kind === "community" && { community_id: scope.id }),
+      },
+      transaction,
+      lock: transaction.LOCK.SHARE,
+    }));
+  if (!post || !group)
+    throw new TranslationError(403, "Post outside translation scope");
+  return post;
+}
+
+export async function scopedAnswers(
   scope: Scope,
   id: number,
   transaction: Transaction,
 ) {
-  const post = await models.Post.findByPk(id, {
-    attributes: postFields,
-    transaction,
-    lock: true,
-    include: [
-      {
-        model: models.Group,
-        attributes: [],
-        required: true,
-        where:
-          scope.kind === "community"
-            ? { community_id: scope.id }
-            : { id: scope.id },
-      },
-    ],
-  });
-  if (!post) throw new TranslationError(403, "Post outside translation scope");
-  return post;
+  const post = await scopedPost(scope, id, transaction, "PostAnswer");
+  return answerTexts(post.public_data?.structuredAnswersJson);
 }
 
 export async function currentText(
@@ -185,9 +244,12 @@ export async function currentText(
     if (!row) throw new TranslationError(404, "Community not found");
     fields = communityTexts(row);
   } else if (
-    ["postName", "postContent", "postTags", "PostAnswer"].includes(type)
+    type === "postName" ||
+    type === "postContent" ||
+    type === "postTags" ||
+    type === "PostAnswer"
   ) {
-    const row = await scopedPost(scope, id, transaction);
+    const row = await scopedPost(scope, id, transaction, type);
     fields = postTexts(row);
   } else {
     if (scope.kind === "group" && scope.id !== id)

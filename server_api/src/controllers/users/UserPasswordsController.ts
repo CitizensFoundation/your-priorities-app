@@ -35,12 +35,13 @@ export class UserPasswordsController {
       });
       if (!user) return res.sendStatus(404);
       const token = randomBytes(20).toString("hex");
-      user.reset_password_token = token;
-      user.reset_password_expires = new Date(Date.now() + resetLifetime);
-      await user.save();
+      await user.update({
+        reset_password_token: token,
+        reset_password_expires: new Date(Date.now() + resetLifetime),
+      });
       await completed((done) =>
         models.AcActivity.createPasswordRecovery(
-          user,
+          { id: user.id, email: user.email },
           req.ypDomain,
           req.ypCommunity,
           token,

@@ -1,45 +1,18 @@
 import { registerModels } from "../models/registry.js";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { Sequelize, ModelCtor } from "sequelize";
+import { Sequelize } from "sequelize";
 import { sequelize as psSequelize } from "@policysynth/agents/dbModels/index.js";
 import log from "./loggerTs.js";
 
-// PolicySynth Models
-import { PsAiModel } from "@policysynth/agents/dbModels/aiModel.js";
-import { PsAgentClass } from "@policysynth/agents/dbModels/agentClass.js";
-import { PsExternalApiUsage } from "@policysynth/agents/dbModels/externalApiUsage.js";
-import { PsExternalApi } from "@policysynth/agents/dbModels/externalApis.js";
-import { PsModelUsage } from "@policysynth/agents/dbModels/modelUsage.js";
-import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
-import { PsAgentAuditLog } from "@policysynth/agents/dbModels/agentAuditLog.js";
-import { PsAgentConnector } from "@policysynth/agents/dbModels/agentConnector.js";
-import { PsAgentConnectorClass } from "@policysynth/agents/dbModels/agentConnectorClass.js";
-import { PsAgentRegistry } from "@policysynth/agents/dbModels/agentRegistry.js";
-
-const psModels: {
-  [key: string]: ModelCtor<any> & { associate?: (models: any) => void };
-} = {
-  PsAgentClass,
-  PsExternalApiUsage,
-  PsModelUsage,
-  PsAgentConnector,
-  PsAgent,
-  PsAgentAuditLog,
-  PsAgentConnectorClass,
-  PsAgentRegistry,
-  PsAiModel,
-  PsExternalApi,
-};
+import { associatePolicySynthModels } from "../agents/models/policySynth.js";
 
 const env = process.env.NODE_ENV || "development";
 let mainSequelize: Sequelize;
 
 if (env === "production") {
   if (!process.env.DATABASE_URL) {
-    log.error(
-      "DATABASE_URL environment variable is not set for production."
-    );
+    log.error("DATABASE_URL environment variable is not set for production.");
     process.exit(1);
   }
   if (process.env.DISABLE_PG_SSL) {
@@ -96,7 +69,6 @@ if (env === "production") {
     process.exit(1);
   }
 }
-
 
 // Compound index commands from server_api/models/index.cjs
 const mainCompoundIndexCommands: string[] = [
@@ -171,13 +143,10 @@ async function createMainCompoundIndexes(
       log.info(
         `Successfully created main index: ${command.substring(0, 100)}...`
       );
-    } catch (error: any) {
-      if (error.message && error.message.indexOf("already exists") > -1) {
-        // log.info(`Main index already exists: ${command.substring(0,100)}...`);
-      } else {
-        log.error(`Error creating main index with command: ${command}`);
-        log.error(error.message);
-      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("already exists"))
+        continue;
+      log.error("Error creating main index with command " + command, error);
     }
   }
 }
@@ -216,12 +185,7 @@ async function syncPolicySynthDatabase() {
     );
 
     log.info("Associating PolicySynth models...");
-    for (const modelName of Object.keys(psModels)) {
-      const model = psModels[modelName];
-      if (model && typeof model.associate === "function") {
-        model.associate(psSequelize.models);
-      }
-    }
+    await associatePolicySynthModels();
     log.info("PolicySynth models associated successfully.");
   } catch (error) {
     log.error("Error during PolicySynth database synchronization:", error);
@@ -340,7 +304,9 @@ async function seedAllModels() {
     // Membership lives in the join tables, not a user_id column on Domain.
     await newDomain.addDomainUser(newUser);
     await newDomain.addDomainAdmin(newUser);
-    log.info('Added the seed user to the domain as a member and administrator.');
+    log.info(
+      "Added the seed user to the domain as a member and administrator."
+    );
 
     log.info("--- User and Domain Creation Complete ---");
 

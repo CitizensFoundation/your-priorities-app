@@ -6,7 +6,7 @@ import { isValidDbId } from "../../utils/is_valid_db_id.js";
 import { sendPostOrError } from "./responses.js";
 import {
   allowedPostNavigationFilters,
-  allowedPostNavigationStatuses,
+  isNavigationStatus,
   officialStatusToPostNavigationStatus,
   defaultPostNavigationFilterForGroup,
   getPostNavigationCategoryId,
@@ -66,11 +66,9 @@ export class PostNavigationController {
         currentPost.official_status,
       );
       const requestedStatus = req.query.status;
-      const statusFilter =
-        typeof requestedStatus === "string" &&
-        allowedPostNavigationStatuses.indexOf(requestedStatus) > -1
-          ? requestedStatus
-          : defaultStatusFilter;
+      const statusFilter = isNavigationStatus(requestedStatus)
+        ? requestedStatus
+        : defaultStatusFilter;
       const categoryId = getPostNavigationCategoryId(req.query.categoryId);
       const randomSeed =
         filter === "random"

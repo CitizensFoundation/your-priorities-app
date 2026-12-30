@@ -12,7 +12,7 @@ import log from "../utils/loggerTs.js";
 
 type Profile =
   | { id: number | string; provider?: undefined }
-  | ({ provider: "facebook" } & FacebookProfile)
+  | ({ provider: "facebook" } & (FacebookProfile | User))
   | ({ provider: "saml" } & SamlProfile)
   | ({ provider: "oidc" } & OidcProfile);
 
@@ -58,10 +58,21 @@ export async function serialize(
   const provider = profile.provider;
   let userId: number;
   if (provider === "facebook" || provider === "saml" || provider === "oidc") {
-    const user = await resultOf<User>((done) => {
-      if (profile.provider === "facebook")
-        models.User.serializeFacebookUser(profile, req.ypDomain, done);
-      else if (profile.provider === "saml")
+    const user = await resultOf<Pick<User, "id">>((done) => {
+      if (profile.provider === "facebook") {
+        // Linking has already verified and saved the destination account.
+        // Only raw provider profiles need a lookup by Facebook identifier.
+        if ("identifier" in profile)
+          return models.User.serializeFacebookUser(profile, req.ypDomain, done);
+        if (
+          profile instanceof models.User &&
+          !profile.isNewRecord &&
+          profile.facebook_id &&
+          profile.loginProvider === "facebook"
+        )
+          return done(null, profile);
+        done(new Error("Invalid linked Facebook user"));
+      } else if (profile.provider === "saml")
         models.User.serializeSamlUser(profile, req, done);
       else models.User.serializeOidcUser(profile, req, done);
     });

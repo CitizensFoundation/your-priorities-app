@@ -1,3 +1,4 @@
+import type { Editable } from "./queries.js";
 import type { YpRequest } from "../httpTypes.js";
 import type { Attributes } from "./attributes.js";
 import type { Domain, User } from "./instances.js";
@@ -28,14 +29,14 @@ export interface FacebookProfile {
 
 export type PasswordCallback = (
   error: unknown,
-  user?: User | false,
+  user?: Pick<User,"id"> | false,
   info?: { message: string },
 ) => void;
 type IdentityRequest = Pick<YpRequest, "ypDomain">;
 type Serialize<P> = (
   profile: P,
   req: IdentityRequest,
-  done: Done<User>,
+  done: Done<Pick<User, "id">>,
 ) => void;
 
 export interface IdentityMethods {
@@ -46,7 +47,7 @@ export interface IdentityMethods {
   serializeFacebookUser(
     profile: FacebookProfile,
     domain: Domain,
-    done: Done<User>,
+    done: Done<Pick<User, "id">>,
   ): void;
   localCallback(
     req: YpRequest,
@@ -74,16 +75,16 @@ export function attachIdentityMethods(
     "twitter_id",
     "ssn",
     "legacy_passwords_disabled",
-  ];
+  ] as const;
 
   async function electronicId(
     ssn: string | undefined,
     req: IdentityRequest,
     fields: () => Promise<Partial<Attributes["User"]>>,
-    done: Done<User>,
+    done: Done<Pick<User, "id">>,
   ) {
     if (!ssn) return done("customError");
-    let user: User | null;
+    let user: Pick<User, "id"> | null;
     try {
       user = await users.findOne({ where: { ssn }, attributes });
       if (!user) {
@@ -91,8 +92,11 @@ export function attachIdentityMethods(
           req.ypDomain.configuration?.doNotCreateElectronicIdUsersAutomatically
         )
           return done("customError");
+        const profile = await fields();
+        if (!profile.name) return done("customError");
         user = await users.create({
-          ...(await fields()),
+          ...profile,
+          name: profile.name,
           ssn,
           status: "active",
           notifications_settings:
@@ -167,7 +171,7 @@ export function attachIdentityMethods(
     );
 
   users.serializeFacebookUser = async (profile, _domain, done) => {
-    let user: User | null;
+    let user: Editable<User, "id" | "facebook_id"> | null;
     try {
       const attributes = users.defaultAttributesWithSocialMediaPublicAndEmail;
       user = await users.findOne({

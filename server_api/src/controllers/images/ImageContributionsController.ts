@@ -1,3 +1,4 @@
+import type { Editable } from "../../models/queries.js";
 import type { Transaction } from "sequelize";
 import models from "../../models/index.cjs";
 import type { Image, Post } from "../../models/instances.js";
@@ -7,8 +8,12 @@ import queue from "../../services/workers/queue.cjs";
 import { action } from "../shared/action.js";
 import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
 
-async function detach(post: Post, image: Image, transaction: Transaction) {
-  await post.removePostUserImage(image, { transaction });
+async function detach(
+  post: Pick<Post, "removePostUserImage">,
+  image: Editable<Image, "id">,
+  transaction: Transaction,
+) {
+  await post.removePostUserImage(image.id, { transaction });
   if (
     !(await hasRemainingCollectionAssociations(
       models.Image,

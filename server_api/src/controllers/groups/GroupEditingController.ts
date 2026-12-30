@@ -4,7 +4,8 @@ import queue from "../../services/workers/queue.cjs";
 import { type ApiHandler } from "../../httpTypes.js";
 import { sendGroupOrError } from "./responses.js";
 import { moveGroupTo, updateGroupConfigParameters } from "./settings.js";
-import { finishGroupSave } from "./creation.js";
+import { finishGroupSave, saveGroup } from "./creation.js";
+import { InvalidGroupFolder } from "../../utils/groupFolderCounters.js";
 
 export class GroupEditingController {
   static readonly update: ApiHandler = async (req, res) => {
@@ -70,8 +71,9 @@ export class GroupEditingController {
       group.theme_id = req.body.themeId ? parseInt(req.body.themeId) : null;
       group.access = models.Group.convertAccessFromRadioButtons(req.body);
       updateGroupConfigParameters(req, group);
-      if (req.body.moveGroupTo) moveGroupTo(req, group);
-      await group.save();
+      if (req.body.moveGroupTo && !moveGroupTo(req, group))
+        return res.sendStatus(400);
+      await saveGroup(group);
       queue.add(
         "process-similarities",
         { type: "update-collection", groupId: group.id },
@@ -80,6 +82,7 @@ export class GroupEditingController {
       await finishGroupSave(req, group);
       res.send(group);
     } catch (error) {
+      if (error instanceof InvalidGroupFolder) return res.sendStatus(400);
       sendGroupOrError(res, null, "update", req.user, error);
     }
   };

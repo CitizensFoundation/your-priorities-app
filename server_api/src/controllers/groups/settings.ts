@@ -1,24 +1,32 @@
 import type { Group } from "../../models/instances.js";
 import log from "../../utils/loggerTs.js";
 import { type YpRequest } from "../../httpTypes.js";
+import { positiveDbId } from "../../utils/is_valid_db_id.js";
 
 export function truthValueFromBody(value: unknown) {
   return !!value && value != "";
 }
 
-export const moveGroupTo = (req: YpRequest, group: Group) => {
-  const splitMoveTo = req.body.moveGroupTo.split(" - ");
-  const id = splitMoveTo[0];
-  if (id && id.indexOf("C") > -1) {
-    group.set("in_group_folder_id", null);
-  } else if (!isNaN(id)) {
-    if (parseInt(id) !== 0) {
-      group.set("in_group_folder_id", parseInt(id));
-    }
+export const moveGroupTo = (
+  req: YpRequest,
+  group: Pick<Group, "in_group_folder_id">,
+) => {
+  const value: unknown = req.body.moveGroupTo;
+  const id = typeof value === "string" ? value.split(" - ")[0] : value;
+  if (typeof id === "string" && id.includes("C")) {
+    group.in_group_folder_id = null;
+  } else if (id !== "0" && id !== 0) {
+    const target = positiveDbId(id);
+    if (!target) return false;
+    group.in_group_folder_id = target;
   }
+  return true;
 };
 
-export function updateGroupConfigParameters(req: YpRequest, group: Group) {
+export function updateGroupConfigParameters(
+  req: YpRequest,
+  group: Pick<Group, "configuration" | "status" | "theme_id">,
+) {
   const body: Record<string, unknown> = req.body;
   const config: Record<string, unknown> = { ...group.configuration };
   for (const key of toggles) config[key] = truthValueFromBody(body[key]);

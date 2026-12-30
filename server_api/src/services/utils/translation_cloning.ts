@@ -42,14 +42,14 @@ async function copyTranslations(
 }
 
 export function cloneTranslationForPost(
-  source: Post,
+  source: Parameters<typeof postTexts>[0],
   target: Post,
   transaction: Transaction,
 ) {
   return copyTranslations(source.id, target.id, postTexts(source), transaction);
 }
 export function cloneTranslationForPoint(
-  source: Point,
+  source: Pick<Point, "id" | "public_data">,
   target: Point,
   text: string,
   transaction: Transaction,
@@ -65,7 +65,7 @@ export function cloneTranslationForPoint(
   );
 }
 export function cloneTranslationForCommunity(
-  source: Community,
+  source: Parameters<typeof communityTexts>[0],
   target: Community,
   transaction: Transaction,
 ) {
@@ -77,7 +77,7 @@ export function cloneTranslationForCommunity(
   );
 }
 export function cloneTranslationForGroup(
-  source: Group,
+  source: Parameters<typeof groupTexts>[0],
   target: Group,
   transaction: Transaction,
 ) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DataTypes } from "sequelize";
+import { DataTypes } from "../models/schema.js";
 import type {
   Audio as AudioRecord,
   Video as VideoRecord,

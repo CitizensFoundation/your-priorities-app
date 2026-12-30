@@ -29,7 +29,11 @@ export class BaseAssistantMode {
     return workflowInfo;
   }
 
-  renderSimplifiedAgentRun(agentRun: YpAgentProductRunAttributes | undefined) {
+  renderSimplifiedAgentRun(
+    agentRun:
+      | Pick<YpAgentProductRunAttributes, "status" | "start_time" | "workflow">
+      | undefined
+  ) {
     if (!agentRun) {
       return "";
     }
@@ -56,9 +60,7 @@ export class BaseAssistantMode {
         await this.assistant.getCurrentAgentRun()
       )}</currentAgentRunStatus>\n`;
       modeInfo += `<currentWorkflowStep>${this.renderSimplifiedWorkflowStep(
-        currentAgentWorkflow?.steps[
-          currentAgentWorkflow?.currentStepIndex
-        ]
+        currentAgentWorkflow?.steps[currentAgentWorkflow?.currentStepIndex]
       )}</currentWorkflowStep>\n`;
       if (
         currentAgentWorkflow?.currentStepIndex != undefined &&

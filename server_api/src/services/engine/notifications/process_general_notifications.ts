@@ -1,8 +1,8 @@
 import { Op } from "sequelize";
 import escape from "lodash/escape.js";
 import models from "../../../models/index.cjs";
-import type { Point } from "../../../models/instances.js";
-import i18n from "../../utils/i18n.js";
+import { emailTranslator } from "./emails_utils.js";
+import { hiddenPointGroup } from "./deliveryFilter.js";
 import truncate from "../../utils/truncate_text.js";
 import queue from "../../workers/queue.cjs";
 import { type Delivery, address, text } from "./delivery.js";
@@ -12,16 +12,44 @@ const link = (url: string, label = url) =>
 const ids = (value: unknown) =>
   Array.isArray(value) ? value.map(Number).filter(Number.isSafeInteger) : [];
 
+function loadPoints(user_id: number, pointIds: number[]) {
+  return models.Point.findAll({
+    where: { user_id, id: { [Op.in]: pointIds } },
+    attributes: ["id", "content", "post_id", "group_id", "community_id"],
+    include: [
+      { model: models.Post, attributes: ["id", "name"], required: false },
+      { model: models.Group, attributes: ["id", "name"], required: false },
+      {
+        model: models.Community,
+        attributes: ["id", "name"],
+        required: false,
+      },
+      {
+        model: models.PointRevision,
+        required: false,
+        attributes: ["id", "content"],
+      },
+    ],
+    order: [[models.PointRevision, "created_at", "asc"]],
+  });
+}
+type Point = Awaited<ReturnType<typeof loadPoints>>[number];
+
+function communityNews(point: Point) {
+  return !point.group_id || point.Group?.name === hiddenPointGroup;
+}
+
 function pointLinks(points: Point[], base: string) {
   const groups = new Map<string, string[]>();
   for (const point of points) {
-    const parent = point.Post ?? point.Group ?? point.Community;
+    const parent =
+      point.Post ?? (communityNews(point) ? point.Community : point.Group);
     if (!parent) continue;
     const path = point.post_id
       ? "/post/" + point.post_id
-      : point.group_id
-        ? "/group/" + point.group_id + "/news"
-        : "/community/" + point.community_id + "/news";
+      : communityNews(point)
+        ? "/community/" + point.community_id + "/news"
+        : "/group/" + point.group_id + "/news";
     const links = groups.get(parent.name) ?? [];
     links.push(
       link(
@@ -51,36 +79,14 @@ export async function processGeneralNotification(delivery: Delivery) {
   if (!community || !domain || !user || (forGroup && !group))
     throw new Error("Missing general notification context");
   const base = `https://${community.hostname || "app"}.${domain.domain_name}`;
-  const t = i18n.getFixedT(
-    user.default_locale ||
-      community.default_locale ||
-      domain.default_locale ||
-      "en",
-  );
+  const recipient = address(delivery);
+  const t = await emailTranslator(recipient);
   const [posts, points] = await Promise.all([
     models.Post.findAll({
       where: { user_id: user.id, id: { [Op.in]: ids(object.postIds) } },
       attributes: ["id", "name"],
     }),
-    models.Point.findAll({
-      where: { user_id: user.id, id: { [Op.in]: ids(object.pointIds) } },
-      attributes: ["id", "content", "post_id", "group_id", "community_id"],
-      include: [
-        { model: models.Post, attributes: ["id", "name"], required: false },
-        { model: models.Group, attributes: ["id", "name"], required: false },
-        {
-          model: models.Community,
-          attributes: ["id", "name"],
-          required: false,
-        },
-        {
-          model: models.PointRevision,
-          required: false,
-          attributes: ["id", "content"],
-        },
-      ],
-      order: [[models.PointRevision, "created_at", "asc"]],
-    }),
+    loadPoints(user.id, ids(object.pointIds)),
   ]);
   let body =
     t(
@@ -98,11 +104,11 @@ export async function processGeneralNotification(delivery: Delivery) {
     ["yourPoints", points.filter((p) => p.post_id && p.Post)],
     [
       "yourGroupPoints",
-      points.filter((p) => !p.post_id && p.group_id && p.Group),
+      points.filter((p) => !p.post_id && !communityNews(p) && p.Group),
     ],
     [
       "yourCommunityPoints",
-      points.filter((p) => !p.post_id && !p.group_id && p.Community),
+      points.filter((p) => !p.post_id && communityNews(p) && p.Community),
     ],
   ] as const) {
     if (items.length)
@@ -113,7 +119,7 @@ export async function processGeneralNotification(delivery: Delivery) {
   queue.add(
     "send-one-email",
     {
-      ...address(delivery),
+      ...recipient,
       subject: {
         translateToken: "notification.contentToBeAnonymized",
         contentName: name,

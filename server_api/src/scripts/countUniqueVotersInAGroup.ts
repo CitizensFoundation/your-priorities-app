@@ -1,3 +1,4 @@
+import { Op } from "sequelize";
 import type { Database } from "../models/types.js";
 import { type Args, positiveInt, runReport } from "./command.js";
 import { voterTotals } from "./reports/participation.js";
@@ -6,7 +7,7 @@ export async function countUniqueVotersInAGroup(db: Database, [id]: Args) {
   const scope = { groupId: positiveInt(id, "group ID") };
   const entries = await db.Endorsement.findAll({
     attributes: ["user_id"],
-    where: { value: [-1, 1] },
+    where: { value: { [Op.ne]: 0 } },
     include: [inPost(db, scope)],
   });
   const voters = new Set(

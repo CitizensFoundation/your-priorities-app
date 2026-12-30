@@ -1,37 +1,63 @@
 import models from "../../models/index.cjs";
-import type { IncludeOptions } from "sequelize";
-import type { User } from "../../models/instances.js";
-
-type Collection = "Community" | "Group" | "Domain" | "Organization";
 export type Role = "Users" | "Admins" | "Promoters";
-type Alias = Extract<keyof User, `${Collection}${Role}`>;
 
-function fields(collection: Collection, role: Role, named: boolean) {
-  if (collection === "Organization") {
-    if (role === "Admins" && named)
-      return ["id", "name", "description", "website", "access", "updated_at"];
-    return named || role === "Admins" ? ["id", "name"] : ["id"];
-  }
-  if (!named) return ["id"];
-  return [
-    "id",
-    "name",
-    "updated_at",
-    ...(role === "Users" ? ["counter_users"] : []),
-    ...(collection === "Group" ? ["configuration"] : []),
-  ];
-}
-
-function ancestors(collection: Collection, named: boolean): IncludeOptions[] {
+function memberships(role: Role, named: boolean) {
   const domain = { model: models.Domain, attributes: [], required: true };
-  if (collection === "Community") return [domain];
-  if (collection !== "Group") return [];
-  return [
+  const through = { attributes: [] };
+  const common = named
+    ? ([
+        "id",
+        "name",
+        "updated_at",
+        ...(role === "Users" ? ["counter_users" as const] : []),
+      ] as const)
+    : (["id"] as const);
+  const main = [
     {
-      model: models.Community,
-      attributes: named ? ["id", "name", "domain_id", "updated_at"] : [],
-      required: true,
+      association: `Community${role}` as const,
+      attributes: common,
+      ...(!(named && role === "Users") && { through }),
       include: [domain],
+    },
+    {
+      association: `Group${role}` as const,
+      attributes: named ? ([...common, "configuration"] as const) : common,
+      through,
+      ...(named && {
+        where: { configuration: { actAsLinkToCommunityId: null } },
+      }),
+      include: [
+        {
+          model: models.Community,
+          attributes: named
+            ? (["id", "name", "domain_id", "updated_at"] as const)
+            : [],
+          required: true,
+          include: [domain],
+        },
+      ],
+    },
+  ];
+  if (role === "Promoters") return main;
+  const details = role === "Admins" && named;
+  return [
+    { association: `Domain${role}` as const, attributes: common, through },
+    ...main,
+    {
+      association: `Organization${role}` as const,
+      attributes: details
+        ? ([
+            "id",
+            "name",
+            "description",
+            "website",
+            "access",
+            "updated_at",
+          ] as const)
+        : named || role === "Admins"
+          ? (["id", "name"] as const)
+          : (["id"] as const),
+      ...(!details && { through }),
     },
   ];
 }
@@ -44,44 +70,22 @@ export async function loadRights(
   named: boolean,
   all: boolean,
 ) {
-  const collections: Collection[] =
-    role === "Promoters"
-      ? ["Community", "Group"]
-      : ["Domain", "Community", "Group", "Organization"];
   const result = await Promise.all(
-    collections.map(async (collection) => {
-      const as = (collection + role) as Alias;
-      const attributes = fields(collection, role, named);
-      const association = models.User.associations[as];
-      const includeThrough =
-        named &&
-        ((collection === "Organization" && role === "Admins") ||
-          (collection === "Community" && role === "Users"));
+    memberships(role, named).map(async (membership) => {
+      const { association: as, attributes } = membership;
       const user = await models.User.findByPk(userId, {
         attributes: ["id"],
-        order: attributes.includes("updated_at")
-          ? [[association, "updated_at", "desc"]]
+        order: attributes.some((key) => key === "updated_at")
+          ? [[models.User.associations[as], "updated_at", "desc"]]
           : [],
-        include: [
-          {
-            association,
-            attributes,
-            required: false,
-            ...(!includeThrough && { through: { attributes: [] } }),
-            ...(named &&
-              collection === "Group" && {
-                where: { configuration: { actAsLinkToCommunityId: null } },
-              }),
-            include: ancestors(collection, named),
-          },
-        ],
+        include: [{ ...membership, required: false }],
         rejectOnEmpty: true,
       });
       const rows = user[as] ?? [];
       const limited =
         named &&
         role === "Admins" &&
-        (collection === "Community" || collection === "Group");
+        (as === "CommunityAdmins" || as === "GroupAdmins");
       return [
         as,
         limited ? rows.slice(0, all ? 1_000_000 : 500) : rows,

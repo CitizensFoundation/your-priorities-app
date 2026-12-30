@@ -3,7 +3,12 @@ import models from "../../../models/index.cjs";
 import type { ActivityOptions } from "../../models/activityTypes.js";
 import { completed } from "../../../utils/callback.js";
 import type { AnonymizationJob } from "../../workers/jobTypes.js";
-import { type ContentJob, type Scope, targetContext } from "./target.js";
+import {
+  type ContentJob,
+  type Scope,
+  directCommunityContent,
+  targetContext,
+} from "./target.js";
 
 function notice(options: Omit<ActivityOptions, "type">) {
   return completed((done) =>
@@ -53,15 +58,16 @@ export async function notifyAuthors(
     attributes: ["id", "user_id"],
   });
   const attached = { post_id: { [Op.in]: posts.map((post) => post.id) } };
-  const direct = {
-    community_id: location.communityId,
-    group_id: null,
-    post_id: null,
-  };
   const points = await models.Point.findAll({
     where: {
       [Op.or]:
-        scope === "Group" ? [inGroup, attached] : [inGroup, attached, direct],
+        scope === "Group"
+          ? [inGroup, attached]
+          : [
+              inGroup,
+              attached,
+              await directCommunityContent(location.communityId),
+            ],
     },
     attributes: ["id", "user_id"],
   });

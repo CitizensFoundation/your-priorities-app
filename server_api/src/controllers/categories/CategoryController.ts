@@ -4,7 +4,7 @@ import { action } from "../shared/action.js";
 
 const countPosts = (category_id: string) =>
   models.Post.count({ where: { category_id } });
-const icon = { model: models.Image, as: "CategoryIconImages", required: false };
+const icon = { association: "CategoryIconImages" as const, required: false };
 
 export class CategoryController {
   static readonly get = action("Category", "view", async (req, res) => {
@@ -82,12 +82,18 @@ export class CategoryController {
     });
     await completed((done) => category.setupImages(req.body, done));
     res.send(
-      await category.reload({
-        order: [[icon, "updated_at", "asc"]],
+      await models.Category.findByPk(category.id, {
+        rejectOnEmpty: true,
+        order: [
+          [
+            models.Category.associations.CategoryIconImages,
+            "updated_at",
+            "asc",
+          ],
+        ],
         include: [
           {
             ...icon,
-            required: false,
             attributes: { exclude: ["ip_address", "user_agent"] },
           },
         ],

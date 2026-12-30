@@ -16,7 +16,7 @@ export async function grantAll(
       lock: true,
     });
     if (!user) throw new CommandError("User not found");
-    const query = { attributes: ["id"], transaction };
+    const query = { attributes: ["id"] as const, transaction };
     const ids = (rows: { id: number }[]) => rows.map((row) => row.id);
     const domains = ids(await db.Domain.findAll(query));
     const organizations = ids(await db.Organization.findAll(query));

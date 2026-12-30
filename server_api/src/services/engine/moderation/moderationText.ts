@@ -1,11 +1,6 @@
 import models from "../../../models/index.cjs";
 import type { TranslationSource } from "../../models/translation/types.js";
-import type {
-  Post,
-  Point,
-  Community,
-  Group,
-} from "../../../models/instances.js";
+import type { Subject } from "./toxicity_analysis.js";
 import { resultOf } from "../../../utils/callback.js";
 
 async function translate(source: TranslationSource, textType: string) {
@@ -18,7 +13,7 @@ async function translate(source: TranslationSource, textType: string) {
   );
   return result?.content;
 }
-export async function moderationText(model: Post | Point | Group | Community) {
+export async function moderationText(model: Subject) {
   if ("post_status_change_id" in model) return translate(model, "pointContent");
   if ("official_status" in model) {
     const [name, body, transcript, answers] = await Promise.all([

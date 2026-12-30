@@ -1,9 +1,9 @@
+import { clientFields, type YpRequest } from "../../httpTypes.js";
 import { refreshRating } from "../../utils/contentCounters.js";
 import models from "../../models/index.cjs";
 import { action } from "../shared/action.js";
 import { completed, resultOf } from "../../utils/callback.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
-import type { YpRequest } from "../../httpTypes.js";
 
 async function changeRating(
   req: YpRequest,
@@ -24,22 +24,26 @@ async function changeRating(
       where: { ...where, user_id: userId },
       transaction,
     });
-    if (value === null && !previous) return null;
-    const rating =
-      previous ??
-      models.Rating.build({
-        ...where,
-        user_id: userId,
-        ip_address: req.clientIp,
-        user_agent: req.useragent?.source,
-      });
-    if (value === null) rating.deleted = true;
-    else {
-      rating.value = value;
-      rating.data = getFingerprintDataFromBody(req.body, "rating");
+    let rating = previous;
+    if (value === null) {
+      if (!rating) return null;
+      rating.deleted = true;
+    } else {
+      const fields = {
+        value,
+        data: getFingerprintDataFromBody(req.body, "rating"),
+      };
+      rating = rating
+        ? rating.set(fields)
+        : models.Rating.build({
+            ...where,
+            user_id: userId,
+            ...fields,
+            ...clientFields(req),
+          });
     }
     await rating.save({ transaction });
-    await refreshRating(post,index,transaction);
+    await refreshRating(post, index, transaction);
     return { rating, post };
   });
 }

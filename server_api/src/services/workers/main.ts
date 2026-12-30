@@ -1,4 +1,9 @@
 import models from "../../models/index.cjs";
+import { ensureBulkDispatchTable } from "../../migration.js";
+import { recoverBulkDispatches } from "../engine/posts/bulkDispatch.js";
+import { dispatchApprovalDeliveries } from "../engine/notifications/approvalDispatch.js";
+import { dispatchApprovalRequests } from "../engine/notifications/generate_post_notifications.js";
+import type { JobName } from "./jobTypes.js";
 import i18n from "../utils/i18n.js";
 import Backend from "i18next-fs-backend";
 import log from "../../utils/loggerTs.js";
@@ -85,6 +90,7 @@ await Promise.all([
     },
   ),
 ]);
+await ensureBulkDispatchTable(models.sequelize);
 await registerWorkers(
   queue,
   {
@@ -112,3 +118,26 @@ await registerWorkers(
     return (data, done) => worker.process(data, done);
   },
 );
+
+// Each queue can resume its own committed work even if the other is down.
+function startRecovery(name: JobName, recover: () => Promise<void>) {
+  const owner = queue.getQueue(name);
+  const run = async () => {
+    if (owner.closing) return;
+    try {
+      await recover();
+    } catch (error) {
+      log.error("Could not resume pending jobs", { name, error });
+    }
+    if (!owner.closing) setTimeout(run, 60_000).unref();
+  };
+  return run();
+}
+
+await Promise.all([
+  startRecovery("process-bulk-status-update", recoverBulkDispatches),
+  startRecovery("process-activity", dispatchApprovalRequests),
+  startRecovery("process-notification-delivery", () =>
+    dispatchApprovalDeliveries(models),
+  ),
+]);

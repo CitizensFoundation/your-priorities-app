@@ -7,7 +7,7 @@ import { action } from "./action.js";
 export class CollectionExports {
   static csv(scope: "domain" | "community", kind: "logins" | "users") {
     return action(scope, "export " + kind, async (req, res) => {
-      const attributes = ["id", "name"];
+      const attributes = ["id", "name"] as const;
       const record =
         scope === "domain"
           ? await models.Domain.findByPk(req.params.domainId, { attributes })

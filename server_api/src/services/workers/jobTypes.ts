@@ -103,7 +103,7 @@ export interface EmailJob {
   point?: {
     id: number;
     content: string;
-    Post?: EmailJob["post"];
+    Post?: Pick<NonNullable<EmailJob["post"]>, "id"> | null;
     Group?: EmailJob["group"];
     Community?: EmailJob["community"];
     Domain?: EmailJob["domain"];
@@ -194,7 +194,7 @@ export interface JobPayloads {
   "send-one-email": EmailJob;
   // Older bulk updates are sent to delivery. Keep the wire format explicit.
   "process-notification-delivery": { id: Id } | BulkStatusJob;
-  "process-activity": { id: Id };
+  "process-activity": { id: Id; postApproval?: boolean };
   "delayed-job": DelayedJob;
   "process-notification-news-feed": { id: Id };
   "process-bulk-status-update": BulkStatusJob;

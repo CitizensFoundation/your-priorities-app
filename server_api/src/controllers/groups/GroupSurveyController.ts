@@ -2,7 +2,7 @@ import { completed } from "../../utils/callback.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import moment from "moment";
-import { type ApiHandler } from "../../httpTypes.js";
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import { sendGroupOrError } from "./responses.js";
 
 export class GroupSurveyController {
@@ -101,24 +101,34 @@ export class GroupSurveyController {
         });
         userId = user.id;
       }
-      const post = await models.Post.create({
-        name: "Survey Response -" + moment().format("DD/MM/YYYY hh:mm:ss"),
-        description: "",
-        group_id: group.id,
-        cover_media_type: "none",
-        user_id: userId,
-        status: "blocked",
-        counter_endorsements_up: 0,
-        content_type: models.Post.CONTENT_SURVEY,
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
-        public_data: req.body.structuredAnswers
-          ? { structuredAnswersJson: req.body.structuredAnswers }
-          : {},
+      await models.sequelize.transaction(async (transaction) => {
+        const post = await models.Post.create(
+          {
+            name: "Survey Response -" + moment().format("DD/MM/YYYY hh:mm:ss"),
+            description: "",
+            group_id: group.id,
+            cover_media_type: "none",
+            user_id: userId,
+            status: "blocked",
+            counter_endorsements_up: 0,
+            content_type: models.Post.CONTENT_SURVEY,
+            ...clientFields(req),
+            public_data: req.body.structuredAnswers
+              ? { structuredAnswersJson: req.body.structuredAnswers }
+              : {},
+          },
+          { transaction },
+        );
+        await completed((done) =>
+          post.updateAllExternalCounters(
+            req,
+            "up",
+            "counter_posts",
+            done,
+            transaction,
+          ),
+        );
       });
-      await completed((done) =>
-        post.updateAllExternalCounters(req, "up", "counter_posts", done),
-      );
       res.sendStatus(200);
     } catch (error) {
       sendGroupOrError(res, null, "post survey", req.user, error);

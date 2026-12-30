@@ -13,7 +13,7 @@ interface MapNode {
 }
 
 async function label(
-  record: Community | Group,
+  record: Pick<Community | Group, "id" | "name">,
   type: "communityName" | "groupName",
   targetLanguage?: string,
 ) {

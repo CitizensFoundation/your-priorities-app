@@ -1,4 +1,5 @@
 import models from "../../models/index.cjs";
+import { withStableContent } from "../../utils/contentSelection.js";
 import { anonymousSystemUser } from "../utils/get_anonymous_system_user.js";
 import { ContentDeletion } from "../engine/content/deleteContent.js";
 import { ContributionDeletion } from "../engine/content/deleteContributions.js";
@@ -26,7 +27,7 @@ async function perform(job: DeletionJob) {
     job.type === "delete-user-content"
       ? await anonymousSystemUser()
       : undefined;
-  return models.sequelize.transaction(async (transaction) => {
+  return withStableContent(models, async (transaction) => {
     const content = new ContentDeletion(transaction);
     switch (job.type) {
       case "delete-point-content":

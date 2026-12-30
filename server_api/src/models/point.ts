@@ -1,6 +1,6 @@
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 import { loadAuthorOrganizations } from "./organizationUsers.js";
-import { attachVideos, loadVideos } from "./contentVideos.js";
+import { attachVideos, loadVideos, setVideos } from "./contentVideos.js";
 import { recordReport, setupModerationData } from "./reports.js";
 import { savePoint } from "./pointWriting.js";
 export default function definePoint(
@@ -116,23 +116,6 @@ export default function definePoint(
     },
   );
 
-  Point.defaultAttributesPublic = [
-    "id",
-    "name",
-    "content_type",
-    "content",
-    "status",
-    "value",
-    "website",
-    "deleted",
-    "counter_revisions",
-    "counter_quality_up",
-    "embed_data",
-    "counter_quality_down",
-    "public_data",
-    "language",
-  ];
-
   Point.associate = (models) => {
     Point.belongsTo(sequelize.models.PostStatusChange, {
       foreignKey: "post_status_change_id",
@@ -170,16 +153,8 @@ export default function definePoint(
 
   Point.setOrganizationUsersForPoints = (records, done) =>
     loadAuthorOrganizations(sequelize.models, records, done);
-  Point.setVideosForPoints = (records, done) => {
-    Point.getVideosForPoints(
-      records.map((record) => record.id),
-      (error, videos) => {
-        if (error) return done(error);
-        if (videos) attachVideos("PointVideos", records, videos);
-        done();
-      },
-    );
-  };
+  Point.setVideosForPoints = (records, done) =>
+    setVideos(sequelize.models, "PointVideos", records, done);
   Point.getVideosForPoints = (ids, done) =>
     loadVideos(sequelize.models, "PointVideos", ids, done);
   Point.addVideosToAllActivityPoints = (activities, videos) =>

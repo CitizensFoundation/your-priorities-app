@@ -11,6 +11,31 @@ const root = path.resolve(
   "../../email_templates/notifications",
 );
 
+const loadingLocales = new Map<string, Promise<void>>();
+
+export async function emailTranslator({
+  user,
+  community,
+  domain,
+}: Pick<EmailJob, "user" | "community" | "domain">) {
+  const locale =
+    user.default_locale ||
+    community?.default_locale ||
+    domain?.default_locale ||
+    "en";
+  // i18next marks a language as preloaded before its file has finished
+  // loading. Concurrent jobs for that locale must await the same read.
+  let ready = loadingLocales.get(locale);
+  if (!ready) {
+    ready = i18n
+      .loadLanguages(locale)
+      .finally(() => loadingLocales.delete(locale));
+    loadingLocales.set(locale, ready);
+  }
+  await ready;
+  return i18n.getFixedT(locale);
+}
+
 function translateSubject(
   subject: EmailJob["subject"],
   translate: (key: string) => string,
@@ -38,12 +63,7 @@ export async function renderEmail(
   const { domain, user, point, community, post, template } = job;
   if (!domain?.domain_name) throw new Error("Missing email domain");
   const { headers, hostname, envValues } = mailSender(domain.domain_name, env);
-  const locale =
-    user.default_locale ||
-    community?.default_locale ||
-    domain.default_locale ||
-    "en";
-  const t = i18n.getFixedT(locale);
+  const t = await emailTranslator(job);
   const locals = {
     ...job,
     t,
@@ -68,6 +88,8 @@ export async function renderEmail(
     },
     invite_link: job.invite_link ?? null,
     header: job.header ?? "",
+    emailHeader: job.emailHeader ?? "",
+    emailFooter: job.emailFooter ?? "",
     link: job.link ?? "",
     content: job.content ?? "",
     simpleFormat: (text?: string) =>

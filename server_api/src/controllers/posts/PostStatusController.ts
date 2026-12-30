@@ -1,5 +1,5 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
-import type { ApiHandler } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
 import { sendPostOrError } from "./responses.js";
 import { loadPostWithScope } from "./scope.js";
@@ -36,8 +36,7 @@ export class PostStatusController {
         content: req.body.content,
         user_id: userId,
         status: "active",
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
+        ...clientFields(req),
       });
       await completed((done) =>
         models.AcActivity.createActivity(

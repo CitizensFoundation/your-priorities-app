@@ -11,6 +11,7 @@ import {
 } from "./copy/context.js";
 import { duplicateGroup } from "./copy/groups.js";
 import { duplicatePost } from "./copy/posts.js";
+import { positiveDbId } from "./is_valid_db_id.js";
 export { clonePagesForCommunity, clonePagesForGroup } from "./copy/pages.js";
 export type { CopyOptions, CommunityCopy } from "./copy/context.js";
 
@@ -90,17 +91,8 @@ export function copyGroup(
       if (!community) throw new Error("Community outside target domain");
       let folderId: number | undefined;
       if (options.setInGroupFolderId !== undefined) {
-        const folder = await models.Group.findOne({
-          where: {
-            id: options.setInGroupFolderId,
-            community_id: community.id,
-            is_group_folder: true,
-          },
-          attributes: ["id"],
-          transaction,
-        });
-        if (!folder) throw new Error("Folder outside target community");
-        folderId = folder.id;
+        folderId = positiveDbId(options.setInGroupFolderId);
+        if (!folderId) throw new Error("Folder outside target community");
       }
       return duplicateGroup(
         ctx,

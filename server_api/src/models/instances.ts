@@ -1,14 +1,35 @@
-import type { Model } from "sequelize";
+import type { Row as ModelRow } from "./queries.js";
 import type { Attributes } from "./attributes.js";
 import type { InstanceMethods } from "./methods.js";
 import type { BelongsTo, HasMany, BelongsToMany } from "./associations.js";
 
+// Nullable fields are already optional for inserts in Sequelize. Of the
+// non-null columns, only generated values and real defaults may be omitted.
+interface Defaults {
+  Audio: "listenable";
+  Campaign: "active";
+  Community: "status";
+  Group: "status";
+  Organization: "status";
+  Page: "published";
+  Point: "content_type";
+  Video: "viewable";
+  AcDelayedNotification: "delivered";
+  AcNewsFeedItem: "status";
+  AcNewsFeedProcessedRange: "status";
+  AcNotification: "status" | "viewed";
+}
+type Generated =
+  "id" | "created_at" | "updated_at" | "createdAt" | "updatedAt" | "deleted";
+
 // When two aliases generate an identical accessor Sequelize keeps the first.
-type Row<K extends keyof Attributes> = Model<
+type Row<K extends keyof Attributes> = ModelRow<
   Attributes[K],
-  Partial<Attributes[K]>
+  Extract<
+    keyof Attributes[K],
+    Generated | (K extends keyof Defaults ? Defaults[K] : never)
+  >
 > &
-  Attributes[K] &
   (K extends keyof InstanceMethods ? InstanceMethods[K] : {});
 
 export interface Audio
@@ -17,6 +38,8 @@ export interface Audio
     BelongsTo<"User", User>,
     BelongsToMany<"PostAudios", "PostAudio", Post>,
     BelongsToMany<"PointAudios", "PointAudio", Point> {}
+
+export interface BulkStatusDispatch extends Row<"BulkStatusDispatch"> {}
 
 export interface BulkStatusUpdate
   extends
@@ -46,8 +69,11 @@ export interface Community
   extends
     Row<"Community">,
     HasMany<"Groups", "Group", Group>,
-    HasMany<"CommunityFolders", "CommunityFolder", Community>,
-    Omit<BelongsTo<"CommunityFolder", Community>, "createCommunityFolder">,
+    HasMany<"CommunityFolders", "CommunityFolder", Community, "named">,
+    Omit<
+      BelongsTo<"CommunityFolder", Community, "named">,
+      "createCommunityFolder"
+    >,
     BelongsTo<"Domain", Domain>,
     BelongsTo<"User", User>,
     BelongsToMany<"CommunityLogoVideos", "CommunityLogoVideo", Video>,
@@ -65,7 +91,7 @@ export interface Domain
     BelongsToMany<"DomainLogoVideos", "DomainLogoVideo", Video>,
     BelongsToMany<"DomainLogoImages", "DomainLogoImage", Image>,
     BelongsToMany<"DomainHeaderImages", "DomainHeaderImage", Image>,
-    BelongsToMany<"Users", "User", User>,
+    BelongsToMany<"Users", "User", User, "default">,
     BelongsToMany<"DomainUsers", "DomainUser", User>,
     BelongsToMany<"DomainAdmins", "DomainAdmin", User> {}
 
@@ -87,9 +113,9 @@ export interface Group
     BelongsTo<"Community", Community>,
     BelongsTo<"IsoCountry", IsoCountry>,
     BelongsTo<"User", User>,
-    HasMany<"GroupFolders", "GroupFolder", Group>,
-    Omit<BelongsTo<"GroupFolder", Group>, "createGroupFolder">,
-    BelongsToMany<"Images", "Image", Image>,
+    HasMany<"GroupFolders", "GroupFolder", Group, "named">,
+    Omit<BelongsTo<"GroupFolder", Group, "named">, "createGroupFolder">,
+    BelongsToMany<"Images", "Image", Image, "default">,
     BelongsToMany<"GroupLogoVideos", "GroupLogoVideo", Video>,
     BelongsToMany<"GroupLogoImages", "GroupLogoImage", Image>,
     BelongsToMany<"GroupHtmlVideos", "GroupHtmlVideo", Video>,
@@ -108,7 +134,7 @@ export interface Image
     BelongsToMany<"PostImages", "PostImage", Post>,
     BelongsToMany<"PostHeaderImages", "PostHeaderImage", Post>,
     BelongsToMany<"PostUserImages", "PostUserImage", Post>,
-    BelongsToMany<"Groups", "Group", Group>,
+    BelongsToMany<"Groups", "Group", Group, "default">,
     BelongsToMany<"CommunityLogoImages", "CommunityLogoImage", Community>,
     BelongsToMany<"CommunityHeaderImages", "CommunityHeaderImage", Community>,
     BelongsToMany<"UserProfileImages", "UserProfileImage", User>,
@@ -127,8 +153,8 @@ export interface Invite
     BelongsTo<"Community", Community>,
     BelongsTo<"Group", Group>,
     BelongsTo<"Post", Post>,
-    BelongsTo<"FromUser", User>,
-    BelongsTo<"ToUser", User> {}
+    BelongsTo<"FromUser", User, "named">,
+    BelongsTo<"ToUser", User, "named"> {}
 
 export interface IsoCountry
   extends Row<"IsoCountry">, HasMany<"Groups", "Group", Group> {}
@@ -161,7 +187,7 @@ export interface Point
     BelongsTo<"Domain", Domain>,
     BelongsTo<"User", User>,
     BelongsTo<"Image", Image>,
-    BelongsTo<"ParentPoint", Point>,
+    BelongsTo<"ParentPoint", Point, "named">,
     BelongsTo<"Group", Group>,
     HasMany<"PointRevisions", "PointRevision", PointRevision>,
     HasMany<"PointQualities", "PointQuality", PointQuality>,
@@ -227,8 +253,8 @@ export interface Rating
 export interface Relationship
   extends
     Row<"Relationship">,
-    BelongsTo<"User", User>,
-    BelongsTo<"OtherUser", User> {}
+    BelongsTo<"User", User, "named">,
+    BelongsTo<"OtherUser", User, "named"> {}
 
 export interface RequestToJoin
   extends
@@ -293,7 +319,7 @@ export interface AcActivity
     BelongsTo<"User", User>,
     BelongsTo<"Image", Image>,
     BelongsTo<"PostStatusChange", PostStatusChange>,
-    Omit<BelongsToMany<"Users", "User", User>, "createUser">,
+    Omit<BelongsToMany<"Users", "User", User, "default">, "createUser">,
     BelongsToMany<"AcActivities", "AcActivity", AcNotification> {}
 
 export interface AcBackgroundJob extends Row<"AcBackgroundJob"> {}
@@ -316,7 +342,7 @@ export interface AcFollowing
   extends
     Row<"AcFollowing">,
     BelongsTo<"User", User>,
-    BelongsTo<"OtherUser", User> {}
+    BelongsTo<"OtherUser", User, "named"> {}
 
 export interface AcList
   extends
@@ -341,7 +367,7 @@ export interface AcMute
     BelongsTo<"Post", Post>,
     BelongsTo<"Point", Point>,
     BelongsTo<"User", User>,
-    BelongsTo<"OtherUser", User> {}
+    BelongsTo<"OtherUser", User, "named"> {}
 
 export interface AcNewsFeedItem
   extends
@@ -387,10 +413,11 @@ export interface AcWatching
     BelongsTo<"Post", Post>,
     BelongsTo<"Point", Point>,
     BelongsTo<"User", User>,
-    BelongsTo<"WatchingUser", User> {}
+    BelongsTo<"WatchingUser", User, "named"> {}
 
 export interface Instances {
   Audio: Audio;
+  BulkStatusDispatch: BulkStatusDispatch;
   BulkStatusUpdate: BulkStatusUpdate;
   Campaign: Campaign;
   Category: Category;

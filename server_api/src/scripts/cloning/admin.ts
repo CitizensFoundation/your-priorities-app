@@ -15,17 +15,29 @@ export async function applyRows(
   width: number,
   change: (scope: AdminScope, row: string[]) => Promise<string | undefined>,
 ) {
+  return applyBatch(db, actor, source, width, async (scope, rows) => {
+    const links = [];
+    for (const row of rows) {
+      const link = await change(scope, row);
+      if (link) links.push(link);
+    }
+    return links;
+  });
+}
+
+export async function applyBatch(
+  db: Database,
+  actor: string | undefined,
+  source: string | undefined,
+  width: number,
+  change: (scope: AdminScope, rows: string[][]) => Promise<string[]>,
+) {
   const userId = positiveInt(actor, "admin ID");
   const rows = await inputRows(source, width);
   return db.sequelize.transaction(async (transaction) => {
     if (!(await db.User.findByPk(userId, { transaction, attributes: ["id"] })))
       throw new CommandError("Admin user not found");
-    const links = [];
-    for (const row of rows) {
-      const link = await change({ db, transaction, userId }, row);
-      if (link) links.push(link);
-    }
-    return links;
+    return change({ db, transaction, userId }, rows);
   });
 }
 

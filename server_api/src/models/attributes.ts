@@ -1,6 +1,8 @@
+import type { ForeignKey } from "sequelize";
 import type { MediaMeta } from "./media/types.js";
-import type { CommunityData, ModeratedData } from "./documents.js";
 import type {
+  CommunityData,
+  ModeratedData,
   DomainConfiguration,
   SecretKeys,
   PublicKeys,
@@ -13,12 +15,16 @@ import type {
   PrivateProfile,
   NotificationSettings,
   BulkConfig,
+  BulkTemplates,
   ListUserData,
   ActivityObject,
   ActivityContext,
 } from "./documents.js";
 
-interface Timestamps {
+// Added by Sequelize when it wires associations after all factories have run.
+export type AssociationId = ForeignKey<number> | null;
+
+export interface Timestamps {
   id: number;
   created_at: Date;
   updated_at: Date;
@@ -40,15 +46,20 @@ export interface Attributes {
     user_agent: string;
     deleted: boolean;
   };
+  BulkStatusDispatch: {
+    bulk_status_update_id: number;
+    activity_id: number;
+    lease_until: Date | null;
+  };
   BulkStatusUpdate: Timestamps & {
     config: BulkConfig | null;
-    templates: Record<string, unknown> | Record<string, unknown>[] | null;
+    templates: BulkTemplates | null;
     name: string;
     sent_at: Date | null;
     deleted: boolean;
-    group_id: number | null;
-    community_id: number | null;
-    user_id: number | null;
+    group_id: AssociationId;
+    community_id: AssociationId;
+    user_id: AssociationId;
   };
   Campaign: Timestamps & {
     configuration: Record<string, unknown> | null;
@@ -59,9 +70,9 @@ export interface Attributes {
     domain_id: number | null;
     deleted: boolean;
     active: boolean;
-    CommunityId: number | null;
-    GroupId: number | null;
-    UserId: number | null;
+    CommunityId: AssociationId;
+    GroupId: AssociationId;
+    UserId: AssociationId;
   };
   Category: Timestamps & {
     name: string;
@@ -69,7 +80,7 @@ export interface Attributes {
     deleted: boolean;
     icon_file_name: string | null;
     language: string | null;
-    group_id: number | null;
+    group_id: AssociationId;
   };
   Community: Timestamps & {
     name: string;
@@ -98,8 +109,8 @@ export interface Attributes {
     configuration: CommunityConfiguration | null;
     language: string | null;
     data: CommunityData | null;
-    domain_id: number | null;
-    user_id: number | null;
+    domain_id: AssociationId;
+    user_id: AssociationId;
   };
   Domain: Timestamps & {
     name: string;
@@ -136,11 +147,11 @@ export interface Attributes {
     user_agent: string;
     deleted: boolean;
     data: Record<string, unknown> | null;
-    post_id: number | null;
-    user_id: number | null;
-    group_id: number | null;
-    PostId: number | null;
-    UserId: number | null;
+    post_id: AssociationId;
+    user_id: AssociationId;
+    group_id: AssociationId;
+    PostId: AssociationId;
+    UserId: AssociationId;
   };
   GeneralDataStore: Timestamps & {
     data: Record<string, unknown> | null;
@@ -168,9 +179,9 @@ export interface Attributes {
       | null;
     language: string | null;
     data: ModeratedData | null;
-    community_id: number | null;
-    iso_country_id: number | null;
-    user_id: number | null;
+    community_id: AssociationId;
+    iso_country_id: AssociationId;
+    user_id: AssociationId;
   };
   Image: Timestamps & {
     name: string | null;
@@ -186,7 +197,7 @@ export interface Attributes {
     user_agent: string;
     location: Record<string, unknown> | null;
     deleted: boolean;
-    user_id: number | null;
+    user_id: AssociationId;
   };
   Invite: Timestamps & {
     type: number;
@@ -195,11 +206,11 @@ export interface Attributes {
     joined_at: Date | null;
     metadata: Record<string, unknown> | null;
     deleted: boolean;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    from_user_id: number | null;
-    to_user_id: number | null;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    from_user_id: AssociationId;
+    to_user_id: AssociationId;
   };
   IsoCountry: Timestamps & {
     code: string | null;
@@ -219,9 +230,9 @@ export interface Attributes {
     weight: number | null;
     counter_users: number | null;
     theme_id: number | null;
-    domain_id: number | null;
-    community_id: number | null;
-    user_id: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    user_id: AssociationId;
   };
   Page: Timestamps & {
     title: Record<string, string>;
@@ -231,10 +242,10 @@ export interface Attributes {
     deleted: boolean;
     legacy_page_id: number | null;
     legacy_new_domain_id: number | null;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    user_id: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    user_id: AssociationId;
   };
   Point: Timestamps & {
     name: string | null;
@@ -255,16 +266,16 @@ export interface Attributes {
     data: ModeratedData | null;
     public_data: PublicPointData | null;
     language: string | null;
-    group_id: number | null;
-    post_status_change_id: number | null;
-    post_id: number | null;
-    community_id: number | null;
-    domain_id: number | null;
-    user_id: number | null;
-    image_id: number | null;
-    parent_point_id: number | null;
-    PostId: number | null;
-    UserId: number | null;
+    group_id: AssociationId;
+    post_status_change_id: AssociationId;
+    post_id: AssociationId;
+    community_id: AssociationId;
+    domain_id: AssociationId;
+    user_id: AssociationId;
+    image_id: AssociationId;
+    parent_point_id: AssociationId;
+    PostId: AssociationId;
+    UserId: AssociationId;
   };
   PointQuality: Timestamps & {
     value: number;
@@ -273,11 +284,11 @@ export interface Attributes {
     user_agent: string;
     deleted: boolean;
     data: Record<string, unknown> | null;
-    PointId: number | null;
-    point_id: number | null;
-    user_id: number | null;
-    PostStatusChangeId: number | null;
-    UserId: number | null;
+    PointId: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
+    PostStatusChangeId: AssociationId;
+    UserId: AssociationId;
   };
   PointRevision: Timestamps & {
     name: string | null;
@@ -289,10 +300,10 @@ export interface Attributes {
     user_agent: string;
     embed_data: Record<string, unknown> | null;
     deleted: boolean;
-    PointId: number | null;
-    point_id: number | null;
-    user_id: number | null;
-    PostStatusChangeId: number | null;
+    PointId: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
+    PostStatusChangeId: AssociationId;
   };
   Post: Timestamps & {
     content_type: number;
@@ -321,20 +332,20 @@ export interface Attributes {
     legacy_post_id: number | null;
     user_interaction_profile: Record<string, unknown> | null;
     language: string | null;
-    CategoryId: number | null;
-    group_id: number | null;
-    category_id: number | null;
-    user_id: number | null;
-    UserId: number | null;
+    CategoryId: AssociationId;
+    group_id: AssociationId;
+    category_id: AssociationId;
+    user_id: AssociationId;
+    UserId: AssociationId;
   };
   PostRevision: Timestamps & {
     name: string;
     description: string;
     data: Record<string, unknown> | null;
     deleted: boolean;
-    PostId: number | null;
-    post_id: number | null;
-    user_id: number | null;
+    PostId: AssociationId;
+    post_id: AssociationId;
+    user_id: AssociationId;
   };
   PostStatusChange: Timestamps & {
     subject: string | null;
@@ -345,8 +356,8 @@ export interface Attributes {
     ip_address: string;
     user_agent: string;
     deleted: boolean;
-    post_id: number | null;
-    user_id: number | null;
+    post_id: AssociationId;
+    user_id: AssociationId;
   };
   Promotion: Timestamps & {
     content: string;
@@ -361,9 +372,9 @@ export interface Attributes {
     counter_skips: number | null;
     counter_views: number | null;
     deleted: boolean;
-    group_id: number | null;
-    post_id: number | null;
-    user_id: number | null;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    user_id: AssociationId;
   };
   Rating: Timestamps & {
     value: number;
@@ -372,21 +383,21 @@ export interface Attributes {
     user_agent: string;
     deleted: boolean;
     data: Record<string, unknown> | null;
-    PostId: number | null;
-    post_id: number | null;
-    point_id: number | null;
-    user_id: number | null;
+    PostId: AssociationId;
+    post_id: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
   };
   Relationship: Timestamps & {
     relationship_type: number;
-    user_id: number | null;
-    other_user_id: number | null;
+    user_id: AssociationId;
+    other_user_id: AssociationId;
   };
   RequestToJoin: Timestamps & {
     type: number;
-    community_id: number | null;
-    group_id: number | null;
-    user_id: number | null;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    user_id: AssociationId;
   };
   User: Timestamps & {
     name: string;
@@ -431,8 +442,8 @@ export interface Attributes {
     encrypted_password: string;
     createdAt: Date;
     updatedAt: Date;
-    UserId: number | null;
-    user_id: number | null;
+    UserId: AssociationId;
+    user_id: AssociationId;
   };
   Video: Timestamps & {
     name: string | null;
@@ -459,15 +470,15 @@ export interface Attributes {
     context: ActivityContext | null;
     user_interaction_profile: Record<string, unknown> | null;
     deleted: boolean;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    point_id: number | null;
-    invite_id: number | null;
-    user_id: number | null;
-    image_id: number | null;
-    post_status_change_id: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    point_id: AssociationId;
+    invite_id: AssociationId;
+    user_id: AssociationId;
+    image_id: AssociationId;
+    post_status_change_id: AssociationId;
   };
   AcBackgroundJob: Timestamps & {
     progress: number | null;
@@ -500,13 +511,13 @@ export interface Attributes {
     delivered: boolean;
     delivered_at: Date | null;
     deleted: boolean;
-    user_id: number | null;
+    user_id: AssociationId;
   };
   AcFollowing: Timestamps & {
     value: number | null;
     deleted: boolean;
-    user_id: number | null;
-    OtherUserId: number | null;
+    user_id: AssociationId;
+    OtherUserId: AssociationId;
   };
   AcList: Timestamps & {
     data: Record<string, unknown> | null;
@@ -522,39 +533,39 @@ export interface Attributes {
   };
   AcMute: Timestamps & {
     deleted: boolean;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    point_id: number | null;
-    user_id: number | null;
-    OtherUserId: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
+    OtherUserId: AssociationId;
   };
   AcNewsFeedItem: Timestamps & {
     type: string;
     latest_activity_at: Date;
     status: string;
     deleted: boolean;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    point_id: number | null;
-    user_id: number | null;
-    promotion_id: number | null;
-    ac_notification_id: number | null;
-    ac_activity_id: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
+    promotion_id: AssociationId;
+    ac_notification_id: AssociationId;
+    ac_activity_id: AssociationId;
   };
   AcNewsFeedProcessedRange: Timestamps & {
     latest_activity_at: Date;
     oldest_activity_at: Date;
     status: string;
     deleted: boolean;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    user_id: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    user_id: AssociationId;
   };
   AcNotification: Timestamps & {
     priority: number;
@@ -567,7 +578,7 @@ export interface Attributes {
     from_notification_setting: string | null;
     viewed: boolean;
     deleted: boolean;
-    user_id: number | null;
+    user_id: AssociationId;
   };
   AcTranslationCache: Timestamps & {
     index_key: string;
@@ -577,12 +588,12 @@ export interface Attributes {
     priority: number;
     type: number;
     deleted: boolean;
-    domain_id: number | null;
-    community_id: number | null;
-    group_id: number | null;
-    post_id: number | null;
-    point_id: number | null;
-    user_id: number | null;
-    WatchingUserId: number | null;
+    domain_id: AssociationId;
+    community_id: AssociationId;
+    group_id: AssociationId;
+    post_id: AssociationId;
+    point_id: AssociationId;
+    user_id: AssociationId;
+    WatchingUserId: AssociationId;
   };
 }

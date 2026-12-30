@@ -1,5 +1,8 @@
 import type { Database } from "../../models/types.js";
-import { statusEntry } from "../../models/bulk_status_update.js";
+import {
+  hasPendingBulkDispatches,
+  statusEntry,
+} from "../../models/bulk_status_update.js";
 import {
   type Args,
   CommandError,
@@ -16,6 +19,8 @@ export async function mergeLatestPostsToUpdate(db: Database, [value]: Args) {
     });
     if (!update?.config?.groups || !update.community_id)
       throw new CommandError("Missing bulk update or community");
+    if (update.sent_at || (await hasPendingBulkDispatches(db, id, transaction)))
+      throw new CommandError("Bulk update already applied");
     const groups = [];
     for (const group of update.config.groups) {
       const available = await db.Post.findAll({

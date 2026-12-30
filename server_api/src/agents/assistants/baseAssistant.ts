@@ -1,18 +1,12 @@
-import express from "express";
 import { OpenAI } from "openai";
 import WebSocket from "ws";
-import { v4 as uuidv4 } from "uuid";
-import type { ChatMemoryStore } from "../../services/llms/baseChatBot.js";
 import { EventEmitter } from "events";
 import {
   type ChatCompletionMessageParam,
   ChatCompletionTool,
 } from "openai/resources/chat/completions";
-import { YpBaseChatBot } from "../../services/llms/baseChatBot.js";
-import { YpAgentProduct } from "../models/agentProduct.js";
-import { YpSubscription } from "../models/subscription.js";
-import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
+import { type ChatMemoryStore, YpBaseChatBot } from "../../services/llms/baseChatBot.js";
+import { YpAgentProduct, YpSubscription, YpSubscriptionPlan, YpAgentProductRun } from "../models/registry.js";
 
 import log from "../../utils/loggerTs.js";
 
@@ -127,7 +121,7 @@ export abstract class YpBaseAssistant extends YpBaseChatBot {
   }
 
   async getCurrentAgentProduct(): Promise<
-    YpAgentProductAttributes | undefined
+    YpAgentProduct | undefined
   > {
     if (this.memory.currentAgentStatus?.subscriptionPlanId) {
       const subscriptionPlan = await YpSubscriptionPlan.findOne({
@@ -141,7 +135,7 @@ export abstract class YpBaseAssistant extends YpBaseChatBot {
           },
         ],
       });
-      return subscriptionPlan?.AgentProduct;
+      return subscriptionPlan?.AgentProduct ?? undefined;
     } else {
       log.error("--------------------> No subscription plan found");
     }
@@ -149,7 +143,7 @@ export abstract class YpBaseAssistant extends YpBaseChatBot {
   }
 
   async getCurrentSubscriptionPlan(): Promise<
-    YpSubscriptionPlanAttributes | undefined
+    YpSubscriptionPlan | undefined
   > {
     if (this.memory.currentAgentStatus?.subscriptionPlanId) {
       return (await YpSubscriptionPlan.findOne({
@@ -160,27 +154,28 @@ export abstract class YpBaseAssistant extends YpBaseChatBot {
             as: "AgentProduct",
           },
         ],
-      })) as YpSubscriptionPlanAttributes | undefined;
+      })) ?? undefined;
     }
     return undefined;
   }
 
   async getCurrentSubscription(): Promise<
-    YpSubscriptionAttributes | undefined
+    YpSubscription | undefined
   > {
     if (this.memory.currentAgentStatus?.subscriptionId) {
       return (await YpSubscription.findOne({
         where: { id: this.memory.currentAgentStatus.subscriptionId },
-      })) as YpSubscriptionAttributes | undefined;
+include: [{model:YpSubscriptionPlan, as:"Plan",required:false}],
+      })) ?? undefined;
     }
     return undefined;
   }
 
-  async getCurrentAgentRun(): Promise<YpAgentProductRunAttributes | undefined> {
+  async getCurrentAgentRun(): Promise<YpAgentProductRun | undefined> {
     if (this.memory.currentAgentStatus?.activeAgentRunId) {
       return (await YpAgentProductRun.findOne({
         where: { id: this.memory.currentAgentStatus.activeAgentRunId },
-      })) as YpAgentProductRunAttributes | undefined;
+      })) ?? undefined;
     } else {
       log.error("No active agent run found");
     }

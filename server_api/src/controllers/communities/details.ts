@@ -1,7 +1,7 @@
-import { Op, type Order } from "sequelize";
+import { Op } from "sequelize";
 import _ from "lodash";
 import models from "../../models/index.cjs";
-import type { Group } from "../../models/instances.js";
+import type { DirectoryGroup } from "../shared/groupQueries.js";
 import type { YpRequest } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
 import {
@@ -10,21 +10,20 @@ import {
   parentFolder,
 } from "../shared/communityQueries.js";
 
-function groupOrder(withLogo = true): Order {
-  const order: Order = [["counter_users", "desc"]];
-  if (withLogo)
-    order.push([
-      { model: models.Image, as: "GroupLogoImages" },
-      "created_at",
-      "asc",
-    ]);
-  return order;
+function groupOrder(withLogo = true) {
+  const users = ["counter_users", "desc"] as const;
+  const logo = [
+    { model: models.Image, as: "GroupLogoImages" },
+    "created_at",
+    "asc",
+  ] as const;
+  return withLogo ? [users, logo] : [users];
 }
 
 async function visibleGroups(
   req: YpRequest,
   communityId: number,
-): Promise<Group[]> {
+): Promise<DirectoryGroup[]> {
   const key =
     "cache:community_groups:" + communityId + ":" + (req.user?.id ?? 0);
   const cached = await req.redisClient.get(key);
@@ -71,7 +70,7 @@ function memberGroups(
   });
 }
 
-function sortGroup(group: Group) {
+function sortGroup(group: DirectoryGroup) {
   const fields = group.dataValues ?? group;
   if (group.GroupLogoImages)
     Object.assign(fields, {

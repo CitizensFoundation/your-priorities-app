@@ -70,20 +70,9 @@ async function notify(activity: AcActivity) {
   }
 }
 
-export default worker<"process-activity">(async ({ id }) => {
+export default worker<"process-activity">(async ({ id, postApproval }) => {
   const activity = await models.AcActivity.findByPk(id, {
     include: [
-      {
-        model: models.User,
-        attributes: [
-          "id",
-          "notifications_settings",
-          "email",
-          "name",
-          "created_at",
-        ],
-        required: false,
-      },
       { model: models.Domain, required: false },
       { model: models.Community, required: false },
       { model: models.Group, required: false },
@@ -97,5 +86,5 @@ export default worker<"process-activity">(async ({ id }) => {
   });
   if (!activity) throw new Error("Activity not found");
   await notify(activity);
-  await recordEvent(activity);
+  if (!postApproval) await recordEvent(activity);
 });

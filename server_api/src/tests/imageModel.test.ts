@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import createImageModel from "../models/image.js";
 
-import { DataTypes } from "sequelize";
+import { DataTypes } from "../models/schema.js";
 import type { BackendSequelize } from "../models/types.js";
 import type { YpRequest } from "../httpTypes.js";
 import type { Response } from "express";

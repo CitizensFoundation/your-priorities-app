@@ -1,28 +1,21 @@
 import models from "../../../../models/index.cjs";
-import type {
-  Post,
-  Point,
-  Community,
-  Group,
-  Image,
-  Video,
-} from "../../../../models/instances.js";
 import type { ModerationJob } from "../../../workers/jobTypes.js";
 import { targetId } from "../../content/target.js";
 
-export interface ReviewTarget {
-  record: Post | Point | Group | Community;
-  images: Image[];
-  videos: Video[];
-}
-const image = { attributes: ["id", "formats"], joinTableAttributes: [] };
+export type ReviewTarget = NonNullable<
+  Awaited<ReturnType<typeof reviewTarget>>
+>;
+const image = {
+  attributes: ["id", "formats"] as const,
+  joinTableAttributes: [],
+};
 const videos = {
-  attributes: ["id", "meta"],
+  attributes: ["id", "meta"] as const,
   joinTableAttributes: [],
   include: [
     {
       model: models.Image,
-      as: "VideoImages",
+      as: "VideoImages" as const,
       required: false,
       attributes: image.attributes,
       through: { attributes: [] },
@@ -32,20 +25,20 @@ const videos = {
 const group = {
   model: models.Group,
   required: false,
-  attributes: ["id"],
+  attributes: ["id"] as const,
   include: [
     {
       model: models.Community,
-      attributes: ["id"],
+      attributes: ["id"] as const,
       required: false,
-      include: [{ model: models.Domain, required: false, attributes: ["id"] }],
+      include: [
+        { model: models.Domain, required: false, attributes: ["id"] as const },
+      ],
     },
   ],
 };
 
-export async function reviewTarget(
-  job: ModerationJob,
-): Promise<ReviewTarget | undefined> {
+export async function reviewTarget(job: ModerationJob) {
   if (job.type === "post-review-and-annotate-images") {
     const record = await models.Post.findByPk(targetId(job.postId, "postId"), {
       include: [group],

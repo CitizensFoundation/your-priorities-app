@@ -1,6 +1,7 @@
 import models from "../models/index.cjs";
 import {
   accessColumns,
+  administersGroup,
   defineRules,
   ownerId,
   communityAccess,
@@ -55,11 +56,7 @@ function groupAdmin(marketing: boolean): Rule {
       attributes: marketing ? accessColumns : ["id", "access", "user_id"],
     });
     if (!group) return false;
-    if (
-      group.user_id === req.user.id ||
-      (await group.hasGroupAdmins([req.user.id]))
-    )
-      return true;
+    if (await administersGroup(group, req.user.id)) return true;
     return marketing && group.hasGroupPromoters([req.user.id]);
   };
 }

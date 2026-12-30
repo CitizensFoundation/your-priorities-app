@@ -1,10 +1,14 @@
+import type { AttachedVideo } from "../../models/contentVideos.js";
 import models from "../../models/index.cjs";
 import { Op } from "sequelize";
 import _ from "lodash";
-import type { Post, Video } from "../../models/instances.js";
+import type { Post } from "../../models/instances.js";
 import { resultOf } from "../../utils/callback.js";
 
-export async function getPostsWithAllFromIds(rows: Post[], postOrder: string) {
+export async function getPostsWithAllFromIds(
+  rows: Pick<Post, "id">[],
+  postOrder: string,
+) {
   const collectedIds = rows.map((row) => row.id);
   const [posts, videos] = await Promise.all([
     models.Post.findAll({
@@ -36,7 +40,6 @@ export async function getPostsWithAllFromIds(rows: Post[], postOrder: string) {
       include: [
         {
           model: models.Category,
-          attributes: { exclude: ["ip_address", "user_agent"] },
           required: false,
           include: [
             {
@@ -98,7 +101,7 @@ export async function getPostsWithAllFromIds(rows: Post[], postOrder: string) {
         },
       ],
     }),
-    resultOf<Video[]>((done) =>
+    resultOf<AttachedVideo[]>((done) =>
       models.Post.getVideosForPosts(collectedIds, done),
     ),
   ]);

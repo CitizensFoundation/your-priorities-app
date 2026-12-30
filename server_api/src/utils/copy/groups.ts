@@ -1,32 +1,70 @@
+import {
+  ids as associationIds,
+  fields,
+  media,
+  type CopyContext,
+  type LinkFrom,
+} from "./context.js";
 import models from "../../models/index.cjs";
 import type { Community, Group } from "../../models/instances.js";
 import type { DbId } from "../../models/methods.js";
 import { cloneTranslationForGroup } from "../../services/utils/translation_cloning.js";
 import { refreshGroup } from "../contentCounters.js";
-import { fields, media, type CopyContext, type LinkFrom } from "./context.js";
+import {
+  checkFolderDepth,
+  lockFolderAssignment,
+  refreshLockedFolder,
+} from "../groupFolderCounters.js";
 import { copyPages } from "./pages.js";
 import { duplicatePost } from "./posts.js";
 
-async function copyGroupAssets(ctx: CopyContext, source: Group, target: Group) {
+async function copyGroupAssets(
+  ctx: CopyContext,
+  source: Pick<Group, "getGroupUsers" | "getGroupAdmins"> &
+    Partial<
+      Record<
+        "GroupLogoImages" | "GroupHeaderImages" | "GroupLogoVideos",
+        { id: number }[]
+      >
+    >,
+  target: Group,
+) {
   const { transaction, options } = ctx;
   if (source.GroupLogoImages?.length)
-    await target.addGroupLogoImages(source.GroupLogoImages, { transaction });
-  if (source.GroupHeaderImages?.length)
-    await target.addGroupHeaderImages(source.GroupHeaderImages, {
+    await target.addGroupLogoImages(associationIds(source.GroupLogoImages), {
       transaction,
     });
+  if (source.GroupHeaderImages?.length)
+    await target.addGroupHeaderImages(
+      associationIds(source.GroupHeaderImages),
+      {
+        transaction,
+      },
+    );
   if (source.GroupLogoVideos?.length)
-    await target.addGroupLogoVideos(source.GroupLogoVideos, { transaction });
-  const query = { attributes: ["id"], joinTableAttributes: [], transaction };
+    await target.addGroupLogoVideos(associationIds(source.GroupLogoVideos), {
+      transaction,
+    });
+  const query = {
+    attributes: ["id"] as const,
+    joinTableAttributes: [],
+    transaction,
+  };
   const admins = await source.getGroupAdmins(query);
-  if (admins.length) await target.addGroupAdmins(admins, { transaction });
+  if (admins.length)
+    await target.addGroupAdmins(associationIds(admins), { transaction });
   if (!options.skipUsers) {
     const users = await source.getGroupUsers(query);
-    if (users.length) await target.addGroupUsers(users, { transaction });
+    if (users.length)
+      await target.addGroupUsers(associationIds(users), { transaction });
   }
 }
 
-async function copyCategories(ctx: CopyContext, source: Group, target: Group) {
+async function copyCategories(
+  ctx: CopyContext,
+  source: Pick<Group, "id">,
+  target: Group,
+) {
   const { transaction } = ctx;
   const mapping = new Map<number, number>();
   const categories = await models.Category.findAll({
@@ -42,11 +80,16 @@ async function copyCategories(ctx: CopyContext, source: Group, target: Group) {
     );
     mapping.set(row.id, copy.id);
     if (row.CategoryIconImages?.length)
-      await copy.addCategoryIconImages(row.CategoryIconImages, { transaction });
-    if (row.CategoryHeaderImages?.length)
-      await copy.addCategoryHeaderImages(row.CategoryHeaderImages, {
+      await copy.addCategoryIconImages(associationIds(row.CategoryIconImages), {
         transaction,
       });
+    if (row.CategoryHeaderImages?.length)
+      await copy.addCategoryHeaderImages(
+        associationIds(row.CategoryHeaderImages),
+        {
+          transaction,
+        },
+      );
   }
   return mapping;
 }
@@ -55,16 +98,17 @@ type CopyLink = (id: DbId, from: LinkFrom) => Promise<Community>;
 export async function duplicateGroup(
   ctx: CopyContext,
   id: DbId,
-  community: Community,
+  community: Pick<Community, "id" | "name">,
   copyLink: CopyLink,
   mapping = new Map<number, number>(),
   folderId?: number,
+  parentDepth = 0,
 ): Promise<Group> {
   const { transaction, options, domainId } = ctx;
   const source = await models.Group.findByPk(id, {
-    include: ["GroupLogoImages", "GroupHeaderImages", "GroupLogoVideos"].map(
-      media,
-    ),
+    include: (
+      ["GroupLogoImages", "GroupHeaderImages", "GroupLogoVideos"] as const
+    ).map(media),
     transaction,
   });
   if (!source) throw new Error("Source group not found");
@@ -72,6 +116,17 @@ export async function duplicateGroup(
   const folder =
     folderId ??
     (community.id === source.community_id ? source.in_group_folder_id : null);
+  // Nested destinations created by this copy cannot move before commit.
+  // An existing folder, including an inherited one, needs a lock.
+  let depth = parentDepth;
+  if (folder && !mapping.size) {
+    const assignment = await lockFolderAssignment(
+      { id: folder, community_id: community.id },
+      transaction,
+    );
+    depth = assignment.depth;
+  }
+  if (source.is_group_folder) checkFolderDepth(depth + 1);
   const target = await models.Group.create(
     {
       ...fields(source.toJSON()),
@@ -126,6 +181,7 @@ export async function duplicateGroup(
         copyLink,
         mapping,
         target.id,
+        depth + 1,
       );
     }
   }
@@ -149,7 +205,8 @@ export async function duplicateGroup(
     !ctx.communities.has(source.community_id ?? 0) &&
     (options.copyPosts || options.recountGroupPosts)
   ) {
-    await refreshGroup(target.id, transaction);
+    if (source.is_group_folder) await refreshLockedFolder(target, transaction);
+    else await refreshGroup(target.id, transaction);
     await target.reload({ transaction });
   }
   return target;

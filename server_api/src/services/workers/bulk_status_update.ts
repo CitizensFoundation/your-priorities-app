@@ -1,15 +1,21 @@
+import type { Editable } from "../../models/queries.js";
 import { Op, type Transaction } from "sequelize";
 import models from "../../models/index.cjs";
+import { hasPendingBulkDispatches } from "../../models/bulk_status_update.js";
 import type { Post } from "../../models/instances.js";
 import log from "../../utils/loggerTs.js";
-import { movePost } from "../engine/posts/movePost.js";
+import {
+  lockMoveLocation,
+  lockMovePoints,
+  PostMoves,
+} from "../engine/posts/movePost.js";
 import { planUpdates, type PlannedChange } from "../engine/posts/bulkPlan.js";
+import { dispatchBulkActivities } from "../engine/posts/bulkDispatch.js";
 import { worker } from "./handler.js";
 import type { BulkStatusJob } from "./jobTypes.js";
-import queue from "./queue.cjs";
 
 async function updateStatus(
-  post: Post,
+  post: Editable<Post, "id" | "official_status">,
   change: PlannedChange,
   userId: number,
   transaction: Transaction,
@@ -34,77 +40,143 @@ async function updateStatus(
   return row.id;
 }
 
+async function lockTargets(
+  plan: PlannedChange[],
+  communityId: number,
+  transaction: Transaction,
+  verifyMode = false,
+) {
+  // Deletions lock posts before updating group counters. A shared group
+  // lock acquired here first would block those recounts while we wait.
+  const posts = await models.Post.findAll({
+    attributes: ["id", "group_id", "category_id", "official_status"],
+    where: { id: plan.map((change) => change.postId) },
+    include: [
+      {
+        model: models.Group,
+        attributes: [],
+        required: true,
+        where: { community_id: communityId },
+      },
+    ],
+    order: [["id", "asc"]],
+    lock: { level: transaction.LOCK.UPDATE, of: models.Post },
+    transaction,
+  });
+  const byId = new Map(posts.map((post) => [post.id, post]));
+  const moves = plan.filter((change) => change.destination !== change.groupId);
+  const applyingMoves = !verifyMode && moves.length > 0;
+  if (applyingMoves)
+    await lockMovePoints(
+      moves.map(({ postId }) => postId).filter((id) => byId.has(id)),
+      transaction,
+    );
+
+  const groupIds = new Set(
+    plan.flatMap(({ groupId, destination }) => [groupId, destination]),
+  );
+  const groups = await models.Group.findAll({
+    where: { community_id: communityId, id: [...groupIds] },
+    attributes: ["id", "community_id", "is_group_folder", "in_group_folder_id"],
+    order: [["id", "asc"]],
+    // Lock for recount now. Two batches upgrading SHARE on the same groups could deadlock.
+    lock: applyingMoves
+      ? transaction.LOCK.NO_KEY_UPDATE
+      : transaction.LOCK.SHARE,
+    transaction,
+  });
+  if (groups.length !== groupIds.size)
+    throw new Error("Group outside the bulk update community");
+  const destinations = new Set(moves.map(({ destination }) => destination));
+  if (
+    groups.some((group) => group.is_group_folder && destinations.has(group.id))
+  )
+    throw new Error("Cannot move a post into a group folder");
+  const changes = [];
+  for (const change of plan) {
+    const post = byId.get(change.postId);
+    if (!post || post.group_id !== change.groupId)
+      throw new Error("Post missing from the configured group");
+    const moving = change.destination !== change.groupId;
+    const changesStatus =
+      change.status !== null && post.official_status !== change.status;
+    if (moving || changesStatus || change.message)
+      changes.push({ post, change, moving });
+  }
+  const movedIds = new Set(
+    moves.flatMap(({ groupId, destination }) => [groupId, destination]),
+  );
+  const movingGroups = applyingMoves
+    ? groups.filter((group) => movedIds.has(group.id))
+    : [];
+  return { changes, moves, movingGroups };
+}
+
+async function summaryVoters(postIds: number[], transaction: Transaction) {
+  if (!postIds.length) return [];
+  return models.Endorsement.findAll({
+    transaction,
+    where: { post_id: postIds, value: { [Op.ne]: 0 } },
+    attributes: ["user_id"],
+    include: [{ model: models.User, required: true, attributes: [] }],
+    group: ["Endorsement.user_id"],
+  });
+}
+
 /** Validation and delivery share one plan. No queues are touched before commit. */
 export async function processBulkStatusUpdate({
   bulkStatusUpdateId,
   verifyMode,
 }: BulkStatusJob) {
-  const activityIds = await models.sequelize.transaction(
+  const pendingBulkUpdateId = await models.sequelize.transaction(
     async (transaction) => {
       const update = await models.BulkStatusUpdate.findByPk(
         bulkStatusUpdateId,
         {
           transaction,
-          include: [
-            {
-              model: models.Community,
-              required: true,
-              attributes: ["id", "domain_id"],
-            },
-            { model: models.User, required: true, attributes: ["id"] },
-          ],
+          include: [{ model: models.User, required: true, attributes: ["id"] }],
           lock: { level: transaction.LOCK.UPDATE, of: models.BulkStatusUpdate },
         },
       );
-      if (!update?.Community?.domain_id || !update.User)
+      if (!update?.community_id || !update.User)
         throw new Error("Bulk status update not found");
-      if (update.sent_at) return [];
+      if (update.sent_at) return;
+      // The plan may already have moved posts out of their original groups.
+      // Resume the saved dispatches without revalidating or applying it again.
+      if (await hasPendingBulkDispatches(models, update.id, transaction))
+        return verifyMode ? undefined : update.id;
       const userId = update.User.id;
-      const context = {
-        community_id: update.Community.id,
-        domain_id: update.Community.domain_id,
-      };
-      const plan = planUpdates(update);
-      const groups = await models.Group.findAll({
+      const { changes, moves, movingGroups } = await lockTargets(
+        planUpdates(update),
+        update.community_id,
         transaction,
-        where: {
-          community_id: context.community_id,
-          id: {
-            [Op.in]: plan.flatMap((change) => [
-              change.groupId,
-              change.destination,
-            ]),
-          },
-        },
-        attributes: ["id"],
-        order: [["id", "asc"]],
-        lock: transaction.LOCK.SHARE,
+        verifyMode,
+      );
+      const context = await lockMoveLocation(
+        update.community_id,
+        movingGroups,
+        transaction,
+      );
+      if (!context) throw new Error("Bulk status update not found");
+      // The public summary groups posts by planned status, including zero.
+      const summaryPostIds = changes
+        .filter(({ change }) => change.status !== null)
+        .map(({ post }) => post.id);
+      const endorsements = await summaryVoters(summaryPostIds, transaction);
+      log.info("Bulk status update checked", {
+        bulkStatusUpdateId,
+        verifyMode,
+        posts: changes.length,
+        moved: moves.length,
+        recipients: endorsements.length,
       });
-      const validGroups = new Set(groups.map((group) => group.id));
+      if (verifyMode) return;
+
+      const batch = new PostMoves(transaction);
       const events: number[] = [];
-      const postIds: number[] = [];
-      let moved = 0;
-      for (const change of plan) {
-        if (
-          !validGroups.has(change.groupId) ||
-          !validGroups.has(change.destination)
-        )
-          throw new Error("Group outside the bulk update community");
-        const post = await models.Post.findOne({
-          where: { id: change.postId, group_id: change.groupId },
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (!post) throw new Error("Post missing from the configured group");
-        const moving = change.destination !== change.groupId;
-        const changesStatus =
-          change.status !== null && post.official_status !== change.status;
-        if (!moving && !changesStatus && !change.message) continue;
-        postIds.push(post.id);
-        if (moving) moved++;
-        if (verifyMode) continue;
+      for (const { post, change, moving } of changes) {
         const location = { ...context, group_id: change.destination };
-        if (moving) await movePost(post, location, transaction);
+        if (moving) await batch.move(post, location);
         const statusId = await updateStatus(post, change, userId, transaction);
         if (statusId) {
           const event = await models.AcActivity.create(
@@ -130,21 +202,7 @@ export async function processBulkStatusUpdate({
           events.push(event.id);
         }
       }
-      const endorsements = await models.Endorsement.findAll({
-        transaction,
-        where: { post_id: { [Op.in]: postIds } },
-        attributes: ["user_id"],
-        include: [{ model: models.User, required: true, attributes: [] }],
-        group: ["Endorsement.user_id"],
-      });
-      log.info("Bulk status update checked", {
-        bulkStatusUpdateId,
-        verifyMode,
-        posts: postIds.length,
-        moved,
-        recipients: endorsements.length,
-      });
-      if (verifyMode || !postIds.length) return [];
+      await batch.finish();
       for (const { user_id } of endorsements) {
         if (!user_id) continue;
         const event = await models.AcActivity.create(
@@ -165,10 +223,21 @@ export async function processBulkStatusUpdate({
         );
         events.push(event.id);
       }
-      await update.update({ sent_at: new Date() }, { transaction });
-      return events;
+      if (!events.length) {
+        await update.update({ sent_at: new Date() }, { transaction });
+        return;
+      }
+      await models.BulkStatusDispatch.bulkCreate(
+        events.map((activity_id) => ({
+          bulk_status_update_id: update.id,
+          activity_id,
+        })),
+        { transaction, returning: false },
+      );
+      return update.id;
     },
   );
-  for (const id of activityIds) queue.add("process-activity", { id }, "high");
+  if (pendingBulkUpdateId !== undefined)
+    await dispatchBulkActivities(pendingBulkUpdateId);
 }
 export default worker<"process-bulk-status-update">(processBulkStatusUpdate);

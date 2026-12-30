@@ -2,47 +2,70 @@ import models from "../../models/index.cjs";
 import type { Community } from "../../models/instances.js";
 import type { DbId } from "../../models/methods.js";
 import { cloneTranslationForCommunity } from "../../services/utils/translation_cloning.js";
-import { refreshCommunity } from "../contentCounters.js";
+import { refreshCommunityGroups } from "../contentCounters.js";
+import { refreshFolders } from "../groupFolderCounters.js";
 import {
   type CommunityCopy,
   type CopyContext,
   type LinkFrom,
   fields,
   media,
+  ids as associationIds,
 } from "./context.js";
 import { copyPages } from "./pages.js";
 import { duplicateGroup } from "./groups.js";
 
 async function copyAssets(
   ctx: CopyContext,
-  source: Community,
+  source: Pick<Community, "getCommunityUsers" | "getCommunityAdmins"> &
+    Partial<
+      Record<
+        "CommunityHeaderImages" | "CommunityLogoImages" | "CommunityLogoVideos",
+        { id: number }[]
+      >
+    >,
   target: Community,
 ) {
   const { transaction, options } = ctx;
   if (source.CommunityLogoImages?.length)
-    await target.addCommunityLogoImages(source.CommunityLogoImages, {
-      transaction,
-    });
+    await target.addCommunityLogoImages(
+      associationIds(source.CommunityLogoImages),
+      {
+        transaction,
+      },
+    );
   if (source.CommunityHeaderImages?.length)
-    await target.addCommunityHeaderImages(source.CommunityHeaderImages, {
-      transaction,
-    });
+    await target.addCommunityHeaderImages(
+      associationIds(source.CommunityHeaderImages),
+      {
+        transaction,
+      },
+    );
   if (source.CommunityLogoVideos?.length)
-    await target.addCommunityLogoVideos(source.CommunityLogoVideos, {
-      transaction,
-    });
-  const query = { attributes: ["id"], joinTableAttributes: [], transaction };
+    await target.addCommunityLogoVideos(
+      associationIds(source.CommunityLogoVideos),
+      {
+        transaction,
+      },
+    );
+  const query = {
+    attributes: ["id"] as const,
+    joinTableAttributes: [],
+    transaction,
+  };
   const admins = await source.getCommunityAdmins(query);
-  if (admins.length) await target.addCommunityAdmins(admins, { transaction });
+  if (admins.length)
+    await target.addCommunityAdmins(associationIds(admins), { transaction });
   if (!options.skipUsers) {
     const users = await source.getCommunityUsers(query);
-    if (users.length) await target.addCommunityUsers(users, { transaction });
+    if (users.length)
+      await target.addCommunityUsers(associationIds(users), { transaction });
   }
 }
 
 async function copySettings(
   ctx: CopyContext,
-  source: Community,
+  source: Pick<Community, "configuration" | "domain_id">,
   from?: LinkFrom | null,
 ) {
   const configuration = { ...source.configuration, useAsTemplate: false };
@@ -73,9 +96,10 @@ async function copySettings(
   return configuration;
 }
 
-export async function duplicateCommunity(
+async function copyGraph(
   ctx: CopyContext,
   id: DbId,
+  created: CommunityCopy[],
   from?: LinkFrom | null,
 ): Promise<CommunityCopy> {
   const { transaction, domainId, options, communities } = ctx;
@@ -83,11 +107,13 @@ export async function duplicateCommunity(
   if (existing) return existing;
   const source = await models.Community.findByPk(id, {
     transaction,
-    include: [
-      "CommunityLogoImages",
-      "CommunityHeaderImages",
-      "CommunityLogoVideos",
-    ].map(media),
+    include: (
+      [
+        "CommunityLogoImages",
+        "CommunityHeaderImages",
+        "CommunityLogoVideos",
+      ] as const
+    ).map(media),
   });
   if (!source) throw new Error("Source community not found");
   const values = fields(source.toJSON());
@@ -139,15 +165,50 @@ export async function duplicateCommunity(
         ctx,
         group.id,
         target,
-        (linked, parent) => duplicateCommunity(ctx, linked, parent),
+        (linked, parent) => copyGraph(ctx, linked, created, parent),
         target.groupMapping,
       );
     await target.update(
       { counter_groups: target.groupMapping.size },
       { transaction },
     );
-    await refreshCommunity(target.id, transaction);
-    await target.reload({ transaction });
+    created.push(target);
   }
+  return target;
+}
+
+export async function duplicateCommunity(
+  ctx: CopyContext,
+  id: DbId,
+  from?: LinkFrom | null,
+): Promise<CommunityCopy> {
+  const created: CommunityCopy[] = [];
+  const target = await copyGraph(ctx, id, created, from);
+  if (!created.length) return target;
+
+  // Every row belongs to this transaction. Wait until all back links point
+  // at copies, then refresh all ordinary groups before any recursive total.
+  const { transaction } = ctx;
+  const groups = await models.Group.findAll({
+    where: { community_id: associationIds(created) },
+    attributes: ["id", "community_id", "is_group_folder"],
+    order: [["id", "asc"]],
+    transaction,
+  });
+  const ordinary = Map.groupBy(
+    groups.filter((group) => !group.is_group_folder),
+    (group) => group.community_id,
+  );
+  await refreshCommunityGroups(
+    created.map((community) => ({
+      community,
+      groups: ordinary.get(community.id) ?? [],
+    })),
+    transaction,
+  );
+  await refreshFolders(
+    groups.filter((group) => group.is_group_folder),
+    transaction,
+  );
   return target;
 }

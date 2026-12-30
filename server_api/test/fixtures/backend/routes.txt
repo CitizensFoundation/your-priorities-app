@@ -228,7 +228,7 @@ controllers/groups
   GET /:id/categories view group -
   GET /:id/post_locations view group -
   GET /:id/categories_count/:tabName view group -
-  PUT /:id/:groupId/mergeWithGroup edit post -
+  PUT /:id/:groupId/mergeWithGroup edit group -
   DELETE /:groupId/:itemId/:itemType/:actionType/process_one_moderation_item edit group -
   DELETE /:groupId/:actionType/process_many_moderation_item edit group -
   GET /:groupId/flagged_content edit group -

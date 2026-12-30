@@ -8,8 +8,8 @@ function membership(change: "add" | "remove") {
       models.User.findByPk(req.params.userId, { attributes: ["id", "email"] }),
     ]);
     if (!organization || !user) return res.sendStatus(404);
-    if (change === "add") await organization.addOrganizationUser(user);
-    else await organization.removeOrganizationUser(user);
+    if (change === "add") await organization.addOrganizationUser(user.id);
+    else await organization.removeOrganizationUser(user.id);
     res.send({ email: user.email });
   });
 }

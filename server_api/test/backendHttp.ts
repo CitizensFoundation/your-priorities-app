@@ -1,5 +1,6 @@
 import { checkCampaigns } from "./http/campaigns.js";
 import { checkNews } from "./http/news.js";
+import { checkGroupMerges } from "./http/groupMerge.js";
 import { checkCopies } from "./http/copy.js";
 import { checkTranslations } from "./http/translations.js";
 import { checkExports } from "./http/exports.js";
@@ -9,6 +10,7 @@ import { checkMetadata, mountMetadata } from "./http/metadata.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import express from "express";
+import session from "express-session";
 import { createClient } from "@redis/client";
 import { randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
@@ -27,6 +29,7 @@ import { checkUsers } from "./http/users.js";
 import { checkManagement } from "./http/management.js";
 import { mountPages, checkPages } from "./http/pages.js";
 import { checkImages } from "./http/images.js";
+import { checkFeedRanges } from "./http/feedRanges.js";
 import { checkFeeds } from "./http/feeds.js";
 import { checkGroups } from "./http/groups.js";
 import { checkContributions } from "./http/contributions.js";
@@ -85,6 +88,35 @@ export async function checkHttp(
       redis.eval(script, { ...opts, keys: opts.keys.map((k) => prefix + k) }),
   };
   app.use(express.json());
+  const users = (await import("../src/controllers/users.js")).default;
+  // Exercise Passport's real logIn, cookie rotation and deserialization for
+  // account linking, independently of the stub sessions used by other tests.
+  const { mountPassport } = await import("../src/application/sessions.js");
+  const passportApp = express();
+  passportApp.use(
+    session({ secret: randomUUID(), resave: false, saveUninitialized: false }),
+  );
+  mountPassport(passportApp, (error) => ctx.diagnostic(String(error)));
+  passportApp.use((req, _res, next) => {
+    Object.assign(req, {
+      ypDomain: domain,
+      ypCommunity: community,
+      redisClient,
+    });
+    next();
+  });
+  passportApp.post("/facebook", (req, res, next) => {
+    if (!user.facebook_id) return res.sendStatus(401);
+    const profile = {
+      provider: "facebook",
+      identifier: user.facebook_id,
+      id: Number(user.facebook_id),
+      nameDisplay: user.name,
+    };
+    req.logIn(profile, (error) => (error ? next(error) : res.sendStatus(200)));
+  });
+  passportApp.use("/users", users);
+  app.use("/passport", passportApp);
   app.use((req, _res, next) => {
     const signedIn = req.get("x-test-session") === "owner";
     Object.assign(req, {
@@ -118,7 +150,7 @@ export async function checkHttp(
     });
     next();
   });
-  app.use("/users", (await import("../src/controllers/users.js")).default);
+  app.use("/users", users);
   app.use("/videos", (await import("../src/controllers/videos.js")).default);
   app.use("/audios", (await import("../src/controllers/audios.js")).default);
   app.use(
@@ -217,6 +249,7 @@ export async function checkHttp(
     };
     await checkMedia(fixture);
     await checkGroups(fixture);
+    await checkGroupMerges(fixture);
     await checkCampaigns(fixture);
     await checkExports(fixture);
     await checkCollections(fixture);
@@ -226,6 +259,7 @@ export async function checkHttp(
     await checkManagement(fixture);
     await checkImages(fixture);
     await checkFeeds(fixture);
+    await checkFeedRanges(fixture);
     await checkPages(fixture);
     await checkPairwise(fixture);
     await checkTranslations(fixture);

@@ -76,7 +76,7 @@ import log from "../../utils/loggerTs.js";
           { transaction }
         );
 
-        await (domain as any).addDomainUsers(user, { transaction });
+        await domain.addDomainUser(user, { transaction });
       }
 
       await transaction.commit();

@@ -1,5 +1,5 @@
+import { clientFields, type YpRequest } from "../../httpTypes.js";
 import type { Response } from "express";
-import type { YpRequest } from "../../httpTypes.js";
 import { getPresignedPutObjectUrlForBucket } from "../../utils/awsS3Client.js";
 import log from "../../utils/loggerTs.js";
 import queue from "../../services/workers/queue.cjs";
@@ -99,8 +99,7 @@ export async function createUpload(
   try {
     const record = {
       user_id: req.user.id,
-      user_agent: req.useragent?.source,
-      ip_address: req.clientIp,
+      ...clientFields(req),
     };
     const media =
       kind === "Video"

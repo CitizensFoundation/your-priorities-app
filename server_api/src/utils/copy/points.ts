@@ -1,15 +1,20 @@
-import models from "../../models/index.cjs";
-import type { Point } from "../../models/instances.js";
-import { cloneTranslationForPoint } from "../../services/utils/translation_cloning.js";
 import {
+  ids as associationIds,
   type CopyContext,
   type PostDestination,
   fields,
   media,
   notify,
 } from "./context.js";
+import models from "../../models/index.cjs";
+import type { Point } from "../../models/instances.js";
+import { cloneTranslationForPoint } from "../../services/utils/translation_cloning.js";
 
-async function copyRevisions(ctx: CopyContext, source: Point, target: Point) {
+async function copyRevisions(
+  ctx: CopyContext,
+  source: Pick<Point, "id" | "content" | "public_data">,
+  target: Point,
+) {
   const { transaction } = ctx;
   const rows = await models.PointRevision.findAll({
     where: { point_id: source.id },
@@ -37,7 +42,7 @@ async function copyRevisions(ctx: CopyContext, source: Point, target: Point) {
 
 async function copyQualities(
   ctx: CopyContext,
-  source: Point,
+  source: Pick<Point, "id">,
   target: Point,
   destination: PostDestination,
 ) {
@@ -47,27 +52,29 @@ async function copyQualities(
     order: [["id", "asc"]],
     transaction,
   });
-  if (rows.length)
-    await models.PointQuality.bulkCreate(
-      rows.map((row) => ({
-        ...fields(row.toJSON()),
-        point_id: target.id,
-      })),
-      { transaction },
-    );
-  for (const row of rows)
+  const copies = await models.PointQuality.bulkCreate(
+    rows.map((row) => ({
+      ...fields(row.toJSON()),
+      point_id: target.id,
+    })),
+    { transaction, returning: ["id", "user_id", "value"] },
+  );
+  for (const row of copies) {
+    if (row.value === 0) continue;
     notify(ctx, destination, {
       type:
         row.value > 0
           ? "activity.point.helpful.copied"
           : "activity.point.unhelpful.copied",
-      userId: row.user_id,
+      userId: row.user_id ?? row.UserId,
       pointId: target.id,
+      pointQualityId: row.id,
     });
+  }
   await target.update(
     {
-      counter_quality_up: rows.filter((row) => row.value === 1).length,
-      counter_quality_down: rows.filter((row) => row.value === -1).length,
+      counter_quality_up: rows.filter((row) => row.value > 0).length,
+      counter_quality_down: rows.filter((row) => row.value < 0).length,
     },
     { transaction },
   );
@@ -106,9 +113,13 @@ export async function copyPoints(
       pointId: target.id,
     });
     if (source.PointVideos?.length)
-      await target.addPointVideos(source.PointVideos, { transaction });
+      await target.addPointVideos(associationIds(source.PointVideos), {
+        transaction,
+      });
     if (source.PointAudios?.length)
-      await target.addPointAudios(source.PointAudios, { transaction });
+      await target.addPointAudios(associationIds(source.PointAudios), {
+        transaction,
+      });
     await copyRevisions(ctx, source, target);
     if (!options.skipEndorsementQualitiesAndRatings)
       await copyQualities(ctx, source, target, destination);

@@ -1,116 +1,48 @@
-import { YpWorkflowConversation } from "../models/workflowConversation.js";
-import log from "../../utils/loggerTs.js";
+import type { Attributes, CreationAttributes } from "sequelize";
+import { YpWorkflowConversation } from "../models/registry.js";
+
+type Changes = Partial<
+  Pick<Attributes<YpWorkflowConversation>, "agentProductId" | "configuration">
+>;
+
 export class WorkflowConversationManager {
-  constructor() {}
-
-  async createWorkflowConversation(data: {
-    agentProductId: number;
-    userId?: number;
-    configuration?: Record<string, any>;
-  }): Promise<YpWorkflowConversation> {
-    try {
-      const workflow = await (YpWorkflowConversation as any).create({
-        agentProductId: data.agentProductId,
-        userId: data.userId || null,
-        configuration: data.configuration || {},
-      });
-      return workflow;
-    } catch (error: any) {
-      throw new Error(`Error creating workflow conversation: ${error.message}`);
-    }
+  createWorkflowConversation(data: CreationAttributes<YpWorkflowConversation>) {
+    return YpWorkflowConversation.create(data);
   }
 
-  async getWorkflowConversation(
-    workflowConversationId: number
-  ): Promise<YpWorkflowConversation | null> {
-    try {
-      const workflowConversation = await (
-        YpWorkflowConversation as any
-      ).findByPk(workflowConversationId);
-      return workflowConversation;
-    } catch (error: any) {
-      throw new Error(
-        `Error retrieving workflow conversation: ${error.message}`
-      );
-    }
+  getWorkflowConversation(id: number) {
+    return YpWorkflowConversation.findByPk(id);
   }
 
-  async updateWorkflowConversation(
-    workflowConversationId: number,
-    updates: Record<string, any>
-  ): Promise<YpWorkflowConversation> {
-    try {
-      const workflowConversation = await (
-        YpWorkflowConversation as any
-      ).findByPk(workflowConversationId);
-      if (!workflowConversation) {
-        throw new Error("Workflow conversation not found");
-      }
-      Object.assign(workflowConversation, updates);
-      await workflowConversation.save();
-      return workflowConversation;
-    } catch (error: any) {
-      throw new Error(`Error updating workflow conversation: ${error.message}`);
-    }
+  async updateWorkflowConversation(id: number, updates: Changes) {
+    const conversation = await this.getWorkflowConversation(id);
+    if (!conversation) throw new Error("Workflow conversation not found");
+    return conversation.update(updates);
   }
 
   async connectToWorkflowConversation(
-    workflowConversationId: number,
+    id: number,
     userId: number,
-    connectionData: Record<string, any>
-  ): Promise<YpWorkflowConversation | null> {
-    try {
-      const workflowConversation = await (
-        YpWorkflowConversation as any
-      ).findOne({ where: { id: workflowConversationId, userId } });
-      if (!workflowConversation) {
-        return null;
-      }
-      workflowConversation.configuration = {
-        ...workflowConversation.configuration,
-        ...connectionData,
-      };
-      await workflowConversation.save();
-      return workflowConversation;
-    } catch (error: any) {
-      throw new Error(`Error connecting to workflow: ${error.message}`);
-    }
+    connectionData: Record<string, unknown>
+  ) {
+    const conversation = await YpWorkflowConversation.findOne({
+      where: { id, userId },
+    });
+    if (!conversation) return null;
+    conversation.configuration = {
+      ...conversation.configuration,
+      ...connectionData,
+    };
+    await conversation.save();
+    return conversation;
   }
 
-  async getWorkflowConversationsForUser(
-    userId: number
-  ): Promise<YpWorkflowConversation[]> {
-    try {
-      const workflowConversations = await (
-        YpWorkflowConversation as any
-      ).findAll({ where: { userId } });
-      return workflowConversations;
-    } catch (error: any) {
-      throw new Error(
-        `Error retrieving workflow conversations for user ${userId}: ${error.message}`
-      );
-    }
+  getWorkflowConversationsForUser(userId: number) {
+    return YpWorkflowConversation.findAll({ where: { userId } });
   }
 
-  async getRunningWorkflowConversationsForUser(
-    userId: number
-  ): Promise<YpWorkflowConversation[]> {
-    try {
-      const allWorkflowConversations =
-        await this.getWorkflowConversationsForUser(userId);
-      const runningWorkflowConversations = allWorkflowConversations.filter(
-        (workflowConversation: YpWorkflowConversation) => {
-          return (
-            workflowConversation.configuration &&
-            workflowConversation.configuration.running === true
-          );
-        }
-      );
-      return runningWorkflowConversations;
-    } catch (error: any) {
-      throw new Error(
-        `Error retrieving running workflows for user ${userId}: ${error.message}`
-      );
-    }
+  async getRunningWorkflowConversationsForUser(userId: number) {
+    const conversations = await this.getWorkflowConversationsForUser(userId);
+    return conversations.filter((row) => row.configuration.running === true);
   }
 }

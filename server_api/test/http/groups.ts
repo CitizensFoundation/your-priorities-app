@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
+import { overlap } from "../workers/overlap.js";
 export async function checkGroups({
   ctx,
   db,
@@ -11,6 +12,365 @@ export async function checkGroups({
   jobs,
   redisClient,
 }: HttpFixture) {
+  await ctx.test(
+    "group creation and edits require a folder in the owning community",
+    async () => {
+      const other = await db.Community.create({
+        name: "Other community",
+        hostname: "other-folders",
+        access: 0,
+        domain_id: domain.id,
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+      });
+      const base = { access: 0, community_id: community.id, user_id: user.id };
+      const child = await db.Group.create({ ...base, name: "Keep child" });
+      await child.addGroupAdmin(user);
+      const folder = await db.Group.create({
+        ...base,
+        is_group_folder: true,
+        name: "Valid folder",
+      });
+      const foreign = await db.Group.create({
+        ...base,
+        is_group_folder: true,
+        name: "Foreign folder",
+        community_id: other.id,
+      });
+      await folder.addGroupAdmin(user);
+      const nested = await db.Group.create({
+        ...base,
+        name: "Descendant",
+        is_group_folder: true,
+        in_group_folder_id: folder.id,
+      });
+      const start = jobs.length;
+      const cycle = await request("/groups/" + folder.id, "PUT", {
+        name: folder.name,
+        public: true,
+        moveGroupTo: nested.id + " - Descendant",
+      });
+      assert.equal(cycle.status, 400);
+      assert.equal((await folder.reload()).in_group_folder_id, null);
+      for (const parent of [group, foreign, child]) {
+        const name = "Rejected child " + parent.id;
+        const create = await request("/groups/" + community.id, "POST", {
+          name,
+          public: true,
+          in_group_folder_id: parent.id,
+        });
+        assert.equal(create.status, 400);
+        assert.equal(await db.Group.count({ where: { name } }), 0);
+        const edit = await request("/groups/" + child.id, "PUT", {
+          name,
+          public: true,
+          moveGroupTo: parent.id + " - " + parent.name,
+        });
+        assert.equal(edit.status, 400);
+        assert.equal((await child.reload()).name, "Keep child");
+        assert.equal(child.in_group_folder_id, null);
+      }
+      assert.equal(jobs.length, start);
+      const valid = await request("/groups/" + child.id, "PUT", {
+        name: child.name,
+        public: true,
+        moveGroupTo: folder.id,
+      });
+      assert.equal(valid.status, 200);
+      assert.equal((await child.reload()).in_group_folder_id, folder.id);
+      const invalid = await request("/groups/" + child.id, "PUT", {
+        name: child.name,
+        public: true,
+        moveGroupTo: "1.5 - Invalid",
+      });
+      assert.equal(invalid.status, 400);
+      assert.equal((await child.reload()).in_group_folder_id, folder.id);
+      const detach = await request("/groups/" + child.id, "PUT", {
+        name: child.name,
+        public: true,
+        moveGroupTo: "C" + community.id + " - Community",
+      });
+      assert.equal(detach.status, 200);
+      assert.equal((await child.reload()).in_group_folder_id, null);
+      const create = await request("/groups/" + community.id, "POST", {
+        name: "Nested group",
+        public: true,
+        in_group_folder_id: folder.id,
+      });
+      assert.equal(create.status, 200);
+      assert.equal(
+        ((await create.json()) as { in_group_folder_id: number })
+          .in_group_folder_id,
+        folder.id,
+      );
+      const moving = await db.Group.create({
+        ...base,
+        is_group_folder: true,
+        name: "Moving folder",
+      });
+      await overlap(
+        db,
+        (transaction) =>
+          moving.update({ community_id: other.id }, { transaction }),
+        async () => {
+          const response = await request("/groups/" + community.id, "POST", {
+            name: "Concurrent child",
+            public: true,
+            in_group_folder_id: moving.id,
+          });
+          assert.equal(response.status, 400);
+        },
+      );
+      assert.equal(
+        await db.Group.count({ where: { in_group_folder_id: moving.id } }),
+        0,
+      );
+      const { copyGroup } = await import("../../src/utils/copy_utils.js");
+      await moving.update({ community_id: community.id });
+      await overlap(
+        db,
+        (transaction) =>
+          moving.update({ community_id: other.id }, { transaction }),
+        () =>
+          assert.rejects(
+            copyGroup(child.id, community, domain.id, {
+              setInGroupFolderId: moving.id,
+            }),
+            /outside target/,
+          ),
+      );
+      assert.equal(
+        await db.Group.count({ where: { in_group_folder_id: moving.id } }),
+        0,
+      );
+    },
+  );
+  for (const subtree of [false, true]) {
+    await ctx.test(
+      "moving and detaching a populated " +
+        (subtree ? "folder" : "group") +
+        " refreshes both paths",
+      async () => {
+        const base = {
+          access: 0,
+          community_id: community.id,
+          user_id: user.id,
+        };
+        const counts = (posts: number, points: number, users: number) => ({
+          counter_posts: posts,
+          counter_points: points,
+          counter_users: users,
+        });
+        const folder = { ...base, is_group_folder: true };
+        const root = await db.Group.create({
+          ...folder,
+          name: "Common root",
+          ...counts(9, 12, 3),
+        });
+        const branch = { ...folder, in_group_folder_id: root.id };
+        const left = await db.Group.create({
+          ...branch,
+          name: "Old branch",
+          ...counts(6, 8, 2),
+        });
+        const right = await db.Group.create({
+          ...branch,
+          name: "New branch",
+          ...counts(3, 4, 2),
+        });
+        const member = await db.User.create({
+          name: "Moving member",
+          status: "active",
+        });
+        const peer = await db.User.create({
+          name: "Neighbor",
+          status: "active",
+        });
+        const oldGroup = await db.Group.create({
+          ...base,
+          name: "Stays left",
+          in_group_folder_id: left.id,
+          ...counts(1, 2, 1),
+        });
+        const sibling = await db.Group.create({
+          ...base,
+          name: "Stays right",
+          in_group_folder_id: right.id,
+          ...counts(3, 4, 2),
+        });
+        await oldGroup.addGroupUser(user);
+        await sibling.addGroupUsers([user, peer]);
+        const moving = await db.Group.create({
+          ...base,
+          name: "Moving",
+          is_group_folder: subtree,
+          in_group_folder_id: left.id,
+          ...counts(5, 6, 2),
+        });
+        const leaf = subtree
+          ? await db.Group.create({
+              ...base,
+              name: "Nested leaf",
+              in_group_folder_id: moving.id,
+              ...counts(5, 6, 2),
+            })
+          : moving;
+        await leaf.addGroupUsers([user, member]);
+        await moving.addGroupAdmin(user);
+        const move = (moveGroupTo: number | string) =>
+          request("/groups/" + moving.id, "PUT", {
+            name: moving.name,
+            public: true,
+            moveGroupTo,
+          });
+        const check = async (
+          row: typeof root,
+          posts: number,
+          points: number,
+          users: number,
+        ) =>
+          assert.partialDeepStrictEqual(
+            (await row.reload()).toJSON(),
+            counts(posts, points, users),
+            row.name,
+          );
+        const hook = "fail-reparent-recount";
+        const start = jobs.length;
+        db.Group.addHook("beforeUpdate", hook, (row) => {
+          if (row.id === right.id)
+            throw new Error("Destination recount failed");
+        });
+        try {
+          assert.equal((await move(right.id)).status, 500);
+        } finally {
+          db.Group.removeHook("beforeUpdate", hook);
+        }
+        assert.equal(jobs.length, start);
+        assert.equal((await moving.reload()).in_group_folder_id, left.id);
+        await check(left, 6, 8, 2);
+        await check(right, 3, 4, 2);
+        assert.equal((await move(right.id)).status, 200);
+        assert.equal((await moving.reload()).in_group_folder_id, right.id);
+        await check(left, 1, 2, 1);
+        await check(right, 8, 10, 3);
+        await check(root, 9, 12, 3);
+        assert.equal((await move("C" + community.id + " - Root")).status, 200);
+        assert.equal((await moving.reload()).in_group_folder_id, null);
+        await check(left, 1, 2, 1);
+        await check(right, 3, 4, 2);
+        await check(root, 4, 6, 2);
+        await check(moving, 5, 6, 2);
+        // The request sees a root-level group while a preceding move is
+        // uncommitted. Its true old branch becomes known under the row lock.
+        await overlap(
+          db,
+          async (transaction) => {
+            await moving.update(
+              { in_group_folder_id: left.id },
+              { transaction },
+            );
+            await left.update(counts(6, 8, 2), { transaction });
+            await root.update(counts(9, 12, 3), { transaction });
+          },
+          async () => {
+            assert.equal((await move(right.id)).status, 200);
+          },
+        );
+        assert.equal((await moving.reload()).in_group_folder_id, right.id);
+        await check(left, 1, 2, 1);
+        await check(right, 8, 10, 3);
+        await check(root, 9, 12, 3);
+      },
+    );
+  }
+  await ctx.test(
+    "folder assignments include the full incoming subtree in the 100-level limit",
+    async () => {
+      const owner = await db.Community.create({
+        name: "Folder depth",
+        hostname: "depth-limit",
+        domain_id: domain.id,
+        user_id: user.id,
+        access: 0,
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+      });
+      await owner.addCommunityAdmin(user);
+      const base = {
+        access: 0,
+        community_id: owner.id,
+        user_id: user.id,
+        is_group_folder: true,
+      };
+      const path: number[] = [];
+      await db.sequelize.transaction(async (transaction) => {
+        for (let depth = 1; depth <= 100; depth++) {
+          const folder = await db.Group.create(
+            {
+              ...base,
+              name: "Level " + depth,
+              in_group_folder_id: path.at(-1) ?? null,
+            },
+            { transaction },
+          );
+          path.push(folder.id);
+        }
+      });
+      const root = await db.Group.create({ ...base, name: "Two levels" });
+      await root.addGroupAdmin(user);
+      const create = (folder: boolean) =>
+        request("/groups/" + owner.id, "POST", {
+          name: folder ? "Level 101" : "Below 100",
+          public: true,
+          in_group_folder_id: path[99],
+          is_group_folder: String(folder),
+        });
+      const move = (id: number) =>
+        request("/groups/" + root.id, "PUT", {
+          name: root.name,
+          public: true,
+          moveGroupTo: id,
+        });
+      const start = jobs.length;
+      assert.equal((await create(true)).status, 400);
+      assert.equal(await db.Group.count({ where: { name: "Level 101" } }), 0);
+      // The attached tree gains a second level while the move waits.
+      // Measuring it before locking the root would accept level 101.
+      await overlap(
+        db,
+        (transaction) =>
+          db.Group.findByPk(root.id, {
+            transaction,
+            lock: transaction.LOCK.SHARE,
+          }),
+        async () => {
+          assert.equal((await move(path[98])).status, 400);
+        },
+        (transaction) =>
+          db.Group.create(
+            {
+              ...base,
+              name: "Second level",
+              in_group_folder_id: root.id,
+            },
+            { transaction },
+          ),
+      );
+      assert.equal((await root.reload()).in_group_folder_id, null);
+      const { copyGroup } = await import("../../src/utils/copy_utils.js");
+      await assert.rejects(
+        copyGroup(root.id, owner, domain.id, {
+          setInGroupFolderId: path[98],
+        }),
+        /100 levels/,
+      );
+      assert.equal(await db.Group.count({ where: { name: root.name } }), 1);
+      assert.equal(jobs.length, start);
+      assert.equal((await create(false)).status, 200);
+      assert.equal((await move(path[97])).status, 200);
+      assert.equal((await root.reload()).in_group_folder_id, path[97]);
+    },
+  );
   await ctx.test(
     "group report progress is scoped to the owner, group and report kind",
     async () => {

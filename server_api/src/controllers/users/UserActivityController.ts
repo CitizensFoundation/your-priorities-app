@@ -1,4 +1,5 @@
 import type { BulkConfig, BulkPost } from "../../models/documents.js";
+import { plannedStatus } from "../../services/engine/posts/bulkPlan.js";
 import { userError } from "./responses.js";
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
@@ -8,10 +9,11 @@ function groupByStatus(config: BulkConfig) {
   const groups = config.groups.flatMap((group) => {
     const byStatus = new Map<number, BulkPost[]>();
     for (const post of group.posts) {
-      if (!post.newOfficialStatus) continue;
-      const items = byStatus.get(post.newOfficialStatus) ?? [];
-      items.push(post);
-      byStatus.set(post.newOfficialStatus, items);
+      const status = plannedStatus(post);
+      if (status === null) continue;
+      const items = byStatus.get(status) ?? [];
+      items.push({ ...post, newOfficialStatus: status });
+      byStatus.set(status, items);
     }
     const statuses = Array.from(byStatus, ([official_status, posts]) => ({
       official_status,
@@ -76,16 +78,19 @@ export class UserActivityController {
 
   static readonly status: ApiHandler = async (req, res) => {
     try {
-      const images = ["CommunityLogoImages", "CommunityHeaderImages"];
-      const update = await models.BulkStatusUpdate.findByPk(
+      const images = ["CommunityLogoImages", "CommunityHeaderImages"] as const;
+      const update = await models.BulkStatusUpdate.scope("forSummary").findByPk(
         req.params.bulkStatusUpdateId,
         {
-          order: images.map((as) => [
-            models.Community,
-            { model: models.Image, as },
-            "created_at",
-            "asc",
-          ]),
+          order: images.map(
+            (as) =>
+              [
+                models.Community,
+                { model: models.Image, as },
+                "created_at",
+                "asc",
+              ] as const,
+          ),
           include: [
             {
               model: models.Community,
@@ -94,7 +99,7 @@ export class UserActivityController {
               include: images.map((as) => ({
                 model: models.Image,
                 as,
-                attributes: ["id", "formats"],
+                attributes: ["id", "formats"] as const,
                 required: false,
               })),
             },
@@ -102,7 +107,7 @@ export class UserActivityController {
           ],
         },
       );
-      if (!update?.config) return res.sendStatus(500);
+      if (!update?.config) return res.sendStatus(404);
       res.send({
         config: groupByStatus(update.config),
         templates: update.templates,

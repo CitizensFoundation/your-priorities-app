@@ -1,16 +1,14 @@
-import { QueryTypes, type Sequelize } from "sequelize";
+import { QueryTypes, type Sequelize, type Transaction } from "sequelize";
 import type { Database } from "./models/types.js";
 
-type LocalMigration = {
-  name: string;
-  isNeeded: (client: Sequelize) => Promise<boolean>;
-  run: (client: Sequelize) => Promise<void>;
-};
-
-async function tableExists(client: Sequelize, tableName: string) {
+async function tableExists(
+  client: Sequelize,
+  tableName: string,
+  transaction?: Transaction,
+) {
   const result = await client.query<{ exists: boolean }>(
     "SELECT to_regclass($1) IS NOT NULL AS exists",
-    { bind: [`public.${tableName}`], type: QueryTypes.SELECT },
+    { bind: [`public.${tableName}`], type: QueryTypes.SELECT, transaction },
   );
   return result[0]?.exists === true;
 }
@@ -46,71 +44,62 @@ async function indexExists(client: Sequelize, indexName: string) {
   return result[0]?.exists === true;
 }
 
-const migrations: LocalMigration[] = [
+const columns = [
   {
-    name: "domains.user_id",
-    isNeeded: async (client) => {
-      if (!(await tableExists(client, "domains"))) {
-        throw new Error('Cannot migrate: table "domains" does not exist');
-      }
-
-      return !(await columnExists(client, "domains", "user_id"));
-    },
-    run: async (client) => {
-      await client.query(
-        'ALTER TABLE "domains" ADD COLUMN IF NOT EXISTS user_id INTEGER',
-      );
-    },
+    table: "domains",
+    name: "user_id",
+    sql: 'ALTER TABLE "domains" ADD COLUMN IF NOT EXISTS user_id INTEGER',
   },
   {
-    name: "domains.only_admins_can_create_communities",
-    isNeeded: async (client) => {
-      if (!(await tableExists(client, "domains"))) {
-        throw new Error('Cannot migrate: table "domains" does not exist');
-      }
-
-      return !(await columnExists(
-        client,
-        "domains",
-        "only_admins_can_create_communities",
-      ));
-    },
-    run: async (client) => {
-      await client.query(
-        'ALTER TABLE "domains" ADD COLUMN IF NOT EXISTS only_admins_can_create_communities BOOLEAN DEFAULT FALSE',
-      );
-    },
+    table: "domains",
+    name: "only_admins_can_create_communities",
+    sql: 'ALTER TABLE "domains" ADD COLUMN IF NOT EXISTS only_admins_can_create_communities BOOLEAN DEFAULT FALSE',
   },
   {
-    name: "groups.private_access_configuration",
-    isNeeded: async (client) => {
-      if (!(await tableExists(client, "groups"))) {
-        throw new Error('Cannot migrate: table "groups" does not exist');
-      }
-
-      const hasColumn = await columnExists(
-        client,
-        "groups",
-        "private_access_configuration",
-      );
-      const hasIndex = await indexExists(
-        client,
-        "groups_private_access_configuration_idx",
-      );
-
-      return !hasColumn || !hasIndex;
-    },
-    run: async (client) => {
-      await client.query(
-        'ALTER TABLE "groups" ADD COLUMN IF NOT EXISTS private_access_configuration JSONB',
-      );
-      await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS groups_private_access_configuration_idx
-         ON "groups" USING gin (private_access_configuration jsonb_path_ops)`,
-      );
-    },
+    table: "groups",
+    name: "private_access_configuration",
+    sql: 'ALTER TABLE "groups" ADD COLUMN IF NOT EXISTS private_access_configuration JSONB',
   },
 ];
+
+// sync() creates missing tables, but on existing tables it creates indexes
+// without adding the columns they reference. Prepare those tables first.
+export async function migrateColumns(
+  client: Sequelize,
+  phase: "beforeSync" | "startup",
+) {
+  for (const { table, name, sql } of columns) {
+    if (!(await tableExists(client, table))) {
+      if (phase === "beforeSync") continue;
+      throw new Error(`Cannot migrate: table "${table}" does not exist`);
+    }
+    if (await columnExists(client, table, name)) continue;
+    console.log(`Running local migration: ${table}.${name}`);
+    await client.query(sql);
+    console.log(`Completed local migration: ${table}.${name}`);
+  }
+}
+
+// Workers can start independently of the API. Only create the new table,
+// without altering any existing model definitions on a production database.
+export async function ensureBulkDispatchTable(client: Sequelize) {
+  const table = "bulk_status_dispatches";
+  if (await tableExists(client, table)) return;
+  await client.transaction(async (transaction) => {
+    // Concurrent CREATE TABLE IF NOT EXISTS can still race in pg_type when
+    // both processes see an empty catalog. Recheck after acquiring the lock.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", {
+      bind: [table],
+      transaction,
+    });
+    if (await tableExists(client, table, transaction)) return;
+    await client
+      .getQueryInterface()
+      .createTable(table, client.model("BulkStatusDispatch").getAttributes(), {
+        transaction,
+      });
+  });
+}
 
 // Use the API connection for schema checks and DDL. The old pg client could
 // select another database if both connection configurations were present.
@@ -127,13 +116,19 @@ export async function runLocalMigrations(
     return;
   }
   const db = database ?? (await import("./models/index.cjs")).default;
-  // On the first development startup, sync creates the tables checked below.
   await db.initialization;
-  for (const migration of migrations) {
-    if (await migration.isNeeded(db.sequelize)) {
-      console.log(`Running local migration: ${migration.name}`);
-      await migration.run(db.sequelize);
-      console.log(`Completed local migration: ${migration.name}`);
-    }
+  // Newly created tables may also need columns outside the model definitions.
+  await migrateColumns(db.sequelize, "startup");
+  await ensureBulkDispatchTable(db.sequelize);
+  if (
+    !(await indexExists(
+      db.sequelize,
+      "groups_private_access_configuration_idx",
+    ))
+  ) {
+    await db.sequelize.query(
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS groups_private_access_configuration_idx
+       ON "groups" USING gin (private_access_configuration jsonb_path_ops)`,
+    );
   }
 }

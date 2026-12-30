@@ -22,23 +22,26 @@ export async function copyVotes(
     transaction,
     order: [["id", "asc"]],
   });
-  if (endorsements.length)
-    await models.Endorsement.bulkCreate(
-      endorsements.map((row) => ({
-        ...fields(row.toJSON()),
-        post_id: target.id,
-        group_id: destination.group_id,
-      })),
-      { transaction },
-    );
-  for (const row of endorsements)
+  const copies = await models.Endorsement.bulkCreate(
+    endorsements.map((row) => ({
+      ...fields(row.toJSON()),
+      post_id: target.id,
+      group_id: destination.group_id,
+    })),
+    { transaction, returning: ["id", "user_id", "value"] },
+  );
+  for (const row of copies) {
+    if (row.value === 0) continue;
     notify(ctx, destination, {
       type:
         row.value > 0
           ? "activity.post.endorsement.copied"
           : "activity.post.opposition.copied",
-      userId: row.user_id,
+      // Sequelize can hydrate user_id under its generated association alias.
+      userId: row.user_id ?? row.UserId,
+      endorsementId: row.id,
     });
+  }
 
   const ratings = await models.Rating.findAll({
     where: { post_id },
@@ -48,14 +51,19 @@ export async function copyVotes(
   const rows = ratings.flatMap((row) => {
     const point_id = row.point_id === null ? null : pointIds.get(row.point_id);
     if (point_id === undefined) return [];
+    return [{ ...fields(row.toJSON()), post_id: target.id, point_id }];
+  });
+  const copiedRatings = await models.Rating.bulkCreate(rows, {
+    transaction,
+    returning: ["id", "user_id", "point_id"],
+  });
+  for (const row of copiedRatings)
     notify(ctx, destination, {
       type: "activity.post.rating.copied",
       userId: row.user_id,
-      pointId: point_id,
+      pointId: row.point_id,
+      ratingId: row.id,
     });
-    return [{ ...fields(row.toJSON()), post_id: target.id, point_id }];
-  });
-  if (rows.length) await models.Rating.bulkCreate(rows, { transaction });
   for (const index of new Set(rows.map((row) => row.type_index)))
     await refreshRating(target, index, transaction);
 }

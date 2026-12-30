@@ -1,4 +1,5 @@
 import type { Transaction } from "sequelize";
+import type { Selected } from "../../models/queries.js";
 import type { Community } from "../../models/instances.js";
 import type { DbId, Done } from "../../models/methods.js";
 import type { ActivityOptions } from "../../services/models/activityTypes.js";
@@ -20,7 +21,9 @@ export interface CopyOptions {
   recountGroupPosts?: boolean;
   createCopyActivities?: boolean;
 }
-export type CommunityCopy = Community & { groupMapping: Map<number, number> };
+export type CommunityCopy = Selected<Community, undefined> & {
+  groupMapping: Map<number, number>;
+};
 export type LinkFrom = Pick<Community, "id" | "name">;
 
 export interface CopyContext {
@@ -38,17 +41,23 @@ export type PostDestination = Destination & { post_id: number };
 
 // Associations and Sequelize's generated aliases (such as PostId) must
 // never overwrite a foreign key that was just mapped to its new parent.
-export function fields<T extends { id: number }>(source: T) {
-  const { id, ...row } = source;
+export function fields<T extends { id: number }>(
+  source: T,
+): Omit<T, "id" | Capitalize<string>> {
+  const row = { ...source };
   for (const key of Object.keys(row))
-    if (/^[A-Z]/.test(key)) Reflect.deleteProperty(row, key);
+    if (key === "id" || /^[A-Z]/.test(key)) Reflect.deleteProperty(row, key);
   return row;
 }
 
-export function media(association: string) {
+export function ids(rows: { id: number }[]) {
+  return rows.map(({ id }) => id);
+}
+
+export function media<K extends string>(association: K) {
   return {
     association,
-    attributes: ["id"],
+    attributes: ["id"] as const,
     through: { attributes: [] },
     required: false,
   };

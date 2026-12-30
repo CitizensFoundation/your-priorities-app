@@ -26,6 +26,7 @@ export type CommunityConfiguration = HomeScreen &
 export type GroupConfiguration = Partial<YpGroupConfiguration>;
 export type PostData = Omit<NonNullable<YpPostData["data"]>, "attachment"> &
   ModeratedData & {
+    submittedBlocked?: boolean;
     contact?: {
       name?: string | null;
       telephone?: string | null;
@@ -101,8 +102,10 @@ export interface PrivateProfile {
   saml_agency?: string;
 }
 
+export type BulkTemplates = Record<string, unknown> | Record<string, unknown>[];
+
 export interface BulkConfig {
-  templates?: Record<string, unknown>;
+  templates?: BulkTemplates | null;
   groups: { id: number; name: string; posts: BulkPost[] }[];
   emailHeader?: string;
   emailFooter?: string;

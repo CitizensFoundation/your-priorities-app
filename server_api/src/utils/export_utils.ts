@@ -1,14 +1,15 @@
-import type { Group, Point } from "../models/instances.js";
 import { csvRow } from "../services/engine/reports/csv.js";
 import { answers, answerColumns } from "../services/engine/reports/answers.js";
 import {
+  type ReportGroup,
+  type ReportPoint,
   reportRows,
   postLinks,
   latestText,
   postRatings,
 } from "../services/engine/reports/reportRows.js";
 
-function pointText(points: Point[] | undefined, positive: boolean) {
+function pointText(points: ReportPoint[] | undefined, positive: boolean) {
   return (points ?? [])
     .filter((point) => (positive ? point.value > 0 : point.value < 0))
     .map(latestText)
@@ -16,7 +17,7 @@ function pointText(points: Point[] | undefined, positive: boolean) {
 }
 
 export async function getExportFileDataForGroup(
-  group: Group,
+  group: ReportGroup,
   hostName: string,
 ) {
   const questions = answerColumns(group);

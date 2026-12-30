@@ -2,11 +2,13 @@ import { processBulkStatusUpdate } from "./bulk_status_update.js";
 import models from "../../models/index.cjs";
 import {
   loadDelivery,
+  recipientDiscussion,
   address,
   content,
   text,
   type Delivery,
 } from "../engine/notifications/delivery.js";
+import { isPublished } from "../engine/notifications/deliveryFilter.js";
 import { deliverPointNotification } from "../engine/notifications/point_delivery.js";
 import { deliverPostNotification } from "../engine/notifications/post_delivery.js";
 import { processGeneralNotification } from "../engine/notifications/process_general_notifications.js";
@@ -106,14 +108,18 @@ export default worker<"process-notification-delivery">(async (job) => {
     case "notification.report.content":
       return report(delivery);
     case "notification.post.status.change": {
-      if (object?.bulkStatusUpdate) return;
+      if (object?.bulkStatusUpdate || !isPublished(activity.Post)) return;
+      const discussion = await recipientDiscussion(
+        { postId: activity.Post.id },
+        delivery.user?.id,
+      );
+      if (!discussion) return;
       const change = activity.PostStatusChange;
-      if (!activity.Post || !change)
-        throw new Error("Missing post status change");
+      if (!change) throw new Error("Missing post status change");
       queue.add(
         "send-one-email",
         {
-          ...target,
+          ...address({ ...delivery, ...discussion }),
           subject: {
             translateToken: "notification.post.statusChangeSubject",
             contentName: activity.Post.name,
@@ -131,9 +137,12 @@ export default worker<"process-notification-delivery">(async (job) => {
       const id = object?.bulkStatusUpdateId;
       if (typeof id !== "number" && typeof id !== "string")
         throw new Error("Missing bulk status id");
-      const update = await models.BulkStatusUpdate.findByPk(id, {
-        rejectOnEmpty: true,
-      });
+      const update = await models.BulkStatusUpdate.scope("forSummary").findByPk(
+        id,
+        {
+          rejectOnEmpty: true,
+        },
+      );
       queue.add(
         "send-one-email",
         {
@@ -144,8 +153,8 @@ export default worker<"process-notification-delivery">(async (job) => {
             contentName: object?.groupUpdate ? group?.name : community?.name,
           },
           bulkStatusUpdateId: id,
-          emailHeader: update.config?.emailHeader,
-          emailFooter: update.config?.emailFooter,
+          emailHeader: update.config?.emailHeader ?? "",
+          emailFooter: update.config?.emailFooter ?? "",
         },
         "high",
       );

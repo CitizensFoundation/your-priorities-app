@@ -1,13 +1,43 @@
+import type { Transaction } from "sequelize";
 import models from "../../models/index.cjs";
+import { hasPendingBulkDispatches } from "../../models/bulk_status_update.js";
 import type { BulkConfig } from "../../models/documents.js";
 import type { YpRequest } from "../../httpTypes.js";
 import { resultOf } from "../../utils/callback.js";
 import queue from "../../services/workers/queue.cjs";
 import { action } from "../shared/action.js";
 
-function findInCommunity(req: YpRequest) {
+function findInCommunity(req: YpRequest, transaction?: Transaction) {
   return models.BulkStatusUpdate.findOne({
     where: { id: req.params.id, community_id: req.params.communityId },
+    transaction,
+    lock: transaction?.LOCK.UPDATE,
+  });
+}
+
+function changeInCommunity(operation: "updateConfig" | "delete") {
+  return action("BulkStatusUpdate", operation, async (req, res) => {
+    const result = await models.sequelize.transaction(async (transaction) => {
+      const update = await findInCommunity(req, transaction);
+      if (!update) return 404;
+      // Delivery and the summary both read the applied configuration.
+      if (
+        (operation === "updateConfig" && update.sent_at) ||
+        (await hasPendingBulkDispatches(models, update.id, transaction))
+      )
+        return 409;
+      if (operation === "delete") {
+        await update.update({ deleted: true }, { transaction });
+        return 200;
+      }
+      const { configName, configValue } = req.body;
+      if (configName === "templates") update.templates = configValue;
+      else if (configName === "config") update.config = configValue;
+      else return 400;
+      return update.save({ transaction });
+    });
+    if (typeof result === "number") res.sendStatus(result);
+    else res.send(result);
   });
 }
 
@@ -87,28 +117,6 @@ export class BulkStatusUpdateController {
     },
   );
 
-  static readonly updateConfig = action(
-    "BulkStatusUpdate",
-    "updateConfig",
-    async (req, res) => {
-      const update = await findInCommunity(req);
-      if (!update) return res.sendStatus(404);
-      const { configName, configValue } = req.body;
-      if (configName === "templates") update.templates = configValue;
-      else if (configName === "config") update.config = configValue;
-      else return res.sendStatus(400);
-      res.send(await update.save());
-    },
-  );
-
-  static readonly remove = action(
-    "BulkStatusUpdate",
-    "delete",
-    async (req, res) => {
-      const update = await findInCommunity(req);
-      if (!update) return res.sendStatus(404);
-      await update.update({ deleted: true });
-      res.sendStatus(200);
-    },
-  );
+  static readonly updateConfig = changeInCommunity("updateConfig");
+  static readonly remove = changeInCommunity("delete");
 }

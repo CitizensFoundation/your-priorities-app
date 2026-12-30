@@ -1,4 +1,4 @@
-import { movePost } from "../../services/engine/posts/movePost.js";
+import { discussionMove } from "../shared/discussionMoves.js";
 import models from "../../models/index.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
@@ -35,39 +35,5 @@ export class PostEditingController {
     }
   };
 
-  static readonly move: ApiHandler = async (req, res) => {
-    try {
-      const group = await models.Group.findByPk(req.params.groupId, {
-        attributes: ["id"],
-        include: [
-          {
-            model: models.Community,
-            required: true,
-            attributes: ["id"],
-            include: [
-              { model: models.Domain, attributes: ["id"], required: true },
-            ],
-          },
-        ],
-      });
-      if (!group?.Community?.Domain) return res.sendStatus(404);
-      const target = {
-        group_id: group.id,
-        community_id: group.Community.id,
-        domain_id: group.Community.Domain.id,
-      };
-      const moved = await models.sequelize.transaction(async (transaction) => {
-        const post = await models.Post.findByPk(req.params.id, {
-          transaction,
-          lock: transaction.LOCK.UPDATE,
-        });
-        if (!post) return false;
-        await movePost(post, target, transaction);
-        return true;
-      });
-      res.sendStatus(moved ? 200 : 404);
-    } catch (error) {
-      sendPostOrError(res, null, "move", req.user, error);
-    }
-  };
+  static readonly move = discussionMove("Post");
 }

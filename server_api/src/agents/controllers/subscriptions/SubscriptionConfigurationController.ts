@@ -1,5 +1,5 @@
 import type express from "express";
-import { YpSubscription } from "../../models/subscription.js";
+import { YpSubscription } from "../../models/registry.js";
 import log from "../../../utils/loggerTs.js";
 import { requireUser, type YpRequest } from "../../../httpTypes.js";
 

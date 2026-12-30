@@ -1,12 +1,31 @@
 import models from "../../../models/index.cjs";
-import type { AcActivity, AcNotification } from "../../../models/instances.js";
+import type {
+  AcActivity,
+  AcNotification,
+  Post,
+} from "../../../models/instances.js";
 import {
   getRecommendationFor,
   reportRecommendationError,
 } from "../recommendations/client.js";
-import type { Scope } from "./news_feeds_utils.js";
+import { directNotification, type Scope } from "./news_feeds_utils.js";
 
-async function includeDirectly(activity: AcActivity, userId: number) {
+type FeedActivity = Pick<
+  AcActivity,
+  | "id"
+  | "type"
+  | "created_at"
+  | "user_id"
+  | "domain_id"
+  | "community_id"
+  | "group_id"
+  | "post_id"
+> & { Post?: Pick<Post, "id" | "user_id"> | null };
+type FeedNotification = Pick<AcNotification, "id" | "user_id"> & {
+  AcActivities?: FeedActivity[];
+};
+
+async function includeDirectly(activity: FeedActivity, userId: number) {
   if (
     activity.user_id === userId ||
     activity.type === "activity.post.new" ||
@@ -32,7 +51,7 @@ async function includeDirectly(activity: AcActivity, userId: number) {
 
 const recommended = "newsFeed.from.notification.recommendation";
 
-async function recommendationScope(activity: AcActivity, userId: number) {
+async function recommendationScope(activity: FeedActivity, userId: number) {
   if (!activity.post_id) return null;
   const keys = ["domain_id", "community_id", "group_id"] as const;
   for (const key of keys) {
@@ -57,7 +76,7 @@ async function recommendationScope(activity: AcActivity, userId: number) {
   return null;
 }
 
-export async function generateFromNotification(notification: AcNotification) {
+export async function generateFromNotification(notification: FeedNotification) {
   const activity = notification.AcActivities?.at(-1);
   const userId = notification.user_id;
   if (!activity || !userId) return;
@@ -70,24 +89,41 @@ export async function generateFromNotification(notification: AcNotification) {
   }
 
   const direct = await includeDirectly(activity, userId);
-  const { domain_id, community_id, group_id, post_id } = activity;
-  const scope = direct
-    ? { domain_id, community_id, group_id, post_id }
-    : await recommendationScope(activity, userId);
-  if (!scope) return;
+  const selection = direct ? null : await recommendationScope(activity, userId);
+  if (!direct && !selection) return;
 
   await models.sequelize.transaction(async (transaction) => {
-    // Different recipients must each get a row. Serialize retries for one recipient.
+    // A move can commit after loading the notification. Lock the post
+    // before the activity so we also take its foreign key in move order.
+    const lock = { transaction, lock: transaction.LOCK.SHARE };
+    if (activity.post_id) {
+      const post = await models.Post.unscoped().findByPk(activity.post_id, {
+        ...lock,
+        attributes: ["deleted"],
+      });
+      if (!post || post.deleted) return;
+    }
+    const location = await models.AcActivity.findOne({
+      ...lock,
+      where: { id: activity.id, post_id: activity.post_id, ...selection },
+      attributes: ["domain_id", "community_id", "group_id", "post_id"],
+      raw: true,
+    });
+    if (!location) return;
+    const scope = selection ?? location;
+    const type = direct ? directNotification : recommended;
+    // A temporary dynamic selection cannot replace an explicit notification.
+    // Serialize concurrent deliveries for one recipient.
     await models.User.findByPk(userId, {
       attributes: ["id"],
       transaction,
-      lock: transaction.LOCK.UPDATE,
+      lock: transaction.LOCK.NO_KEY_UPDATE,
     });
     const where = { user_id: userId, ac_activity_id: activity.id };
     if (
       await models.AcNewsFeedItem.findOne({
         attributes: ["id"],
-        where,
+        where: { ...where, type },
         transaction,
       })
     )
@@ -98,7 +134,7 @@ export async function generateFromNotification(notification: AcNotification) {
         ...scope,
         ac_notification_id: notification.id,
         latest_activity_at: activity.created_at,
-        type: direct ? "newsFeed.from.notification.should" : recommended,
+        type,
       },
       { transaction },
     );

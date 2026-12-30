@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import i18n from "../../src/services/utils/i18n.js";
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "./index.js";
 import { completed } from "../../src/utils/callback.js";
@@ -20,7 +21,7 @@ export async function checkDelivery({
     completed((done) => worker.process({ id }, done));
   async function deliver(
     type: string,
-    extra: Partial<AcActivity> = {},
+    extra: Partial<AcActivity["dataValues"]> = {},
     recipient: number | null = user.id,
   ) {
     const activity = await db.AcActivity.create({
@@ -85,6 +86,69 @@ export async function checkDelivery({
         },
       });
       await assert.rejects(processId(99999999), /Notification not found/);
+    },
+  );
+  await ctx.test(
+    "general notification content loads the recipient language before queuing email",
+    async (t) => {
+      const locale = user.default_locale;
+      await user.update({ default_locale: "ar" });
+      t.after(async () => {
+        await user.update({ default_locale: locale });
+      });
+      assert.equal(i18n.hasResourceBundle("ar", "translation"), false);
+      await deliver("notification.generalUserNotification", {
+        object: {
+          type: "groupContentToBeAnonymized",
+          postIds: [post.id],
+          sendEmail: true,
+        },
+      });
+      assert.partialDeepStrictEqual(jobs.at(-1), {
+        name: "send-one-email",
+        data: {
+          template: "general_user_notification",
+          user: { default_locale: "ar" },
+        },
+      });
+      const { content } = jobs.at(-1)?.data as { content: string };
+      assert.match(content, /سيتم إخفاء هوية/);
+      assert.match(content, /منشورك/);
+      assert.equal(i18n.language, "en");
+    },
+  );
+  await ctx.test(
+    "anonymization emails link shared-group news to its community",
+    async () => {
+      const hiddenName = "hidden_public_group_for_domain_level_points";
+      const [hidden] = await db.Group.findOrCreate({
+        where: { name: hiddenName },
+        defaults: { name: hiddenName, access: 0 },
+      });
+      const story = await db.Point.create({
+        community_id: community.id,
+        group_id: hidden.id,
+        user_id: user.id,
+        content_type: db.Point.CONTENT_NEWS_STORY,
+        content: "Community announcement",
+        status: "published",
+        value: 0,
+        ip_address: "192.0.2.10",
+        user_agent: "test",
+      });
+      await deliver("notification.generalUserNotification", {
+        group_id: null,
+        object: {
+          type: "communityContentToBeAnonymized",
+          pointIds: [story.id],
+          sendEmail: true,
+        },
+      });
+      const { content } = jobs.at(-1)?.data as { content: string };
+      assert.ok(
+        content.includes("/community/" + community.id + "/news/" + story.id),
+      );
+      assert.ok(!content.includes(hiddenName));
     },
   );
   await ctx.test(

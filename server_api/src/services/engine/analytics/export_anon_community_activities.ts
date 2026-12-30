@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { Op } from "sequelize";
 import { argument, positiveInt, runCommand } from "../../../scripts/command.js";
 import type { Database } from "../../../models/types.js";
-import type { Point, Post } from "../../../models/instances.js";
+import type { TranslationSource } from "../../models/translation/types.js";
 import { resultOf } from "../../../utils/callback.js";
 
 const eventTypes = [
@@ -38,7 +38,7 @@ function quote(text: string) {
 async function translate(
   models: Database,
   textType: string,
-  row: Post | Point,
+  row: TranslationSource & { id: number },
 ) {
   try {
     const value = await resultOf<{ content: string | null }>((done) =>
@@ -57,7 +57,10 @@ async function translate(
 /** IDs are local to this export. Post and point text can still identify people. */
 export async function communityCsv(
   communityId: number,
-  translation?: (textType: string, row: Post | Point) => Promise<string>,
+  translation?: (
+    textType: string,
+    row: TranslationSource & { id: number },
+  ) => Promise<string>,
 ) {
   const { default: models } = await import("../../../models/index.cjs");
   const english = translation ?? translate.bind(null, models);

@@ -55,7 +55,6 @@ export interface MediaInstance<T> {
   getPreSignedUploadUrl(options: EncodingOptions, done: Done<string>): void;
 }
 export interface MediaMethods<T> {
-  defaultAttributesPublic: string[];
   getRandomFileKey(id: DbId): string;
   getFullUrl(meta: MediaMeta | null): string | undefined;
   createAndGetSignedUploadUrl(req: YpRequest, res: Response): void;

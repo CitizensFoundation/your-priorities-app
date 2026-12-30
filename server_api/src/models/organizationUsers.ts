@@ -1,12 +1,15 @@
 import { Op } from "sequelize";
 import type { ModelRegistry } from "./types.js";
-import type { User } from "./instances.js";
 import type { Done } from "./methods.js";
+
+export interface WithAuthor {
+  User?: { id: number; dataValues: object } | null;
+}
 
 /** Load logos in the same order for post, point and activity authors. */
 export async function loadAuthorOrganizations(
   models: ModelRegistry,
-  records: { User?: User | null }[],
+  records: WithAuthor[],
   done: Done,
 ) {
   const authors = records.flatMap(({ User }) => (User ? [User] : []));
@@ -46,7 +49,7 @@ export async function loadAuthorOrganizations(
     for (const user of authors) {
       const organizations = byId.get(user.id);
       if (organizations) {
-        user.OrganizationUsers = organizations;
+        Object.assign(user, { OrganizationUsers: organizations });
         Object.assign(user.dataValues, { OrganizationUsers: organizations });
       }
     }

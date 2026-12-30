@@ -1,5 +1,6 @@
 import moment from "moment";
-import type { Point, Post } from "../../../models/instances.js";
+import { attachedVideos } from "../../../models/contentVideos.js";
+import type { ModeratedItem } from "./get_moderation_items.js";
 import { hiddenPointGroup } from "../notifications/deliveryFilter.js";
 import type { MediaMeta } from "../../../models/media/types.js";
 
@@ -14,7 +15,7 @@ function transcript(meta?: MediaMeta | null) {
   );
 }
 
-export function moderationItem(model: Point | Post) {
+export function moderationItem(model: ModeratedItem) {
   const post = "description" in model ? model : undefined;
   const point = "content" in model ? model : undefined;
   const type = post ? "post" : "point";
@@ -26,7 +27,6 @@ export function moderationItem(model: Point | Post) {
   const latestContent =
     point?.PointRevisions?.at(-1)?.content ?? point?.content ?? null;
   const postTranscriptContent =
-    transcript(post?.PostVideos?.at(-1)?.meta) ??
     transcript(post?.PostAudios?.[0]?.meta) ??
     post?.public_data?.transcript?.text;
   const groupName = model.Group?.name ?? null;
@@ -67,10 +67,10 @@ export function moderationItem(model: Point | Post) {
     name_content: post?.name ?? "",
     transcriptContent: postTranscriptContent,
     Group: model.Group,
-    PostVideos: post?.PostVideos,
+    PostVideos: attachedVideos(post, "PostVideos"),
     PostAudios: post?.PostAudios,
     PostHeaderImages: post?.PostHeaderImages,
-    PointVideos: point?.PointVideos,
+    PointVideos: attachedVideos(point, "PointVideos"),
     PointAudios: point?.PointAudios,
     PointRevisions: point?.PointRevisions,
     latestContent,

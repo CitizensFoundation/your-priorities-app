@@ -21,7 +21,7 @@ import {
 } from "../src/bot_control.js";
 import { normalizeImageGenerationProfileOptions } from "../src/services/llms/imageGeneration/imageModelConfig.js";
 import type { Request, RequestHandler, Response } from "express";
-import { Sequelize, type Model, type ModelStatic } from "sequelize";
+import { Sequelize } from "sequelize";
 
 const src = resolve(import.meta.dirname, "../src");
 const { default: models } = await import("../src/models/index.cjs");
@@ -34,16 +34,16 @@ function checkFixture(name: string, lines: string[]) {
 }
 
 test("model factories register the same tables, associations and foreign keys", () => {
-  const entries = Object.entries(models).filter(
-    ([name]) => name !== "sequelize" && name !== "Sequelize",
-  ) as [string, ModelStatic<Model>][];
+  const entries = Object.entries(models);
   const lines: string[] = [];
   for (const [name, model] of entries.sort(([a], [b]) =>
     a.localeCompare(b, "en"),
   )) {
+    if (typeof model !== "function" || !("tableName" in model)) continue;
     lines.push(name + " " + model.tableName);
-    for (const alias of Object.keys(model.associations).sort()) {
-      const a = model.associations[alias];
+    for (const [alias, a] of Object.entries(model.associations).sort(
+      ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+    )) {
       lines.push(
         "  " +
           [alias, a.associationType, a.target.name, a.foreignKey].join(" "),
@@ -62,14 +62,13 @@ test("an independent registry defines the same columns without touching the app 
     assert.equal(isolated.User.sequelize, connection);
     assert.equal(models.User.sequelize, models.sequelize);
     const columns = Object.entries(isolated).map(([name, model]) => {
-      const fields = (model as ModelStatic<Model>).rawAttributes;
+      const fields = model.rawAttributes;
       return (
         name +
         " " +
-        Object.keys(fields)
-          .sort()
-          .map((key) => {
-            const { field, type, allowNull } = fields[key];
+        Object.entries(fields)
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([key, { field, type, allowNull }]) => {
             const column = field === key ? key : key + "=" + field;
             return (
               column +
@@ -683,6 +682,7 @@ test("group forms preserve checkbox conventions, numeric limits, ratings and que
     await import("../src/controllers/groups/settings.js");
   const group = models.Group.build({
     name: "Survey",
+    access: 0,
     theme_id: 5,
     configuration: { defaultLocale: "is" },
   });

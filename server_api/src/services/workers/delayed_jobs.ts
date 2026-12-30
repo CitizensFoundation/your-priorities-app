@@ -1,4 +1,5 @@
 import models from "../../models/index.cjs";
+import { insertActivity } from "../models/ac_activity.js";
 import type { DbId } from "../../models/methods.js";
 import type {
   ActivityOptions,
@@ -13,62 +14,122 @@ function id(value: DbId | null | undefined) {
   return value == null ? null : Number(value);
 }
 
-async function postLocation(options: ActivityOptions) {
-  const groupId = id(options.groupId);
-  const communityId = id(options.communityId);
-  if (options.postId == null || (groupId && communityId))
-    return { groupId, communityId };
-  if (groupId) {
-    const group = await models.Group.findByPk(groupId, {
-      attributes: ["id", "community_id"],
-    });
-    if (!group) throw new Error("Can't find group");
-    return { groupId, communityId: group.community_id };
-  }
-  const post = await models.Post.findByPk(options.postId, {
-    attributes: ["id", "group_id"],
-    include: [{ model: models.Group, attributes: ["id", "community_id"] }],
+// Lock the discussion before its group, then the community. Separate
+// reads follow a newly committed parent if the previous lock had to wait.
+function insertLocatedActivity(options: ActivityOptions) {
+  return models.sequelize.transaction(async (transaction) => {
+    const lock = { transaction, lock: transaction.LOCK.SHARE };
+    let groupId = id(options.groupId);
+    let communityId = id(options.communityId);
+    let domainId = id(options.domainId);
+    let { userId, actor } = options;
+    if (options.postId != null) {
+      // A first approval can race the original delayed creation. Serialize
+      // those two inserts on the post before resolving the current parents.
+      const creation = options.type === "activity.post.new";
+      const post = await models.Post.unscoped().findByPk(options.postId, {
+        transaction,
+        lock: creation
+          ? transaction.LOCK.NO_KEY_UPDATE
+          : transaction.LOCK.SHARE,
+        attributes: ["group_id", "deleted", "user_id"],
+      });
+      if (!post && !options.pointId) throw new Error("Can't find post");
+      if (!post?.group_id || post.deleted) return;
+      if (creation) {
+        if (
+          await models.AcActivity.findOne({
+            where: { type: options.type, post_id: Number(options.postId) },
+            attributes: ["id"],
+            transaction,
+          })
+        )
+          return;
+        // Either creation job can outlive anonymization. Rebuild the actor
+        // from the locked author, including when the author was removed.
+        userId = post.user_id;
+        actor = undefined;
+      }
+      groupId = post.group_id;
+      communityId = null;
+    }
+    if (options.pointId != null) {
+      // A move leaves deleted replies behind. Lock the reply after its
+      // post and verify ownership before using the post's current group.
+      const point = await models.Point.unscoped().findByPk(options.pointId, {
+        ...lock,
+        attributes: [
+          "post_id",
+          "group_id",
+          "community_id",
+          "domain_id",
+          "deleted",
+          "user_id",
+        ],
+      });
+      if (!point || point.deleted) return;
+      // Authorship may have changed while the job waited. Quality events
+      // belong to the voter and must keep their own actor.
+      if (
+        options.type === "activity.point.new" ||
+        options.type === "activity.point.comment.new" ||
+        options.type === "activity.point.newsStory.new"
+      ) {
+        userId = point.user_id;
+        actor = undefined;
+      }
+      if (options.postId != null) {
+        if (
+          point.post_id !== id(options.postId) ||
+          (point.group_id != null && point.group_id !== groupId)
+        )
+          return;
+      } else {
+        groupId = point.group_id;
+        communityId = point.community_id;
+        domainId = point.domain_id;
+      }
+    }
+    // Completion notices can refer to a soft-deleted collection.
+    const content = options.postId != null || options.pointId != null;
+    if (groupId) {
+      const group = await models.Group.unscoped().findByPk(groupId, {
+        ...lock,
+        attributes: ["community_id", "deleted"],
+      });
+      if (!group || (content && group.deleted)) return;
+      // A shared news group has no community. Keep the point's direct key.
+      communityId = group.community_id ?? communityId;
+      if (options.postId != null && !communityId) return;
+    }
+    if (communityId) {
+      const community = await models.Community.unscoped().findByPk(
+        communityId,
+        {
+          ...lock,
+          attributes: ["domain_id", "deleted"],
+        },
+      );
+      if (!community || (content && community.deleted)) return;
+      domainId = community.domain_id;
+    }
+    return insertActivity(
+      models,
+      { ...options, userId, actor, groupId, communityId, domainId },
+      transaction,
+    );
   });
-  if (!post?.Group) throw new Error("Can't find post");
-  return { groupId: post.Group.id, communityId: post.Group.community_id };
 }
 
 async function createActivity(options: ActivityOptions) {
-  const actor = { ...options.actor };
-  const object = { ...options.object };
-  if (options.userId) actor.userId = options.userId;
-  for (const key of [
-    "domainId",
-    "communityId",
-    "groupId",
-    "postId",
-    "pointId",
-    "endorsementId",
-    "pointQualityId",
-    "ratingId",
-  ] as const) {
-    if (options[key]) object[key] = options[key];
-  }
-  const { groupId, communityId } = await postLocation(options);
-  const activity = await models.AcActivity.create({
-    type: options.type,
-    status: "active",
-    sub_type: options.subType,
-    actor,
-    object,
-    context: options.context ?? {},
-    user_id: id(options.userId),
-    domain_id: id(options.domainId),
-    community_id: communityId,
-    group_id: groupId,
-    post_id: id(options.postId),
-    point_id: id(options.pointId),
-    post_status_change_id: id(options.postStatusChangeId),
-    access: Number.isFinite(Number(options.access))
-      ? Number(options.access)
-      : models.AcActivity.ACCESS_PRIVATE,
-  });
-  if (activity.type !== "activity.fromApp")
+  const activity =
+    options.postId != null ||
+    options.pointId != null ||
+    options.groupId != null ||
+    options.communityId != null
+      ? await insertLocatedActivity(options)
+      : await insertActivity(models, options);
+  if (activity && activity.type !== "activity.fromApp")
     queue.add("process-activity", activity, "high");
 }
 

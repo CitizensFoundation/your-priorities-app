@@ -3,10 +3,28 @@ import path from "node:path";
 import Backend from "i18next-fs-backend";
 import i18n from "../../../utils/i18n.js";
 import { runCommand } from "../../../../scripts/command.js";
-import type { Community } from "../../../../models/instances.js";
 import { collections, methodsFor } from "./FraudRequestValidation.js";
 import { scanGroups } from "./scoring.js";
 import type { Collection } from "./types.js";
+
+async function eligibleCommunities() {
+  const { default: models } = await import("../../../../models/index.cjs");
+  return models.Community.findAll({
+    where: { "configuration.enableFraudDetection": true },
+    attributes: ["id", "name", "data", "hostname"],
+    include: [
+      { model: models.Domain, attributes: ["id", "name", "domain_name"] },
+      {
+        model: models.User,
+        as: "CommunityAdmins",
+        attributes: ["id", "email", "name"],
+        through: { attributes: [] },
+      },
+    ],
+  });
+}
+
+type Community = Awaited<ReturnType<typeof eligibleCommunities>>[number];
 
 interface Count {
   collectionType: string;
@@ -124,20 +142,7 @@ export class FraudScannerNotifier {
   }
 
   async scanAndNotify() {
-    const { default: models } = await import("../../../../models/index.cjs");
-    const communities = await models.Community.findAll({
-      where: { "configuration.enableFraudDetection": true },
-      attributes: ["id", "name", "data", "hostname"],
-      include: [
-        { model: models.Domain, attributes: ["id", "name", "domain_name"] },
-        {
-          model: models.User,
-          as: "CommunityAdmins",
-          attributes: ["id", "email", "name"],
-          through: { attributes: [] },
-        },
-      ],
-    });
+    const communities = await eligibleCommunities();
     for (const community of communities)
       await this.notify(community, await this.scan(community.id));
   }

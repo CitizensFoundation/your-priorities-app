@@ -1,17 +1,31 @@
-import {
-  DataTypes,
-  Op,
-  QueryTypes,
-  type Sequelize,
-  type Model,
-  type Transaction,
-} from "sequelize";
+import { Op, QueryTypes, type Sequelize, type Transaction } from "sequelize";
+import { DataTypes } from "../models/schema.js";
+import { defineTable, type Row } from "../models/queries.js";
 import { ConflictError, NotFoundError } from "./services/errors.js";
+
+type Workspace = Row<{ groupId: number; data: YpWorkflowState }>;
+type Document = Row<{
+  groupId: number;
+  kind: string;
+  id: string;
+  data: NonNullable<unknown>;
+}>;
+// PostgreSQL returns BIGINT as a string. Event payloads carry the numeric sequence.
+type Event = Row<{
+  groupId: number;
+  seq: number | string;
+  key: string;
+  data: YpWorkflowEvent;
+}>;
 
 export interface WorkflowTransaction {
   state: YpWorkflowState;
   get<T>(kind: string, id: string): Promise<T | undefined>;
-  put<T>(kind: string, id: string, data: T): Promise<void>;
+  put<T extends NonNullable<unknown>>(
+    kind: string,
+    id: string,
+    data: T,
+  ): Promise<void>;
   remove(kind: string, id: string): Promise<void>;
   list<T>(kind: string): Promise<T[]>;
   sourceManifests(hashes: string[]): Promise<Map<string, string>>;
@@ -42,7 +56,8 @@ export class SequelizeWorkflowStore implements WorkflowStore {
   readonly Document;
   readonly Event;
   constructor(readonly sequelize: Sequelize) {
-    this.Workspace = sequelize.define(
+    this.Workspace = defineTable<Workspace>(
+      sequelize,
       "YpLiveWorkflowWorkspace",
       {
         groupId: { type: DataTypes.INTEGER, primaryKey: true },
@@ -50,7 +65,8 @@ export class SequelizeWorkflowStore implements WorkflowStore {
       },
       { tableName: "yp_live_workflow_workspaces", timestamps: false },
     );
-    this.Document = sequelize.define(
+    this.Document = defineTable<Document>(
+      sequelize,
       "YpLiveWorkflowDocument",
       {
         groupId: { type: DataTypes.INTEGER, primaryKey: true },
@@ -60,7 +76,8 @@ export class SequelizeWorkflowStore implements WorkflowStore {
       },
       { tableName: "yp_live_workflow_documents", timestamps: false },
     );
-    this.Event = sequelize.define(
+    this.Event = defineTable<Event>(
+      sequelize,
       "YpLiveWorkflowEvent",
       {
         groupId: { type: DataTypes.INTEGER, primaryKey: true },
@@ -81,7 +98,7 @@ export class SequelizeWorkflowStore implements WorkflowStore {
   }
   async groups() {
     return (await this.Workspace.findAll({ attributes: ["groupId"] })).map(
-      (r) => r.get("groupId") as number,
+      (r) => r.groupId,
     );
   }
   async transact<T>(
@@ -94,10 +111,10 @@ export class SequelizeWorkflowStore implements WorkflowStore {
         lock: transaction.LOCK.UPDATE,
       });
       if (!row) throw new NotFoundError("Live workspace", groupId);
-      const state = structuredClone(row.get("data") as YpWorkflowState);
+      const state = structuredClone(row.data);
       const tx = this.makeTransaction(groupId, state, transaction);
       const result = await work(tx);
-      row.set("data", state);
+      row.data = state;
       await row.save({ transaction });
       return result;
     });
@@ -116,11 +133,14 @@ export class SequelizeWorkflowStore implements WorkflowStore {
             where: documentWhere(kind, id),
             transaction,
           })
-        )?.get("data") as T | undefined,
+        )?.data as T | undefined,
       sourceManifests: async (hashes) => {
         // Avoid loading every historical package's TypeScript and schemas on each refresh.
         if (!hashes.length) return new Map();
-        const manifests = await this.sequelize.query<{ id: string; manifest: string | null }>(
+        const manifests = await this.sequelize.query<{
+          id: string;
+          manifest: string | null;
+        }>(
           `SELECT id, data->'files'->>'manifest.json' AS manifest
            FROM yp_live_workflow_documents WHERE "groupId"=$1 AND kind='source' AND id=ANY($2::text[])`,
           { bind: [groupId, hashes], transaction, type: QueryTypes.SELECT },
@@ -148,14 +168,14 @@ export class SequelizeWorkflowStore implements WorkflowStore {
                 AND (data->'assetIds') @> jsonb_build_array($2::text) RETURNING id
             ) DELETE FROM yp_live_workflow_records WHERE "groupId"=$1
               AND "runId" IN (SELECT id::uuid FROM invalidated)`,
-            {bind:[groupId, id], transaction},
+            { bind: [groupId, id], transaction },
           );
         }
       },
       list: async <T>(kind: string) =>
         (
           await this.Document.findAll({ where: { groupId, kind }, transaction })
-        ).map((r) => r.get("data") as T),
+        ).map((r) => r.data as T),
       emit: async (type, data, key) => {
         key ??= `api:${state.nextEvent + 1}`;
         if (await this.Event.findOne({ where: { groupId, key }, transaction }))
@@ -181,6 +201,6 @@ export class SequelizeWorkflowStore implements WorkflowStore {
         order: [["seq", "ASC"]],
         limit: Math.min(limit, 500),
       })
-    ).map((r) => r.get("data") as YpWorkflowEvent);
+    ).map((r) => r.data);
   }
 }

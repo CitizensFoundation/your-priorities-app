@@ -36,16 +36,6 @@ export default function definePostStatusChange(
     },
   );
 
-  PostStatusChange.defaultAttributesPublic = [
-    "id",
-    "subject",
-    "content",
-    "status",
-    "published_at",
-    "deleted",
-    "status_changed_to",
-  ];
-
   PostStatusChange.associate = (models) => {
     PostStatusChange.belongsTo(models.Post, { foreignKey: "post_id" });
     PostStatusChange.belongsTo(models.User, { foreignKey: "user_id" });

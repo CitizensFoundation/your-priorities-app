@@ -1,6 +1,6 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import type { ApiHandler } from "../../httpTypes.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
 import { completed } from "../../utils/callback.js";
 import { voteDelta, voteDirection, voteValue } from "../shared/votes.js";
@@ -35,21 +35,20 @@ export class PointQualityController {
             });
             if (!existing && remove) return null;
             const oldPointQualityValue = voteDirection(existing?.value);
-            const pointQuality =
-              existing ??
-              models.PointQuality.build({
-                ...where,
-                user_agent: req.useragent?.source,
-                ip_address: req.clientIp,
-              });
-            pointQuality.value = value;
-            if (!remove) {
-              pointQuality.status = "active";
-              pointQuality.data = getFingerprintDataFromBody(
-                req.body,
-                "quality",
-              );
-            }
+            const fields = {
+              value,
+              status: remove && existing ? existing.status : "active",
+              ...(!remove && {
+                data: getFingerprintDataFromBody(req.body, "quality"),
+              }),
+            };
+            const pointQuality = existing
+              ? existing.set(fields)
+              : models.PointQuality.build({
+                  ...where,
+                  ...fields,
+                  ...clientFields(req),
+                });
             await pointQuality.save({ transaction });
             const { up, down } = voteDelta(oldPointQualityValue, value);
             if (up || down)

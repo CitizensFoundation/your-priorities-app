@@ -16,7 +16,7 @@ const communityLogo = images("CommunityLogoImages");
 const publicCommunity = {
   model: models.Community,
   where: { access: models.Community.ACCESS_PUBLIC },
-  attributes: ["id"],
+  attributes: ["id"] as const,
   required: true,
   include: [communityLogo],
 };

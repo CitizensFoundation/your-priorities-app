@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "../workers/index.js";
 import { deletionFixture } from "../workers/deletion.js";
+import { overlap } from "../workers/overlap.js";
 import { clearUsersForCommunitiesFromUrl } from "../../src/scripts/cloning/clearUsersForCommunitiesFromUrl.js";
 import { copyCommunityConfigAndTranslationsFromURL } from "../../src/scripts/cloning/copyCommunityConfigAndTranslationsFromURL.js";
 import { copyGroupConfigAndTranslationsFromURL } from "../../src/scripts/cloning/copyGroupConfigAndTranslationsFromURL.js";
@@ -178,4 +179,74 @@ export async function checkBatchCommands(fixture: WorkerFixture) {
       assert.ok(await b.post.hasPostVideo(video));
     },
   );
+  for (const waitFor of ["first", "last"]) {
+    await ctx.test(
+      "CSV video copies lock all posts by ID before groups while waiting on the " +
+        waitFor +
+        " post",
+      async (t) => {
+        const {
+          client,
+          group,
+          post: first,
+        } = await deletionFixture(fixture, "batch-video-" + waitFor);
+        await group.addGroupAdmin(user);
+        const create = (name: string) =>
+          db.Post.create({
+            ...client,
+            user_id: user.id,
+            group_id: group.id,
+            name,
+            description: "",
+            status: "published",
+            content_type: db.Post.CONTENT_IDEA,
+          });
+        const middle = await create("Middle");
+        const last = await create("Last");
+        const video = await db.Video.create({
+          ...client,
+          user_id: user.id,
+          meta: { fileKey: "source.mp4" },
+        });
+        await middle.addPostVideo(video);
+        // The last CSV row needs a lower ID. The first copy supplies its video.
+        const input = await inputFile(
+          t,
+          `from,to\n${middle.id},${last.id}\n${last.id},${first.id}\n`,
+        );
+        let links: string[] = [];
+        await overlap(
+          db,
+          (transaction) =>
+            db.Post.findByPk(waitFor === "first" ? first.id : last.id, {
+              transaction,
+              lock: transaction.LOCK.UPDATE,
+            }),
+          async () => {
+            links = await copyPostVideosFromURL(db, [actor, input, base]);
+          },
+          async (transaction) => {
+            const options = {
+              transaction,
+              lock: transaction.LOCK.NO_KEY_UPDATE,
+              skipLocked: true,
+            };
+            const available = await db.Group.findByPk(group.id, options);
+            assert.ok(
+              available,
+              "a point writer must still be able to lock the group",
+            );
+            const source = await db.Post.findByPk(middle.id, options);
+            assert.equal(!!source, waitFor === "first");
+          },
+        );
+        assert.deepEqual(links, [
+          base + "post/" + last.id,
+          base + "post/" + first.id,
+        ]);
+        assert.ok(await first.hasPostVideo(video));
+        assert.ok(await last.hasPostVideo(video));
+      },
+    );
+  }
 }

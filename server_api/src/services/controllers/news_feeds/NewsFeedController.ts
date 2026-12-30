@@ -1,6 +1,6 @@
 import { action } from "../../../controllers/shared/action.js";
 import {
-  dateOptions,
+  feedDateOptions,
   type ScopeKey,
 } from "../../engine/news_feeds/news_feeds_utils.js";
 import { getCuratedNewsItems } from "../../engine/news_feeds/generate_dynamically.js";
@@ -12,7 +12,7 @@ function curated(key: ScopeKey) {
     if (!req.user) return res.sendStatus(401);
     res.send(
       await getCuratedNewsItems({
-        ...dateOptions(req.query),
+        ...feedDateOptions(req.query),
         [key]: id,
         user_id: req.user.id,
       }),

@@ -1,6 +1,6 @@
+import type { AttachedVideo } from "../../models/contentVideos.js";
 import models from "../../models/index.cjs";
 import type { DbId } from "../../models/methods.js";
-import type { Video } from "../../models/instances.js";
 import { completed, resultOf } from "../../utils/callback.js";
 export async function loadPointWithAll(pointId: DbId) {
   const point = await models.Point.findOne({
@@ -93,14 +93,14 @@ export async function loadPointWithAll(pointId: DbId) {
   });
   if (!point) throw new Error("Can't find point");
   const [videos] = await Promise.all([
-    resultOf<Video[]>((done) =>
+    resultOf<AttachedVideo[]>((done) =>
       models.Point.getVideosForPoints([point.id], done),
     ),
     completed((done) =>
       models.Point.setOrganizationUsersForPoints([point], done),
     ),
   ]);
-  point.PointVideos = videos ?? [];
-  Object.assign(point.dataValues, { PointVideos: point.PointVideos });
-  return point;
+  const PointVideos = videos ?? [];
+  Object.assign(point.dataValues, { PointVideos });
+  return Object.assign(point, { PointVideos });
 }

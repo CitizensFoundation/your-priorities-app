@@ -70,7 +70,7 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 
 | Source path | Arguments | Effect |
 |---|---|---|
-| [scripts/addRatingUsersToGroup.ts](src/scripts/addRatingUsersToGroup.ts) | `group` | Add participants who rated content in this group. |
+| [scripts/addRatingUsersToGroup.ts](src/scripts/addRatingUsersToGroup.ts) | `group` | Add participants who rated content in this group. The import commits all memberships and counters together. Concurrent first votes can wait for the same group, community or domain. |
 | [scripts/addUserToOrganization.ts](src/scripts/addUserToOrganization.ts) | `user organization` | Add the user to the organization. |
 | [scripts/cloning/setAdminsFromURL.ts](src/scripts/cloning/setAdminsFromURL.ts) | `actor input [base]` | Grant community and group administration from community ID and admin email rows. |
 | [scripts/createInvitesAndShow.ts](src/scripts/createInvitesAndShow.ts) | `community sender count [campaignName]` | Create invitation links valid for 30 days. Protect stdout as a credential. Sends no mail. |
@@ -83,9 +83,15 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 
 ## Publishing and settings
 
+The community-wide author and official status commands lock published posts in ID order. The author command then locks their published replies. Both commands recheck the selection under the group, folder and community locks before writing. A changed selection restarts the transaction. After three unsuccessful attempts the command exits without committing changes.
+
+The bulk worker and all three manual `performUpdate` commands look up the selected title in `config.templates` first. If that title is absent, they check the update's separate `templates` field. Both fields accept a list or a map keyed by title. The selected entry supplies the text and the manual announcement's silent mode. A missing named template stops the operation. Posts without a selected template use their custom message.
+
+The three manual `performUpdate` commands commit stories, collection counters and activities together before submitting jobs to Redis. Each new story adds one point to its group and ancestors. Retrying a committed announcement leaves the counters unchanged. If submission fails, the command reports an error. The bulk worker retries pending jobs automatically. Rerunning the command also resumes pending activities for that update, including stories whose status already changed. When recovery runs after a moderator blocks or deletes a story, the activity worker skips subscriber notifications. The delivery and email workers also check publication before sending queued point messages. These commands leave the bulk email plan's `sent_at` unchanged.
+
 | Source path | Arguments | Effect |
 |---|---|---|
-| [scripts/bulkStatusUpdates/mergeLatestPostsToUpdate.ts](src/scripts/bulkStatusUpdates/mergeLatestPostsToUpdate.ts) | `update` | Refresh the post selection in a configured bulk update. |
+| [scripts/bulkStatusUpdates/mergeLatestPostsToUpdate.ts](src/scripts/bulkStatusUpdates/mergeLatestPostsToUpdate.ts) | `update` | Refresh the post selection in a draft. Applied updates with pending dispatches or a send timestamp are frozen. |
 | [scripts/bulkStatusUpdates/performUpdate.ts](src/scripts/bulkStatusUpdates/performUpdate.ts) | `update author` | Apply configured statuses and publish stories. The CLI does not invoke the bulk mail worker. |
 | [scripts/bulkStatusUpdates/performUpdateForGroup.ts](src/scripts/bulkStatusUpdates/performUpdateForGroup.ts) | `update author group` | Apply the update to a single configured group. |
 | [scripts/bulkStatusUpdates/performUpdateForStatus.ts](src/scripts/bulkStatusUpdates/performUpdateForStatus.ts) | `update author statuses [extraPostIds]` | Filter by current status. Supply comma-separated integers for each list. |
@@ -105,6 +111,12 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 
 ## Copies, moves and restores
 
+Group and community moves lock the affected points before the collection and recheck ownership under lock. If the selection changes, the move rolls back and retries. After three unsuccessful attempts the command exits without committing the move.
+
+When a reply or activity lacks a group ID, both commands recover it from the current non-deleted parent post, including a blocked post. A stale community ID cannot bring another group's discussion along. Only standalone content without a group or in the shared news group follows its community ID directly.
+
+Direct notification items follow the affected activities in the same transaction. Recovering a group ID reopens saved group and community feed intervals that cover the affected activity. Recommendations stay scoped to their original feeds.
+
 | Source path | Arguments | Effect |
 |---|---|---|
 | [scripts/cloning/cloneFromUrlScript.ts](src/scripts/cloning/cloneFromUrlScript.ts) | `community domain input` | Create demo communities from one name per row without a header. |
@@ -117,16 +129,18 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 | [scripts/cloning/copyCommunityToDomainWithEverything.ts](src/scripts/cloning/copyCommunityToDomainWithEverything.ts) | `community domain` | Copy a community with content, voting and users. |
 | [scripts/cloning/copyCommunityToDomainWithOnlyGroups.ts](src/scripts/cloning/copyCommunityToDomainWithOnlyGroups.ts) | `community domain` | Copy the community and group structure. |
 | [scripts/cloning/copyGroupConfigAndTranslationsFromURL.ts](src/scripts/cloning/copyGroupConfigAndTranslationsFromURL.ts) | `actor mode input [base]` | Copy settings from source to destination group IDs. See modes below. |
-| [scripts/cloning/copyPostVideosFromURL.ts](src/scripts/cloning/copyPostVideosFromURL.ts) | `actor input [base]` | Link videos from source to target post IDs and set video covers. |
+| [scripts/cloning/copyPostVideosFromURL.ts](src/scripts/cloning/copyPostVideosFromURL.ts) | `actor input [base]` | Link videos from source to target post IDs and set video covers. The command locks all posts by ID before checking administrator access to every affected group. Copies run in file order, so a target can supply videos to a later row. |
 | [scripts/cloning/copyPostWithOutAnyVotingOrActivities.ts](src/scripts/cloning/copyPostWithOutAnyVotingOrActivities.ts) | `post group` | Copy one post to a group without votes or activities. |
 | [scripts/cloning/deepCloneSerbianWBFromUrlScriptAndCreateLinks.ts](src/scripts/cloning/deepCloneSerbianWBFromUrlScriptAndCreateLinks.ts) | `domain admin input [base]` | Follow linked communities with the Serbian layout. |
 | [scripts/cloning/deepCloneWBFromUrlScriptAndCreateLinks.ts](src/scripts/cloning/deepCloneWBFromUrlScriptAndCreateLinks.ts) | `domain admin input [base]` | Follow linked communities with the Russian layout. |
-| [scripts/moveCommunityToDomain.ts](src/scripts/moveCommunityToDomain.ts) | `community domain` | Move a community and update domain references. |
-| [scripts/moveGroupToCommunity.ts](src/scripts/moveGroupToCommunity.ts) | `group community` | Move a group to a community. |
-| [scripts/movePostToGroup.ts](src/scripts/movePostToGroup.ts) | `post group` | Move one post to a group. |
-| [scripts/movePostsToGroupsRecountGroupFromUrl.ts](src/scripts/movePostsToGroupsRecountGroupFromUrl.ts) | `input [base]` | Move post ID and target group ID pairs and recount affected collections. |
-| [scripts/undeleteGroupAndAllContent.ts](src/scripts/undeleteGroupAndAllContent.ts) | `group` | Restore the group and its content, including soft-deleted endorsements and point votes. |
-| [scripts/undeletePost.ts](src/scripts/undeletePost.ts) | `post` | Restore the post, points, point revisions and soft-deleted votes. Ratings and notifications stay unchanged. |
+| [scripts/moveCommunityToDomain.ts](src/scripts/moveCommunityToDomain.ts) | `community domain` | Move a community and update the domain on its non-deleted points and activities, including blocked replies and inactive activities. Reopen affected destination domain feed intervals. |
+| [scripts/moveGroupToCommunity.ts](src/scripts/moveGroupToCommunity.ts) | `group community` | Move a group or empty folder and update the community and domain on its non-deleted points and activities, including blocked replies and inactive activities. A folder with children, including soft-deleted children, stays in its community. The unowned shared news placeholder cannot be transferred. An ordinary community group with the same name may move. Refresh the old folder and its ancestors after detaching the group. Reopen affected destination community and domain feed intervals. |
+| [scripts/movePostToGroup.ts](src/scripts/movePostToGroup.ts) | `post group` | Move a post and its non-deleted replies to an ordinary group. Changing groups clears the category and updates direct notification feed entries. |
+| [scripts/movePostsToGroupsRecountGroupFromUrl.ts](src/scripts/movePostsToGroupsRecountGroupFromUrl.ts) | `input [base]` | Move post ID and ordinary group ID pairs, including blocked replies. Changing groups clears the category. Recount ordinary groups and communities, then refresh post and point totals in their nested folders. The command rechecks the sibling groups after locking the communities. If the group list changes, the entire batch restarts. After three unsuccessful attempts the command exits without committing any moves. |
+| [scripts/undeleteGroupAndAllContent.ts](src/scripts/undeleteGroupAndAllContent.ts) | `group` | Restore the group, posts, replies, standalone news, comments, point revisions and votes. Only posts restored by this command regain their revisions. Publication states stay unchanged. If content arrives while the command acquires locks, it retries with the new selection up to three attempts in total. |
+| [scripts/undeletePost.ts](src/scripts/undeletePost.ts) | `post` | Restore the post, points, point revisions and soft-deleted votes. Restoring a deleted post also restores its revisions. Ratings and notifications stay unchanged. |
+
+Group and community transfers follow each discussion's current post, even when a reply or activity still names its previous group. An activity without a post follows its point. Standalone records use their collection keys. The commands repair conflicting group IDs on the content they move and update only the corresponding direct notifications.
 
 ## Cleanup and removal
 
@@ -147,6 +161,8 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 
 ## Counts and schema changes
 
+Community recounts include ordinary groups with a null folder flag. For a community with `recalculateCountersRecursively`, the recount follows community links and counts each reachable community once. Link groups and folders contribute no totals of their own. The recursive command reads existing group counters, so refresh stale group counters first.
+
 | Source path | Arguments | Effect |
 |---|---|---|
 | [scripts/changeCommunityGroupcount.ts](src/scripts/changeCommunityGroupcount.ts) | `community count` | Set the displayed group count. |
@@ -159,25 +175,25 @@ The [entry point inventory](test/fixtures/backend/maintenance.txt) covers the 11
 | [scripts/recountAll.ts](src/scripts/recountAll.ts) | None | Refresh point and endorsement counts on posts in batches. |
 | [scripts/recountCommunitesFromUrl.ts](src/scripts/recountCommunitesFromUrl.ts) | `input [base]` | Recount each distinct community ID listed in the CSV. |
 | [scripts/recountCommunity.ts](src/scripts/recountCommunity.ts) | `community` | Refresh community and group counters. |
-| [scripts/recountGroup.ts](src/scripts/recountGroup.ts) | `group` | Refresh group counters. |
-| [scripts/recountGroupNoUserChange.ts](src/scripts/recountGroupNoUserChange.ts) | `group` | Recount while keeping the displayed user count. |
+| [scripts/recountGroup.ts](src/scripts/recountGroup.ts) | `group` | Refresh group counters, including private surveys, ideas awaiting review and their initial points, published standalone news and comments, and announcements on published posts. Post debate counts stay separate. The command retries a changed selection up to three attempts in total. |
+| [scripts/recountGroupNoUserChange.ts](src/scripts/recountGroupNoUserChange.ts) | `group` | Use the same recount and retry rules while keeping the displayed user count. |
 
 ## Translations and external jobs
 
 | Source path | Arguments | Effect |
 |---|---|---|
 | [scripts/resetEnTranslationForGroup.ts](src/scripts/resetEnTranslationForGroup.ts) | `group` | Clear the language for English and Swedish posts and English points. |
-| [services/engine/analytics/importer.ts](src/services/engine/analytics/importer.ts) | `[onlyUpdatePosts]` | Send analytics collections, or posts alone, using AC_ANALYTICS_BASE_URL, AC_ANALYTICS_CLUSTER_ID and AC_ANALYTICS_KEY. |
+| [services/engine/analytics/importer.ts](src/services/engine/analytics/importer.ts) | `[onlyUpdatePosts]` | Send analytics collections, or posts alone, using AC_ANALYTICS_BASE_URL, AC_ANALYTICS_CLUSTER_ID and AC_ANALYTICS_KEY. Post imports skip deleted groups and communities. Only published, non-deleted replies can supply a missing description. |
 | [services/engine/moderation/fraud/FraudScannerNotifier.ts](src/services/engine/moderation/fraud/FraudScannerNotifier.ts) | None | Scan enabled communities and enqueue email to up to five administrators when the findings change. |
 | [services/engine/recommendations/events\_importer.ts](src/services/engine/recommendations/events_importer.ts) | None | Send historical recommendation events when AC_ANALYTICS_POST_ACTIONS_ENABLED is true. Events can include IP addresses and user agents. |
 | [services/scripts/translation\_clear\_language.ts](src/services/scripts/translation_clear_language.ts) | `kind id` | Clear the language of a point, post, group, community or domain. |
 | [services/scripts/translation\_delete.ts](src/services/scripts/translation_delete.ts) | `indexKey` | Delete a translation cache entry. |
-| [services/scripts/translation\_replace\_text\_from\_url.ts](src/services/scripts/translation_replace_text_from_url.ts) | `community locale input` | Apply literal search and replacement pairs without a header to current translations. |
+| [services/scripts/translation\_replace\_text\_from\_url.ts](src/services/scripts/translation_replace_text_from_url.ts) | `community locale input` | Apply literal search and replacement pairs without a header to current translations. The command locks discussions before their collections and retries a changed selection up to three attempts in total. If the selection keeps changing, it leaves the cache intact. |
 | [services/scripts/translation\_update.ts](src/services/scripts/translation_update.ts) | `indexKey text` | Update a cached translation. |
 
 ## Input details
 
 - For the Russian layout, use source community ID, link community ID, English name, Russian name and Kyrgyz name. For the Serbian layout, use source community ID, link community ID, Serbian name and English name. A fifth column is optional in the Serbian layout. Keep column counts consistent.
 - The group settings modes are `onlyRegistrationQuestions`, `onlyRegistrationQuestionsAndOneTimeLogin`, `configurationObject` and `everything`. The CSV identifies the source first and destination second. The actor must administer the affected collections.
-- The duplicate endorsement command reads the CSV produced by `analyseEndorsementsForCommunity`. Review the selected IDs before applying it. Each row is reconciled with the database. The default retains a vote in each matching set of IP address, post and user agent.
+- The duplicate endorsement command reads the CSV produced by `analyseEndorsementsForCommunity`. Review the selected IDs before applying it. Each row is reconciled with the database. The default retains a vote in each matching set of IP address, post and user agent. If a selected group has left the community, the command stops before removing votes. Generate and review a new report for the intended community. If another group joins during locking, the command retries up to three attempts in total so the recount includes it.
 - The analytics import wrapper [runImporter.sh](src/services/engine/analytics/runImporter.sh) gets the endpoint, cluster and credential from the environment. The release archive contains the compiled module. Schedule that module directly if the wrapper is unavailable.

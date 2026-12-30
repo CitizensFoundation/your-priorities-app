@@ -2,6 +2,7 @@ import { checkReports } from "./reports.js";
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "./index.js";
 import { deletionFixture } from "./deletion.js";
+import { overlap } from "./overlap.js";
 import { completed } from "../../src/utils/callback.js";
 import type { FraudJob } from "../../src/services/workers/jobTypes.js";
 import type {
@@ -27,12 +28,13 @@ export async function checkFraud(fixture: WorkerFixture) {
     collectionType: Collection,
     idsToDelete: number[] = [],
     selectedMethod: Method = "byIpAddress",
+    communityId = community.id,
   ): Promise<Action> {
     const action = {
       type,
       collectionType,
       selectedMethod,
-      communityId: community.id,
+      communityId,
       userId: user.id,
     };
     const { id: jobId } = await db.AcBackgroundJob.createJobAsync(
@@ -167,6 +169,114 @@ export async function checkFraud(fixture: WorkerFixture) {
     },
   );
 
+  await ctx.test(
+    "fraud deletion waits for all recount groups before locking their community",
+    async () => {
+      const target = await deletionFixture(fixture, "fraud-locks");
+      const sibling = await db.Group.create({
+        name: "Sibling",
+        community_id: target.community.id,
+        access: 0,
+      });
+      const action = await job(
+        "delete-one-item",
+        "endorsements",
+        [target.vote.id],
+        "byIpAddress",
+        target.community.id,
+      );
+      await overlap(
+        db,
+        (transaction) =>
+          db.Group.findByPk(sibling.id, {
+            transaction,
+            lock: transaction.LOCK.NO_KEY_UPDATE,
+          }),
+        () => run(action),
+        async (transaction) => {
+          await db.sequelize.query("SET LOCAL lock_timeout = '750ms'", {
+            transaction,
+          });
+          await db.Community.findByPk(target.community.id, {
+            transaction,
+            lock: transaction.LOCK.NO_KEY_UPDATE,
+          });
+        },
+      );
+      assert.equal((await target.post.reload()).counter_endorsements_up, 0);
+      assert.equal(
+        (await target.community.reload()).data?.fraudDeletionsAuditLogs?.length,
+        1,
+      );
+    },
+  );
+  await ctx.test(
+    "fraud deletion recounts a sibling that arrived while waiting for the community",
+    async () => {
+      const target = await deletionFixture(fixture, "fraud-reselect");
+      const sibling = await deletionFixture(fixture, "fraud-incoming");
+      const action = await job(
+        "delete-one-item",
+        "endorsements",
+        [target.vote.id],
+        "byIpAddress",
+        target.community.id,
+      );
+      await overlap(
+        db,
+        (transaction) =>
+          db.Community.findByPk(target.community.id, {
+            transaction,
+            lock: transaction.LOCK.NO_KEY_UPDATE,
+          }),
+        () => run(action),
+        (transaction) =>
+          sibling.group.update(
+            { community_id: target.community.id },
+            { transaction },
+          ),
+      );
+      assert.partialDeepStrictEqual(
+        (await target.community.reload()).toJSON(),
+        {
+          counter_posts: 2,
+          counter_points: 2,
+          counter_users: 3,
+        },
+      );
+      assert.equal(target.community.data?.fraudDeletionsAuditLogs?.length, 1);
+      assert.equal((await target.post.reload()).counter_endorsements_up, 0);
+      assert.equal((await sibling.group.reload()).counter_posts, 1);
+    },
+  );
+  await ctx.test(
+    "fraud deletion rejects a group transferred to another community while waiting",
+    async () => {
+      const target = await deletionFixture(fixture, "fraud-transfer");
+      const action = await job(
+        "delete-one-item",
+        "pointQualities",
+        [target.quality.id],
+        "byIpAddress",
+        target.community.id,
+      );
+      await overlap(
+        db,
+        (transaction) =>
+          target.group.update(
+            { community_id: other.community.id },
+            { transaction },
+          ),
+        () => assert.rejects(run(action), /changed community/),
+      );
+      assert.equal((await target.quality.reload()).deleted, false);
+      assert.equal((await target.point.reload()).counter_quality_down, 1);
+      assert.equal(
+        (await target.community.reload()).data?.fraudDeletionsAuditLogs,
+        undefined,
+      );
+    },
+  );
   await ctx.test(
     "a failed audit rolls back deletion, and retry commits only one audit and recount",
     async (t) => {

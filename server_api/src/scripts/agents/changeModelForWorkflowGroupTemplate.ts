@@ -63,7 +63,7 @@ import log from "../../utils/loggerTs.js";
       throw new Error("Top level agent id not found in group configuration");
     }
 
-    const subAgents: any[] = await PsAgent.findAll({
+    const subAgents = await PsAgent.findAll({
       where: { group_id: groupId, parent_agent_id: topLevelAgentId },
     });
 
@@ -99,11 +99,11 @@ import log from "../../utils/loggerTs.js";
 
     for (const agent of subAgents) {
       log.info(`Updating agent ${agent.id} to use model ${newModel.name}`);
-      const currentModels: any[] = await agent.getAiModels();
+      const currentModels = await agent.getAiModels();
       log.info(`Current models: ${currentModels.length}`);
       for (const current of currentModels) {
-        const cfg = current.configuration || {};
-        if (cfg.modelSize === size && cfg.type === modelType) {
+        const cfg = current.configuration;
+        if (cfg?.modelSize === size && cfg.type === modelType) {
           await agent.removeAiModel(current);
           const entry = privateConfig.find((p) => p.aiModelId === current.id);
           if (entry) {

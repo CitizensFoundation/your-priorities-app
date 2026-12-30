@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
-import type { BulkConfig } from "../../src/models/documents.js";
+import type { BulkConfig, BulkPost } from "../../src/models/documents.js";
+import { statusEntry } from "../../src/models/bulk_status_update.js";
+import { overlap } from "../workers/overlap.js";
 
 export async function checkManagement({
   ctx,
@@ -168,7 +170,6 @@ export async function checkManagement({
         .find((item) => item.id === group.id)
         ?.posts.find((item) => item.id === post.id);
       assert.ok(selected);
-      selected.newOfficialStatus = 4;
       const updatePath = "/bulk_status_updates/" + update.id;
       assert.equal(
         (await request(updatePath, "PUT", { name: "Revised" })).status,
@@ -190,23 +191,42 @@ export async function checkManagement({
         ).status,
         400,
       );
-      assert.equal(
-        (
-          await request(target + "/updateConfig", "PUT", {
-            configName: "config",
-            configValue: update.config,
-          })
-        ).status,
-        200,
-      );
-      const grouped = await request(
-        "/users/" + user.id + "/status_update/" + update.id,
-      );
-      assert.equal(grouped.status, 200);
-      const summary = (await grouped.json()) as {
-        config: { groups: { statuses: { official_status: number }[] }[] };
-      };
-      assert.equal(summary.config.groups[0].statuses[0].official_status, 4);
+      for (const [newOfficialStatus, changeStatusTo, expected] of [
+        [4, null, 4],
+        [null, null, null],
+        [null, "3", 3],
+        [null, "0", 0],
+        [0, 5, 0],
+      ] as const) {
+        Object.assign(selected, { newOfficialStatus, changeStatusTo });
+        const saved = await request(target + "/updateConfig", "PUT", {
+          configName: "config",
+          configValue: update.config,
+        });
+        assert.equal(saved.status, 200);
+        const changes = await request(
+          "/users/" + user.id + "/status_update/" + update.id,
+        );
+        assert.equal(changes.status, 200);
+        const { config } = (await changes.json()) as {
+          config: { groups: unknown[] };
+        };
+        const statuses: {
+          official_status: number | null;
+          posts: BulkPost[];
+        }[] = [
+          {
+            official_status: expected,
+            posts: [{ ...selected, newOfficialStatus: expected }],
+          },
+        ];
+        assert.deepEqual(
+          config.groups,
+          expected === null
+            ? []
+            : [{ id: group.id, name: group.name, posts: null, statuses }],
+        );
+      }
       assert.equal(
         (await request(target + "/perform_bulk_status_update", "PUT", {}))
           .status,
@@ -215,8 +235,127 @@ export async function checkManagement({
       assert.equal(jobs.at(-1)?.name, "process-notification-delivery");
       assert.deepEqual(jobs.at(-1)?.data, { bulkStatusUpdateId: update.id });
       assert.equal((await request(target, "DELETE")).status, 200);
+      const draft = await request(
+        "/users/" + user.id + "/status_update/" + update.id,
+      );
+      assert.equal(draft.status, 404);
     },
   );
+  for (const operation of ["delete", "config", "templates"]) {
+    await ctx.test(
+      "bulk " +
+        operation +
+        " waits for application and preserves pending dispatches",
+      async (t) => {
+        const { dispatchBulkActivities } =
+          await import("../../src/services/engine/posts/bulkDispatch.js");
+        const { default: queue } =
+          await import("../../src/services/workers/queue.cjs");
+        const enqueue = t.mock.method(queue, "enqueue", async () => {});
+        const update = await db.BulkStatusUpdate.create({
+          name: "Applied " + operation,
+          community_id: community.id,
+          user_id: user.id,
+          config: {
+            emailHeader: "Applied",
+            groups: [
+              {
+                id: group.id,
+                name: group.name,
+                posts: [{ ...statusEntry(post), newOfficialStatus: 3 }],
+              },
+            ],
+          },
+          templates: [{ title: "Applied", content: "Original" }],
+        });
+        const event = await db.AcActivity.create({
+          community_id: community.id,
+          user_id: user.id,
+          status: "active",
+          type: "activity.bulk.status.update",
+          access: db.AcActivity.ACCESS_PRIVATE,
+        });
+        const where = {
+          bulk_status_update_id: update.id,
+          activity_id: event.id,
+        };
+        const target = "/bulk_status_updates/" + community.id + "/" + update.id;
+        const mutate = () =>
+          operation === "delete"
+            ? request(target, "DELETE")
+            : request(target + "/updateConfig", "PUT", {
+                configName: operation,
+                configValue: operation === "templates" ? [] : { groups: [] },
+              });
+        let status: number | undefined;
+        try {
+          await overlap(
+            db,
+            (transaction) =>
+              db.BulkStatusUpdate.findByPk(update.id, {
+                transaction,
+                lock: transaction.LOCK.UPDATE,
+              }),
+            async () => {
+              status = (await mutate()).status;
+            },
+            (transaction) =>
+              db.BulkStatusDispatch.create(where, { transaction }),
+          );
+          assert.equal(status, 409);
+          assert.equal(await db.BulkStatusDispatch.count({ where }), 1);
+          assert.equal((await update.reload()).config?.emailHeader, "Applied");
+          assert.deepEqual(update.templates, [
+            { title: "Applied", content: "Original" },
+          ]);
+          await dispatchBulkActivities(update.id);
+          assert.equal(enqueue.mock.callCount(), 1);
+          assert.ok((await update.reload()).sent_at);
+          assert.equal(
+            (await mutate()).status,
+            operation === "delete" ? 200 : 409,
+          );
+          if (operation === "delete") {
+            const listing = await request(
+              "/bulk_status_updates/" + community.id,
+            );
+            assert.equal(listing.status, 200);
+            const rows = (await listing.json()) as { id: number }[];
+            assert.ok(!rows.some((row) => row.id === update.id));
+            const summary = await request(
+              "/users/" + user.id + "/status_update/" + update.id,
+            );
+            assert.equal(summary.status, 200);
+            assert.partialDeepStrictEqual(await summary.json(), {
+              config: {
+                emailHeader: "Applied",
+                groups: [
+                  {
+                    id: group.id,
+                    statuses: [
+                      { official_status: 3, posts: [{ id: post.id }] },
+                    ],
+                  },
+                ],
+              },
+              templates: update.templates,
+            });
+            assert.equal(
+              (
+                await request(target + "/updateConfig", "PUT", {
+                  configName: "config",
+                  configValue: { groups: [] },
+                })
+              ).status,
+              404,
+            );
+          }
+        } finally {
+          await db.BulkStatusDispatch.destroy({ where });
+        }
+      },
+    );
+  }
   await ctx.test(
     "external exports require a key and admin access to every matched community",
     async () => {

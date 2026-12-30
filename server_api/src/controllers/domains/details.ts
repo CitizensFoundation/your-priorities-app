@@ -1,4 +1,6 @@
-import { Op, type IncludeOptions } from "sequelize";
+import { Op } from "sequelize";
+import type { Include } from "../../models/joins.js";
+import type { Community } from "../../models/instances.js";
 import _ from "lodash";
 import models from "../../models/index.cjs";
 import { domainAdmin } from "../../authorization/access.js";
@@ -39,7 +41,10 @@ function listCommunities(
   domainId: number,
   member?: { role: CommunityRole; id: number },
 ) {
-  const include: IncludeOptions[] = [...communityImages(), childCommunities()];
+  const include: Include<Community>[] = [
+    ...communityImages(),
+    childCommunities(),
+  ];
   if (member?.role !== "CommunityUsers")
     include.push({
       model: models.Domain,

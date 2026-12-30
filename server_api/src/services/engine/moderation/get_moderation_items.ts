@@ -1,4 +1,4 @@
-import { Op, type IncludeOptions } from "sequelize";
+import { Op } from "sequelize";
 import orderBy from "lodash/orderBy.js";
 import models from "../../../models/index.cjs";
 import { completed } from "../../../utils/callback.js";
@@ -13,7 +13,7 @@ const where = (all = false) => ({
   ],
 });
 export async function countModeratedItems(scope: Scope) {
-  const options = { where: where(), include: [scopeInclude(scope)] };
+  const options = { where: where(), include: [scopeInclude(scope, [], [])] };
   const [posts, points] = await Promise.all([
     models.Post.unscoped().count(options),
     models.Point.unscoped().count(options),
@@ -21,20 +21,22 @@ export async function countModeratedItems(scope: Scope) {
   return posts + points;
 }
 
-function parents(scope: Scope): IncludeOptions[] {
+function parents(scope: Scope) {
+  const user = ["id", "email"] as const;
+  const collection = ["id", "name", "configuration"] as const;
   return [
-    scopeInclude(scope, true),
+    scopeInclude(scope, user, collection),
     scope.key === "userId"
       ? {
           model: models.Group,
           required: false,
-          attributes: ["id", "name", "configuration"],
+          attributes: collection,
         }
-      : { model: models.User, required: false, attributes: ["id", "email"] },
-  ];
+      : { model: models.User, required: false, attributes: user },
+  ] as const;
 }
 
-export async function getModeratedItems(scope: Scope, all = false) {
+async function loadItems(scope: Scope, all: boolean) {
   const base = { where: where(all), limit: 7500 };
   const attributes = [
     "id",
@@ -46,7 +48,7 @@ export async function getModeratedItems(scope: Scope, all = false) {
     "status",
     "public_data",
     "user_id",
-  ];
+  ] as const;
   const audio = {
     model: models.Audio,
     required: false,
@@ -57,7 +59,7 @@ export async function getModeratedItems(scope: Scope, all = false) {
       "listenable",
       "public_meta",
       "meta",
-    ],
+    ] as const,
     through: { attributes: [] },
   };
   const posts = await models.Post.unscoped().findAll({
@@ -103,7 +105,12 @@ export async function getModeratedItems(scope: Scope, all = false) {
     ],
   });
   await completed((done) => models.Point.setVideosForPoints(points, done));
-  const items = [...posts, ...points].map(moderationItem);
+  return [...posts, ...points];
+}
+export type ModeratedItem = Awaited<ReturnType<typeof loadItems>>[number];
+
+export async function getModeratedItems(scope: Scope, all = false) {
+  const items = (await loadItems(scope, all)).map(moderationItem);
   return all
     ? orderBy(items, ["created_at"], ["desc"])
     : orderBy(

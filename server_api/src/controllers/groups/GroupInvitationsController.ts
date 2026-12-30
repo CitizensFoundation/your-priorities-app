@@ -96,7 +96,7 @@ export class GroupInvitationsController {
           attributes: ["id"],
           rejectOnEmpty: true,
         });
-        await group.addGroupUser(user);
+        await group.addGroupUser(user.id);
       } else {
         const token = crypto.randomBytes(20).toString("hex");
         const invite = await models.Invite.create({

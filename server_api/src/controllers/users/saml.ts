@@ -3,15 +3,24 @@ import type { Group, Community } from "../../models/instances.js";
 import type { YpRequest } from "../../httpTypes.js";
 
 async function referredCollections(referrer?: string) {
-  let community: Community | null | undefined;
-  let group: Group | null | undefined;
+  type ProviderCommunity = Pick<
+    Community,
+    "configuration" | "hasCommunityAdmin"
+  >;
+  let community: ProviderCommunity | null | undefined;
+  let group:
+    | (Pick<Group, "configuration" | "hasGroupAdmin"> & {
+        Community?: ProviderCommunity | null;
+      })
+    | null
+    | undefined;
   if (!referrer || !URL.canParse(referrer, "http://localhost"))
     return { community, group };
   const path = new URL(referrer, "http://localhost").pathname;
   const match = path.match(/\/(community|group|post)\/(\d+)(?:\/|$)/);
   if (!match) return { community, group };
   const [, type, id] = match;
-  const attributes = ["id", "configuration"];
+  const attributes = ["id", "configuration"] as const;
   const include = [{ model: models.Community, attributes }];
   if (type === "community")
     community = await models.Community.findByPk(id, { attributes });

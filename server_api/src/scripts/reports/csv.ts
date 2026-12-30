@@ -1,13 +1,12 @@
 import { writeFile } from "node:fs/promises";
-import type { Order } from "sequelize";
 import type { User } from "../../models/instances.js";
 import { csvRow } from "../../utils/csv.js";
 import { argument } from "../command.js";
 
-export const createdOrder: Order = [
+export const createdOrder = [
   ["created_at", "asc"],
   ["id", "asc"],
-];
+] as const;
 export function csv(header: string[], rows: unknown[][], heading?: string) {
   return (
     (heading ? csvRow([heading]) : "") +
@@ -29,7 +28,7 @@ export async function saveCsv(
 export function direction(value: number) {
   return value > 0 ? "for" : value < 0 ? "against" : "comment/news";
 }
-export function tracking(user?: User | null) {
+export function tracking(user?: Pick<User, "profile_data"> | null) {
   const data = user?.profile_data?.trackingParameters;
   if (!data || typeof data !== "object") return [null, null];
   return ["externalUserId", "state"].map(

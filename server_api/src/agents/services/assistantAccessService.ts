@@ -1,7 +1,6 @@
 import { LOCK, Transaction } from "sequelize";
 import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
-import { YpSubscription } from "../models/subscription.js";
+import { YpAgentProductRun, YpSubscription } from "../models/registry.js";
 
 export type AssistantRunTransitionStatus = "completed" | "failed";
 
@@ -50,8 +49,8 @@ export class AssistantAccessService {
     });
   }
 
-  async getOwnedRun(options: OwnedRunOptions): Promise<YpAgentProductRun | null> {
-    const subscriptionWhere: Record<string, number> = {
+  async getOwnedRun(options: OwnedRunOptions) {
+    const subscriptionWhere: Pick<YpSubscription, "user_id"> & Partial<Pick<YpSubscription,"domain_id">> = {
       user_id: options.userId,
     };
     if (options.domainId !== undefined) {

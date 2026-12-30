@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
+import { overlap } from "../workers/overlap.js";
 
 const sessionPath = "/users/loggedInUser/isloggedin";
 function checkPrivacy(body: unknown) {
@@ -206,6 +207,48 @@ export async function checkUsers({
     },
   );
   await ctx.test(
+    "community invitation waits for a concurrent membership import before claiming the same user",
+    async () => {
+      const target = await db.Community.create({
+        name: "Invitation during import",
+        hostname: "import-invitation",
+        domain_id: domain.id,
+        access: 1,
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+      });
+      const token = "concurrent-membership";
+      await db.Invite.create({
+        type: db.Invite.INVITE_TO_COMMUNITY,
+        token,
+        community_id: target.id,
+        from_user_id: user.id,
+      });
+      await overlap(
+        db,
+        (transaction) =>
+          db.Community.findByPk(target.id, {
+            lock: transaction.LOCK.NO_KEY_UPDATE,
+            transaction,
+          }),
+        async () => {
+          const response = await request(
+            "/users/accept_invite/" + token,
+            "POST",
+            {},
+          );
+          assert.equal(response.status, 200);
+        },
+        async (transaction) => {
+          await target.addCommunityUser(user.id, { transaction });
+          await target.increment("counter_users", { transaction });
+        },
+      );
+      assert.ok(await target.hasCommunityUser(user.id));
+      assert.equal((await target.reload()).counter_users, 1);
+    },
+  );
+  await ctx.test(
     "invitation claims are single-use and add membership exactly once",
     async () => {
       const target = await db.Group.create({
@@ -284,7 +327,49 @@ export async function checkUsers({
     },
   );
   await ctx.test(
-    "linking requires the destination password and moves the identity before queuing endorsements",
+    "legacy password verification reuses the account-linking connection",
+    async () => {
+      const { linkAccounts } =
+        await import("../../src/controllers/users/linkAccounts.js");
+      const source = await db.User.create({
+        name: "Source",
+        status: "active",
+        google_id: "12345",
+      });
+      const email = "legacy-link@example.invalid";
+      const target = db.User.build({ name: "Legacy", status: "active", email });
+      target.createPasswordHash("legacy-password");
+      const legacy = target.encrypted_password;
+      assert.ok(legacy);
+      target.createPasswordHash("current-password");
+      await target.save();
+      await db.UserLegacyPassword.create({
+        user_id: target.id,
+        encrypted_password: legacy,
+      });
+      const session = { id: source.id, loginProvider: "google" };
+      await target.update({ legacy_passwords_disabled: true });
+      assert.deepEqual(await linkAccounts(session, email, "legacy-password"), {
+        error: "wrong password",
+      });
+      await target.update({ legacy_passwords_disabled: false });
+      let acquisitions = 0;
+      db.sequelize.addHook("beforePoolAcquire", "link-legacy", () => {
+        acquisitions++;
+      });
+      try {
+        const result = await linkAccounts(session, email, "legacy-password");
+        assert.equal(result?.user?.id, target.id);
+        assert.equal(acquisitions, 1);
+      } finally {
+        db.sequelize.removeHook("beforePoolAcquire", "link-legacy");
+      }
+      assert.equal(String((await target.reload()).google_id), "12345");
+      assert.equal((await source.reload()).google_id, null);
+    },
+  );
+  await ctx.test(
+    "Facebook linking verifies the password, moves the identity and restores the destination session",
     async () => {
       const email = "destination@example.invalid";
       const target = db.User.build({ name: "Linked", email, status: "active" });
@@ -292,31 +377,50 @@ export async function checkUsers({
       await target.save();
       const before = user.facebook_id;
       await user.update({ facebook_id: "334455" });
-      user.loginProvider = "facebook";
       try {
-        const link = async (password: string) =>
-          (
-            await request("/users/missingEmail/linkAccounts", "PUT", {
-              email,
-              password,
-            })
-          ).json();
+        const signedIn = await request("/passport/facebook", "POST");
+        assert.equal(signedIn.status, 200);
+        const sourceCookie = signedIn.headers.get("set-cookie")?.split(";")[0];
+        assert.ok(sourceCookie);
+        const link = (password: string) =>
+          fetch(origin + "/passport/users/missingEmail/linkAccounts", {
+            method: "PUT",
+            headers: {
+              cookie: sourceCookie,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify({ email, password }),
+          });
         const start = jobs.length;
-        assert.deepEqual(await link("invalid"), { error: "wrong password" });
+        assert.deepEqual(await (await link("invalid")).json(), {
+          error: "wrong password",
+        });
         assert.equal(jobs.length, start);
-        assert.deepEqual(await link("destination-password"), {
+        const linked = await link("destination-password");
+        assert.equal(linked.status, 200);
+        assert.deepEqual(await linked.json(), {
           email,
           accountLinked: true,
         });
+        const cookie = linked.headers.get("set-cookie")?.split(";")[0];
+        assert.ok(cookie);
+        assert.notEqual(cookie, sourceCookie);
+        const restored = await fetch(origin + "/passport" + sessionPath, {
+          headers: { cookie },
+        });
+        assert.equal(restored.status, 200);
+        assert.partialDeepStrictEqual(await restored.json(), {
+          id: target.id,
+          loginProvider: "facebook",
+        });
         assert.equal(String((await target.reload()).facebook_id), "334455");
         assert.equal((await user.reload()).facebook_id, null);
-        assert.deepEqual(jobs.at(-1)?.data, {
+        assert.deepEqual(jobs[start]?.data, {
           type: "move-user-endorsements",
           toUserId: target.id,
           fromUserId: user.id,
         });
       } finally {
-        delete user.loginProvider;
         await user.update({ facebook_id: before });
       }
     },

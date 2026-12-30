@@ -5,20 +5,19 @@ import { type Args, CommandError, positiveInt, runCommand } from "./command.js";
 export async function addRatingUsersToGroup(db: Database, [group]: Args) {
   const id = positiveInt(group, "group ID");
   return db.sequelize.transaction(async (transaction) => {
+    // Lock the group before reading its ancestry. A concurrent transfer
+    // can finish while this statement waits for the group.
     const target = await db.Group.findByPk(id, {
-      attributes: ["id"],
+      attributes: ["community_id"],
       transaction,
-      lock: { level: transaction.LOCK.UPDATE, of: db.Group },
-      include: [
-        {
-          model: db.Community,
-          required: true,
-          attributes: ["id"],
-          include: [{ model: db.Domain, required: true, attributes: ["id"] }],
-        },
-      ],
+      lock: transaction.LOCK.NO_KEY_UPDATE,
     });
-    const ypDomain = target?.Community?.Domain;
+    const community = await db.Community.findByPk(target?.community_id, {
+      attributes: ["domain_id"],
+      transaction,
+      include: [{ model: db.Domain, required: true, attributes: ["id"] }],
+    });
+    const ypDomain = community?.Domain;
     if (!ypDomain)
       throw new CommandError("Group, community or domain not found");
     const ratings = await db.Rating.findAll({

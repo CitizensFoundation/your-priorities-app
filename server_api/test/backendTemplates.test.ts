@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import Backend from "i18next-fs-backend";
 import { completed } from "../src/utils/callback.js";
 import i18n from "../src/services/utils/i18n.js";
 import { emailWorker } from "../src/services/workers/email.js";
@@ -10,9 +12,16 @@ import { transportOptions } from "../src/services/engine/notifications/mailTrans
 import { mailSender } from "../src/services/engine/notifications/mailSender.js";
 
 delete process.env.AIRBRAKE_PROJECT_ID;
-await i18n.init({
+await i18n.use(Backend).init({
   lng: "en",
   fallbackLng: "en",
+  partialBundledLanguages: true,
+  backend: {
+    loadPath: join(
+      import.meta.dirname,
+      "../src/services/locales/{{lng}}/translation.json",
+    ),
+  },
   resources: {
     en: {
       translation: {
@@ -66,6 +75,17 @@ test("every bundled notification template renders both parts", async () => {
     assert.doesNotMatch(String(result.html), /\/undefined\b/, template);
   }
 });
+test("previously queued bulk emails render without either optional field", async () => {
+  const { emailHeader, emailFooter, ...job } = message;
+  const result = await renderEmail(
+    { ...job, template: "bulk_status_update" },
+    {},
+  );
+  for (const part of [result.html, result.text]) {
+    assert.match(String(part), /\/user\/11\/status_update\/1/);
+    assert.doesNotMatch(String(part), /undefined/);
+  }
+});
 test("concurrent renders isolate user, community, and domain languages", async () => {
   const [a, b, c] = await Promise.all([
     renderEmail(message, {}),
@@ -85,6 +105,29 @@ test("concurrent renders isolate user, community, and domain languages", async (
   assert.equal(c.subject, "Good morning");
   assert.match(String(c.text), /fallback.example.invalid/);
   assert.equal(message.point?.Post, undefined);
+  assert.equal(i18n.language, "en");
+});
+test("concurrent emails wait for the recipient's first locale load without switching languages", async () => {
+  assert.equal(i18n.hasResourceBundle("de", "translation"), false);
+  const [first, second, finnish] = await Promise.all(
+    ["de", "de", "fi"].map((locale) =>
+      renderEmail(
+        {
+          ...message,
+          user: { ...message.user, default_locale: locale },
+          subject: "notification.email.postNew",
+        },
+        {},
+      ),
+    ),
+  );
+  for (const mail of [first, second]) {
+    assert.equal(mail.subject, "Neue Idee");
+    assert.match(String(mail.text), /Liebe\/r Pat/);
+    assert.match(String(mail.html), /Liebe\/r/);
+  }
+  assert.equal(finnish.subject, "Uusi idea");
+  assert.match(String(finnish.text), /Hei Pat/);
   assert.equal(i18n.language, "en");
 });
 test("templates resolve community point links and preserve supplied message parts", async () => {
@@ -167,6 +210,13 @@ test("transport selection and sender overrides require no network connections", 
   );
 });
 test("the worker ignores anonymous and multi-recipient addresses and propagates transport errors once", async () => {
+  // Keep address and transport checks independent of a discussion's DB state.
+  const job = {
+    ...message,
+    template: "password_changed",
+    post: null,
+    point: null,
+  };
   const deliveries: unknown[] = [];
   const sender = emailWorker(() => ({
     sendMail: async (options) => deliveries.push(options),
@@ -178,7 +228,7 @@ test("the worker ignores anonymous and multi-recipient addresses and propagates 
     "valid@example.invalid",
   ]) {
     await completed((done) =>
-      sender.process({ ...message, user: { id: 11, email } }, done),
+      sender.process({ ...job, user: { id: 11, email } }, done),
     );
   }
   assert.equal(deliveries.length, 1);
@@ -189,7 +239,7 @@ test("the worker ignores anonymous and multi-recipient addresses and propagates 
     },
   }));
   await assert.rejects(
-    completed((done) => failure.process(message, done)),
+    completed((done) => failure.process(job, done)),
     /relay down/,
   );
 });

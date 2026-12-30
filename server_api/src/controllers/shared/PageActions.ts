@@ -1,6 +1,5 @@
 import type { Response } from "express";
-import type { YpRequest } from "../../httpTypes.js";
-import type { ApiHandler } from "../../httpTypes.js";
+import type { YpRequest, ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import { completed, resultOf } from "../../utils/callback.js";
 import log from "../../utils/loggerTs.js";
@@ -28,9 +27,7 @@ export class PageActions {
       try {
         const where = {
           [this.scope + "_id"]: Number(req.params[this.scope + "Id"]),
-          ...(action === "newPage"
-            ? { title: {}, content: {} }
-            : { id: Number(req.params.pageId) }),
+          ...(action !== "newPage" && { id: Number(req.params.pageId) }),
         };
         await completed((done) => models.Page[action](req, where, done));
         res.sendStatus(200);

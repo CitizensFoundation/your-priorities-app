@@ -6,18 +6,23 @@ import { inGroup } from "../reports/scope.js";
 
 export function postScope(db: Database, community: string, group?: string) {
   const communityId = positiveInt(community, "community ID");
-  const filter = inGroup(db, { communityId });
-  if (group !== undefined)
-    filter.where = { id: positiveInt(group, "group ID") };
+  const filter = {
+    ...inGroup(db, { communityId }),
+    ...(group !== undefined && {
+      where: { id: positiveInt(group, "group ID") },
+    }),
+  };
   return {
     model: db.Post,
-    attributes: ["id", "name"],
+    attributes: ["id", "name"] as const,
     required: true,
     include: [filter],
   };
 }
 
-export function duplicateKey(row: Endorsement) {
+export function duplicateKey(
+  row: Pick<Endorsement, "ip_address" | "post_id" | "user_agent">,
+) {
   return [row.ip_address, row.post_id, row.user_agent];
 }
 

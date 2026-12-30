@@ -17,7 +17,7 @@ export class UserProfileController {
       });
       if (!user) return res.status(404).send({});
       user.name = req.body.name;
-      user.email = req.body.email;
+      user.set("email", req.body.email);
       user.description = req.body.description;
       user.notifications_settings = JSON.parse(req.body.notifications_settings);
       if (user.profile_data?.isAnonymousUser)

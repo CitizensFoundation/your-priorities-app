@@ -1,7 +1,7 @@
 import type { Request } from "express";
 import models from "../models/index.cjs";
-import type { Group } from "../models/instances.js";
 import {
+  type AccessGroup,
   accessColumns,
   defineRules,
   ownerId,
@@ -26,7 +26,7 @@ function groupInclude(
   };
 }
 
-async function canView(group: Group, owner: number | null, req: Request) {
+async function canView(group: AccessGroup, owner: number | null, req: Request) {
   if (
     group.access === models.Group.ACCESS_PUBLIC ||
     (req.user && owner === req.user.id)

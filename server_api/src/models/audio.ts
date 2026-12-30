@@ -105,8 +105,6 @@ export default function defineAudio(
     });
   };
 
-  Audio.defaultAttributesPublic = ["id", "updated_at", "formats"];
-
   Audio.getRandomFileKey = (id) => fileKey("Audio", id);
   Audio.getFullUrl = publicUrl;
   Audio.createAndGetSignedUploadUrl = (req, res) =>
@@ -145,7 +143,6 @@ export default function defineAudio(
   const load = (id: string | number | undefined) => {
     if (id == null) throw new Error("Missing media id");
     return Audio.findByPk(id, {
-      attributes: [...Audio.defaultAttributesPublic, "user_id", "meta"],
       rejectOnEmpty: true,
     });
   };

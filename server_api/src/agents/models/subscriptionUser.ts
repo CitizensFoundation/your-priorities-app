@@ -1,45 +1,34 @@
-import { DataTypes, Model, Optional } from 'sequelize';
-import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
-import { YpAgentProduct } from './agentProduct.js';
-import { YpAgentProductBoosterPurchase } from './agentProductBoosterPurchase.js';
-import { YpSubscription } from './subscription.js';
+import type { HasMany } from "../../models/associations.js";
+import {
+  DataTypes,
+  rowKeys,
+  defineAgent,
+  type AgentRecord,
+} from "./definition.js";
+import type { YpAgentProduct } from "./agentProduct.js";
+import type { YpAgentProductBoosterPurchase } from "./agentProductBoosterPurchase.js";
+import type { YpSubscription } from "./subscription.js";
 
-export class YpSubscriptionUser extends Model {
-  declare id: number;
-  declare name: string;
-
-  // Associations
-  declare AgentProducts?: YpAgentProduct[];
-  declare AgentProductBoosterPurchases?: YpAgentProductBoosterPurchase[];
-  declare Subscriptions?: YpSubscription[];
+export interface SubscriptionUserFields {
+  name: string;
 }
+export interface YpSubscriptionUser
+  extends
+    AgentRecord<SubscriptionUserFields>,
+    HasMany<"AgentProducts", "AgentProduct", YpAgentProduct, "named">,
+    HasMany<
+      "AgentProductBoosterPurchases",
+      "AgentProductBoosterPurchase",
+      YpAgentProductBoosterPurchase,
+      "named"
+    >,
+    HasMany<"Subscriptions", "Subscription", YpSubscription, "named"> {}
 
-YpSubscriptionUser.init(
+export const YpSubscriptionUser = defineAgent<YpSubscriptionUser>(
+  "YpSubscriptionUser",
+  "users",
   {
-    // Define user fields
+    ...rowKeys,
+    name: { type: DataTypes.STRING, allowNull: false },
   },
-  {
-    sequelize,
-    tableName: 'users',
-    timestamps: true,
-    underscored: true,
-  }
 );
-
-// Associations
-(YpSubscriptionUser as any).associate = (models: any) => {
-  YpSubscriptionUser.hasMany(models.YpAgentProduct, {
-    foreignKey: 'user_id',
-    as: 'AgentProducts'
-  });
-
-  YpSubscriptionUser.hasMany(models.YpAgentProductBoosterPurchase, {
-    foreignKey: 'user_id',
-    as: 'AgentProductBoosterPurchases',
-  });
-
-  YpSubscriptionUser.hasMany(models.YpSubscription, {
-    foreignKey: 'user_id',
-    as: 'Subscriptions'
-  });
-};

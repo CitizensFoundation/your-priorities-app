@@ -1,6 +1,6 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
-import type { ApiHandler } from "../../httpTypes.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
 import { completed } from "../../utils/callback.js";
 import { addAgentFabricUserToSessionIfNeeded } from "../shared/agentSession.js";
@@ -46,21 +46,20 @@ export class PostEndorsementsController {
             if (!existing && remove) return { status: 404 } as const;
             const oldEndorsementValue = voteDirection(existing?.value);
             if (remove && !oldEndorsementValue) return { status: 500 } as const;
-            const endorsement =
-              existing ??
-              models.Endorsement.build({
-                ...where,
-                user_agent: req.useragent?.source,
-                ip_address: req.clientIp,
-              });
-            endorsement.value = value;
-            if (!remove) {
-              endorsement.status = "active";
-              endorsement.data = getFingerprintDataFromBody(
-                req.body,
-                "endorsement",
-              );
-            }
+            const fields = {
+              value,
+              status: remove && existing ? existing.status : "active",
+              ...(!remove && {
+                data: getFingerprintDataFromBody(req.body, "endorsement"),
+              }),
+            };
+            const endorsement = existing
+              ? existing.set(fields)
+              : models.Endorsement.build({
+                  ...where,
+                  ...fields,
+                  ...clientFields(req),
+                });
             await endorsement.save({ transaction });
             const { up, down } = voteDelta(oldEndorsementValue, value);
             if (up || down)

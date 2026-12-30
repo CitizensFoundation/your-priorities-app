@@ -71,10 +71,10 @@ function publicFields(req: YpRequest, post: Post): PublicPostData {
 
 export function applyPostForm(req: YpRequest, post: Post) {
   const body = req.body;
-  post.name = body.name;
-  post.description = post.isNewRecord
-    ? body.description || ""
-    : body.description;
+  if (!post.isNewRecord) {
+    post.name = body.name;
+    post.description = body.description;
+  }
   post.category_id = body.categoryId != "" ? body.categoryId : null;
   post.location =
     body.location && body.location != "" ? JSON.parse(body.location) : null;

@@ -1,5 +1,4 @@
 import { YpAgentAssistant } from "../../agentAssistant.js";
-import log from "../../../../utils/loggerTs.js";
 
 export class BaseAssistantTools {
   protected assistant: YpAgentAssistant;
@@ -14,8 +13,8 @@ export class BaseAssistantTools {
   }
 
   async updateCurrentAgentProductPlan(
-    plan: YpSubscriptionPlanAttributes,
-    subscription: YpSubscriptionAttributes | null,
+    plan: { id: number },
+    subscription: { id: number } | null,
     options: { sendEvent: boolean } = { sendEvent: true }
   ) {
     await this.assistant.updateCurrentAgentProductPlan(
@@ -34,7 +33,7 @@ export class BaseAssistantTools {
   }
 
   async updateAgentProductRun(
-    agentRun: YpAgentProductRunAttributes,
+    agentRun: { id: number },
     options: { sendEvent: boolean } = { sendEvent: true }
   ) {
     if (!this.assistant.memory.currentAgentStatus) {

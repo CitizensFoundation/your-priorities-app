@@ -15,7 +15,11 @@ export async function removeAllUsersFromHiddenPublicGroup(db: Database) {
       joinTableAttributes: [],
       transaction,
     });
-    if (users.length) await target.removeGroupUsers(users, { transaction });
+    if (users.length)
+      await target.removeGroupUsers(
+        users.map(({ id }) => id),
+        { transaction },
+      );
     return users.length;
   });
 }

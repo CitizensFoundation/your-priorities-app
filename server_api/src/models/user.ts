@@ -167,42 +167,6 @@ export default function defineUser(
     User.hasMany(models.Campaign);
   };
 
-  User.defaultAttributesWithSocialMedia = [
-    "id",
-    "email",
-    "description",
-    "name",
-    "facebook_id",
-    "google_id",
-    "github_id",
-    "twitter_id",
-    "default_locale",
-    "legacy_passwords_disabled",
-  ];
-
-  User.defaultAttributesWithSocialMediaPublic = [
-    "id",
-    "description",
-    "name",
-    "facebook_id",
-    "google_id",
-    "github_id",
-    "twitter_id",
-    "legacy_passwords_disabled",
-  ];
-
-  User.defaultAttributesWithSocialMediaPublicAndEmail = [
-    "id",
-    "email",
-    "description",
-    "name",
-    "facebook_id",
-    "google_id",
-    "github_id",
-    "twitter_id",
-    "legacy_passwords_disabled",
-  ];
-
   attachIdentityMethods(User, sequelize);
 
   User.getUserWithAll = async (userId, done) => {
@@ -221,12 +185,14 @@ export default function defineUser(
             [{ model: Image, as: "UserProfileImages" }, "created_at", "asc"],
             [{ model: Image, as: "UserHeaderImages" }, "created_at", "asc"],
           ],
-          include: ["UserProfileImages", "UserHeaderImages"].map((as) => ({
-            model: Image,
-            as,
-            attributes: ["id", "created_at", "formats"],
-            required: false,
-          })),
+          include: (["UserProfileImages", "UserHeaderImages"] as const).map(
+            (as) => ({
+              model: Image,
+              as,
+              attributes: ["id", "created_at", "formats"] as const,
+              required: false,
+            }),
+          ),
         }),
         Endorsement.findAll({
           where: { user_id: Number(userId) },
@@ -287,13 +253,18 @@ export default function defineUser(
     this.encrypted_password = bcrypt.hashSync(password, bcrypt.genSaltSync(10));
   };
 
-  User.prototype.validatePassword = async function (password, done) {
+  User.prototype.validatePassword = async function (
+    password,
+    done,
+    transaction,
+  ) {
     let verified = false;
     try {
       if (this.encrypted_password)
         verified = bcrypt.compareSync(password, this.encrypted_password);
       if (!verified && !this.legacy_passwords_disabled) {
         const user = await User.findByPk(this.id, {
+          transaction,
           include: [sequelize.models.UserLegacyPassword],
         });
         verified =

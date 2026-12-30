@@ -79,7 +79,7 @@ export class UserAudkenniController {
         provider: "oidc",
       };
 
-      const user = await resultOf<User>((done) =>
+      const user = await resultOf<Pick<User, "id">>((done) =>
         models.User.serializeOidcUser(profile, req, done),
       );
       if (!user)

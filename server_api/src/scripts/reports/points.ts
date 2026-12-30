@@ -1,6 +1,10 @@
-import type { Post } from "../../models/instances.js";
+import type { Point } from "../../models/instances.js";
 
-export function argumentsForPost(post: Post) {
+export function argumentsForPost(post: {
+  Points?: (Pick<Point, "value" | "content"> & {
+    PointRevisions?: { content: string }[];
+  })[];
+}) {
   const positive: string[] = [],
     negative: string[] = [];
   for (const point of post.Points ?? []) {

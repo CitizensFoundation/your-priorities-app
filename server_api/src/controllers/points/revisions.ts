@@ -1,12 +1,12 @@
+import { clientFields, type YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import type { Point } from "../../models/instances.js";
-import type { YpRequest } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
 import type { Transaction } from "sequelize";
 
 export function addRevision(
   req: YpRequest,
-  point: Point,
+  point: Pick<Point, "status" | "value" | "id">,
   content: string,
   transaction?: Transaction,
 ) {
@@ -18,8 +18,7 @@ export function addRevision(
       status: point.status,
       value: point.value,
       point_id: point.id,
-      user_agent: req.useragent?.source,
-      ip_address: req.clientIp,
+      ...clientFields(req),
     },
     { transaction },
   );

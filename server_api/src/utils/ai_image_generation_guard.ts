@@ -1,11 +1,6 @@
 import { v4 as uuidv4 } from "uuid";
 import type { YpRequest } from "../httpTypes.js";
-import type {
-  AcBackgroundJob,
-  Community,
-  Domain,
-  Group,
-} from "../models/instances.js";
+import type { AcBackgroundJob } from "../models/instances.js";
 import type { ModelRegistry } from "../models/types.js";
 import type { DbId } from "../models/methods.js";
 import models from "../models/index.cjs";
@@ -69,12 +64,12 @@ const deny = (status: number, body: Record<string, unknown>): Rejection => ({
   body,
 });
 
-type Collection = Group | Community | Domain;
+type Collection = NonNullable<Awaited<ReturnType<typeof loadCollection>>>;
 async function loadCollection(
   db: ModelRegistry,
   type: CollectionType,
   id: number,
-): Promise<Collection | null> {
+) {
   switch (type) {
     case "group":
       return db.Group.findOne({
@@ -137,7 +132,8 @@ async function canGenerateForContext(
   if (context === GENERATION_CONTEXTS.AOI_ICON_PUBLIC) {
     return (
       type === "group" &&
-      !!(collection as Group).configuration?.allOurIdeas?.earl
+      "hasGroupAdmins" in collection &&
+      !!collection.configuration?.allOurIdeas?.earl
     );
   }
   if (
@@ -146,24 +142,21 @@ async function canGenerateForContext(
     Number(collection.user_id) === Number(userId)
   )
     return true;
-  if (type === "group") {
-    const group = collection as Group;
+  if ("hasGroupAdmins" in collection) {
     return (
-      (await group.hasGroupAdmins([userId])) ||
-      (regular && !!group.configuration?.allowGenerativeImages)
+      (await collection.hasGroupAdmins([userId])) ||
+      (regular && !!collection.configuration?.allowGenerativeImages)
     );
   }
-  if (type === "community") {
-    const community = collection as Community;
+  if ("hasCommunityAdmins" in collection) {
     return (
-      (await community.hasCommunityAdmins([userId])) ||
-      (regular && !community.only_admins_can_create_groups)
+      (await collection.hasCommunityAdmins([userId])) ||
+      (regular && !collection.only_admins_can_create_groups)
     );
   }
-  const domain = collection as Domain;
   return (
-    (await domain.hasDomainAdmins([userId])) ||
-    (regular && !domain.only_admins_can_create_communities)
+    (await collection.hasDomainAdmins([userId])) ||
+    (regular && !collection.only_admins_can_create_communities)
   );
 }
 const rollingLimitScript = `
@@ -328,16 +321,20 @@ export function createImageGuard(db: ModelRegistry) {
 }
 export const validateImageGenerationStartRequest = createImageGuard(models);
 
+type ImageJob = Pick<
+  AcBackgroundJob,
+  "id" | "data" | "progress" | "internal_data" | "error"
+>;
 export function canPollImageGenerationJob(
   req: Pick<YpRequest, "user">,
-  job: AcBackgroundJob | null,
-): job is AcBackgroundJob {
+  job: ImageJob | null,
+): job is ImageJob {
   const data = job?.internal_data;
   return (
     !!req.user && !!data && "userId" in data && data.userId === req.user.id
   );
 }
-export const publicJobFields = (job: AcBackgroundJob) => ({
+export const publicJobFields = (job: ImageJob) => ({
   id: job.id,
   progress: job.progress,
   error: job.error,

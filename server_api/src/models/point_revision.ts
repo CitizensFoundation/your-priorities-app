@@ -50,17 +50,6 @@ export default function definePointRevision(
     },
   );
 
-  PointRevision.defaultAttributesPublic = [
-    "id",
-    "name",
-    "content",
-    "status",
-    "value",
-    "website",
-    "deleted",
-    "embed_data",
-  ];
-
   PointRevision.associate = (models) => {
     PointRevision.belongsTo(models.Point, { foreignKey: "point_id" });
     PointRevision.belongsTo(models.User, { foreignKey: "user_id" });

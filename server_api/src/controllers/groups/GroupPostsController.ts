@@ -1,5 +1,6 @@
+import { isNavigationStatus } from "../posts/navigation.js";
 import { postOrderSql } from "../shared/postOrder.js";
-import type { FindAttributeOptions } from "sequelize";
+import type { Selection } from "../../models/queries.js";
 import seededShuffle from "knuth-shuffle-seeded";
 import models from "../../models/index.cjs";
 import type { Post } from "../../models/instances.js";
@@ -8,11 +9,8 @@ import type { ApiHandler } from "../../httpTypes.js";
 import { sendGroupOrError } from "./responses.js";
 import { getPostsWithAllFromIds } from "./postDetails.js";
 
-function ratingScore(post: Post, dimensions: number) {
-  const fields = post.dataValues as typeof post.dataValues & {
-    RatingAverage?: string;
-    RatingCount?: string;
-  };
+function ratingScore(fields: object, dimensions: number) {
+  if (!("RatingCount" in fields && "RatingAverage" in fields)) return 0;
   return Number(fields.RatingCount) > dimensions
     ? Number(fields.RatingAverage) || 0
     : 0;
@@ -20,9 +18,7 @@ function ratingScore(post: Post, dimensions: number) {
 
 export class GroupPostsController {
   static readonly search: ApiHandler = async (req, res) => {
-    const posts = (
-      await models.Post.search(req.params.term, req.params.id)
-    ).filter((post) => !post.deleted);
+    const posts = await models.Post.search(req.params.term, req.params.id);
     res.send({ posts, totalPostsCount: posts.length });
   };
   static readonly list: ApiHandler = async (req, res) => {
@@ -41,8 +37,7 @@ export class GroupPostsController {
     try {
       const cached = await req.redisClient.get(key);
       if (cached) return res.send(JSON.parse(cached));
-      if (!["open", "failed", "successful", "in_progress"].includes(status))
-        return res.sendStatus(404);
+      if (!isNavigationStatus(status)) return res.sendStatus(404);
       const group = await models.Group.findByPk(id, {
         attributes: ["id", "configuration"],
       });
@@ -51,33 +46,35 @@ export class GroupPostsController {
       const pageOffset = typeof offset === "string" ? parseInt(offset) || 0 : 0;
       const dimensions = group.configuration?.customRatings?.length ?? 0;
       const useRatings = filter === "top" && dimensions > 0;
-      const attributes: FindAttributeOptions = useRatings
-        ? {
-            include: [
-              [
-                models.sequelize.literal(
-                  '(SELECT AVG(value) FROM ratings AS rating WHERE rating.post_id = "Post".id)',
-                ),
-                "RatingAverage",
+      const attributes = (
+        useRatings
+          ? {
+              include: [
+                [
+                  models.sequelize.literal(
+                    '(SELECT AVG(value) FROM ratings AS rating WHERE rating.post_id = "Post".id)',
+                  ),
+                  "RatingAverage",
+                ],
+                [
+                  models.sequelize.literal(
+                    '(SELECT COUNT(*) FROM ratings AS rating WHERE rating.post_id = "Post".id)',
+                  ),
+                  "RatingCount",
+                ],
               ],
-              [
-                models.sequelize.literal(
-                  '(SELECT COUNT(*) FROM ratings AS rating WHERE rating.post_id = "Post".id)',
-                ),
-                "RatingCount",
-              ],
-            ],
-          }
-        : [
-            "id",
-            "status",
-            "name",
-            "official_status",
-            "language",
-            "counter_endorsements_up",
-            "counter_endorsements_down",
-            "created_at",
-          ];
+            }
+          : [
+              "id",
+              "status",
+              "name",
+              "official_status",
+              "language",
+              "counter_endorsements_up",
+              "counter_endorsements_down",
+              "created_at",
+            ]
+      ) satisfies Selection<Post>;
       const result = await models.Post.scope(status).findAndCountAll({
         where: {
           group_id: id,
@@ -90,7 +87,7 @@ export class GroupPostsController {
         offset: useRatings ? 0 : pageOffset,
       });
       const scores = new Map<number, number>();
-      const sort = (posts: Post[]) => {
+      const sort = <T extends { id: number }>(posts: T[]) => {
         if (filter === "random" && typeof randomSeed === "string" && randomSeed)
           return seededShuffle(posts, randomSeed);
         if (useRatings)
@@ -102,7 +99,7 @@ export class GroupPostsController {
       let rows = result.rows;
       if (useRatings) {
         for (const post of rows)
-          scores.set(post.id, ratingScore(post, dimensions));
+          scores.set(post.id, ratingScore(post.dataValues, dimensions));
         rows = sort(rows).slice(pageOffset, pageOffset + 20);
       }
       const posts = sort(await getPostsWithAllFromIds(rows, order));

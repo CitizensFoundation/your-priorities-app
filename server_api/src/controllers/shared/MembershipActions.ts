@@ -1,12 +1,16 @@
 import type { ApiHandler, YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
-import type { User } from "../../models/instances.js";
 import log from "../../utils/loggerTs.js";
+
+export interface MembershipCounter {
+  counter_users: number | null;
+  decrement(field: "counter_users"): Promise<unknown>;
+}
 
 type Target = "self" | "email" | "id";
 type Change<T> = (
   collection: T,
-  user: User,
+  userId: number,
   request: YpRequest,
 ) => Promise<void>;
 
@@ -32,11 +36,11 @@ export function membershipActions<T extends { name: string }>(
               target === "email"
                 ? { email }
                 : { id: target === "self" ? req.user?.id : userId },
-            attributes: ["id", "email", "name", "created_at"],
+            attributes: ["id"],
           }),
         ]);
         if (!collection || !user) return res.sendStatus(404);
-        await apply(collection, user, req);
+        await apply(collection, user.id, req);
         if (membershipValue !== undefined)
           res.send({ membershipValue, name: collection.name });
         else res.sendStatus(200);

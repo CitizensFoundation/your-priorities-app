@@ -61,7 +61,7 @@ async function siteLinks(domain: Domain, community?: Community) {
   };
   const parent = {
     model: models.Community,
-    attributes: ["id", "hostname"],
+    attributes: ["id", "hostname"] as const,
     required: true,
     where: { ...visible, ...(community && { id: community.id }) },
   };

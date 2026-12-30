@@ -1,13 +1,70 @@
 import { recordReport, setupModerationData } from "./reports.js";
 import { lastImageUrl } from "./imageAssociations.js";
 import type { Group as GroupInstance } from "./instances.js";
-import type { BackendSequelize, ColumnTypes } from "./types.js";
-import { Op } from "sequelize";
+import type { ModelRegistry, BackendSequelize, ColumnTypes } from "./types.js";
+import type { Include } from "./joins.js";
+import { Op, type Transaction } from "sequelize";
 
 import async from "async";
 import queue from "../services/workers/queue.cjs";
 import _ from "lodash";
 import log from "../utils/loggerTs.js";
+
+export function masterGroupIncludes(models: ModelRegistry) {
+  return [
+    {
+      model: models.Community,
+      required: false,
+      attributes: [
+        "id",
+        "theme_id",
+        "name",
+        "access",
+        "google_analytics_code",
+        "configuration",
+        "only_admins_can_create_groups",
+      ],
+      include: [
+        {
+          model: models.Domain,
+          attributes: ["id", "theme_id", "name"],
+        },
+      ],
+    },
+    {
+      model: models.Group,
+      required: false,
+      as: "GroupFolder",
+      attributes: ["id", "name"],
+    },
+    {
+      model: models.Category,
+      required: false,
+      attributes: ["id", "name"],
+      include: [
+        {
+          model: models.Image,
+          required: false,
+          as: "CategoryIconImages",
+          attributes: models.Image.defaultAttributesPublic,
+          order: [["updated_at", "asc"]],
+        },
+      ],
+    },
+    {
+      model: models.Image,
+      as: "GroupLogoImages",
+      attributes: models.Image.defaultAttributesPublic,
+      required: false,
+    },
+    {
+      model: models.Image,
+      as: "GroupHeaderImages",
+      attributes: models.Image.defaultAttributesPublic,
+      required: false,
+    },
+  ] satisfies Include<GroupInstance>[];
+}
 
 export default function defineGroup(
   sequelize: BackendSequelize,
@@ -74,8 +131,10 @@ export default function defineGroup(
           fields: ["id", "deleted"],
         },
         {
+          name: "groups_private_access_configuration_idx",
           fields: ["private_access_configuration"],
           using: "gin",
+          concurrently: true,
           operator: "jsonb_path_ops",
         },
         {
@@ -199,93 +258,11 @@ export default function defineGroup(
   Group.ACCESS_SECRET = 2;
   Group.ACCESS_OPEN_TO_COMMUNITY = 3;
 
-  Group.defaultAttributesPublic = [
-    "id",
-    "name",
-    "access",
-    "google_analytics_code",
-    "is_group_folder",
-    "in_group_folder_id",
-    "status",
-    "weight",
-    "theme_id",
-    "community_id",
-    "created_at",
-    "updated_at",
-    "configuration",
-    "language",
-    "objectives",
-    "counter_posts",
-    "counter_points",
-    "counter_users",
-    "user_id",
-  ];
-
-  Group.masterGroupIncludes = (models) => {
-    return [
-      {
-        model: models.Community,
-        required: false,
-        attributes: [
-          "id",
-          "theme_id",
-          "name",
-          "access",
-          "google_analytics_code",
-          "configuration",
-          "only_admins_can_create_groups",
-        ],
-        include: [
-          {
-            model: models.Domain,
-            attributes: ["id", "theme_id", "name"],
-          },
-        ],
-      },
-      {
-        model: models.Group,
-        required: false,
-        as: "GroupFolder",
-        attributes: ["id", "name"],
-      },
-      {
-        model: models.Category,
-        required: false,
-        attributes: ["id", "name"],
-        include: [
-          {
-            model: models.Image,
-            required: false,
-            as: "CategoryIconImages",
-            attributes: models.Image.defaultAttributesPublic,
-            order: [
-              [
-                { model: models.Image, as: "CategoryIconImages" },
-                "updated_at",
-                "asc",
-              ],
-            ],
-          },
-        ],
-      },
-      {
-        model: models.Image,
-        as: "GroupLogoImages",
-        attributes: models.Image.defaultAttributesPublic,
-        required: false,
-      },
-      {
-        model: models.Image,
-        as: "GroupHeaderImages",
-        attributes: models.Image.defaultAttributesPublic,
-        required: false,
-      },
-    ];
-  };
+  Group.masterGroupIncludes = masterGroupIncludes;
 
   Group.addVideosAndCommunityLinksToGroups = async (groups, done) => {
     const groupsById = new Map(groups.map((group) => [group.id, group]));
-    const linked = new Map<number, GroupInstance>();
+    const linked = new Map<number, (typeof groups)[number]>();
     for (const group of groups) {
       const link = group.configuration?.actAsLinkToCommunityId;
       if (link) linked.set(Number(link), group);
@@ -326,7 +303,7 @@ export default function defineGroup(
         const groupId = video.GroupLogoVideos?.[0]?.id;
         const group = groupId && groupsById.get(groupId);
         if (!group) continue;
-        group.GroupLogoVideos = [video];
+        Object.assign(group, { GroupLogoVideos: [video] });
         Object.assign(group.dataValues ?? group, { GroupLogoVideos: [video] });
       }
 
@@ -386,52 +363,75 @@ export default function defineGroup(
     const userId = req.user?.id;
     if (!userId) return done(new Error("Missing user"));
     try {
-      const group = await Group.findByPk(groupId, {
-        transaction,
-        attributes: [
-          "id",
-          "community_id",
-          "counter_users",
-          "name",
-          "in_group_folder_id",
-        ],
-      });
-      if (
-        !group ||
-        group.name === "hidden_public_group_for_domain_level_points" ||
-        (await group.hasGroupUser(userId, { transaction }))
-      )
-        return done();
+      // Existing voters need no transaction or counter locks.
+      if (!transaction) {
+        const group = await Group.findByPk(groupId, { attributes: ["id"] });
+        if (!group || (await group.hasGroupUser(userId))) return done();
+      }
 
-      // A transaction owns one database connection. Issue its queries in order.
-      await group.addGroupUser(userId, { transaction });
-      await group.increment("counter_users", { transaction });
-      const community = await sequelize.models.Community.findByPk(
-        group.community_id ?? undefined,
-        { transaction, attributes: ["id"] },
-      );
-      if (
-        community &&
-        !(await community.hasCommunityUser(userId, { transaction }))
-      ) {
-        await community.addCommunityUser(userId, { transaction });
-        await community.increment("counter_users", { transaction });
-      }
-      if (!(await req.ypDomain.hasDomainUser(userId, { transaction }))) {
-        await req.ypDomain.addDomainUser(userId, { transaction });
-        await req.ypDomain.increment("counter_users", { transaction });
-      }
-      if (group.in_group_folder_id) {
-        const recount = () => {
-          queue.add(
-            "delayed-job",
-            { type: "recount-group-folder", groupId },
-            "low",
-          );
+      // Imports retain counter locks across users. A first vote must wait
+      // for each parent before inserting its unique membership row, or the
+      // importer can wait on that row while the voter waits on the counter.
+      const join = async (transaction: Transaction) => {
+        const parent = {
+          attributes: ["id"] as const,
+          lock: transaction.LOCK.NO_KEY_UPDATE,
+          transaction,
         };
-        if (transaction) transaction.afterCommit(recount);
-        else recount();
-      }
+        const group = await Group.findByPk(groupId, {
+          ...parent,
+          attributes: ["id", "community_id", "name", "in_group_folder_id"],
+        });
+        if (
+          !group ||
+          group.name === "hidden_public_group_for_domain_level_points"
+        )
+          return;
+        const [, joinedGroup] = await sequelize
+          .model("GroupUser")
+          .findOrCreate({
+            where: { GroupId: group.id, UserId: userId },
+            transaction,
+          });
+        if (!joinedGroup) return;
+        await group.increment("counter_users", { transaction });
+        const community = await sequelize.models.Community.findByPk(
+          group.community_id,
+          parent,
+        );
+        if (community) {
+          const [, joinedCommunity] = await sequelize
+            .model("CommunityUser")
+            .findOrCreate({
+              where: { CommunityId: community.id, UserId: userId },
+              transaction,
+            });
+          if (joinedCommunity)
+            await community.increment("counter_users", { transaction });
+        }
+        const domain = await sequelize.models.Domain.findByPk(req.ypDomain.id, {
+          ...parent,
+          rejectOnEmpty: true,
+        });
+        const [, joinedDomain] = await sequelize
+          .model("DomainUser")
+          .findOrCreate({
+            where: { DomainId: domain.id, UserId: userId },
+            transaction,
+          });
+        if (joinedDomain)
+          await domain.increment("counter_users", { transaction });
+        if (group.in_group_folder_id)
+          transaction.afterCommit(() => {
+            queue.add(
+              "delayed-job",
+              { type: "recount-group-folder", groupId },
+              "low",
+            );
+          });
+      };
+      if (transaction) await join(transaction);
+      else await sequelize.transaction(join);
     } catch (error) {
       return done(error);
     }
@@ -457,26 +457,40 @@ export default function defineGroup(
   };
 
   Group.prototype.updateAllExternalCounters = async function (
-    req,
+    _req,
     direction,
     column,
     done,
+    transaction,
   ) {
     try {
       const community = await sequelize.models.Community.findByPk(
-        this.community_id ?? undefined,
+        this.community_id,
+        {
+          attributes: ["id", "domain_id"],
+          transaction,
+          lock: transaction?.LOCK.NO_KEY_UPDATE,
+        },
       );
-      const change = direction === "up" ? "increment" : "decrement";
-      await Promise.all([
-        community?.[change](column),
-        req.ypDomain?.[change](column),
-      ]);
+      const by = direction === "up" ? 1 : -1;
+      // The request hostname can belong to a different domain. Follow
+      // the same community and domain as the matching deletion.
+      await community?.increment(column, { by, transaction });
+      if (community?.domain_id)
+        await sequelize.models.Domain.increment(column, {
+          where: { id: community.domain_id },
+          by,
+          transaction,
+        });
       if (this.in_group_folder_id) {
-        queue.add(
-          "delayed-job",
-          { type: "recount-group-folder", groupId: this.id },
-          "low",
-        );
+        const recount = () =>
+          queue.add(
+            "delayed-job",
+            { type: "recount-group-folder", groupId: this.id },
+            "low",
+          );
+        if (transaction) transaction.afterCommit(recount);
+        else recount();
       }
     } catch (error) {
       return done(error);

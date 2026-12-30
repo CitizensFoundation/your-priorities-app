@@ -1,13 +1,13 @@
 import models from "../../../models/index.cjs";
-import type {
-  Domain,
-  Community,
-  Group,
-  Post,
-  Point,
-  Image,
-} from "../../../models/instances.js";
+import type { Image } from "../../../models/instances.js";
+import type { AnalyticsRow } from "./manager.js";
 import { lastImageUrl } from "../../../models/imageAssociations.js";
+
+type Domain = AnalyticsRow<"domains">;
+type Community = AnalyticsRow<"communities">;
+type Group = AnalyticsRow<"groups">;
+type Post = AnalyticsRow<"posts">;
+type Point = AnalyticsRow<"points">;
 
 export function domainData(row: Domain) {
   return {
@@ -48,7 +48,7 @@ export function groupData(row: Group) {
   };
 }
 
-function first(images?: Image[]) {
+function first(images?: Pick<Image, "formats">[]) {
   return lastImageUrl(images?.slice(0, 1), 0);
 }
 
@@ -98,7 +98,7 @@ function text(id: number | null) {
   return id ? String(id) : undefined;
 }
 
-function parentData(post: Post, point?: Point) {
+function parentData(post: Post | NonNullable<Point["Post"]>, point?: Point) {
   const group = post.Group;
   const parent = group?.Community;
   if (!group || !parent?.Domain) throw new Error("Missing analytics parent");

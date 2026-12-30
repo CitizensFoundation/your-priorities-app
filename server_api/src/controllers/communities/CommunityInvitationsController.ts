@@ -21,7 +21,7 @@ export class CommunityInvitationsController {
           attributes: ["id"],
           rejectOnEmpty: true,
         });
-        await community.addCommunityUser(user);
+        await community.addCommunityUser(user.id);
       } else {
         const token = crypto.randomBytes(20).toString("hex");
         const invite = await models.Invite.create({

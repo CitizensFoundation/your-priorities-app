@@ -24,7 +24,9 @@ function memory() {
       get: async () => null,
       setEx: async (...args) => writes.push(args),
     },
-    send: (email) => sent.push(email),
+    send: (email) => {
+      sent.push(email);
+    },
     warn: (message, details) =>
       warnings.push({ message, userId: details.userId }),
   };
@@ -44,6 +46,18 @@ test("a failed Redis suppression lookup still queues exactly one delivery", asyn
   ]);
   assert.deepEqual(sent, [job]);
   assert.deepEqual(writes, [["uelim_V1_42", 3600, "{}"]]);
+});
+test("delivery reports a rejected email enqueue before writing suppression", async () => {
+  const { sent, writes, deps } = memory();
+  deps.send = async () => {
+    throw new Error("Redis unavailable");
+  };
+  await assert.rejects(
+    filterNotificationForDelivery(job, immediate, member, deps),
+    /Redis unavailable/,
+  );
+  assert.deepEqual(sent, []);
+  assert.deepEqual(writes, []);
 });
 test("a suppression write failure cannot retry an already queued email", async () => {
   const { sent, warnings, deps } = memory();

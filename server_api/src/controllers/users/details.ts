@@ -4,7 +4,7 @@ import type { User } from "../../models/instances.js";
 
 // Return a copy. Deleting a Sequelize accessor does not remove the value from
 // the data that Express serializes.
-export function userResponse(user: User) {
+export function userResponse(user: { toJSON(): Partial<User["dataValues"]> }) {
   const {
     encrypted_password,
     private_profile_data,
@@ -25,18 +25,20 @@ export async function getSessionUser(userId: DbId, withRegistration = false) {
         "email",
         "ssn",
         "default_locale",
-        ...(withRegistration ? ["private_profile_data"] : []),
+        ...(withRegistration ? ["private_profile_data" as const] : []),
       ],
       order: [
         [{ model: models.Image, as: "UserProfileImages" }, "created_at", "asc"],
         [{ model: models.Image, as: "UserHeaderImages" }, "created_at", "asc"],
       ],
-      include: ["UserProfileImages", "UserHeaderImages"].map((as) => ({
-        model: models.Image,
-        as,
-        attributes: ["id", "created_at", "formats"],
-        required: false,
-      })),
+      include: (["UserProfileImages", "UserHeaderImages"] as const).map(
+        (as) => ({
+          model: models.Image,
+          as,
+          attributes: ["id", "created_at", "formats"] as const,
+          required: false,
+        }),
+      ),
       rejectOnEmpty: true,
     }),
     models.Endorsement.findAll({

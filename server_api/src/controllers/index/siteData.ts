@@ -12,7 +12,7 @@ import log from "../../utils/loggerTs.js";
 async function metadata(req: YpRequest) {
   const { id, type } = getSplitUrl(req);
   if (id && /^\d+$/.test(id)) {
-    const attributes = ["id", "name", "description", "language"];
+    const attributes = ["id", "name", "description", "language"] as const;
     if (type === "community") {
       const current = req.ypCommunity;
       const community =

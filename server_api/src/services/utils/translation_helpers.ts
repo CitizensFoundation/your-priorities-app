@@ -7,15 +7,11 @@ import {
   currentText,
   listSources,
   locale,
-  scopedPost,
+  scopedAnswers,
   TranslationError,
   type Scope,
 } from "../models/translation/editor.js";
-import {
-  answerTexts,
-  questionTexts,
-  translationKey,
-} from "../models/translation/keys.js";
+import { questionTexts, translationKey } from "../models/translation/keys.js";
 
 export async function translatedTexts(scope: Scope, target: unknown) {
   const language = locale(target);
@@ -95,17 +91,21 @@ export async function editText(scope: Scope, body: Partial<Edit>) {
   await models.sequelize.transaction(async (transaction) => {
     let value = translatedText;
     if (textType === "PostAnswer") {
-      const post = await scopedPost(scope, id, transaction);
-      const texts = answerTexts(post.public_data?.structuredAnswersJson);
+      const texts = await scopedAnswers(scope, id, transaction);
       if (!texts.length || texts.join("") !== content)
         throw new TranslationError(409, "Survey answers changed");
       let answers: unknown;
       try {
         answers = JSON.parse(translatedText);
       } catch {
-        answers = [translatedText];
+        answers = null;
       }
-      value = checkTexts(answers, texts.length);
+      // Only a list is structured input. A single textarea can contain
+      // literal JSON, including numbers, quotes, whitespace and null.
+      value = checkTexts(
+        Array.isArray(answers) ? answers : [translatedText],
+        texts.length,
+      );
     } else if (
       (await currentText(scope, textType, id, transaction)) !== content
     )
@@ -129,12 +129,11 @@ export async function editStructured(
   await models.sequelize.transaction(async (transaction) => {
     if (type.startsWith("PostAnswer-")) {
       const id = contentId(type.split("-")[1]);
-      const post = await scopedPost(
+      const texts = await scopedAnswers(
         { kind: "group", id: groupId },
         id,
         transaction,
       );
-      const texts = answerTexts(post.public_data?.structuredAnswersJson);
       const key = translationKey("PostAnswer", id, language, texts.join(""));
       if (!texts.length || key !== type)
         throw new TranslationError(409, "Survey answers changed");

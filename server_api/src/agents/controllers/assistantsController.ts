@@ -1,16 +1,6 @@
 import express from "express";
 import type WebSocket from "ws";
-import log from "../../utils/loggerTs.js";
 import { YpAgentAssistant } from "../assistants/agentAssistant.js";
-import { YpAgentProductBundle } from "../models/agentProductBundle.js";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
-import { YpAgentProduct } from "../models/agentProduct.js";
-import { YpAgentProductBoosterPurchase } from "../models/agentProductBoosterPurchase.js";
-import { YpSubscription } from "../models/subscription.js";
-import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
-import { YpSubscriptionUser } from "../models/subscriptionUser.js";
-import { YpDiscount } from "../models/discount.js";
-import { sequelize } from "@policysynth/agents/dbModels/index.js";
 import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
 import { WorkflowConversationManager } from "../managers/workflowConversationManager.js";
 import { AssistantAccessService } from "../services/assistantAccessService.js";
@@ -21,17 +11,6 @@ import { ConversationController } from "./assistants/ConversationController.js";
 import { AssistantMemoryController } from "./assistants/AssistantMemoryController.js";
 import { AssistantSessionController } from "./assistants/AssistantSessionController.js";
 import { registerAssistantRoutes } from "./assistants/routes.js";
-
-const models = [
-  YpAgentProduct,
-  YpAgentProductBundle,
-  YpAgentProductBoosterPurchase,
-  YpAgentProductRun,
-  YpSubscription,
-  YpSubscriptionPlan,
-  YpSubscriptionUser,
-  YpDiscount,
-];
 
 export class AssistantController {
   readonly path = "/api/assistants";
@@ -53,23 +32,5 @@ export class AssistantController {
       configuration: new AssistantConfigurationController(access),
       conversations: new ConversationController(conversations),
     });
-    void this.initializeModels();
   }
-  initializeModels = async () => {
-    try {
-      log.info(`All Models Loaded Init`);
-
-      // Call associate method to set up associations
-      for (const model of models) {
-        if ("associate" in model && typeof model.associate === "function") {
-          await model.associate(sequelize.models);
-        }
-      }
-
-      log.info("All agentmodels initialized successfully.");
-    } catch (error) {
-      log.error("Error initializing models:", error);
-      process.exit(1);
-    }
-  };
 }

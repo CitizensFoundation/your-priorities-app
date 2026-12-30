@@ -19,13 +19,18 @@ export async function inputRows(
   header: boolean | "optionalId" = true,
 ) {
   const text = await inputText(source);
+  const widths = typeof width === "number" ? [width] : width;
   let rows: string[][];
   try {
-    rows = parse(text, { bom: true, skip_empty_lines: true, trim: true });
+    rows = parse(text, {
+      bom: true,
+      skip_empty_lines: true,
+      trim: true,
+      relax_column_count: widths.length > 1,
+    });
   } catch {
     throw new CommandError("Malformed CSV input");
   }
-  const widths = typeof width === "number" ? [width] : width;
   if (rows.some((row) => !widths.includes(row.length)))
     throw new CommandError("Expected " + widths.join(" or ") + " CSV columns");
   if (

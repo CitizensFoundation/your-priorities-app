@@ -71,13 +71,20 @@ export async function checkLinkedCommands(fixture: WorkerFixture) {
       }
       const sr = await inputFile(
         t,
-        `from,to,sr,en\n${a.community.id},${b.community.id},Име,Name`,
+        `from,to,sr,en,optional\n${a.community.id},${b.community.id},Име,Name\n${a.community.id},${b.community.id},Друго,Other,unused`,
+      );
+      const invalid = await inputFile(t, "from,to,sr,en,optional\n1,2,name\n");
+      await assert.rejects(
+        cloneWBSerbianFromUrlScriptAndCreateLinks(db, [...args, invalid, root]),
+        /Expected 4 or 5 CSV columns/,
       );
       for (const run of [
         cloneWBSerbianFromUrlScriptAndCreateLinks,
         deepCloneSerbianWBFromUrlScriptAndCreateLinks,
       ]) {
-        const [result] = await run(db, [...args, sr, root]);
+        const copies = await run(db, [...args, sr, root]);
+        assert.equal(copies.length, 2);
+        const [result] = copies;
         assert.equal(
           (
             await db.Community.findByPk(

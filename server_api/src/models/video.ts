@@ -138,8 +138,6 @@ export default function defineVideo(
     });
   };
 
-  Video.defaultAttributesPublic = ["id", "updated_at", "formats"];
-
   Video.getRandomFileKey = (id) => fileKey("Video", id);
   Video.getFullUrl = publicUrl;
   Video.createAndGetSignedUploadUrl = (req, res) =>
@@ -182,21 +180,20 @@ export default function defineVideo(
   const load = (id: string | number | undefined) => {
     if (id == null) throw new Error("Missing media id");
     return Video.findByPk(id, {
-      attributes: [...Video.defaultAttributesPublic, "user_id", "meta"],
       rejectOnEmpty: true,
     });
   };
 
   Video.completeUploadAndAddToPoint = async (req, res, options, done) => {
     try {
+      if (!options.pointId) throw new Error("Missing point id");
       if (req.body.isZiggeo) {
-        await Video.addZiggeoVideo(req, res);
+        await saveZiggeo(sequelize.models, req, res, options.pointId);
         return done();
       }
       const media = await load(options.videoId);
       if (!(await completeUpload(media, req)))
         return done("Could not get video for wrong user");
-      if (!options.pointId) throw new Error("Missing point id");
       const point = await sequelize.models.Point.findByPk(options.pointId, {
         rejectOnEmpty: true,
       });

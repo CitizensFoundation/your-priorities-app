@@ -1,10 +1,4 @@
 import models from "../../../models/index.cjs";
-import type {
-  Point,
-  Post,
-  Community,
-  Group,
-} from "../../../models/instances.js";
 import type { ModerationJob } from "../../workers/jobTypes.js";
 import { completed } from "../../../utils/callback.js";
 import { targetId } from "../content/target.js";
@@ -18,20 +12,22 @@ import { severity, toxicityEvent } from "./toxicityEvents.js";
 
 const groupJoin = () => ({
   model: models.Group,
-  attributes: ["id", "access"],
+  attributes: ["id", "access"] as const,
   required: false,
   include: [
     {
       model: models.Community,
-      attributes: ["id", "access"],
+      attributes: ["id", "access"] as const,
       required: false,
-      include: [{ model: models.Domain, attributes: ["id"], required: false }],
+      include: [
+        { model: models.Domain, attributes: ["id"] as const, required: false },
+      ],
     },
   ],
 });
 const author = () => ({
   model: models.User,
-  attributes: ["id", "age_group"],
+  attributes: ["id", "age_group"] as const,
   required: false,
 });
 
@@ -96,13 +92,17 @@ async function subject(job: ModerationJob) {
   }
 }
 
-function contribution(
-  model: Post | Point | Group | Community,
-): model is Post | Point {
+export type Subject = NonNullable<Awaited<ReturnType<typeof subject>>>;
+export type Contribution = Extract<
+  Subject,
+  { official_status: unknown } | { post_status_change_id: unknown }
+>;
+
+function contribution(model: Subject): model is Contribution {
   return "official_status" in model || "post_status_change_id" in model;
 }
 
-function doNotStore(model: Post | Point | Group | Community) {
+function doNotStore(model: Subject) {
   // Keep the public contribution rule and the explicit age exclusions.
   // Do not allow storage for collections or missing access/author information.
   if (!contribution(model) || !model.User) return true;

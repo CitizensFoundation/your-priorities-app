@@ -1,17 +1,22 @@
-import { EmptyResultError, type Transaction } from "sequelize";
+import { clientFields, type YpRequest } from "../httpTypes.js";
+import { adjustContent } from "./collectionCounters.js";
+import { hiddenPointGroup } from "../services/engine/notifications/deliveryFilter.js";
+import {
+  EmptyResultError,
+  type CreationAttributes,
+  type Transaction,
+} from "sequelize";
 import { getFingerprintDataFromBody } from "../utils/fingerprint_data.js";
 import type { BackendSequelize, ModelRegistry } from "./types.js";
 import type { Attributes } from "./attributes.js";
 import type { DbId, Done } from "./methods.js";
 import type { Point } from "./instances.js";
-import type { YpRequest } from "../httpTypes.js";
 import type { ModeratedData } from "./documents.js";
 import queue from "../services/workers/queue.cjs";
 
 type PointInput = Partial<Attributes["Point"]> & {
   subType?: string;
   context?: Record<string, unknown>;
-  communityAccess?: number;
 };
 export interface CommentInput {
   comment: { content: string };
@@ -62,6 +67,7 @@ async function resolveGrouping(
   if (fields.post_id) {
     const post = await models.Post.findOne({
       transaction,
+      lock: transaction.LOCK.UPDATE,
       attributes: ["group_id"],
       where: {
         id: fields.post_id,
@@ -72,38 +78,54 @@ async function resolveGrouping(
     if (!post.group_id) throw new EmptyResultError("No group for post");
     fields.group_id = post.group_id;
   }
-  if (fields.group_id) {
-    const group = await models.Group.findByPk(fields.group_id, {
+  if (fields.parent_point_id) {
+    // A parent FK check during insertion must not wait on a removal
+    // that is itself waiting for the group lock.
+    await models.Point.findOne({
+      where: { id: fields.parent_point_id, post_id: fields.post_id ?? null },
+      attributes: ["id"],
+      lock: transaction.LOCK.SHARE,
       transaction,
-      attributes: ["community_id"],
       rejectOnEmpty: true,
     });
-    if (group.community_id) fields.community_id = group.community_id;
-    else if (fields.post_id) throw new Error("No community for post");
+  }
+  // Community and domain stories use a shared group with no ancestry.
+  const usePlaceholder =
+    !fields.group_id && Boolean(fields.domain_id || fields.community_id);
+  if (usePlaceholder) {
+    const [group] = await models.Group.findOrCreate({
+      transaction,
+      lock: transaction.LOCK.NO_KEY_UPDATE,
+      where: { name: hiddenPointGroup, community_id: null },
+      defaults: { name: hiddenPointGroup, access: models.Group.ACCESS_PUBLIC },
+    });
+    fields.group_id = group.id;
+  }
+  if (fields.group_id) {
+    // Stories and comments count towards the collections, while the
+    // post's debate counter only includes positive and negative points.
+    const location = await adjustContent(
+      models,
+      [{ groupId: fields.group_id, points: 1 }],
+      transaction,
+    );
+    if (location) {
+      if (usePlaceholder) throw new Error("News placeholder has a community");
+      if (!location.domain_id) throw new Error("No domain for community");
+      fields.community_id = location.community_id;
+      fields.domain_id = location.domain_id;
+      return;
+    }
+    if (fields.post_id) throw new Error("No community for post");
   }
   if (fields.community_id) {
     const community = await models.Community.findByPk(fields.community_id, {
+      attributes: ["domain_id"],
       transaction,
-      attributes: ["access"],
-      include: [{ model: models.Domain, attributes: ["id"], required: true }],
+      lock: transaction.LOCK.SHARE,
     });
-    if (!community?.Domain) throw new Error("No domain for community");
-    fields.domain_id = community.Domain.id;
-    fields.communityAccess = community.access;
-  }
-  // The activity access query requires a group even for domain-level content.
-  if (
-    !fields.group_id &&
-    (fields.domain_id ||
-      (fields.community_id &&
-        fields.communityAccess === models.Community.ACCESS_PUBLIC))
-  ) {
-    const [group] = await models.Group.findOrCreate({
-      transaction,
-      where: { name: "hidden_public_group_for_domain_level_points" },
-      defaults: { access: models.Group.ACCESS_PUBLIC },
-    });
-    fields.group_id = group.id;
+    if (!community?.domain_id) throw new Error("No domain for community");
+    fields.domain_id = community.domain_id;
   }
 }
 
@@ -112,7 +134,7 @@ async function commentFields(
   input: CommentInput,
   transaction: Transaction,
 ) {
-  const fields: PointInput = {
+  const fields: PointInput & Pick<Point, "content"> = {
     content: input.comment.content,
     post_id: input.post_id,
   };
@@ -153,7 +175,7 @@ async function commentFields(
 
 export async function insertPoint(
   models: ModelRegistry,
-  values: Partial<Attributes["Point"]>,
+  values: CreationAttributes<Point>,
   transaction: Transaction,
 ) {
   const point = await models.Point.create(values, { transaction });
@@ -189,7 +211,7 @@ export async function savePoint(
     if (!req.user) throw new Error("Point requires an author");
     const userId = req.user.id;
     ({ point, fields } = await sequelize.transaction(async (transaction) => {
-      let fields: PointInput;
+      let fields: PointInput & Pick<Point, "content">;
       if (comment) fields = await commentFields(models, input, transaction);
       else {
         const { point: story, ...options } = input;
@@ -210,8 +232,7 @@ export async function savePoint(
             : models.Point.CONTENT_NEWS_STORY,
           value: 0,
           status: "published",
-          user_agent: req.useragent?.source,
-          ip_address: req.clientIp,
+          ...clientFields(req),
           data: pointMetadata(
             req.body,
             comment ? undefined : (fields.data ?? {}),

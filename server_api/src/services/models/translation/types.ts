@@ -1,3 +1,4 @@
+import type { Editable } from "../../../models/queries.js";
 import type { Request } from "express";
 import type { YpLlmTranslation } from "../../llms/llmTranslation.js";
 import type { YpLanguages } from "../../../utils/ypLanguages.js";
@@ -19,7 +20,7 @@ export interface TranslationSource {
   PointRevisions?: { content: string }[];
   configuration?: object | null;
   public_data?: object | null;
-  Group?: { configuration?: object | null } | null;
+  Group?: { id?: DbId; configuration?: object | null } | null;
   custom_rating_index?: DbId;
 }
 export type TranslationDone = Done<{ content: string | null }>;
@@ -79,7 +80,7 @@ export interface TranslationMethods {
     indexKey: string,
     texts: string[],
     language: string,
-    saveLanguageToModel: Post | null,
+    saveLanguageToModel: Editable<Post> | null,
     done: SurveyDone,
   ): void;
   getSurveyTranslationsFromGoogle: SurveyTranslator;

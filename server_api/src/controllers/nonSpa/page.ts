@@ -19,15 +19,17 @@ export function pagination(
   };
 }
 
-export function images(as: string) {
+export function images<K extends string>(as: K) {
   return {
-    attributes: ["id", "formats"],
+    attributes: ["id", "formats"] as const,
     model: models.Image,
     as,
     required: false,
   };
 }
-export function firstImage(...levels: (Image[] | undefined)[]) {
+export function firstImage(
+  ...levels: (Pick<Image, "formats">[] | undefined)[]
+) {
   for (const items of levels) {
     const formats = items?.[0]?.formats;
     if (!formats) continue;
@@ -41,9 +43,12 @@ export function firstImage(...levels: (Image[] | undefined)[]) {
   return "";
 }
 
+type DirectoryRecord =
+  | Pick<Group, "id" | "name" | "language" | "objectives">
+  | Pick<Community, "id" | "name" | "language" | "description">;
 async function translate(
   req: Request,
-  record: Group | Community,
+  record: DirectoryRecord,
   type: "community" | "group",
 ) {
   const targetLanguage = req.query.locale || req.query.l;
@@ -92,7 +97,7 @@ export async function pageDetails(
 export async function translatedDetails(
   req: Request,
   type: "community" | "group",
-  record: Group | Community,
+  record: DirectoryRecord,
   imageUrl: string,
 ) {
   await translate(req, record, type);

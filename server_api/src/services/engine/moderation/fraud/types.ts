@@ -15,7 +15,7 @@ export interface Action extends Selection {
 interface ParentPost {
   id: number;
   name: string;
-  Group?: { id: number };
+  Group?: { id: number } | null;
 }
 
 // Plain projections only. Never overwrite a Sequelize attribute with a dictionary index.
@@ -35,7 +35,7 @@ export interface FraudItem {
   User?: { id: number; email: string | null; name?: string } | null;
   Post?: ParentPost | null;
   Point?: { id: number; Post?: ParentPost | null } | null;
-  Group?: { id: number };
+  Group?: { id: number } | null;
   confidenceScore?: string;
 }
 export interface FraudGroup {

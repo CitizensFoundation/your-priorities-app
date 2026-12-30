@@ -34,16 +34,17 @@ function memberCommunities(
   role: CommunityRole,
 ) {
   const { attributes, include } = details();
+  const memberships = [
+    ...(role === "CommunityAdmins"
+      ? include
+      : [...communityImages(), parentFolder()]),
+    communityMember(role, userId),
+  ];
   return models.Community.findAll({
     where: { in_community_folder_id: folderId },
     attributes,
     order: byCommunitySize(),
-    include: [
-      ...(role === "CommunityAdmins"
-        ? include
-        : [...communityImages(), parentFolder()]),
-      communityMember(role, userId),
-    ],
+    include: memberships,
   });
 }
 
@@ -58,7 +59,7 @@ export async function getCommunityFolder(req: YpRequest) {
     where: { in_community_folder_id: folder.id, ...publicCommunities() },
     order: byCommunitySize(),
   });
-  let communities = open;
+  let communities: { id: number }[] = open;
   if (req.user) {
     const [admin, member] = await Promise.all([
       memberCommunities(folder.id, req.user.id, "CommunityAdmins"),

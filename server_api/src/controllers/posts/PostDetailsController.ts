@@ -1,6 +1,6 @@
+import type { AttachedVideo } from "../../models/contentVideos.js";
 import models from "../../models/index.cjs";
 import { completed, resultOf } from "../../utils/callback.js";
-import type { Video } from "../../models/instances.js";
 import { type ApiHandler } from "../../httpTypes.js";
 import { isValidDbId } from "../../utils/is_valid_db_id.js";
 import { sendPostOrError } from "./responses.js";
@@ -52,7 +52,6 @@ export class PostDetailsController {
             {
               // Category
               model: models.Category,
-              attributes: { exclude: ["ip_address", "user_agent"] },
               required: false,
               include: [
                 {
@@ -129,7 +128,7 @@ export class PostDetailsController {
             },
           ],
         }),
-        resultOf<Video[]>((done) =>
+        resultOf<AttachedVideo[]>((done) =>
           models.Post.getVideosForPosts([req.params.id], done),
         ),
       ]);

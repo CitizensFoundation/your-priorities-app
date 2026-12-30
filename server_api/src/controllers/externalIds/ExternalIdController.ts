@@ -1,4 +1,6 @@
-import { literal, Op, type OrderItem } from "sequelize";
+import { literal, Op } from "sequelize";
+import type { OrderItem } from "../../models/queries.js";
+import type { Point } from "../../models/instances.js";
 import type { YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import { completed } from "../../utils/callback.js";
@@ -42,7 +44,7 @@ export class ExternalIdController {
       ...(typeof fromDate === "string" && { [Op.gte]: new Date(fromDate) }),
       ...(typeof toDate === "string" && { [Op.lte]: new Date(toDate) }),
     };
-    const order: OrderItem = byHelpfulCount
+    const order: OrderItem<Point> = byHelpfulCount
       ? [
           literal(
             '("Point"."counter_quality_up" - "Point"."counter_quality_down")',

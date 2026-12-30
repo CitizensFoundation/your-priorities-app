@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
 import { deletionFixture } from "../workers/deletion.js";
+import { overlap } from "../workers/overlap.js";
+import { translationKey } from "../../src/services/models/translation/keys.js";
 
 interface Texts {
   items: YpTranslationTextData[];
@@ -126,6 +128,88 @@ export async function checkTranslations(fixture: HttpFixture) {
   );
 
   await ctx.test(
+    "private survey responses accept both answer edits only in their current collection",
+    async () => {
+      const content = "Private response";
+      const submit = await request(groupPath + "/survey", "POST", {
+        structuredAnswers: [{ uniqueId: "private", value: content }],
+      });
+      assert.equal(submit.status, 200);
+      const response = await db.Post.unscoped().findOne({
+        where: { group_id: group.id, content_type: db.Post.CONTENT_SURVEY },
+        rejectOnEmpty: true,
+      });
+      assert.equal(response.status, "blocked");
+      const key = translationKey(
+        "PostAnswer",
+        response.id,
+        targetLocale,
+        content,
+      );
+      const edit = (
+        path: string,
+        translatedText: string,
+        textType = "PostAnswer",
+      ) =>
+        request(path + "/update_translation", "PUT", {
+          textType,
+          contentId: response.id,
+          targetLocale,
+          content: textType === "postName" ? response.name : content,
+          translatedText,
+        });
+      const save = (text: string) =>
+        structured({ type: key, translations: [text] });
+      const cached = async () =>
+        (
+          await cache.findOne({
+            where: { index_key: key },
+            rejectOnEmpty: true,
+          })
+        ).content;
+      assert.equal((await edit(groupPath, "Eitt")).status, 200);
+      assert.equal(await cached(), '["Eitt"]');
+      assert.equal((await edit(communityPath, "Tvö")).status, 200);
+      assert.equal((await save("Þrjú")).status, 200);
+      assert.equal(await cached(), '["Þrjú"]');
+      assert.equal((await edit(groupPath, "title", "postName")).status, 403);
+      assert.equal(await db.Post.findByPk(response.id), null);
+      await response.update({ content_type: db.Post.CONTENT_IDEA });
+      assert.equal((await save("idea")).status, 403);
+      assert.equal((await edit(groupPath, "idea")).status, 403);
+      await response.update({
+        content_type: db.Post.CONTENT_SURVEY,
+        group_id: other.group.id,
+      });
+      assert.equal((await save("wrong group")).status, 403);
+      assert.equal((await edit(communityPath, "wrong community")).status, 403);
+      await response.update({ group_id: group.id });
+      await overlap(
+        db,
+        (transaction) =>
+          db.Post.unscoped().findByPk(response.id, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          }),
+        async () => {
+          assert.equal((await edit(communityPath, "transferred")).status, 403);
+        },
+        (transaction) =>
+          group.update({ community_id: other.community.id }, { transaction }),
+      );
+      await group.update({ community_id: community.id });
+      await overlap(
+        db,
+        (transaction) => response.update({ deleted: true }, { transaction }),
+        async () => {
+          assert.equal((await save("deleted")).status, 403);
+        },
+      );
+      assert.equal((await edit(groupPath, "deleted")).status, 403);
+      assert.equal(await cached(), '["Þrjú"]');
+    },
+  );
+  await ctx.test(
     "community translation lists and updates cannot reach another community, post or configuration",
     async () => {
       const texts = await listing(communityPath);
@@ -232,6 +316,49 @@ export async function checkTranslations(fixture: HttpFixture) {
         }),
         1,
       );
+    },
+  );
+  await ctx.test(
+    "single survey answer edits preserve plain text that parses as JSON and validate explicit lists",
+    async () => {
+      const edit = (translatedText: string, content = "yes") =>
+        request(groupPath + "/update_translation", "PUT", {
+          textType: "PostAnswer",
+          contentId: post.id,
+          targetLocale,
+          content,
+          translatedText,
+        });
+      assert.equal((await edit("false", "0falseyes")).status, 400);
+      await post.update({
+        public_data: {
+          structuredAnswersJson: [{ uniqueId: "solo", value: "yes" }],
+        },
+      });
+      const entry = (await listing(groupPath)).items.find(
+        (item) => item.textType === "PostAnswer",
+      );
+      assert.ok(entry?.indexKey);
+      const where = { index_key: entry.indexKey };
+      const saved = async () =>
+        (await cache.findOne({ where, rejectOnEmpty: true })).content;
+      for (const text of [
+        "123",
+        "false",
+        "null",
+        '"quoted"',
+        '{"value":"text"}',
+        " 1e2 ",
+        "ordinary",
+      ]) {
+        assert.equal((await edit(text)).status, 200, text);
+        assert.equal(await saved(), JSON.stringify([text]));
+      }
+      const list = JSON.stringify(["já"]);
+      assert.equal((await edit(list)).status, 200);
+      for (const input of ["[]", "[123]", '["yes","no"]'])
+        assert.equal((await edit(input)).status, 400);
+      assert.equal(await saved(), list);
     },
   );
 }

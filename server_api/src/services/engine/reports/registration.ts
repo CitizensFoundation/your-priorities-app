@@ -34,7 +34,7 @@ export function registrationColumns(
 
 export function registrationAnswers(
   columns: ReturnType<typeof registrationColumns>,
-  user?: User | null,
+  user?: Partial<Pick<User, "id" | "private_profile_data">> | null,
 ) {
   const values = user?.private_profile_data?.registration_answers;
   if (!Array.isArray(values)) return {};

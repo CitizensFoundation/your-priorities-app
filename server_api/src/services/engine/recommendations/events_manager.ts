@@ -21,7 +21,7 @@ async function actionSource(
   id: unknown,
 ) {
   if (typeof id !== "number" && typeof id !== "string") return null;
-  const query = { attributes: ["id", "user_agent", "ip_address"] };
+  const query = { attributes: ["id", "user_agent", "ip_address"] as const };
   switch (type) {
     case "Rating":
       return models.Rating.findByPk(id, query);
@@ -53,9 +53,10 @@ export async function recordEvent(activity: AcActivity) {
     case "activity.post.endorsement.new":
     case "activity.post.endorsement.copied":
     case "activity.post.opposition.new":
+    case "activity.post.opposition.copied":
       return send(
         await actionSource("Endorsement", object?.endorsementId),
-        type === "activity.post.opposition.new" ? "oppose" : "endorse",
+        type.includes(".opposition.") ? "oppose" : "endorse",
       );
     case "activity.post.rating.new":
     case "activity.post.rating.copied":

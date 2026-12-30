@@ -1,5 +1,7 @@
 import type { BulkStatusUpdate } from "../../../models/instances.js";
-import type { BulkPost } from "../../../models/documents.js";
+import type { BulkPost, BulkTemplates } from "../../../models/documents.js";
+
+type BulkUpdate = Pick<BulkStatusUpdate, "config" | "templates">;
 
 export interface PlannedChange {
   postId: number;
@@ -19,18 +21,35 @@ function numeric(value: unknown, field: string) {
   return Number(value);
 }
 
-export function statusTemplate(
-  post: BulkPost,
-  templates: BulkStatusUpdate["templates"],
+export function plannedStatus(post: BulkPost) {
+  const next = post.newOfficialStatus ?? post.changeStatusTo;
+  return next == null || next === "" ? null : numeric(next, "official status");
+}
+
+function templateByTitle(
+  templates: BulkTemplates | null | undefined,
+  title: string,
 ) {
+  if (Array.isArray(templates))
+    return templates.find((item) => item?.title === title);
+  if (templates && Object.hasOwn(templates, title)) return templates[title];
+}
+
+/** The worker and manual announcements must use the same text and silent
+ * flag. Look up the title in the config first, then the separate store. */
+export function statusMessage(post: BulkPost, update: BulkUpdate) {
   const title =
     post.selectedTemplateTitle ||
     post.selectedTemplateName ||
     post.templateName;
-  if (!title || !templates) return;
-  const entry = Array.isArray(templates)
-    ? templates.find((item) => item.title === title)
-    : templates[title];
+  if (!title)
+    return {
+      content: post.uniqueStatusMessage || post.customMessage || "",
+      silentMode: false,
+    };
+  const entry =
+    templateByTitle(update.config?.templates, title) ??
+    templateByTitle(update.templates, title);
   if (
     entry &&
     typeof entry === "object" &&
@@ -44,19 +63,7 @@ export function statusTemplate(
   }
 }
 
-function message(post: BulkPost, templates: BulkStatusUpdate["templates"]) {
-  // Older saved configs use templateName/customMessage, newer clients use the title.
-  const name =
-    post.selectedTemplateTitle ||
-    post.selectedTemplateName ||
-    post.templateName;
-  if (!name) return post.uniqueStatusMessage || post.customMessage || "";
-  const selected = statusTemplate(post, templates);
-  if (!selected) throw new Error("Unknown bulk status template");
-  return selected.content;
-}
-
-export function planUpdates(update: BulkStatusUpdate) {
+export function planUpdates(update: BulkUpdate) {
   const config = update.config;
   if (!Array.isArray(config?.groups))
     throw new Error("Invalid bulk status configuration");
@@ -70,15 +77,20 @@ export function planUpdates(update: BulkStatusUpdate) {
       if (seen.has(postId))
         throw new Error("Repeated post in bulk status update");
       seen.add(postId);
-      const next = post.newOfficialStatus ?? post.changeStatusTo;
-      const status =
-        next == null || next === "" ? null : numeric(next, "official status");
+      const status = plannedStatus(post);
       const destination = post.moveToGroupId
         ? numeric(post.moveToGroupId, "destination group")
         : groupId;
-      const content = message(post, config.templates ?? update.templates);
-      if (status !== null || content || groupId !== destination)
-        plan.push({ postId, groupId, destination, status, message: content });
+      const message = statusMessage(post, update);
+      if (!message) throw new Error("Unknown bulk status template");
+      if (status !== null || message.content || groupId !== destination)
+        plan.push({
+          postId,
+          groupId,
+          destination,
+          status,
+          message: message.content,
+        });
     }
   }
   return plan.sort((a, b) => a.postId - b.postId);

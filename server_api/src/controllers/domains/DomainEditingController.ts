@@ -1,7 +1,7 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import { randomBytes } from "node:crypto";
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
-import type { ApiHandler } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
 import { sendDomainOrError } from "./responses.js";
 import { updateDomainProperties } from "./settings.js";
@@ -22,9 +22,9 @@ export class DomainEditingController {
           ? models.Domain.build({
               name: req.body.name,
               description: req.body.description,
-              user_agent: req.useragent?.source,
-              ip_address: req.clientIp,
+              ...clientFields(req),
               access: req.body.access || 2,
+              default_locale: req.body.defaultLocale || "en",
               domain_name: randomBytes(16).toString("hex"),
             })
           : await models.Domain.findByPk(req.params.id);

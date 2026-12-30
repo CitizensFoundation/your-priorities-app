@@ -39,7 +39,9 @@ export async function loginsCsv(
   return csv.join("");
 }
 
-export async function usersCsv(community: Community) {
+export async function usersCsv(
+  community: Pick<Community, "getCommunityUsers">,
+) {
   const users = await community.getCommunityUsers({
     attributes: ["id", "email", "name", "ssn"],
     joinTableAttributes: [],

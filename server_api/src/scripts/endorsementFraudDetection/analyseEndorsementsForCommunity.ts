@@ -1,6 +1,5 @@
 import type { Database } from "../../models/types.js";
 import { type Args, runText } from "../command.js";
-import type { Endorsement } from "../../models/instances.js";
 import { csvRow } from "../../utils/csv.js";
 import { postScope, section, duplicateKey } from "./grouping.js";
 import { createdOrder } from "../reports/csv.js";
@@ -39,7 +38,7 @@ export async function analyseEndorsementsForCommunity(
     "Post Name",
     "User Agent",
   ];
-  const detail = (row: Endorsement) => [
+  const detail = (row: (typeof votes)[number]) => [
     "",
     row.id,
     row.value,

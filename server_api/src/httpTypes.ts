@@ -26,7 +26,7 @@ declare global {
     interface Request {
       // The application passes the persisted Sequelize instance to Passport.
       logIn(
-        user: import("./models/instances.js").User,
+        user: Pick<import("./models/instances.js").User, "id">,
         done: (error?: unknown) => void,
       ): void;
       // Populated in the app middleware before mounting the API routers.
@@ -67,4 +67,12 @@ export function userSummary(user: Express.User | undefined) {
   if (!user) return null;
   const { id, name, email } = user;
   return { id, name, email };
+}
+
+/** The database requires both strings, including for requests without these headers. */
+export function clientFields(req: Request) {
+  return {
+    user_agent: req.useragent?.source ?? "",
+    ip_address: req.clientIp ?? req.ip ?? "",
+  };
 }

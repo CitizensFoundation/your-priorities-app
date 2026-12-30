@@ -1,6 +1,6 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
-import type { ApiHandler } from "../../httpTypes.js";
 import { completed } from "../../utils/callback.js";
 import { updateCommunityConfigParameters } from "./settings.js";
 import { sendCommunityOrError } from "./responses.js";
@@ -29,18 +29,22 @@ export function saveCommunity(create: boolean): ApiHandler {
       ) {
         return res.send({ hostnameTaken: true, isError: true });
       }
+      const fields = {
+        name: req.body.name,
+        access: models.Community.convertAccessFromRadioButtons(req.body),
+      };
       const community = create
         ? models.Community.build({
+            ...fields,
             domain_id: Number(req.params.domainId),
             user_id: req.user.id,
             hostname,
             website,
-            user_agent: req.useragent?.source,
-            ip_address: req.clientIp,
+            ...clientFields(req),
           })
         : await models.Community.findByPk(req.params.id);
       if (!community) return res.sendStatus(404);
-      community.name = req.body.name;
+      if (!create) community.set(fields);
       community.description = req.body.description;
       community.in_community_folder_id =
         in_community_folder_id && in_community_folder_id != "-1"
@@ -51,9 +55,6 @@ export function saveCommunity(create: boolean): ApiHandler {
           ? is_community_folder
           : null;
       if (hostname) community.hostname = hostname;
-      community.access = models.Community.convertAccessFromRadioButtons(
-        req.body,
-      );
       updateCommunityConfigParameters(req, community);
       await community.save();
       updateIndex(community.id);

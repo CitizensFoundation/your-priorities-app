@@ -1,6 +1,8 @@
 import { Op } from "sequelize";
 import type { AcActivity } from "../../../models/instances.js";
 import models from "../../../models/index.cjs";
+import { canNotifyPoint } from "./deliveryFilter.js";
+import { recipientDiscussion } from "./delivery.js";
 import { Recipients, groupVotes, subscribed } from "./notifications_utils.js";
 
 async function addAuthors(recipients: Recipients, postId: number) {
@@ -25,13 +27,14 @@ async function addAuthors(recipients: Recipients, postId: number) {
     include: [subscribed("my_points")],
     order: [order, ["id", "asc"]],
   });
-  await recipients.add(
+  recipients.add(
     points.map((point) => point.User),
     "my_points",
   );
 }
 
 export async function generatePointNotification(activity: AcActivity) {
+  if (!canNotifyPoint(activity)) return;
   if (
     activity.type === "activity.point.helpful.new" ||
     activity.type === "activity.point.unhelpful.new"
@@ -41,7 +44,11 @@ export async function generatePointNotification(activity: AcActivity) {
       attributes: ["id", "post_id"],
       include: [subscribed("my_points_endorsements")],
     });
-    if (point?.post_id && point.User)
+    if (
+      point?.post_id &&
+      point.User &&
+      (await recipientDiscussion({ postId: point.post_id }, point.User.id))
+    )
       await groupVotes(activity, point.User, "point");
     return;
   }
@@ -59,8 +66,8 @@ export async function generatePointNotification(activity: AcActivity) {
       attributes: ["id"],
       include: [subscribed("my_posts")],
     });
-    await recipients.add([post?.User], "my_posts");
+    recipients.add([post?.User], "my_posts");
     if (!bulk) await addAuthors(recipients, activity.post_id);
   }
-  if (!bulk) await recipients.addMembers();
+  await recipients.notify({ includeMembers: !bulk });
 }

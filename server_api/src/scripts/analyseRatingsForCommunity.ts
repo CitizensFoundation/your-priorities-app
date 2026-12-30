@@ -1,6 +1,5 @@
 import type { Database } from "../models/types.js";
 import { type Args, runText } from "./command.js";
-import type { Rating } from "../models/instances.js";
 import { csvRow } from "../utils/csv.js";
 import { postScope, section } from "./endorsementFraudDetection/grouping.js";
 import { createdOrder } from "./reports/csv.js";
@@ -37,7 +36,7 @@ export async function analyseRatingsForCommunity(
     "User Agent",
     "Type Index",
   ];
-  const detail = (row: Rating) => [
+  const detail = (row: (typeof ratings)[number]) => [
     "",
     row.id,
     row.value,

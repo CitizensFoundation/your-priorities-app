@@ -1,11 +1,23 @@
-import { Op, type IncludeOptions } from "sequelize";
+import { Op, type WhereOptions } from "sequelize";
+import type { Attributes } from "../../../models/attributes.js";
 import models from "../../../models/index.cjs";
 import type { FeedOptions } from "./news_feeds_utils.js";
 
-export function activitiesDefaultIncludes(
-  options: FeedOptions,
-): IncludeOptions[] {
-  const community: IncludeOptions = {
+// Apply the same visibility joins when selecting IDs and loading content.
+// Optional media joins could count multiple rows for the same activity.
+export function activityVisibilityIncludes(options: FeedOptions) {
+  return activitiesDefaultIncludes(options)
+    .filter((entry) => entry.required)
+    .map((entry) => ({
+      model: entry.model,
+      ...("where" in entry && { where: entry.where }),
+      attributes: [],
+      required: true,
+    }));
+}
+
+export function activitiesDefaultIncludes(options: FeedOptions) {
+  const community = {
     model: models.Community,
     attributes: models.Community.defaultAttributesPublic,
     required: !!options.domain_id,
@@ -14,24 +26,23 @@ export function activitiesDefaultIncludes(
     }),
   };
   const publicGroups = !!(options.domain_id || options.community_id);
-  const group: IncludeOptions = {
+  const groupWhere: WhereOptions<Attributes["Group"]> = {
+    access: {
+      [Op.in]: [
+        models.Group.ACCESS_PUBLIC,
+        models.Group.ACCESS_OPEN_TO_COMMUNITY,
+      ],
+    },
+  };
+  const group = {
     model: models.Group,
     attributes: models.Group.defaultAttributesPublic,
     required: publicGroups,
-    ...(publicGroups && {
-      where: {
-        access: {
-          [Op.in]: [
-            models.Group.ACCESS_PUBLIC,
-            models.Group.ACCESS_OPEN_TO_COMMUNITY,
-          ],
-        },
-      },
-    }),
+    ...(publicGroups && { where: groupWhere }),
     include: [
       {
         model: models.Image,
-        as: "GroupLogoImages",
+        as: "GroupLogoImages" as const,
         attributes: models.Image.defaultAttributesPublic,
         required: false,
       },
@@ -45,7 +56,7 @@ export function activitiesDefaultIncludes(
       include: [
         {
           model: models.Image,
-          as: "UserProfileImages",
+          as: "UserProfileImages" as const,
           attributes: models.Image.defaultAttributesPublic,
           required: false,
         },
@@ -66,24 +77,24 @@ export function activitiesDefaultIncludes(
         {
           model: models.Group,
           required: false,
-          attributes: ["id", "configuration", "theme_id", "access"],
+          attributes: ["id", "configuration", "theme_id", "access"] as const,
         },
         {
           model: models.User,
-          attributes: ["id"],
+          attributes: ["id"] as const,
           required: false,
         },
         {
           model: models.Image,
-          as: "PostHeaderImages",
+          as: "PostHeaderImages" as const,
           attributes: models.Image.defaultAttributesPublic,
           required: false,
         },
         {
           model: models.Audio,
           required: false,
-          attributes: ["id", "formats", "updated_at", "listenable"],
-          as: "PostAudios",
+          attributes: ["id", "formats", "updated_at", "listenable"] as const,
+          as: "PostAudios" as const,
         },
         {
           // Category
@@ -94,7 +105,7 @@ export function activitiesDefaultIncludes(
               model: models.Image,
               attributes: models.Image.defaultAttributesPublic,
               required: false,
-              as: "CategoryIconImages",
+              as: "CategoryIconImages" as const,
             },
           ],
         },
@@ -103,7 +114,7 @@ export function activitiesDefaultIncludes(
     {
       model: models.Point,
       required: false,
-      attributes: [...models.Point.defaultAttributesPublic, ...["user_id"]],
+      attributes: [...models.Point.defaultAttributesPublic, "user_id"] as const,
       include: [
         {
           model: models.PointRevision,
@@ -120,17 +131,17 @@ export function activitiesDefaultIncludes(
         {
           model: models.Audio,
           required: false,
-          attributes: ["id", "formats", "updated_at", "listenable"],
-          as: "PointAudios",
+          attributes: ["id", "formats", "updated_at", "listenable"] as const,
+          as: "PointAudios" as const,
         },
         {
           model: models.Post,
-          attributes: ["id", "group_id"],
+          attributes: ["id", "group_id"] as const,
           required: false,
         },
         {
           model: models.User,
-          attributes: ["id"],
+          attributes: ["id"] as const,
           required: false,
         },
       ],

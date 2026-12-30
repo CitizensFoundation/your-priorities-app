@@ -7,10 +7,6 @@ import WebSocket from "ws";
 import type { ChatMemoryStore } from "../../services/llms/baseChatBot.js";
 import { DirectConversationMode } from "./modes/agentDirectConnection.js";
 import { SubscriptionManager } from "../managers/subscriptionManager.js";
-import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
-import { YpSubscription } from "../models/subscription.js";
-import { YpAgentProduct } from "../models/agentProduct.js";
 
 import log from "../../utils/loggerTs.js";
 
@@ -90,7 +86,9 @@ export class YpAgentAssistant extends YpBaseAssistantWithVoice {
   }
 
   get hasConfiguredcurrentAgentProduct(): boolean {
-    log.info(`configuration: ${this.redisKey}: ${JSON.stringify(this.memory.currentAgentStatus, null, 2)}`);
+    log.info(
+      `configuration: ${this.redisKey}: ${JSON.stringify(this.memory.currentAgentStatus, null, 2)}`
+    );
     return this.memory.currentAgentStatus?.configurationState === "configured";
   }
 

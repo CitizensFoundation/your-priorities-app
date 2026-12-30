@@ -1,12 +1,14 @@
 import { Op } from "sequelize";
 import models from "../../../models/index.cjs";
 import type { ModerationJob } from "../../workers/jobTypes.js";
-import { refreshCommunity } from "../../../utils/contentCounters.js";
+import { withStableContent } from "../../../utils/contentSelection.js";
+import { scheduleApprovalNotifications } from "../notifications/generate_post_notifications.js";
 import { anonymousSystemUser } from "../../utils/get_anonymous_system_user.js";
 import queue from "../../workers/queue.cjs";
 import {
   allowed,
   getScope,
+  lockModerationScope,
   moderationAction,
   moderationSelection,
   scopeInclude,
@@ -37,13 +39,13 @@ type Changed = Selection & { userId: number | null };
 function followUp(action: Action, { id, modelType, userId }: Changed) {
   const post = modelType === "post";
   const target = post ? { postId: id } : { pointId: id };
-  if (action === "anonymize")
+  if (action === "anonymize" && userId != null)
     queue.add(
       "process-anonymization",
       {
         type: post ? "anonymize-post-activities" : "anonymize-point-activities",
         ...target,
-        userId: userId ?? undefined,
+        userId,
       },
       "high",
     );
@@ -79,19 +81,19 @@ export async function moderate(
     .filter((s) => s.modelType === "point")
     .map((s) => s.id);
   const values = await updateFor(action);
-  const affected = await models.sequelize.transaction(async (transaction) => {
+  const affected = await withStableContent(models, async (transaction) => {
     // Sequelize update does not apply include joins. Lock scoped rows first and
     // only update their verified IDs, including any points inherited from a post.
     const base = {
       transaction,
-      attributes: ["id", "user_id", "status"],
-      order: [["id", "asc"]] as [string, "asc"][],
+      attributes: ["id", "user_id", "group_id", "status"] as const,
+      order: [["id", "asc"]] as const,
     };
     const posts = postIds.length
       ? await models.Post.unscoped().findAll({
           ...base,
           where: { id: postIds, deleted: false },
-          include: [scopeInclude(scope)],
+          include: [scopeInclude(scope, [], [])],
           lock: { level: transaction.LOCK.UPDATE, of: models.Post },
         })
       : [];
@@ -102,6 +104,7 @@ export async function moderate(
       pointIds.length || parents.length
         ? await models.Point.unscoped().findAll({
             ...base,
+            attributes: [...base.attributes, "post_id"],
             where: {
               deleted: false,
               [Op.or]: [
@@ -109,34 +112,44 @@ export async function moderate(
                 { post_id: parents, status: "published" },
               ],
             },
-            include: [scopeInclude(scope)],
+            include: [scopeInclude(scope, [], [])],
             lock: { level: transaction.LOCK.UPDATE, of: models.Point },
           })
         : [];
-    if (posts.length)
-      await models.Post.unscoped().update(values, {
-        where: { id: posts.map((row) => row.id), deleted: false },
-        transaction,
-      });
+    const recount = await lockModerationScope(
+      scope,
+      [...posts, ...points],
+      action,
+      bulk,
+      transaction,
+    );
+    // Redundant approval must leave the original publication marker alone.
+    // A queued creation job uses it to distinguish first publication from
+    // a moderated post that requires an explicit approval request.
+    const writes = posts
+      .filter((post) => action !== "approve" || post.status !== "published")
+      .map((post) => post.id);
+    if (writes.length) {
+      if (action === "approve")
+        await scheduleApprovalNotifications(writes, transaction);
+      // Distinguish an explicit moderation decision from an idea still
+      // waiting for review because it was blocked at submission.
+      await models.Post.unscoped().update(
+        "status" in values
+          ? { ...values, status_changed_at: new Date() }
+          : values,
+        {
+          where: { id: writes, deleted: false },
+          transaction,
+        },
+      );
+    }
     if (points.length)
       await models.Point.unscoped().update(values, {
         where: { id: points.map((row) => row.id), deleted: false },
         transaction,
       });
-    if (bulk && (posts.length || points.length)) {
-      const communityId =
-        scope.key === "communityId"
-          ? scope.id
-          : scope.key === "groupId"
-            ? (
-                await models.Group.findByPk(scope.id, {
-                  transaction,
-                  attributes: ["community_id"],
-                })
-              )?.community_id
-            : null;
-      if (communityId) await refreshCommunity(communityId, transaction);
-    }
+    await recount?.();
     return [
       ...posts.map(({ id, user_id }) => ({
         id,

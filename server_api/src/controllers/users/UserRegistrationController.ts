@@ -6,7 +6,10 @@ import { completed } from "../../utils/callback.js";
 import { userResponse } from "./details.js";
 import { registrationError, userError } from "./responses.js";
 
-function setAnswers(user: User, answers: unknown) {
+function setAnswers(
+  user: Pick<User, "private_profile_data">,
+  answers: unknown,
+) {
   user.private_profile_data = {
     ...user.private_profile_data,
     registration_answers: answers,

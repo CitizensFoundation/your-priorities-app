@@ -1,3 +1,4 @@
+import type { Editable } from "../../models/queries.js";
 import express from "express";
 import type WebSocket from "ws";
 import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
@@ -36,7 +37,9 @@ export class PolicySynthAgentsController {
     NewAiModelSetup.initializeModels();
     NewAiModelSetup.setupAiModels(1);
   }
-  static async setupApiKeysForGroup(group: Group): Promise<void> {
+  static async setupApiKeysForGroup(
+    group: Editable<Group, "changed">,
+  ): Promise<void> {
     return NewAiModelSetup.setupApiKeysForGroup(group);
   }
 }

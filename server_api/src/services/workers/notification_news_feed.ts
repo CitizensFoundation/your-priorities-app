@@ -5,7 +5,7 @@ import type { JobDone, JobPayloads } from "./jobTypes.js";
 type FeedJob = JobPayloads["process-notification-news-feed"];
 
 async function deliver({ id }: FeedJob) {
-  const activity = { model: models.AcActivity, as: "AcActivities" };
+  const activity = { model: models.AcActivity, as: "AcActivities" as const };
   const notification = await models.AcNotification.findByPk(id, {
     order: [[activity, "updated_at", "asc"]],
     include: [

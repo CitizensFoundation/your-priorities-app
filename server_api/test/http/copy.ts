@@ -134,5 +134,54 @@ export async function checkCopies(fixture: HttpFixture) {
     },
   );
 
+  await ctx.test(
+    "cyclic deep copies count only the completed copies at every recursive root",
+    async () => {
+      const { copyCommunityWithEverything } =
+        await import("../../src/utils/copy_utils.js");
+      const a = await deletionFixture(fixture, "recursive-copy-root");
+      const b = await deletionFixture(fixture, "recursive-copy-child");
+      for (const [source, destination] of [
+        [a, b],
+        [b, a],
+      ]) {
+        await source.community.update({
+          configuration: { recalculateCountersRecursively: true },
+        });
+        await source.group.addGroupUsers([user, source.author]);
+        // Counting even one original group would inflate the copied totals.
+        await source.group.update({ counter_posts: 73, counter_points: 81 });
+        await db.Group.create({
+          name: "Link",
+          community_id: source.community.id,
+          access: 0,
+          configuration: { actAsLinkToCommunityId: destination.community.id },
+        });
+      }
+      const root = await copyCommunityWithEverything(
+        a.community.id,
+        a.domain.id,
+        { deepCopyLinks: true },
+      );
+      const link = (await root.getGroups()).find(
+        (group) => group.configuration?.actAsLinkToCommunityId,
+      );
+      const linkedId = link?.configuration?.actAsLinkToCommunityId;
+      assert.ok(linkedId && linkedId !== b.community.id);
+      const linked = await db.Community.findByPk(linkedId, {
+        rejectOnEmpty: true,
+      });
+      for (const row of [root, linked]) {
+        assert.partialDeepStrictEqual(row.toJSON(), {
+          counter_posts: 2,
+          counter_points: 2,
+          counter_groups: 2,
+          counter_users: 3,
+        });
+      }
+      assert.equal((await a.group.reload()).counter_posts, 73);
+      assert.equal((await b.group.reload()).counter_points, 81);
+    },
+  );
   await checkContentCopy(fixture);
 }

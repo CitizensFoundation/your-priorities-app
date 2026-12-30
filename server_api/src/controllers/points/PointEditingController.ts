@@ -1,7 +1,7 @@
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
-import { completed } from "../../utils/callback.js";
+import { removePoint } from "../../services/engine/content/removeItem.js";
 import { loadPointWithAll } from "./details.js";
 import { addRevision, recordPointActivity } from "./revisions.js";
 import { sendPointOrError } from "./responses.js";
@@ -40,11 +40,8 @@ export class PointEditingController {
   static readonly remove: ApiHandler = async (req, res) => {
     if (!req.user) return res.sendStatus(401);
     try {
-      const point = await models.Point.findByPk(req.params.id, {
-        include: [{ model: models.Post, required: false }],
-      });
+      const point = await removePoint(req.params.id);
       if (!point) return res.sendStatus(404);
-      await point.update({ deleted: true });
       queue.add(
         "process-similarities",
         { type: "update-collection", pointId: point.id },
@@ -59,13 +56,6 @@ export class PointEditingController {
         },
         "critical",
       );
-      const post = point.Post;
-      if (post) {
-        await completed((done) =>
-          post.updateAllExternalCounters(req, "down", "counter_points", done),
-        );
-        await post.decrement("counter_points");
-      }
       res.sendStatus(200);
     } catch (error) {
       sendPointOrError(res, null, "delete", req.user, error);

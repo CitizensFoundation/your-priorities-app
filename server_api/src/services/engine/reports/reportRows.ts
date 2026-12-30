@@ -3,6 +3,10 @@ import models from "../../../models/index.cjs";
 import type { DbId } from "../../../models/methods.js";
 import { lastImageUrl } from "../../../models/imageAssociations.js";
 
+export type ReportGroup = Awaited<ReturnType<typeof reportGroup>>;
+export type ReportPost = Awaited<ReturnType<typeof reportRows>>[number];
+export type ReportPoint = NonNullable<ReportPost["Points"]>[number];
+
 export async function reportGroup(id: DbId) {
   return models.Group.findByPk(id, {
     attributes: [
@@ -29,7 +33,7 @@ export async function reportGroup(id: DbId) {
   });
 }
 
-export function imageUrl(image?: Image, index = 0) {
+export function imageUrl(image?: Pick<Image, "formats">, index = 0) {
   if (!image) return "";
   try {
     const url = lastImageUrl([image], index);
@@ -39,14 +43,17 @@ export function imageUrl(image?: Image, index = 0) {
   }
 }
 
-const media = (association: string) => ({
+const media = <K extends string>(association: K) => ({
   association,
-  attributes: ["id", "formats"],
+  attributes: ["id", "formats"] as const,
   through: { attributes: [] },
   required: false,
 });
-export async function reportRows(group: Group, includeRegistration = false) {
-  const userAttributes = ["id", "name", "email"];
+export async function reportRows(
+  group: Pick<Group, "id">,
+  includeRegistration = false,
+) {
+  const userAttributes = ["id", "name", "email"] as const;
   // Admin reports include unpublished statuses, but never soft-deleted posts.
   // Loading revisions separately avoids multiplying every image by every revision.
   return models.Post.unscoped().findAll({
@@ -124,11 +131,11 @@ function urls(media: { formats: string[] | null }[]) {
   return media.flatMap((item) => item.formats?.[0] || []);
 }
 
-export function pointMedia(point: Point) {
+export function pointMedia(point: ReportPoint) {
   return urls([...(point.PointVideos ?? []), ...(point.PointAudios ?? [])]);
 }
 
-export function postLinks(post: Post, hostname?: string) {
+export function postLinks(post: ReportPost, hostname?: string) {
   const images = [
     ...(post.PostHeaderImages ?? []),
     ...(post.PostUserImages ?? []),
@@ -146,7 +153,10 @@ export function postLinks(post: Post, hostname?: string) {
   };
 }
 
-export function postRatings(group: Group, post: Post) {
+export function postRatings(
+  group: Pick<Group, "configuration">,
+  post: Pick<Post, "public_data">,
+) {
   return (group.configuration?.customRatings ?? []).map(({ name }, index) => {
     const totals = post.public_data?.ratings?.[index];
     return {
@@ -157,6 +167,8 @@ export function postRatings(group: Group, post: Post) {
   });
 }
 
-export function latestText(point: Point) {
+export function latestText(
+  point: Pick<Point, "content"> & { PointRevisions?: { content: string }[] },
+) {
   return point.PointRevisions?.at(-1)?.content ?? point.content;
 }

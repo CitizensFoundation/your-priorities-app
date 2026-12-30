@@ -29,7 +29,7 @@ export async function saveIssue(
     const scope = {
       model: db.Community,
       where: { domain_id: domainId },
-      attributes: ["id"],
+      attributes: ["id"] as const,
       required: true,
     };
     const group = await db.Group.findByPk(groupId, {
@@ -96,7 +96,7 @@ export async function saveIssue(
       { post_id: post.id, user_id: userId, name, description },
       { transaction },
     );
-    if (image) await post.addPostHeaderImage(image, { transaction });
+    if (image) await post.addPostHeaderImage(image.id, { transaction });
     const communityId = group.Community.id;
     await group.increment("counter_posts", { transaction });
     await group.Community.increment("counter_posts", { transaction });

@@ -1,5 +1,5 @@
+import { clientFields, type LoginProvider } from "../httpTypes.js";
 import type { OAuthKeys } from "./documents.js";
-import type { LoginProvider } from "../httpTypes.js";
 import { attachImage, lastImageUrl } from "./imageAssociations.js";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
 import async from "async";
@@ -111,31 +111,6 @@ export default function defineDomain(
   Domain.ACCESS_PUBLIC = 0;
   Domain.ACCESS_CLOSED = 1;
   Domain.ACCESS_SECRET = 2;
-
-  Domain.defaultAttributesPublic = [
-    "id",
-    "name",
-    "domain_name",
-    "access",
-    "deleted",
-    "description",
-    "default_locale",
-    "message_to_users",
-    "message_for_new_idea",
-    "google_analytics_code",
-    "counter_communities",
-    "counter_users",
-    "counter_groups",
-    "counter_points",
-    "counter_posts",
-    "counter_organizations",
-    "only_admins_can_create_communities",
-    "theme_id",
-    "other_social_media_info",
-    "public_api_keys",
-    "info_texts",
-    "configuration",
-  ];
 
   Domain.getLoginProviders = (req, domainIn, callback) => {
     const providers: LoginProvider[] = [];
@@ -358,12 +333,12 @@ export default function defineDomain(
         const [domain, created] = await Domain.findOrCreate({
           where,
           defaults: {
+            ...where,
             access: Domain.ACCESS_PUBLIC,
             default_locale: "en",
             name: "New Domain",
             configuration: {},
-            user_agent: req.useragent?.source ?? "",
-            ip_address: req.clientIp ?? req.ip,
+            ...clientFields(req),
           },
         });
         if (created) {

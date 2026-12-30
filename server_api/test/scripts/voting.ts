@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { WorkerFixture } from "../workers/index.js";
 import { deletionFixture } from "../workers/deletion.js";
+import { overlap } from "../workers/overlap.js";
 import { analyseRatingsForCommunity } from "../../src/scripts/analyseRatingsForCommunity.js";
 import { analyseEndorsementsForCommunity } from "../../src/scripts/endorsementFraudDetection/analyseEndorsementsForCommunity.js";
 import { bulkDeleteDuplicateEndorsmentsFromUrl } from "../../src/scripts/endorsementFraudDetection/bulkDeleteDuplicateEndorsmentsFromUrl.js";
@@ -11,6 +12,148 @@ import { csvRow } from "../../src/utils/csv.js";
 
 export async function checkVotingCommands(fixture: WorkerFixture) {
   const { ctx, db, user } = fixture;
+  for (const waitingOn of ["vote", "group", "community"] as const) {
+    await ctx.test(
+      "duplicate cleanup revalidates the community while waiting on a " +
+        waitingOn,
+      async (t) => {
+        const { community, group, post, vote, client } = await deletionFixture(
+          fixture,
+          "vote-lock-" + waitingOn,
+        );
+        const other = await deletionFixture(fixture, "vote-other-" + waitingOn);
+        await db.Endorsement.create({
+          ...client,
+          user_id: user.id,
+          post_id: post.id,
+          value: -1,
+          status: "active",
+        });
+        await post.update({ counter_endorsements_down: 1 });
+        const id = String(community.id);
+        const input = await inputFile(
+          t,
+          await analyseEndorsementsForCommunity(db, [id]),
+        );
+        const incoming = waitingOn === "community";
+        const hook = "count-duplicate-deletions";
+        let writes = 0;
+        db.Endorsement.addHook("beforeBulkUpdate", hook, () => {
+          writes++;
+        });
+        try {
+          await overlap(
+            db,
+            (transaction) => {
+              if (waitingOn === "vote")
+                return db.Endorsement.findByPk(vote.id, {
+                  transaction,
+                  lock: transaction.LOCK.UPDATE,
+                });
+              if (waitingOn === "group")
+                return group.update(
+                  { community_id: other.community.id },
+                  { transaction },
+                );
+              return db.Community.findByPk(community.id, {
+                transaction,
+                lock: transaction.LOCK.NO_KEY_UPDATE,
+              });
+            },
+            async () => {
+              const cleanup = bulkDeleteDuplicateEndorsmentsFromUrl(db, [
+                id,
+                input,
+              ]);
+              if (incoming) assert.equal(await cleanup, 1);
+              else
+                await assert.rejects(
+                  cleanup,
+                  /outside selected community|changed community/,
+                );
+            },
+            async (transaction) => {
+              if (waitingOn === "vote") {
+                const { moveGroupToCommunity } =
+                  await import("../../src/scripts/moveGroupToCommunity.js");
+                await moveGroupToCommunity(db, [
+                  String(group.id),
+                  String(other.community.id),
+                ]);
+              }
+              if (incoming)
+                await other.group.update(
+                  { community_id: community.id },
+                  { transaction },
+                );
+            },
+          );
+        } finally {
+          db.Endorsement.removeHook("beforeBulkUpdate", hook);
+        }
+        assert.equal(writes, incoming ? 1 : 0);
+        assert.equal(
+          await db.Endorsement.count({ where: { post_id: post.id } }),
+          incoming ? 1 : 2,
+        );
+        if (incoming) {
+          assert.equal((await community.reload()).counter_posts, 2);
+          assert.equal(community.counter_points, 2);
+        } else {
+          assert.equal((await group.reload()).community_id, other.community.id);
+          assert.equal((await post.reload()).counter_endorsements_up, 1);
+          assert.equal(post.counter_endorsements_down, 1);
+        }
+      },
+    );
+  }
+  await ctx.test(
+    "duplicate cleanup waits on the post before the vote and rejects a stale report",
+    async (t) => {
+      const { community, post, vote, client } = await deletionFixture(
+        fixture,
+        "cleanup-locks",
+      );
+      await db.Endorsement.create({
+        ...client,
+        user_id: user.id,
+        post_id: post.id,
+        value: -1,
+        status: "active",
+      });
+      await post.update({ counter_endorsements_down: 1 });
+      const id = String(community.id);
+      const report = await analyseEndorsementsForCommunity(db, [id]);
+      const input = await inputFile(t, report);
+      await overlap(
+        db,
+        (transaction) =>
+          db.Post.findByPk(post.id, {
+            transaction,
+            lock: transaction.LOCK.UPDATE,
+          }),
+        () =>
+          assert.rejects(
+            bulkDeleteDuplicateEndorsmentsFromUrl(db, [
+              id,
+              input,
+              "--allow-singles",
+            ]),
+            /mismatched/,
+          ),
+        async (transaction) => {
+          await db.sequelize.query("SET LOCAL lock_timeout = '750ms'", {
+            transaction,
+          });
+          await vote.update({ value: 2 }, { transaction });
+        },
+      );
+      assert.equal((await vote.reload()).value, 2);
+      assert.equal(vote.deleted, false);
+      assert.equal((await post.reload()).counter_endorsements_up, 1);
+      assert.equal(post.counter_endorsements_down, 1);
+    },
+  );
   await ctx.test(
     "duplicate-vote CSV matches stored votes and community, deduplicates sections, and never removes the previous survivor",
     async (t) => {

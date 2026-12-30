@@ -1,8 +1,10 @@
+import { scopes } from "./scopes.js";
+import { completed } from "../utils/callback.js";
+import { clientFields } from "../httpTypes.js";
 import type { BackendSequelize, ColumnTypes } from "./types.js";
-import { Op } from "sequelize";
 
 import { loadAuthorOrganizations } from "./organizationUsers.js";
-import { attachVideos, loadVideos } from "./contentVideos.js";
+import { attachVideos, loadVideos, setVideos } from "./contentVideos.js";
 import { recordReport, setupModerationData } from "./reports.js";
 import { attachImage, lastImageUrl } from "./imageAssociations.js";
 import { pointMetadata } from "./pointWriting.js";
@@ -141,66 +143,7 @@ export default function definePost(
         },
       ],
 
-      scopes: {
-        open: {
-          where: {
-            official_status: 0,
-            deleted: false,
-            status: "published",
-          },
-        },
-        not_open: {
-          where: {
-            official_status: {
-              [Op.in]: [-2, -1, 1, 2],
-            },
-            deleted: false,
-            status: "published",
-          },
-        },
-        finished: {
-          where: {
-            official_status: {
-              [Op.in]: [-2, -1, 2],
-            },
-            deleted: false,
-            status: "published",
-          },
-        },
-        successful: {
-          where: {
-            official_status: 2,
-            deleted: false,
-            status: "published",
-          },
-        },
-        compromised: {
-          where: {
-            official_status: -991,
-            deleted: false,
-            status: "published",
-          },
-        },
-        failed: {
-          where: {
-            official_status: {
-              [Op.in]: [-2],
-            },
-            deleted: false,
-            status: "published",
-          },
-        },
-        in_progress: {
-          where: {
-            official_status: {
-              [Op.in]: [-1, 1],
-            },
-            deleted: false,
-            status: "published",
-          },
-        },
-      },
-
+      scopes: scopes.Post,
       underscored: true,
 
       timestamps: true,
@@ -210,26 +153,6 @@ export default function definePost(
       tableName: "posts",
     },
   );
-
-  Post.defaultAttributesPublic = [
-    "id",
-    "content_type",
-    "name",
-    "description",
-    "status",
-    "deleted",
-    "status_changed_at",
-    "official_status_changed_at",
-    "counter_endorsements_up",
-    "counter_endorsements_down",
-    "counter_points",
-    "public_data",
-    "position",
-    "location",
-    "cover_media_type",
-    "legacy_post_id",
-    "language",
-  ];
 
   Post.associate = (models) => {
     Post.hasMany(models.Point);
@@ -345,7 +268,6 @@ export default function definePost(
         include: [
           {
             model: sequelize.models.Category,
-            attributes: { exclude: ["ip_address", "user_agent"] },
             required: false,
             include: [
               {
@@ -353,19 +275,9 @@ export default function definePost(
                 required: false,
                 as: "CategoryIconImages",
                 attributes: ["id", "formats"],
-                order: [
-                  [
-                    { model: sequelize.models.Image, as: "CategoryIconImages" },
-                    "updated_at",
-                    "asc",
-                  ],
-                ],
+                order: [["updated_at", "asc"]],
               },
             ],
-          },
-          {
-            model: sequelize.models.PostRevision,
-            required: false,
           },
           {
             model: sequelize.models.Point,
@@ -423,8 +335,16 @@ export default function definePost(
     direction,
     column,
     done,
+    transaction,
   ) {
-    this.updateAllExternalCountersBy(req, direction, column, 1, done);
+    this.updateAllExternalCountersBy(
+      req,
+      direction,
+      column,
+      1,
+      done,
+      transaction,
+    );
   };
   Post.prototype.updateAllExternalCountersBy = async function (
     req,
@@ -432,20 +352,33 @@ export default function definePost(
     column,
     amount,
     done,
+    transaction,
   ) {
     if (!amount || amount <= 0) return done();
     try {
-      const group = await sequelize.models.Group.findByPk(
-        this.group_id ?? undefined,
-      );
+      // Wait for any transfer before reading the group's community.
+      const group = await sequelize.models.Group.findByPk(this.group_id, {
+        transaction,
+        lock: transaction?.LOCK.NO_KEY_UPDATE,
+      });
       if (!group) return done(new Error("Post group not found"));
-      if (direction === "up") await group.increment(column, { by: amount });
+      if (direction === "up")
+        await group.increment(column, { by: amount, transaction });
       else {
         const current = group[column] ?? 0;
         if (current > 0)
-          await group.decrement(column, { by: Math.min(current, amount) });
+          await group.decrement(column, {
+            by: Math.min(current, amount),
+            transaction,
+          });
       }
-      group.updateAllExternalCounters(req, direction, column, done);
+      group.updateAllExternalCounters(
+        req,
+        direction,
+        column,
+        done,
+        transaction,
+      );
     } catch (error) {
       done(error);
     }
@@ -465,52 +398,73 @@ export default function definePost(
     this.setupHeaderImage(body, done);
   };
 
-  Post.prototype.setupAfterSave = async function (req, _res, done) {
+  Post.prototype.setupAfterSave = async function (
+    req,
+    _res,
+    done,
+    transaction,
+  ) {
     if (!req.user) return done(new Error("Post requires an author"));
     try {
-      await sequelize.models.PostRevision.create({
-        name: this.name,
-        description: this.description,
-        user_id: req.user.id,
-        post_id: this.id,
-      });
-      if (req.body.pointFor) {
-        const point = await sequelize.models.Point.create({
-          group_id: this.group_id,
+      await sequelize.models.PostRevision.create(
+        {
+          name: this.name,
+          description: this.description,
+          user_id: req.user.id,
           post_id: this.id,
-          content: req.body.pointFor,
-          value: 1,
-          user_id: req.user.id,
-          status: this.status,
-          user_agent: req.useragent?.source,
-          ip_address: req.clientIp,
-          data: pointMetadata(req.body),
-        });
-        await sequelize.models.PointRevision.create({
-          point_id: point.id,
-          content: point.content,
-          value: point.value,
-          user_id: req.user.id,
-          status: this.status,
-          user_agent: point.user_agent,
-          ip_address: point.ip_address,
-        });
-        queue.add(
-          "process-moderation",
-          { type: "estimate-point-toxicity", pointId: point.id },
-          "high",
+        },
+        { transaction },
+      );
+      if (req.body.pointFor) {
+        const point = await sequelize.models.Point.create(
+          {
+            group_id: this.group_id,
+            post_id: this.id,
+            content: req.body.pointFor,
+            value: 1,
+            user_id: req.user.id,
+            status: this.status,
+            ...clientFields(req),
+            data: pointMetadata(req.body),
+          },
+          { transaction },
         );
-        queue.add(
-          "process-similarities",
-          { type: "update-collection", pointId: point.id },
-          "low",
+        await sequelize.models.PointRevision.create(
+          {
+            point_id: point.id,
+            content: point.content,
+            value: point.value,
+            user_id: req.user.id,
+            status: this.status,
+            user_agent: point.user_agent,
+            ip_address: point.ip_address,
+          },
+          { transaction },
         );
-        await new Promise<void>((resolve, reject) =>
-          this.updateAllExternalCounters(req, "up", "counter_points", (err) =>
-            err ? reject(err) : resolve(),
+        await this.increment("counter_points", { transaction });
+        await completed((next) =>
+          this.updateAllExternalCounters(
+            req,
+            "up",
+            "counter_points",
+            next,
+            transaction,
           ),
         );
-        await this.increment("counter_points");
+        const schedule = () => {
+          queue.add(
+            "process-moderation",
+            { type: "estimate-point-toxicity", pointId: point.id },
+            "high",
+          );
+          queue.add(
+            "process-similarities",
+            { type: "update-collection", pointId: point.id },
+            "low",
+          );
+        };
+        if (transaction) transaction.afterCommit(schedule);
+        else schedule();
       }
     } catch (error) {
       return done(error);
@@ -522,16 +476,8 @@ export default function definePost(
 
   Post.setOrganizationUsersForPosts = (records, done) =>
     loadAuthorOrganizations(sequelize.models, records, done);
-  Post.setVideosForPosts = (records, done) => {
-    Post.getVideosForPosts(
-      records.map((record) => record.id),
-      (error, videos) => {
-        if (error) return done(error);
-        if (videos) attachVideos("PostVideos", records, videos);
-        done();
-      },
-    );
-  };
+  Post.setVideosForPosts = (records, done) =>
+    setVideos(sequelize.models, "PostVideos", records, done);
   Post.getVideosForPosts = (ids, done) =>
     loadVideos(sequelize.models, "PostVideos", ids, done);
   Post.addVideosToAllActivityPosts = (activities, videos) =>

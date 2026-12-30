@@ -1,12 +1,7 @@
 // createAgentProductsAndPlans.ts
 
 import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
-import { YpAgentProduct } from "../agentProduct.js";
-import { YpSubscriptionPlan } from "../subscriptionPlan.js";
-import { YpSubscriptionUser } from "../subscriptionUser.js";
-import { Group } from "@policysynth/agents/dbModels/ypGroup.js";
-import { YpSubscription } from "../subscription.js";
-import { YpAgentProductBundle } from "../agentProductBundle.js";
+import { YpAgentProduct, YpSubscriptionPlan, YpSubscriptionUser, YpSubscription, YpAgentProductBundle } from "../registry.js";
 import log from "../../../utils/loggerTs.js";
 
 async function createAgentProductsAndPlans() {
@@ -40,7 +35,7 @@ async function createAgentProductsAndPlans() {
       configuration: {
         imageUrl: "https://assets.evoly.ai/dl/7a651ab3d224f105ab5c543b89634b90--retina-1.png",
       },
-    } as YpAgentProductBundleAttributes;
+    };
 
     const competitionAgentWorkflow: YpAgentRunWorkflowConfiguration = {
       currentStepIndex: 0,
@@ -167,19 +162,20 @@ async function createAgentProductsAndPlans() {
         configuration: {
           workflow: competitionAgentWorkflow,
           templateWorkflowCommunityId: 63,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {
           currentStatus: "active",
         },
         subscriptionPlan: {
           name: "Competitor Agent Free Trial",
           description: "Free trial for the Competitor Agent.",
-          agent_product_id: 1,
           configuration: {
-            type: "free" as YpSubscriptionPlanType,
+            type: "free",
             amount: 0.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 1,
             boosters: [
               {
@@ -249,17 +245,18 @@ async function createAgentProductsAndPlans() {
               },
             ],
             imageUrl: "https://assets.evoly.ai/dl/754a1e727d768b1107826c1deb67b6ac--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
       {
         name: "Competitor Agent",
         description: "Analyzes competitor strategies and market positions.",
-        groupId: 11,
         configuration: {
           workflow: competitionAgentWorkflow,
           templateWorkflowCommunityId: 63,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {
           currentStatus: "active",
         },
@@ -267,10 +264,10 @@ async function createAgentProductsAndPlans() {
           name: "Competitor Agent Plan",
           description: "Competitor Agent Plan",
           configuration: {
-            type: "paid" as YpSubscriptionPlanType,
+            type: "paid",
             amount: 150.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 1,
             boosters: [
               {
@@ -319,119 +316,122 @@ async function createAgentProductsAndPlans() {
             structuredAnswersOverride: [],
             requiredStructuredQuestions: [],
             imageUrl: "https://assets.evoly.ai/dl/754a1e727d768b1107826c1deb67b6ac--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
       {
         name: "Lead Generation Agent",
         description: "Generates leads and potential client contacts.",
-        groupId: 2,
         configuration: {
-          workflow: {},
+          workflow: { steps: [], currentStepIndex: 0 },
           templateWorkflowCommunityId: 12,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {},
         subscriptionPlan: {
           name: "Lead Generation Agent Plan",
           description: "Monthly plan for the Lead Generation Agent.",
           configuration: {
-            type: "paid" as YpSubscriptionPlanType,
+            type: "paid",
             amount: 150.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 2,
             boosters: [],
             structuredAnswersOverride: [],
             requiredStructuredQuestions: [],
             imageUrl: "https://assets.evoly.ai/dl/f86bf2c221801b4c56d71b098c36ef54--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
       {
         name: "Production Innovation Agent",
         description: "Produces innovative ideas for production processes.",
-        groupId: 33812,
         configuration: {
-          workflow: {},
+          workflow: { steps: [], currentStepIndex: 0 },
           templateWorkflowCommunityId: 13,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {},
         subscriptionPlan: {
           name: "Production Innovation Agent Plan",
           description: "Monthly plan for the Production Innovation Agent.",
           configuration: {
-            type: "paid" as YpSubscriptionPlanType,
+            type: "paid",
             amount: 150.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 2,
             boosters: [],
             structuredAnswersOverride: [],
             requiredStructuredQuestions: [],
             imageUrl: "https://assets.evoly.ai/dl/1d91f5bfb69446f57c678a4a3e873d35--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
       {
         name: "Marketing Ops Agent",
         description: "Optimizes marketing operations and campaign strategies.",
-        groupId: 33813,
         configuration: {
-          workflow: {},
+          workflow: { steps: [], currentStepIndex: 0 },
           templateWorkflowCommunityId: 14,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {},
         subscriptionPlan: {
           name: "Marketing Ops Agent Plan",
           description: "Monthly plan for the Marketing Ops Agent.",
           configuration: {
-            type: "paid" as YpSubscriptionPlanType,
+            type: "paid",
             amount: 350.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 4,
             boosters: [],
             structuredAnswersOverride: [],
             requiredStructuredQuestions: [],
             imageUrl: "https://assets.evoly.ai/dl/6f8757bfb637206ddae009597aa4ab6d--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
       {
         name: "Funding Agent",
         description:
           "Identifies and analyzes funding opportunities and investment strategies.",
-        groupId: 33814,
         configuration: {
           workflow: fundingAgentWorkflow,
           templateWorkflowCommunityId: 10175,
-        } as YpAgentProductConfiguration,
+          structuredAnswersOverride: [],
+          requiredStructuredQuestions: [],
+        },
         status: {},
         subscriptionPlan: {
           name: "Funding Agent Plan",
           description: "Monthly plan for the Funding Agent.",
           configuration: {
-            type: "paid" as YpSubscriptionPlanType,
+            type: "paid",
             amount: 150.0,
             currency: "USD",
-            billing_cycle: "monthly" as YpSubscriptionBillingCycle,
+            billing_cycle: "monthly",
             max_runs_per_cycle: 2,
             booster_runs_available: 4,
             boosters: [],
             structuredAnswersOverride: [],
             requiredStructuredQuestions: [],
             imageUrl: "https://assets.evoly.ai/dl/f80b64c1ab385e6f3ec0d3f552f38801--retina-1.png",
-          } as YpSubscriptionPlanConfiguration,
-        } as YpSubscriptionPlanAttributes,
+          },
+        },
       },
-    ];
+    ] satisfies Array<Pick<YpAgentProduct,"name"|"description"|"configuration"|"status"> & {subscriptionPlan:Pick<YpSubscriptionPlan,"name"|"description"|"configuration">}>;
 
     // Create agentBundle
     const createdAgentBundle = await YpAgentProductBundle.create({
       name: agentBundle.name,
       description: agentBundle.description,
       configuration: agentBundle.configuration,
-      status: {},
     }, { transaction });
 
     // Create Agent Products and their Subscription Plans
@@ -443,11 +443,9 @@ async function createAgentProductsAndPlans() {
         name: agentData.name,
         description: agentData.description,
         configuration: agentData.configuration,
-        agent_bundle_id: createdAgentBundle.id,
         status: agentData.status,
-        runs_used: 0,
-        extra_runs_purchased: 0,
       }, { transaction });
+      await agentProduct.addAgentBundle(createdAgentBundle.id, {transaction});
 
       log.info(
         `Created Agent Product: ${agentData.name} (ID: ${agentProduct.id})`
@@ -460,7 +458,7 @@ async function createAgentProductsAndPlans() {
         name: planData.name,
         description: planData.description,
         configuration: planData.configuration,
-      } as Omit<YpSubscriptionPlanAttributes, 'id' | 'uuid' | 'created_at' | 'updated_at'>,
+      },
       { transaction });
 
       // Create a subscription for the free trial plan
@@ -480,7 +478,7 @@ async function createAgentProductsAndPlans() {
           configuration: {
             runs_remaining: planData.configuration.max_runs_per_cycle,
           },
-        } as Omit<YpSubscriptionAttributes, 'id' | 'uuid' | 'created_at' | 'updated_at'>,
+        },
         { transaction });
 
         log.info(`Created Free Trial Subscription (ID: ${subscription.id})`);

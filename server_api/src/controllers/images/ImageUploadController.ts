@@ -1,7 +1,7 @@
+import { clientFields, type ApiHandler } from "../../httpTypes.js";
 import { randomBytes } from "node:crypto";
 import multer from "multer";
 import models from "../../models/index.cjs";
-import type { ApiHandler } from "../../httpTypes.js";
 import log from "../../utils/loggerTs.js";
 import { createS3ClientForBucket } from "../../utils/awsS3Client.js";
 import s3Storage from "../../utils/multerSharpS3Compat.js";
@@ -67,11 +67,9 @@ export class ImageUploadController {
     try {
       await completed((done) => upload.single("file")(req, res, done));
     } catch (error) {
-      return res
-        .status(400)
-        .json({
-          error: error instanceof Error ? error.message : "Invalid image",
-        });
+      return res.status(400).json({
+        error: error instanceof Error ? error.message : "Invalid image",
+      });
     }
     const file = req.file;
     if (!file) return res.status(400).json({ error: "Missing image" });
@@ -84,8 +82,7 @@ export class ImageUploadController {
         s3_bucket_name: process.env.S3_BUCKET,
         original_filename: file.originalname,
         formats,
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
+        ...clientFields(req),
       });
       res.send(image);
     } catch (error) {

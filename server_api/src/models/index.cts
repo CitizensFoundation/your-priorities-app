@@ -1,4 +1,5 @@
 import { Sequelize } from "sequelize";
+import { ensureBulkDispatchTable, migrateColumns } from "../migration.js";
 import log from "../utils/loggerTs.js";
 import { registerModels } from "./registry.js";
 import type { Database } from "./types.js";
@@ -187,6 +188,12 @@ const compoundIndexCommands = [
 ];
 
 const db: Database = { ...registerModels(sequelize), sequelize, Sequelize };
+
+sequelize.beforeBulkSync(async ({ force }) => {
+  if (force) return;
+  await migrateColumns(sequelize, "beforeSync");
+  await ensureBulkDispatchTable(sequelize);
+});
 
 // Sync & index creation
 if (process.env.FORCE_DB_SYNC || process.env.NODE_ENV === "development") {

@@ -1,10 +1,62 @@
-import type { BackendSequelize, ColumnTypes } from "../../models/types.js";
+import type { Transaction } from "sequelize";
+import type { ActivityOptions } from "./activityTypes.js";
+import type { DbId } from "../../models/methods.js";
+import type {
+  BackendSequelize,
+  ColumnTypes,
+  ModelRegistry,
+} from "../../models/types.js";
 import { loadAuthorOrganizations } from "../../models/organizationUsers.js";
 
 import log from "../../utils/loggerTs.js";
 import queue from "../workers/queue.cjs";
 
 import { commonIndexForActivitiesAndNewsFeeds } from "../engine/news_feeds/activity_and_item_index_definitions.js";
+
+// Manual announcements and delayed jobs persist the same activity shape.
+export function insertActivity(
+  models: Pick<ModelRegistry, "AcActivity">,
+  options: ActivityOptions,
+  transaction?: Transaction,
+) {
+  const id = (value?: DbId | null) => (value == null ? null : Number(value));
+  const actor = { ...options.actor };
+  const object = { ...options.object };
+  if (options.userId) actor.userId = options.userId;
+  for (const key of [
+    "domainId",
+    "communityId",
+    "groupId",
+    "postId",
+    "pointId",
+    "endorsementId",
+    "pointQualityId",
+    "ratingId",
+  ] as const) {
+    if (options[key]) object[key] = options[key];
+  }
+  return models.AcActivity.create(
+    {
+      type: options.type,
+      status: "active",
+      sub_type: options.subType,
+      actor,
+      object,
+      context: options.context ?? {},
+      user_id: id(options.userId),
+      domain_id: id(options.domainId),
+      community_id: id(options.communityId),
+      group_id: id(options.groupId),
+      post_id: id(options.postId),
+      point_id: id(options.pointId),
+      post_status_change_id: id(options.postStatusChangeId),
+      access: Number.isFinite(Number(options.access))
+        ? Number(options.access)
+        : models.AcActivity.ACCESS_PRIVATE,
+    },
+    { transaction },
+  );
+}
 
 export default function defineAcActivity(
   sequelize: BackendSequelize,

@@ -1,22 +1,33 @@
+import {
+  clientFields,
+  type ApiHandler,
+  type YpRequest,
+} from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import queue from "../../services/workers/queue.cjs";
-import type { ApiHandler, YpRequest } from "../../httpTypes.js";
 import type { Response } from "express";
 import type { Point } from "../../models/instances.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
 import { hasSpeechToTextSupport } from "../../utils/speechToTextSupport.js";
 import { completed } from "../../utils/callback.js";
+import log from "../../utils/loggerTs.js";
+import { positiveDbId } from "../../utils/is_valid_db_id.js";
 import {
   getBrowserLanguageFromRequest,
   getTranscriptAppLanguage,
   queueVideoTranscript,
 } from "./transcription.js";
+import { voteValue } from "../shared/votes.js";
 import { loadPointWithAll } from "./details.js";
 import { addRevision, recordPointActivity } from "./revisions.js";
 import { sendPointOrError } from "./responses.js";
 
-async function attachVideo(req: YpRequest, res: Response, point: Point) {
-  const { videoId } = req.body;
+async function attachVideo(
+  req: YpRequest,
+  res: Response,
+  point: Point,
+  videoId?: number | string,
+) {
   if (!videoId) return;
   await completed((done) =>
     models.Video.completeUploadAndAddToPoint(
@@ -26,12 +37,17 @@ async function attachVideo(req: YpRequest, res: Response, point: Point) {
       done,
     ),
   );
+  if (req.body.isZiggeo || !hasSpeechToTextSupport()) return;
   const video = await models.Video.findByPk(videoId, { rejectOnEmpty: true });
   await queueVideoTranscript(video, req, point);
 }
 
-async function attachAudio(req: YpRequest, res: Response, point: Point) {
-  const { audioId } = req.body;
+async function attachAudio(
+  req: YpRequest,
+  res: Response,
+  point: Point,
+  audioId?: number,
+) {
   if (!audioId) return;
   await completed((done) =>
     models.Audio.completeUploadAndAddToPoint(
@@ -60,22 +76,31 @@ export class PointCreationController {
     if (!req.user) return res.sendStatus(401);
     try {
       const body = req.body;
-      const groupId = Number(req.params.groupId);
-      const post = await models.Post.findOne({
-        where: { id: body.postId, group_id: groupId },
-        attributes: ["id", "counter_points", "group_id"],
-      });
-      if (!post) return res.sendStatus(404);
+      const groupId = positiveDbId(req.params.groupId);
+      const postId = positiveDbId(body.postId);
+      const value = voteValue(body.value);
+      const audioId = positiveDbId(body.audioId);
+      // A Ziggeo token is an external reference, never a local video primary key.
+      const videoId =
+        body.isZiggeo && typeof body.videoId === "string"
+          ? body.videoId
+          : positiveDbId(body.videoId);
+      if (
+        !groupId ||
+        !postId ||
+        (value !== 1 && value !== -1) ||
+        (body.videoId && !videoId) ||
+        (body.audioId && !audioId)
+      )
+        return res.sendStatus(400);
       const point = models.Point.build({
         group_id: groupId,
-        post_id: post.id,
         content: body.content || "",
-        value: body.value,
+        value,
         user_id: req.user.id,
         status: "published",
         language: getTranscriptAppLanguage(req),
-        user_agent: req.useragent?.source,
-        ip_address: req.clientIp,
+        ...clientFields(req),
         data: {
           ...getFingerprintDataFromBody(body, "point"),
           originalQueryString: body.originalQueryString,
@@ -86,21 +111,40 @@ export class PointCreationController {
           screen_width: body.screen_width,
         },
       });
-      await models.sequelize.transaction(async (transaction) => {
+      const post = await models.sequelize.transaction(async (transaction) => {
+        // A move locks this same row before selecting replies. PostgreSQL
+        // rechecks group_id if we waited for the move to commit.
+        const post = await models.Post.findOne({
+          where: { id: postId, group_id: groupId },
+          attributes: ["id", "counter_points", "group_id"],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        if (!post) return null;
+        point.post_id = post.id;
         await point.save({ transaction });
         await addRevision(req, point, point.content, transaction);
         await post.increment("counter_points", { transaction });
+        // A waiting move must see the reply and its counter changes together.
+        await completed((done) =>
+          post.updateAllExternalCounters(
+            req,
+            "up",
+            "counter_points",
+            done,
+            transaction,
+          ),
+        );
+        return post;
       });
+      if (!post) return res.sendStatus(404);
       await Promise.all([
         recordPointActivity(req, point, "activity.point.new"),
         completed((done) =>
           models.Group.addUserToGroupIfNeeded(groupId, req, done),
         ),
-        completed((done) =>
-          post.updateAllExternalCounters(req, "up", "counter_points", done),
-        ),
-        attachVideo(req, res, point),
-        attachAudio(req, res, point),
+        attachVideo(req, res, point, videoId),
+        attachAudio(req, res, point, audioId),
       ]);
       if (point.content) {
         queue.add(
@@ -120,11 +164,21 @@ export class PointCreationController {
         "medium",
       );
       const loaded = await loadPointWithAll(point.id);
-      if (hasSpeechToTextSupport() && (body.videoId || body.audioId))
+      const localVideo = videoId && !body.isZiggeo;
+      if (hasSpeechToTextSupport() && (localVideo || audioId))
         Object.assign(loaded.dataValues, {
-          checkTranscriptFor: body.videoId ? "video" : "audio",
+          checkTranscriptFor: localVideo ? "video" : "audio",
         });
-      await req.redisClient.setEx("newUserPoint_" + req.user.id, 30, "{}");
+      // The point has committed. A missing cache bypass can delay its
+      // appearance in the list, but the client must not retry the insert.
+      try {
+        await req.redisClient.setEx("newUserPoint_" + req.user.id, 30, "{}");
+      } catch (error) {
+        log.warn("Could not bypass the point list cache", {
+          pointId: point.id,
+          error,
+        });
+      }
       res.send(loaded);
     } catch (error) {
       if (!res.headersSent)

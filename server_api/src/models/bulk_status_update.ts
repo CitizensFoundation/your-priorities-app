@@ -1,8 +1,12 @@
-import type { BackendSequelize, ColumnTypes } from "./types.js";
+import { scopes } from "./scopes.js";
+import type { Transaction } from "sequelize";
+import type { BackendSequelize, ColumnTypes, Database } from "./types.js";
 import type { Post } from "./instances.js";
 import type { BulkConfig, BulkPost } from "./documents.js";
 
-export function statusEntry(post: Post): BulkPost {
+export function statusEntry(
+  post: Pick<Post, "id" | "name" | "location" | "official_status">,
+): BulkPost {
   return {
     id: post.id,
     name: post.name,
@@ -13,6 +17,45 @@ export function statusEntry(post: Post): BulkPost {
     uniqueStatusMessage: null,
     moveToGroupId: null,
   };
+}
+
+/** Read after locking the update row. A pending dispatch means the plan
+ * has committed even though Redis has not accepted every activity yet. */
+export async function hasPendingBulkDispatches(
+  db: Pick<Database, "BulkStatusDispatch">,
+  id: number,
+  transaction: Transaction,
+) {
+  return !!(await db.BulkStatusDispatch.findOne({
+    where: { bulk_status_update_id: id },
+    attributes: ["activity_id"],
+    transaction,
+  }));
+}
+
+// Only the worker writes dispatch state. Keep it separate from the public,
+// administrator-editable update configuration.
+export function defineBulkStatusDispatch(
+  sequelize: BackendSequelize,
+  DataTypes: ColumnTypes,
+) {
+  return sequelize.define(
+    "BulkStatusDispatch",
+    {
+      bulk_status_update_id: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        primaryKey: true,
+      },
+      activity_id: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        primaryKey: true,
+      },
+      lease_until: DataTypes.DATE,
+    },
+    { tableName: "bulk_status_dispatches", timestamps: false },
+  );
 }
 
 export default function defineBulkStatusUpdate(
@@ -38,7 +81,7 @@ export default function defineBulkStatusUpdate(
           deleted: false,
         },
       },
-
+      scopes: scopes.BulkStatusUpdate,
       timestamps: true,
       createdAt: "created_at",
       updatedAt: "updated_at",

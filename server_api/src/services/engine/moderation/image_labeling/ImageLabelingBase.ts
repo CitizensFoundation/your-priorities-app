@@ -1,9 +1,11 @@
 import shuffle from "lodash/shuffle.js";
-import type { Image, Video } from "../../../../models/instances.js";
 import { completed } from "../../../../utils/callback.js";
 import type { ModerationJob } from "../../../workers/jobTypes.js";
 import { reviewTarget, type ReviewTarget } from "./targets.js";
 import { verdict, annotateUrl, withVision, type Annotate } from "./vision.js";
+
+type Video = ReviewTarget["videos"][number];
+type Image = ReviewTarget["images"][number];
 
 function imageUrl(image: Image) {
   try {

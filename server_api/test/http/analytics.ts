@@ -230,13 +230,13 @@ export async function checkAnalytics({
         userAutoTranslate: true,
       });
 
+      const { importCollection } =
+        await import("../../src/services/engine/analytics/manager.js");
+      const { importAll } =
+        await import("../../src/services/engine/analytics/importer.js");
       await t.test(
         "analytics importer includes linked media and metadata for all five record types",
         async () => {
-          const { importCollection } =
-            await import("../../src/services/engine/analytics/manager.js");
-          const { importAll } =
-            await import("../../src/services/engine/analytics/importer.js");
           const video = await db.Video.create({
             ...client,
             formats: ["https://test.invalid/video.mp4"],
@@ -284,6 +284,104 @@ export async function checkAnalytics({
               .slice(start)
               .every((row) => row.url.pathname.startsWith("/posts/test/")),
           );
+        },
+      );
+      async function importedPosts() {
+        const start = calls.length;
+        await importAll(true);
+        return new Map(
+          calls
+            .slice(start)
+            .map(
+              ({ url, body }) =>
+                [
+                  Number(url.pathname.split("/").at(-1)),
+                  JSON.parse(body) as Record<string, unknown>,
+                ] as const,
+            ),
+        );
+      }
+      await t.test(
+        "analytics descriptions fall back only to published, non-deleted replies",
+        async () => {
+          const [blocked, removed, visible] = await db.Post.bulkCreate(
+            ["Blocked", "Removed", "Visible"].map((name) => ({
+              ...postData,
+              name,
+              description: "",
+            })),
+          );
+          const reply = {
+            ...client,
+            group_id: group.id,
+            status: "published",
+            value: 1,
+          };
+          await db.Point.bulkCreate([
+            {
+              ...reply,
+              post_id: blocked.id,
+              status: "blocked",
+              content: "Private reply",
+            },
+            {
+              ...reply,
+              post_id: removed.id,
+              deleted: true,
+              content: "Deleted reply",
+            },
+            {
+              ...reply,
+              post_id: visible.id,
+              status: "blocked",
+              content: "Unpublished",
+            },
+            { ...reply, post_id: visible.id, content: "Public reply" },
+          ]);
+          const rows = await importedPosts();
+          assert.deepEqual(
+            [blocked, removed, visible].map(
+              (post) => rows.get(post.id)?.description,
+            ),
+            ["", "", "Public reply"],
+          );
+          await importCollection("posts", blocked.id);
+          assert.equal(JSON.parse(calls.at(-1)!.body).description, "");
+        },
+      );
+      await t.test(
+        "analytics excludes posts of deleted groups and communities while cleanup is pending",
+        async () => {
+          const parent = await db.Community.create({
+            ...client,
+            name: "Removed",
+            hostname: "removed-stats",
+            access: db.Community.ACCESS_PUBLIC,
+            domain_id: domain.id,
+          });
+          const [removed, child] = await db.Group.bulkCreate(
+            [community.id, parent.id].map((community_id) => ({
+              name: "Hidden",
+              user_id: user.id,
+              community_id,
+              access: db.Group.ACCESS_PUBLIC,
+            })),
+          );
+          const [first, second, tombstone] = await db.Post.bulkCreate([
+            { ...postData, group_id: removed.id, name: "Group deleted" },
+            { ...postData, group_id: child.id, name: "Community deleted" },
+            { ...postData, name: "Post deleted", deleted: true },
+          ]);
+          await removed.update({ deleted: true });
+          await parent.update({ deleted: true });
+          const rows = await importedPosts();
+          assert.equal(rows.get(tombstone.id)?.status, "deleted");
+          assert.equal(rows.has(first.id), false);
+          assert.equal(rows.has(second.id), false);
+          const start = calls.length;
+          for (const post of [first, second])
+            await importCollection("posts", post.id);
+          assert.equal(calls.length, start);
         },
       );
     },

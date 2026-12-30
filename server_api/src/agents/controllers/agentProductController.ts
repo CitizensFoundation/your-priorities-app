@@ -1,15 +1,18 @@
-// AgentProductController.ts
-
-import express from 'express';
-import { AgentProductManager } from '../managers/agentProductManager.js';
-import auth from '../../authorization.cjs';
+import express from "express";
+import { AgentProductManager } from "../managers/agentProductManager.js";
+import auth from "../../authorization.cjs";
 import log from "../../utils/loggerTs.js";
 
 import { requireUser, type YpRequest } from "../../httpTypes.js";
 
+function fail(res: express.Response, context: string, error: unknown) {
+  log.error(context, error);
+  const message = error instanceof Error ? error.message : String(error);
+  res.status(500).json({ error: context + ": " + message });
+}
 
 export class AgentProductController {
-  public path = '/api/agent-products';
+  public path = "/api/agent-products";
   public router = express.Router();
   private agentProductManager: AgentProductManager;
 
@@ -19,36 +22,40 @@ export class AgentProductController {
   }
 
   public initializeRoutes() {
-    this.router.get('/', auth.can('view agent products'), this.getAgentProducts);
     this.router.get(
-      '/:agentProductId',
-      auth.can('view agent products'),
+      "/",
+      auth.can("view agent products"),
+      this.getAgentProducts
+    );
+    this.router.get(
+      "/:agentProductId",
+      auth.can("view agent products"),
       this.getAgentProduct
     );
     this.router.post(
-      '/',
-      auth.can('create agent products'),
+      "/",
+      auth.can("create agent products"),
       this.createAgentProduct
     );
     this.router.put(
-      '/:agentProductId',
-      auth.can('edit agent products'),
+      "/:agentProductId",
+      auth.can("edit agent products"),
       this.updateAgentProduct
     );
     this.router.delete(
-      '/:agentProductId',
-      auth.can('delete agent products'),
+      "/:agentProductId",
+      auth.can("delete agent products"),
       this.deleteAgentProduct
     );
 
     this.router.get(
-      '/:agentProductId/runs',
-      auth.can('view agent products'),
+      "/:agentProductId/runs",
+      auth.can("view agent products"),
       this.getAgentProductRuns
     );
     this.router.get(
-      '/:agentProductId/status',
-      auth.can('view agent products'),
+      "/:agentProductId/status",
+      auth.can("view agent products"),
       this.getAgentProductStatus
     );
   }
@@ -56,30 +63,26 @@ export class AgentProductController {
   getAgentProducts = async (req: YpRequest, res: express.Response) => {
     try {
       const filters = req.query;
-      const agentProducts = await this.agentProductManager.getAgentProducts(
-        filters
-      );
+      const agentProducts =
+        await this.agentProductManager.getAgentProducts(filters);
       res.json(agentProducts);
-    } catch (error: any) {
-      log.error('Error fetching agent products:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error fetching agent products", error);
     }
   };
 
   getAgentProduct = async (req: YpRequest, res: express.Response) => {
     try {
       const agentProductId = parseInt(req.params.agentProductId);
-      const agentProduct = await this.agentProductManager.getAgentProduct(
-        agentProductId
-      );
+      const agentProduct =
+        await this.agentProductManager.getAgentProduct(agentProductId);
       if (!agentProduct) {
-        res.status(404).json({ error: 'Agent product not found' });
+        res.status(404).json({ error: "Agent product not found" });
         return;
       }
       res.json(agentProduct);
-    } catch (error: any) {
-      log.error('Error fetching agent product:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error fetching agent product", error);
     }
   };
 
@@ -88,13 +91,11 @@ export class AgentProductController {
     try {
       const data = req.body;
       data.user_id = req.user.id; // Assuming the agent product belongs to the user
-      const agentProduct = await this.agentProductManager.createAgentProduct(
-        data
-      );
+      const agentProduct =
+        await this.agentProductManager.createAgentProduct(data);
       res.status(201).json(agentProduct);
-    } catch (error: any) {
-      log.error('Error creating agent product:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error creating agent product", error);
     }
   };
 
@@ -107,9 +108,8 @@ export class AgentProductController {
         updates
       );
       res.json(agentProduct);
-    } catch (error: any) {
-      log.error('Error updating agent product:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error updating agent product", error);
     }
   };
 
@@ -117,37 +117,31 @@ export class AgentProductController {
     try {
       const agentProductId = parseInt(req.params.agentProductId);
       await this.agentProductManager.deleteAgentProduct(agentProductId);
-      res.status(200).json({ message: 'Agent product deleted successfully' });
-    } catch (error: any) {
-      log.error('Error deleting agent product:', error);
-      res.status(500).json({ error: error.message });
+      res.status(200).json({ message: "Agent product deleted successfully" });
+    } catch (error) {
+      fail(res, "Error deleting agent product", error);
     }
   };
-
 
   getAgentProductRuns = async (req: YpRequest, res: express.Response) => {
     try {
       const agentProductId = parseInt(req.params.agentProductId);
-      const runs = await this.agentProductManager.getAgentProductRuns(
-        agentProductId
-      );
+      const runs =
+        await this.agentProductManager.getAgentProductRuns(agentProductId);
       res.json(runs);
-    } catch (error: any) {
-      log.error('Error fetching agent product runs:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error fetching agent product runs", error);
     }
   };
 
   getAgentProductStatus = async (req: YpRequest, res: express.Response) => {
     try {
       const agentProductId = parseInt(req.params.agentProductId);
-      const status = await this.agentProductManager.getAgentProductStatus(
-        agentProductId
-      );
+      const status =
+        await this.agentProductManager.getAgentProductStatus(agentProductId);
       res.json(status);
-    } catch (error: any) {
-      log.error('Error fetching agent product status:', error);
-      res.status(500).json({ error: error.message });
+    } catch (error) {
+      fail(res, "Error fetching agent product status", error);
     }
   };
 }

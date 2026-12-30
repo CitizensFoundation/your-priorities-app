@@ -5,7 +5,7 @@ import models from "../../models/index.cjs";
 import { fields, withCallback } from "./context.js";
 
 export async function copyPages(
-  source: Community | Group,
+  source: Pick<Community | Group, "id" | "configuration">,
   target: Community | Group,
   scope: "community_id" | "group_id",
   transaction: Transaction,

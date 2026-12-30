@@ -56,12 +56,22 @@ export class UserInvitationsController {
               transaction,
             ),
           );
-        } else if (
-          invite.Community &&
-          !(await invite.Community.hasCommunityUser(userId, { transaction }))
-        ) {
-          await invite.Community.addCommunityUser(userId, { transaction });
-          await invite.Community.increment("counter_users", { transaction });
+        } else if (invite.Community) {
+          // Match group joins and rating imports. A membership can have
+          // been inserted while we waited for the community counter.
+          const community = await models.Community.findByPk(
+            invite.Community.id,
+            {
+              attributes: ["id"],
+              lock: transaction.LOCK.NO_KEY_UPDATE,
+              transaction,
+            },
+          );
+          if (!community) return null;
+          if (!(await community.hasCommunityUser(userId, { transaction }))) {
+            await community.addCommunityUser(userId, { transaction });
+            await community.increment("counter_users", { transaction });
+          }
         }
         invite.joined_at = new Date();
         await invite.save({ transaction });

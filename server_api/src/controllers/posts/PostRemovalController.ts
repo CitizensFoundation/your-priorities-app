@@ -1,6 +1,6 @@
+import { removePost } from "../../services/engine/content/removeItem.js";
 import models from "../../models/index.cjs";
 import type { ApiHandler } from "../../httpTypes.js";
-import { completed } from "../../utils/callback.js";
 import queue from "../../services/workers/queue.cjs";
 import { anonymousSystemUser } from "../../services/utils/get_anonymous_system_user.js";
 import { sendPostOrError } from "./responses.js";
@@ -12,7 +12,10 @@ export class PostRemovalController {
     return async (req, res) => {
       if (!req.user) return res.sendStatus(401);
       try {
-        const post = await models.Post.findByPk(req.params.id);
+        const post =
+          action === "remove"
+            ? await removePost(req.params.id)
+            : await models.Post.findByPk(req.params.id);
         if (!post) return res.sendStatus(404);
         const target = {
           postName: post.name,
@@ -34,31 +37,10 @@ export class PostRemovalController {
           );
         } else {
           if (action === "remove") {
-            await post.update({ deleted: true });
             queue.add(
               "process-similarities",
               { type: "update-collection", postId: post.id },
               "low",
-            );
-            await completed((done) =>
-              post.updateAllExternalCounters(
-                req,
-                "down",
-                "counter_posts",
-                done,
-              ),
-            );
-            const count = await models.Point.count({
-              where: { post_id: post.id },
-            });
-            await completed((done) =>
-              post.updateAllExternalCountersBy(
-                req,
-                "down",
-                "counter_points",
-                count,
-                done,
-              ),
             );
           }
           queue.add(

@@ -1,8 +1,13 @@
 import type { BackendSequelize, ColumnTypes } from "../../models/types.js";
-import type { QueuePriority } from "../workers/jobTypes.js";
+import { saveApprovalDelivery } from "../engine/notifications/approvalDispatch.js";
 import log from "../../utils/loggerTs.js";
 
 import queue from "../workers/queue.cjs";
+
+function notificationPriority(lastLogin?: Date | null) {
+  const cutoff = Date.now() - 5 * 24 * 60 * 60 * 1000;
+  return lastLogin && lastLogin.getTime() > cutoff ? "medium" : "low";
+}
 
 export default function defineAcNotification(
   sequelize: BackendSequelize,
@@ -173,15 +178,7 @@ export default function defineAcNotification(
     _activity,
     callback,
   ) => {
-    let queuePriority: QueuePriority;
-    if (
-      user.last_login_at &&
-      new Date().getDate() - 5 < Number(user.last_login_at)
-    ) {
-      queuePriority = "medium";
-    } else {
-      queuePriority = "low";
-    }
+    const queuePriority = notificationPriority(user.last_login_at);
 
     queue.add(
       "process-notification-delivery",
@@ -211,7 +208,7 @@ export default function defineAcNotification(
         ...User.defaultAttributesWithSocialMediaPublicAndEmail,
         "created_at",
         "last_login_at",
-      ];
+      ] as const;
       const record = await AcActivity.findByPk(activity.id, {
         include: [
           {
@@ -278,23 +275,39 @@ export default function defineAcNotification(
     setting,
     priority,
     done,
+    transaction,
   ) => {
     const recipient =
       typeof user === "object" ? (user ?? { id: null }) : { id: Number(user) };
     try {
-      const notification = await AcNotification.create({
-        type,
-        priority,
-        status: "active",
-        from_notification_setting: setting,
-        user_id: recipient.id,
-      });
-      await notification.addAcActivity(activity);
-      AcNotification.processNotification(notification, recipient, activity);
-      log.info("Notification Created", {
-        notificationId: notification.id,
-        userId: recipient.id,
-      });
+      const notification = await AcNotification.create(
+        {
+          type,
+          priority,
+          status: "active",
+          from_notification_setting: setting,
+          user_id: recipient.id,
+        },
+        { transaction },
+      );
+      await notification.addAcActivity(activity, { transaction });
+      const deliver = () => {
+        AcNotification.processNotification(notification, recipient, activity);
+        log.info("Notification Created", {
+          notificationId: notification.id,
+          userId: recipient.id,
+        });
+      };
+      if (transaction && type === "notification.post.new")
+        await saveApprovalDelivery(
+          sequelize.models,
+          activity.id,
+          notification.id,
+          notificationPriority(recipient.last_login_at),
+          transaction,
+        );
+      else if (transaction) transaction.afterCommit(deliver);
+      else deliver();
     } catch (error) {
       log.error("Notification Creation Error", {
         err: error,

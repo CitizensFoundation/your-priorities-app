@@ -1,25 +1,35 @@
-import { Op, type FindOptions } from "sequelize";
+import { Op } from "sequelize";
+import type { Group } from "../../models/instances.js";
+import type { Order } from "../../models/queries.js";
 import _ from "lodash";
 import models from "../../models/index.cjs";
 import type { YpRequest } from "../../httpTypes.js";
-import type { Group } from "../../models/instances.js";
+import type { DirectoryGroup } from "../shared/groupQueries.js";
 import { completed } from "../../utils/callback.js";
 
-const options = (): FindOptions => ({
+const options = () => ({
   attributes: models.Group.defaultAttributesPublic,
   order: [
     ["counter_users", "desc"],
-    [{ model: models.Image, as: "GroupLogoImages" }, "created_at", "asc"],
-    [{ model: models.Image, as: "GroupHeaderImages" }, "created_at", "asc"],
+    [
+      { model: models.Image, as: "GroupLogoImages" as const },
+      "created_at",
+      "asc",
+    ],
+    [
+      { model: models.Image, as: "GroupHeaderImages" as const },
+      "created_at",
+      "asc",
+    ],
     [models.Category, "name", "asc"],
-  ],
+  ] as const satisfies Order<Group>,
   include: models.Group.masterGroupIncludes(models),
 });
 
 async function publicGroups(
   req: YpRequest,
   folderId: number,
-): Promise<Group[]> {
+): Promise<DirectoryGroup[]> {
   const key =
     "cache:groups_folder:" + folderId + ":" + models.Group.ACCESS_SECRET;
   const cached = await req.redisClient.get(key);

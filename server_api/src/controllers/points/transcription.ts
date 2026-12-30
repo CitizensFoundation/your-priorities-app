@@ -8,7 +8,7 @@ export function getBrowserLanguageFromRequest(req: YpRequest) {
 }
 export function getTranscriptAppLanguage(
   req: YpRequest,
-  point?: Point,
+  point?: Pick<Point, "language" | "data">,
 ): string {
   for (const language of [
     point?.language,
@@ -23,7 +23,7 @@ export function getTranscriptAppLanguage(
 export async function queueVideoTranscript(
   video: Video,
   req: YpRequest,
-  point: Point,
+  point: Pick<Point, "id" | "language" | "data">,
 ) {
   if (!hasSpeechToTextSupport()) return false;
   if (!video.meta)

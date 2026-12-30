@@ -1,12 +1,13 @@
 import type { Post } from "../../models/instances.js";
-type PageFilter = { group_id: number | null; category_id?: number };
 import models from "../../models/index.cjs";
 import seededShuffle from "knuth-shuffle-seeded";
 import { Op } from "sequelize";
-import { postNavigationPageSize } from "./navigation.js";
+import { postNavigationPageSize, type NavigationStatus } from "./navigation.js";
+
+type PageFilter = { group_id: number | null; category_id?: number };
 
 export const getRandomPostNavigationPage = async (
-  statusFilter: string,
+  statusFilter: NavigationStatus,
   where: PageFilter,
   pageOffset: number,
   randomSeed?: string,
@@ -31,8 +32,8 @@ export const getRandomPostNavigationPage = async (
 };
 
 export const getRandomPostNavigationInfo = async (
-  currentPost: Post,
-  statusFilter: string,
+  currentPost: Pick<Post, "id" | "group_id" | "created_at">,
+  statusFilter: NavigationStatus,
   categoryId?: number,
   randomSeed?: string,
 ) => {

@@ -18,18 +18,17 @@ export async function checkReportsCommands(fixture: WorkerFixture) {
   await ctx.test(
     "counts follow every parent, avoid empty averages and require opt-in for identity details",
     async () => {
-      const { post, group, community, client, author } = await deletionFixture(
-        fixture,
-        "count-primary",
-      );
+      const { post, group, community, client, author, quality } =
+        await deletionFixture(fixture, "count-primary");
       const foreign = await deletionFixture(fixture, "count-secondary");
+      await quality.update({ value: -3 });
       const gid = String(group.id),
         cid = String(community.id);
       await db.Endorsement.create({
         ...client,
         post_id: post.id,
         user_id: user.id,
-        value: -1,
+        value: -4,
         status: "active",
       });
       await db.Endorsement.create({

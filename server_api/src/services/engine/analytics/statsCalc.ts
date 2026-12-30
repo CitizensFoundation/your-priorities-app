@@ -1,4 +1,4 @@
-import { Op, type IncludeOptions } from "sequelize";
+import { Op } from "sequelize";
 import moment from "moment";
 import models from "../../../models/index.cjs";
 import type { YpRequest } from "../../../httpTypes.js";
@@ -6,30 +6,42 @@ import type { YpRequest } from "../../../httpTypes.js";
 export type CollectionScope = "group" | "community" | "domain";
 export type Metric = "posts" | "points" | "votes";
 
-function includeParent(scope: CollectionScope, id: string): IncludeOptions {
-  const parent: IncludeOptions = {
+function includeParent(scope: CollectionScope, id: string) {
+  const parent = {
     model: models.Group,
     required: true,
     attributes: [],
   };
   if (scope === "group") return { ...parent, where: { id } };
-  const community: IncludeOptions = {
+  const community = {
     model: models.Community,
     required: true,
     attributes: [],
   };
-  if (scope === "community") community.where = { id };
-  else
-    community.include = [
-      { model: models.Domain, where: { id }, required: true, attributes: [] },
-    ];
-  return { ...parent, include: [community] };
+  const ancestor =
+    scope === "community"
+      ? { ...community, where: { id } }
+      : {
+          ...community,
+          include: [
+            {
+              model: models.Domain,
+              where: { id },
+              required: true,
+              attributes: [],
+            },
+          ],
+        };
+  return { ...parent, include: [ancestor] };
 }
 
-async function records(metric: Metric, parent: IncludeOptions) {
+async function records(
+  metric: Metric,
+  parent: ReturnType<typeof includeParent>,
+) {
   const options = {
-    attributes: ["created_at"],
-    order: ["created_at"],
+    attributes: ["created_at"] as const,
+    order: ["created_at"] as const,
     include: [parent],
   };
   switch (metric) {

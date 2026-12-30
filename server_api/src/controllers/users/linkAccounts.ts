@@ -1,12 +1,18 @@
 import _ from "lodash";
-import { Op } from "sequelize";
+import { Op, type Transaction } from "sequelize";
 import models from "../../models/index.cjs";
 import type { User } from "../../models/instances.js";
 
-function verifyPassword(user: User, password: string) {
+function verifyPassword(
+  user: User,
+  password: string,
+  transaction: Transaction,
+) {
   return new Promise<boolean>((resolve, reject) =>
-    user.validatePassword(password, (error, verified) =>
-      error ? reject(error) : resolve(!!verified),
+    user.validatePassword(
+      password,
+      (error, verified) => (error ? reject(error) : resolve(!!verified)),
+      transaction,
     ),
   );
 }
@@ -67,7 +73,7 @@ export async function linkAccounts(
     const source = users.find((user) => user.id === session.id);
     const target = users.find((user) => user.email === email);
     if (!source || !target) return null;
-    if (!(await verifyPassword(target, password)))
+    if (!(await verifyPassword(target, password, transaction)))
       return { error: "wrong password" };
     if (
       source.id === target.id ||

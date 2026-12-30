@@ -1,18 +1,28 @@
 import { Op } from "sequelize";
 import type { ModelRegistry } from "./types.js";
-import type { Post, Point, Video } from "./instances.js";
+import type { Video } from "./instances.js";
 import type { DbId, Done } from "./methods.js";
 import log from "../utils/loggerTs.js";
 
 type Alias = "PostVideos" | "PointVideos";
 
+export interface VideoOwner {
+  id: number;
+  dataValues: { id: number } & Partial<Record<Alias, AttachedVideo[]>>;
+}
+export type AttachedVideo = Pick<
+  Video,
+  "id" | "formats" | "viewable" | "created_at" | "public_meta"
+> &
+  Partial<Record<Alias, { id: number }[]>>;
+
 export async function loadVideos(
   models: ModelRegistry,
   alias: Alias,
   ids: DbId[],
-  done: Done<Video[]>,
+  done: Done<AttachedVideo[]>,
 ) {
-  let videos: Video[];
+  let videos: AttachedVideo[];
   try {
     videos = await models.Video.findAll({
       attributes: ["id", "formats", "viewable", "created_at", "public_meta"],
@@ -24,9 +34,8 @@ export async function loadVideos(
           required: false,
         },
         {
-          model: alias === "PostVideos" ? models.Post : models.Point,
+          association: alias,
           where: { id: { [Op.in]: ids } },
-          as: alias,
           required: true,
           attributes: ["id"],
         },
@@ -42,12 +51,34 @@ export async function loadVideos(
   done(null, videos);
 }
 
+export function attachedVideos(owner: VideoOwner | undefined, alias: Alias) {
+  return owner?.dataValues[alias];
+}
+
+export function setVideos(
+  models: ModelRegistry,
+  alias: Alias,
+  records: VideoOwner[],
+  done: Done,
+) {
+  loadVideos(
+    models,
+    alias,
+    records.map((record) => record.id),
+    (error, videos) => {
+      if (error) return done(error);
+      if (videos) attachVideos(alias, records, videos);
+      done();
+    },
+  );
+}
+
 // Activity feeds serialize the included record via dataValues. Detail views also
 // use its model property, so keep the same list on both without appending twice.
-export function attachVideos<T extends Alias>(
-  alias: T,
-  records: (T extends "PostVideos" ? Post : Point)[],
-  videos: Video[],
+export function attachVideos(
+  alias: Alias,
+  records: VideoOwner[],
+  videos: AttachedVideo[],
   activity = false,
 ) {
   const byId = new Map(records.map((record) => [record.id, record]));
@@ -58,11 +89,8 @@ export function attachVideos<T extends Alias>(
       log.error("Cannot match video to " + alias);
       continue;
     }
-    const values = record.dataValues as typeof record.dataValues &
-      Partial<Record<Alias, Video[]>>;
-    const items: Video[] = values[alias] ?? [];
+    const items = (record.dataValues[alias] ??= []);
     items.push(video);
-    Object.assign(record.dataValues, { [alias]: items });
     if (!activity) Object.assign(record, { [alias]: items });
   }
 }

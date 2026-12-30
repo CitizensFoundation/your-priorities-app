@@ -1,3 +1,4 @@
+import type { Editable } from "../../models/queries.js";
 import {
   sequelize as psSequelize,
   User,
@@ -5,14 +6,7 @@ import {
 import { PsAiModel } from "@policysynth/agents/dbModels/aiModel.js";
 import { PsAgentClass } from "@policysynth/agents/dbModels/agentClass.js";
 import { PsAgentClassCategories } from "@policysynth/agents/agentCategories.js";
-import { PsExternalApiUsage } from "@policysynth/agents/dbModels/externalApiUsage.js";
-import { PsExternalApi } from "@policysynth/agents/dbModels/externalApis.js";
-import { PsModelUsage } from "@policysynth/agents/dbModels/modelUsage.js";
-import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
-import { PsAgentAuditLog } from "@policysynth/agents/dbModels/agentAuditLog.js";
-import { PsAgentConnector } from "@policysynth/agents/dbModels/agentConnector.js";
-import { PsAgentConnectorClass } from "@policysynth/agents/dbModels/agentConnectorClass.js";
-import { PsAgentRegistry } from "@policysynth/agents/dbModels/agentRegistry.js";
+import { associatePolicySynthModels } from "../models/policySynth.js";
 import {
   PsAiModelSize,
   PsAiModelType,
@@ -46,20 +40,6 @@ const gemini4Models = [
     input: 1.5, cached: 0.075, output: 7.5,
   },
 ];
-
-// List of models that need to be initialized/associated
-const psModels: { [key: string]: any } = {
-  PsAgentClass,
-  PsExternalApiUsage,
-  PsModelUsage,
-  PsAgentConnector,
-  PsAgent,
-  PsAgentAuditLog,
-  PsAgentConnectorClass,
-  PsAgentRegistry,
-  PsAiModel,
-  PsExternalApi,
-};
 
 export class NewAiModelSetup {
   private static async seedCatalogModel(
@@ -95,11 +75,7 @@ export class NewAiModelSetup {
 
       log.info("All Models Loaded Init");
 
-      for (const modelName of Object.keys(psModels)) {
-        if (typeof psModels[modelName].associate === "function") {
-          await psModels[modelName].associate(psSequelize.models);
-        }
-      }
+      await associatePolicySynthModels();
 
       log.info("All models initialized successfully.");
     } catch (error) {
@@ -2291,7 +2267,7 @@ export class NewAiModelSetup {
    * Sets up the API keys for a given group based on the latest active AI models.
    * @param group The group instance on which to set the API keys
    */
-  static async setupApiKeysForGroup(group: any): Promise<void> {
+  static async setupApiKeysForGroup(group: Editable<import("../../models/instances.js").Group, "changed">): Promise<void> {
     // Helper to find the latest active model by name
     const findLatestActiveModel = async (name: string) => {
       return await PsAiModel.findOne({

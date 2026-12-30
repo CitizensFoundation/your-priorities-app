@@ -1,4 +1,3 @@
-import type { IncludeOptions } from "sequelize";
 import type { DbId } from "../../../models/methods.js";
 import models from "../../../models/index.cjs";
 import { send } from "./request.js";
@@ -55,204 +54,204 @@ async function submit<T extends { id: number }>(
   }
 }
 
-const domain: IncludeOptions = {
+const domain = {
   model: models.Domain,
-  attributes: ["id", "default_locale"],
+  attributes: ["id", "default_locale"] as const,
   required: true,
 };
-function images(as: string): IncludeOptions {
+function images<K extends string>(as: K) {
   return {
     model: models.Image,
     as,
     required: false,
-    attributes: ["id", "formats"],
+    attributes: ["id", "formats"] as const,
     through: { attributes: [] },
   };
 }
-function parent(withMedia: boolean): IncludeOptions {
-  const community: IncludeOptions = {
-    model: withMedia ? models.Community.unscoped() : models.Community,
-    attributes: ["id", "access", "default_locale"],
+function parent(withMedia: boolean) {
+  const community = {
+    model: models.Community,
+    attributes: ["id", "access", "default_locale"] as const,
     required: true,
     include: [domain, ...(withMedia ? [images("CommunityLogoImages")] : [])],
   };
   return {
-    model: withMedia ? models.Group.unscoped() : models.Group,
-    attributes: ["id", "access"],
+    model: models.Group,
+    attributes: ["id", "access"] as const,
     required: true,
     include: [community, ...(withMedia ? [images("GroupLogoImages")] : [])],
   };
 }
 
-export async function importCollection(collection: Collection, id?: DbId) {
-  const where = id == null ? {} : { id: Number(id) };
-  const attributes = ["id", "name", "deleted", "created_at", "updated_at"];
-  switch (collection) {
-    case "domains":
-      return submit(
-        collection,
-        await models.Domain.unscoped().findAll({
-          where,
-          attributes: [...attributes, "description", "default_locale"],
-          order: [["id", "desc"]],
-        }),
-        domainData,
-      );
-    case "communities":
-      return submit(
-        collection,
-        await models.Community.unscoped().findAll({
-          where,
-          attributes: [...attributes, "description", "default_locale"],
+type Filter = { id?: number };
+const attributes = [
+  "id",
+  "name",
+  "deleted",
+  "created_at",
+  "updated_at",
+] as const;
+const rows = {
+  domains: (where: Filter) =>
+    models.Domain.unscoped().findAll({
+      where,
+      attributes: [...attributes, "description", "default_locale"],
+      order: [["id", "desc"]],
+    }),
+  communities: (where: Filter) =>
+    models.Community.unscoped().findAll({
+      where,
+      attributes: [...attributes, "description", "default_locale"],
+      include: [domain],
+      order: [["id", "desc"]],
+    }),
+  groups: (where: Filter) =>
+    models.Group.unscoped().findAll({
+      where,
+      attributes: [...attributes, "objectives"],
+      include: [
+        {
+          model: models.Community,
+          attributes: ["id", "default_locale"],
+          required: true,
           include: [domain],
-          order: [["id", "desc"]],
-        }),
-        communityData,
-      );
-    case "groups":
-      return submit(
-        collection,
-        await models.Group.unscoped().findAll({
-          where,
-          attributes: [...attributes, "objectives"],
-          include: [
-            {
-              model: models.Community,
-              attributes: ["id", "default_locale"],
-              required: true,
-              include: [domain],
-            },
-          ],
-          order: [["id", "desc"]],
-        }),
-        groupData,
-      );
-    case "posts":
-      return submit(
-        collection,
-        await models.Post.unscoped().findAll({
-          where,
+        },
+      ],
+      order: [["id", "desc"]],
+    }),
+  posts: (where: Filter) =>
+    models.Post.unscoped().findAll({
+      where,
+      attributes: [
+        ...attributes,
+        "description",
+        "group_id",
+        "category_id",
+        "status",
+        "language",
+        "user_id",
+        "official_status",
+        "public_data",
+        "cover_media_type",
+        "counter_endorsements_up",
+        "counter_endorsements_down",
+        "counter_points",
+        "counter_flags",
+      ],
+      include: [
+        {
+          // An empty description falls back to the first visible reply.
+          model: models.Point,
+          attributes: ["id", "content"],
+          required: false,
+        },
+        parent(true),
+        images("PostHeaderImages"),
+        {
+          model: models.Video,
+          as: "PostVideos",
+          attributes: ["id", "formats", "public_meta"],
+          required: false,
+          include: [images("VideoImages")],
+        },
+        {
+          model: models.Audio,
+          as: "PostAudios",
+          attributes: ["id", "formats"],
+          required: false,
+        },
+      ],
+      order: [
+        ["id", "desc"],
+        [{ model: models.Image, as: "PostHeaderImages" }, "updated_at", "asc"],
+        [
+          models.Group,
+          { model: models.Image, as: "GroupLogoImages" },
+          "created_at",
+          "desc",
+        ],
+        [
+          models.Group,
+          models.Community,
+          { model: models.Image, as: "CommunityLogoImages" },
+          "created_at",
+          "desc",
+        ],
+      ],
+    }),
+  points: (where: Filter) =>
+    models.Point.unscoped().findAll({
+      where,
+      attributes: [
+        ...attributes,
+        "content",
+        "user_id",
+        "post_id",
+        "value",
+        "status",
+        "counter_quality_up",
+        "counter_quality_down",
+        "counter_flags",
+        "language",
+      ],
+      include: [
+        {
+          model: models.PointRevision,
+          attributes: ["content", "value", "created_at"],
+          required: false,
+        },
+        {
+          model: models.Video,
+          as: "PointVideos",
+          attributes: ["id", "formats"],
+          required: false,
+        },
+        {
+          model: models.Audio,
+          as: "PointAudios",
+          attributes: ["id", "formats"],
+          required: false,
+        },
+        {
+          model: models.Post,
           attributes: [
-            ...attributes,
-            "description",
+            "id",
             "group_id",
             "category_id",
-            "status",
-            "language",
-            "user_id",
             "official_status",
-            "public_data",
-            "cover_media_type",
-            "counter_endorsements_up",
-            "counter_endorsements_down",
-            "counter_points",
-            "counter_flags",
-          ],
-          include: [
-            {
-              model: models.Point.unscoped(),
-              attributes: ["id", "content"],
-              required: false,
-            },
-            parent(true),
-            images("PostHeaderImages"),
-            {
-              model: models.Video,
-              as: "PostVideos",
-              attributes: ["id", "formats", "public_meta"],
-              required: false,
-              include: [images("VideoImages")],
-            },
-            {
-              model: models.Audio,
-              as: "PostAudios",
-              attributes: ["id", "formats"],
-              required: false,
-            },
-          ],
-          order: [
-            ["id", "desc"],
-            [
-              { model: models.Image, as: "PostHeaderImages" },
-              "updated_at",
-              "asc",
-            ],
-            [
-              models.Group,
-              { model: models.Image, as: "GroupLogoImages" },
-              "created_at",
-              "desc",
-            ],
-            [
-              models.Group,
-              models.Community,
-              { model: models.Image, as: "CommunityLogoImages" },
-              "created_at",
-              "desc",
-            ],
-          ],
-        }),
-        postData,
-      );
-    case "points":
-      return submit(
-        collection,
-        await models.Point.unscoped().findAll({
-          where,
-          attributes: [
-            ...attributes,
-            "content",
-            "user_id",
-            "post_id",
-            "value",
             "status",
-            "counter_quality_up",
-            "counter_quality_down",
-            "counter_flags",
             "language",
+            "deleted",
           ],
-          include: [
-            {
-              model: models.PointRevision,
-              attributes: ["content", "value", "created_at"],
-              required: false,
-            },
-            {
-              model: models.Video,
-              as: "PointVideos",
-              attributes: ["id", "formats"],
-              required: false,
-            },
-            {
-              model: models.Audio,
-              as: "PointAudios",
-              attributes: ["id", "formats"],
-              required: false,
-            },
-            {
-              model: models.Post,
-              attributes: [
-                "id",
-                "group_id",
-                "category_id",
-                "official_status",
-                "status",
-                "language",
-                "deleted",
-              ],
-              required: true,
-              include: [parent(false)],
-            },
-          ],
-          order: [
-            ["id", "desc"],
-            [models.PointRevision, "created_at", "asc"],
-            [{ model: models.Video, as: "PointVideos" }, "updated_at", "desc"],
-            [{ model: models.Audio, as: "PointAudios" }, "updated_at", "desc"],
-          ],
-        }),
-        pointData,
-      );
+          required: true,
+          include: [parent(false)],
+        },
+      ],
+      order: [
+        ["id", "desc"],
+        [models.PointRevision, "created_at", "asc"],
+        [{ model: models.Video, as: "PointVideos" }, "updated_at", "desc"],
+        [{ model: models.Audio, as: "PointAudios" }, "updated_at", "desc"],
+      ],
+    }),
+};
+export type AnalyticsRow<K extends Collection> = Awaited<
+  ReturnType<(typeof rows)[K]>
+>[number];
+
+export async function importCollection(collection: Collection, id?: DbId) {
+  const where = id == null ? {} : { id: Number(id) };
+  switch (collection) {
+    case "domains":
+      return submit(collection, await rows.domains(where), domainData);
+    case "communities":
+      return submit(collection, await rows.communities(where), communityData);
+    case "groups":
+      return submit(collection, await rows.groups(where), groupData);
+    case "posts":
+      return submit(collection, await rows.posts(where), postData);
+    case "points":
+      return submit(collection, await rows.points(where), pointData);
   }
 }
 

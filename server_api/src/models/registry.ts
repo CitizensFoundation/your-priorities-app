@@ -1,7 +1,11 @@
+import { projections } from "./projections.js";
 import type { BackendSequelize, ModelRegistry } from "./types.js";
-import { DataTypes, type Sequelize } from "sequelize";
+import type { Sequelize } from "sequelize";
+import { DataTypes } from "./schema.js";
 import defineAudio from "./audio.js";
-import defineBulkStatusUpdate from "./bulk_status_update.js";
+import defineBulkStatusUpdate, {
+  defineBulkStatusDispatch,
+} from "./bulk_status_update.js";
 import defineCampaign from "./campaign.js";
 import defineCategory from "./category.js";
 import defineCommunity from "./community.js";
@@ -47,9 +51,12 @@ import defineAcWatching from "../services/models/ac_watching.js";
  * Creating a registry does not connect, sync, or run migrations.
  */
 export function registerModels(connection: Sequelize): ModelRegistry {
-  const sequelize = connection as BackendSequelize;
+  // This is the one boundary between Sequelize’s generic constructors and the
+  // application registry. Model contract tests check its runtime metadata.
+  const sequelize = connection as unknown as BackendSequelize;
   const models = {
     Audio: defineAudio(sequelize, DataTypes),
+    BulkStatusDispatch: defineBulkStatusDispatch(sequelize, DataTypes),
     BulkStatusUpdate: defineBulkStatusUpdate(sequelize, DataTypes),
     Campaign: defineCampaign(sequelize, DataTypes),
     Category: defineCategory(sequelize, DataTypes),
@@ -95,6 +102,9 @@ export function registerModels(connection: Sequelize): ModelRegistry {
     AcWatching: defineAcWatching(sequelize, DataTypes),
   };
 
+  for (const [name, fields] of Object.entries(projections)) {
+    Object.assign(models[name as keyof typeof projections], fields);
+  }
   for (const [name, model] of Object.entries(models)) {
     if (name !== model.name)
       throw new Error("Mismatched Sequelize model " + name);

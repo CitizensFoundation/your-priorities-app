@@ -99,11 +99,6 @@ export function recommendedPosts(recommendedItemIds: number[], scope: Scope) {
         required: false,
         as: "PostHeaderImages",
       },
-      // PointRevision
-      {
-        model: models.PostRevision,
-        required: false,
-      },
     ],
   });
 }

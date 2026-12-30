@@ -70,6 +70,7 @@ Audio audios
   PointAudios BelongsToMany Point AudioId
   PostAudios BelongsToMany Post AudioId
   User BelongsTo User user_id
+BulkStatusDispatch bulk_status_dispatches
 BulkStatusUpdate bulk_status_updates
   Community BelongsTo Community community_id
   Group BelongsTo Group group_id

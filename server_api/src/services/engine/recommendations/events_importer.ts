@@ -37,9 +37,19 @@ async function sendBatches<T extends EventRecord>(
 export async function importAll() {
   if (!eventsEnabled()) return;
   const { default: models } = await import("../../../models/index.cjs");
-  const base = ["id", "user_id", "created_at", "ip_address", "user_agent"];
-  const attributes = [...base, "value"];
-  const post = { model: models.Post, attributes: ["id"], required: true };
+  const base = [
+    "id",
+    "user_id",
+    "created_at",
+    "ip_address",
+    "user_agent",
+  ] as const;
+  const attributes = [...base, "value"] as const;
+  const post = {
+    model: models.Post,
+    attributes: ["id"] as const,
+    required: true,
+  };
   await sendBatches(
     await models.Post.findAll({ attributes: base }),
     "new-post",

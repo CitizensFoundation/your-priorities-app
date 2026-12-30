@@ -1,4 +1,5 @@
 Audio created_at:DATE!, deleted:BOOLEAN!, description:TEXT, formats:JSONB, id:INTEGER!, ip_address:STRING!, listenable:BOOLEAN!, listens:BIGINT, long_listens:BIGINT, meta:JSONB, name:STRING, public_meta:JSONB, updated_at:DATE!, user_agent:TEXT!, user_id:INTEGER
+BulkStatusDispatch activity_id:INTEGER!, bulk_status_update_id:INTEGER!, lease_until:DATE
 BulkStatusUpdate community_id:INTEGER, config:JSONB, created_at:DATE!, deleted:BOOLEAN!, group_id:INTEGER, id:INTEGER!, name:STRING!, sent_at:DATE, templates:JSONB, updated_at:DATE!, user_id:INTEGER
 Campaign CommunityId=community_id:INTEGER, GroupId=group_id:INTEGER, UserId=user_id:INTEGER, active:BOOLEAN!, community_id:INTEGER, configuration:JSONB, created_at:DATE!, deleted:BOOLEAN!, domain_id:INTEGER, group_id:INTEGER, id:INTEGER!, post_id:INTEGER, updated_at:DATE!, user_id:INTEGER!
 Category created_at:DATE!, deleted:BOOLEAN!, description:TEXT!, group_id:INTEGER, icon_file_name:STRING, id:INTEGER!, language:STRING, name:STRING!, updated_at:DATE!

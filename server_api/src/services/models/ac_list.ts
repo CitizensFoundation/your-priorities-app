@@ -61,27 +61,14 @@ export default function defineAcList(
       );
   };
 
-  AcList.addListUsers = async (listId, body, done) => {
-    try {
-      await sequelize.transaction(async (transaction) => {
-        for (const entry of body.listUsersEntries) {
-          // The legacy import queries an sms column.
-          // The standard schema does not. Let the database error roll back
-          // the entire import rather than silently creating unaddressed rows.
-          const where = { ac_list_id: Number(listId), sms: entry.sms };
-          await sequelize.models.AcListUser.findOrCreate({
-            where,
-            defaults: {
-              ac_list_id: Number(listId),
-              data: { openCount: 0, sentCount: 0, completeCount: 0 },
-            },
-            transaction,
-          });
-        }
-      });
-    } catch (error) {
-      return done(error);
-    }
+  AcList.addListUsers = async (_listId, body, done) => {
+    // The standard schema has no destination for these legacy phone numbers.
+    if (body.listUsersEntries.length)
+      return done(
+        new Error(
+          "List import requires the unavailable ac_list_users.sms column",
+        ),
+      );
     done();
   };
 

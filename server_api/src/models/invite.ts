@@ -61,7 +61,7 @@ export default function defineInvite(
   Invite.INVITE_TO_COMMUNITY_AND_GROUP_AS_ANON = 4;
 
   Invite.checkIfColumnExists = function (columnName) {
-    return this.rawAttributes[columnName] != null;
+    return Object.hasOwn(this.rawAttributes, columnName);
   };
 
   return Invite;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { deletionFixture } from "../workers/deletion.js";
+import { waitForBlock } from "../workers/overlap.js";
+import { completed } from "../../src/utils/callback.js";
 import type { WorkerFixture } from "../workers/index.js";
 import { addUserToOrganization } from "../../src/scripts/addUserToOrganization.js";
 import { setAdminOnAll } from "../../src/scripts/setAdminOnAll.js";
@@ -76,6 +78,87 @@ export async function checkAccessCommands(fixture: WorkerFixture) {
       assert.equal(await other.group.hasGroupUser(other.author), false);
     },
   );
+
+  for (const shared of ["community", "domain"]) {
+    await ctx.test(
+      "a rating import and a sibling group's first vote can join the same " +
+        shared,
+      async () => {
+        const { domain, community, group, post, client, author } =
+          await deletionFixture(fixture, "rater-overlap-" + shared);
+        const siblingCommunity =
+          shared === "community"
+            ? community
+            : await db.Community.create({
+                ...client,
+                domain_id: domain.id,
+                name: "Sibling",
+                hostname: "rater-sibling",
+                access: 0,
+              });
+        const sibling = await db.Group.create({
+          name: "Another group",
+          access: 0,
+          community_id: siblingCommunity.id,
+        });
+        const users = [author.id, fixture.user.id];
+        await db.Rating.bulkCreate(
+          users.map((user_id) => ({
+            ...client,
+            post_id: post.id,
+            user_id,
+            type_index: 0,
+            value: 1,
+          })),
+        );
+        // The first rater holds the parent counters. Start a vote for
+        // the other rater and wait until PostgreSQL confirms contention.
+        let vote: Promise<void> | undefined;
+        const memberships = db.sequelize.model("DomainUser");
+        const hook = "joinSiblingOnFirstRater";
+        memberships.addHook(
+          "afterCreate",
+          hook,
+          async (membership, options) => {
+            if (vote) return;
+            assert.ok(options.transaction);
+            // This hook runs just before the domain increment. Hold the
+            // same row lock the increment is about to take.
+            if (shared === "domain")
+              await db.Domain.findByPk(domain.id, {
+                lock: options.transaction.LOCK.NO_KEY_UPDATE,
+                transaction: options.transaction,
+              });
+            const id = users.find((id) => id !== membership.get("UserId"));
+            assert.ok(id);
+            vote = completed((done) =>
+              db.Group.addUserToGroupIfNeeded(
+                sibling.id,
+                { user: { id }, ypDomain: domain },
+                done,
+              ),
+            );
+            await waitForBlock(db, options.transaction, vote);
+          },
+        );
+        try {
+          assert.equal(await addRatingUsersToGroup(db, [String(group.id)]), 2);
+          assert.ok(vote);
+        } finally {
+          memberships.removeHook("afterCreate", hook);
+          await vote;
+        }
+        for (const userId of users) {
+          assert.ok(await group.hasGroupUser(userId));
+          assert.ok(await community.hasCommunityUser(userId));
+          assert.ok(await domain.hasDomainUser(userId));
+        }
+        for (const row of [group, community, domain])
+          assert.equal((await row.reload()).counter_users, 2);
+        assert.equal((await sibling.reload()).counter_users, 1);
+      },
+    );
+  }
 
   await ctx.test(
     "configuration commands validate IDs and preserve unrelated settings",

@@ -1,5 +1,9 @@
 import type { Transaction } from "sequelize";
 import models from "../../../models/index.cjs";
+import {
+  ContentChanged,
+  selectCommunityGroups,
+} from "../../../utils/contentSelection.js";
 import type { DeletionJob } from "../../workers/jobTypes.js";
 import { targetId } from "./target.js";
 import { recountMemberships } from "./membershipCounters.js";
@@ -8,47 +12,62 @@ import { ContributionDeletion } from "./deleteContributions.js";
 async function resolveCollection(job: DeletionJob, transaction: Transaction) {
   const options = {
     transaction,
-    attributes: ["id"],
+    attributes: ["id"] as const,
     rejectOnEmpty: true as const,
   };
   const type = job.type;
-  if (type.includes("-domain-")) {
-    const domain = await models.Domain.findByPk(
-      targetId(job.domainId, "domainId"),
-      options,
-    );
-    const communities = await models.Community.findAll({
-      where: { domain_id: domain.id },
-      attributes: ["id"],
-      transaction,
-    });
-    const groups = await models.Group.findAll({
-      where: { community_id: communities.map((row) => row.id) },
-      attributes: ["id"],
-      transaction,
-    });
-    return { domain, communities, groups };
-  }
-  if (type.includes("-community-")) {
-    const community = await models.Community.findByPk(
-      targetId(job.communityId, "communityId"),
-      options,
-    );
-    const groups = await models.Group.findAll({
-      where: { community_id: community.id },
-      attributes: ["id"],
-      transaction,
-    });
-    return { domain: null, communities: [community], groups };
-  }
   if (type.includes("-group-")) {
     const group = await models.Group.findByPk(
       targetId(job.groupId, "groupId"),
       options,
     );
-    return { domain: null, communities: [], groups: [group] };
+    async function lock() {
+      await models.Group.findByPk(group.id, {
+        ...options,
+        lock: transaction.LOCK.NO_KEY_UPDATE,
+      });
+    }
+    return { domain: null, communities: [], groups: [group], lock };
   }
-  throw new Error("Missing removal scope");
+  const domain = type.includes("-domain-")
+    ? await models.Domain.findByPk(targetId(job.domainId, "domainId"), options)
+    : null;
+  if (!domain && !type.includes("-community-"))
+    throw new Error("Missing removal scope");
+  const where = domain
+    ? { domain_id: domain.id }
+    : { id: targetId(job.communityId, "communityId") };
+  const readCommunities = () =>
+    models.Community.findAll({
+      where,
+      attributes: ["id"],
+      order: [["id", "asc"]],
+      transaction,
+    });
+  const communities = await readCommunities();
+  if (!domain && !communities.length) throw new Error("Community not found");
+  // Select the entire domain at once. Locking one community at a time
+  // could take a parent lock before another worker's lower-ID group.
+  const selected = await selectCommunityGroups(
+    models,
+    communities.map((row) => row.id),
+    transaction,
+  );
+  async function lock() {
+    await selected.lock();
+    if (domain)
+      await models.Domain.findByPk(domain.id, {
+        ...options,
+        lock: transaction.LOCK.NO_KEY_UPDATE,
+      });
+    const current = await readCommunities();
+    if (
+      current.length !== communities.length ||
+      current.some((row, i) => row.id !== communities[i].id)
+    )
+      throw new ContentChanged();
+  }
+  return { domain, communities, groups: selected.groups, lock };
 }
 
 export async function removeMembers(
@@ -66,7 +85,7 @@ export async function removeMembers(
   )
     throw new Error("Member not found");
   const options = { transaction };
-  const { domain, communities, groups } = await resolveCollection(
+  const { domain, communities, groups, lock } = await resolveCollection(
     job,
     transaction,
   );
@@ -86,7 +105,8 @@ export async function removeMembers(
   const content = single || job.type.endsWith("-and-delete-content");
   const groupIds = groups.map((group) => group.id);
   if (content)
-    await new ContributionDeletion(transaction, users).inGroups(groupIds);
+    await new ContributionDeletion(transaction, users).inGroups(groupIds, lock);
+  else await lock();
   // Single-member controllers already removed membership. Bulk operations also
   // remove child memberships only when content removal was explicitly requested.
   if (!single) {

@@ -1,7 +1,9 @@
+import { checkDiscussionMoves } from "./discussionMoves.js";
 import { checkTranscripts } from "./transcripts.js";
 import assert from "node:assert/strict";
 import type { HttpFixture } from "../backendHttp.js";
 import { checkNavigation } from "./navigation.js";
+import { overlap } from "../workers/overlap.js";
 
 export async function checkContributions(fixture: HttpFixture) {
   const {
@@ -128,6 +130,26 @@ export async function checkContributions(fixture: HttpFixture) {
     pointValCode: "point-fingerprint",
   };
   await ctx.test(
+    "malformed point IDs fail before a reply or activity is written",
+    async () => {
+      const before = fixture.jobs.length;
+      for (const fields of [
+        { postId: [id] },
+        { videoId: "not-an-id" },
+        { audioId: { id: 1 } },
+      ]) {
+        const result = await request("/points/" + group.id, "POST", {
+          ...pointForm,
+          ...fields,
+        });
+        assert.equal(result.status, 400);
+      }
+      assert.equal((await post.reload()).counter_points, 0);
+      assert.equal(await db.Point.count({ where: { post_id: id } }), 0);
+      assert.equal(fixture.jobs.length, before);
+    },
+  );
+  await ctx.test(
     "a point cannot be attached to a post in a different group",
     async () => {
       const before = await db.PointRevision.count();
@@ -140,6 +162,40 @@ export async function checkContributions(fixture: HttpFixture) {
       assert.equal((await post.reload()).counter_points, 0);
       assert.equal(await db.Point.count({ where: { post_id: id } }), 0);
       assert.equal(await db.PointRevision.count(), before);
+    },
+  );
+  await ctx.test(
+    "point creation rejects the old group after waiting for a post move",
+    async () => {
+      const moved = await db.Post.create({
+        user_id: user.id,
+        group_id: group.id,
+        name: "Concurrent move",
+        description: "Test",
+        content_type: 0,
+        status: "published",
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+      });
+      const before = fixture.jobs.length;
+      let status: number | undefined;
+      await overlap(
+        db,
+        (transaction) =>
+          moved.update({ group_id: otherGroup.id }, { transaction }),
+        async () => {
+          status = (
+            await request("/points/" + group.id, "POST", {
+              ...pointForm,
+              postId: moved.id,
+            })
+          ).status;
+        },
+      );
+      assert.equal(status, 404);
+      assert.equal((await moved.reload()).counter_points, 0);
+      assert.equal(await db.Point.count({ where: { post_id: moved.id } }), 0);
+      assert.equal(fixture.jobs.length, before);
     },
   );
   const key = "cache:post_points:" + id + ":";
@@ -227,6 +283,40 @@ export async function checkContributions(fixture: HttpFixture) {
     },
   );
   await ctx.test(
+    "recounts preserve HTTP vote direction for non-unit values and ignore removed votes",
+    async () => {
+      const { refreshPost, refreshPoint } =
+        await import("../../src/utils/contentCounters.js");
+      const endorse = path + "/endorse";
+      const quality = pointUri + "/pointQuality";
+      for (const value of [2, -3, 0]) {
+        for (const url of [endorse, quality]) {
+          const response = value
+            ? await request(url, "POST", { value })
+            : await request(url, "DELETE");
+          assert.equal(response.status, 200);
+        }
+        const expected = [Number(value > 0), Number(value < 0)];
+        const check = async () => {
+          await post.reload();
+          await point.reload();
+          assert.deepEqual(
+            [post.counter_endorsements_up, post.counter_endorsements_down],
+            expected,
+          );
+          assert.deepEqual(
+            [point.counter_quality_up, point.counter_quality_down],
+            expected,
+          );
+        };
+        await check();
+        await refreshPost(post.id);
+        await refreshPoint(point.id);
+        await check();
+      }
+    },
+  );
+  await ctx.test(
     "post status changes with and without an announcement stay distinct",
     async () => {
       assert.equal(
@@ -260,34 +350,71 @@ export async function checkContributions(fixture: HttpFixture) {
   );
   await checkNavigation(fixture);
   await checkTranscripts(fixture, post, point);
+  await checkDiscussionMoves(fixture);
+  await ctx.test("a group folder is not a post destination", async () => {
+    const folder = await db.Group.create({
+      name: "Folder",
+      community_id: community.id,
+      user_id: user.id,
+      access: 0,
+      is_group_folder: true,
+    });
+    assert.equal(
+      (await request(path + "/" + folder.id + "/move", "PUT")).status,
+      404,
+    );
+    assert.equal((await post.reload()).group_id, group.id);
+  });
   await ctx.test(
-    "moving a post updates published points and activity references in the same transaction",
+    "a move commits or rolls back points, activities and saved feed invalidation together",
     async () => {
       const move = path + "/" + otherGroup.id + "/move";
       // The isolated queue only records activity requests. Seed a delivered row
       // so the move also exercises activities already present in PostgreSQL.
-      const existing = await db.AcActivity.create({
+      const activityFields = {
         user_id: user.id,
         community_id: community.id,
         group_id: group.id,
         domain_id: fixture.domain.id,
         post_id: id,
         access: db.AcActivity.ACCESS_GROUP,
-        status: "active",
         type: "activity.post.new",
+      };
+      const existing = await db.AcActivity.create({
+        ...activityFields,
+        status: "active",
       });
-      ctx.mock.method(
-        db.AcActivity,
-        "update",
-        async () => {
-          throw new Error("Simulated move failure");
-        },
-        { times: 1 },
-      );
-      assert.equal((await request(move, "PUT")).status, 500);
+      const inactive = await db.AcActivity.create({
+        ...activityFields,
+        status: "inactive",
+      });
+      const item = {
+        user_id: user.id,
+        ac_activity_id: existing.id,
+        latest_activity_at: existing.created_at,
+        type: "newsFeed.dynamic.recommendation",
+      };
+      const saved = await db.AcNewsFeedItem.create({
+        ...item,
+        group_id: group.id,
+      });
+      const retained = await db.AcNewsFeedItem.create({
+        ...item,
+        community_id: community.id,
+      });
+      const hook = "failAfterInvalidation";
+      db.AcNewsFeedItem.addHook("afterBulkUpdate", hook, () => {
+        throw new Error("Simulated move failure");
+      });
+      try {
+        assert.equal((await request(move, "PUT")).status, 500);
+      } finally {
+        db.AcNewsFeedItem.removeHook("afterBulkUpdate", hook);
+      }
       assert.equal((await post.reload()).group_id, group.id);
       assert.equal((await point.reload()).group_id, group.id);
       assert.equal((await existing.reload()).group_id, group.id);
+      assert.ok(await db.AcNewsFeedItem.findByPk(saved.id));
       const result = await request(move, "PUT");
       assert.equal(result.status, 200);
       assert.equal((await post.reload()).group_id, otherGroup.id);
@@ -300,6 +427,12 @@ export async function checkContributions(fixture: HttpFixture) {
       });
       assert.equal(activity.group_id, otherGroup.id);
       assert.equal(activity.community_id, community.id);
+      assert.partialDeepStrictEqual(
+        (await db.AcActivity.unscoped().findByPk(inactive.id))?.toJSON(),
+        { group_id: otherGroup.id, status: "inactive" },
+      );
+      assert.equal(await db.AcNewsFeedItem.findByPk(saved.id), null);
+      assert.ok(await db.AcNewsFeedItem.findByPk(retained.id));
       assert.equal(
         (await request(path + "/" + group.id + "/move", "PUT")).status,
         200,
@@ -332,6 +465,52 @@ export async function checkContributions(fixture: HttpFixture) {
           },
         ],
       );
+    },
+  );
+  await ctx.test(
+    "local video IDs and Ziggeo tokens attach to the new point only",
+    async () => {
+      const discussion = await db.Post.create({
+        group_id: group.id,
+        user_id: user.id,
+        name: "Clips",
+        description: "Test",
+        content_type: 0,
+        status: "published",
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+      });
+      const local = await db.Video.create({
+        user_id: user.id,
+        ip_address: "127.0.0.1",
+        user_agent: "test",
+        meta: {
+          fileKey: "clip.mp4",
+          endPoint: "example.invalid",
+          publicBucket: "clips",
+        },
+      });
+      for (const media of [
+        { videoId: String(local.id) },
+        { videoId: "external-token", isZiggeo: true },
+      ]) {
+        const response = await request("/points/" + group.id, "POST", {
+          ...pointForm,
+          postId: String(discussion.id),
+          ...media,
+        });
+        assert.equal(response.status, 200);
+        const saved = (await response.json()) as { id: number };
+        const reply = await db.Point.findByPk(saved.id, {
+          rejectOnEmpty: true,
+        });
+        const videos = await reply.getPointVideos();
+        assert.equal(videos.length, 1);
+        if (media.isZiggeo)
+          assert.deepEqual(videos[0].formats, [media.videoId]);
+        else assert.equal(videos[0].id, local.id);
+        assert.equal(await group.hasGroupLogoVideo(videos[0].id), false);
+      }
     },
   );
 }

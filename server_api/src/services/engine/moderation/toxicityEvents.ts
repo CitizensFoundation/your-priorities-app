@@ -1,4 +1,4 @@
-import type { Post, Point } from "../../../models/instances.js";
+import type { Contribution } from "./toxicity_analysis.js";
 import type { Scores } from "./perspective_api_client.js";
 import queue from "../../workers/queue.cjs";
 
@@ -7,7 +7,7 @@ export function severity(score: number) {
   return score > 0.75 ? "high" : score > 0.5 ? "medium" : "low";
 }
 
-export function toxicityEvent(model: Post | Point, scores: Scores) {
+export function toxicityEvent(model: Contribution, scores: Scores) {
   const group = model.Group;
   const community = group?.Community;
   const domain = community?.Domain;

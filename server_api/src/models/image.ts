@@ -144,8 +144,6 @@ export default function defineImage(
     });
   };
 
-  Image.defaultAttributesPublic = ["id", "updated_at", "formats"];
-
   Image.createFormatsFromSharpFile = (sharpFile) => {
     const formats: string[] = [];
     for (const file of Object.values(sharpFile) as unknown[]) {
