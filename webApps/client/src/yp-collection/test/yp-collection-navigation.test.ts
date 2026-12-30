@@ -4,7 +4,10 @@ import { MdTabs } from "@material/web/tabs/tabs.js";
 import { YpCollection, CollectionTabTypes } from "../yp-collection.js";
 import { YpCommunity } from "../yp-community.js";
 import { YpGroup, GroupTabTypes } from "../yp-group.js";
+import { YpCache } from "../../yp-app/YpCache.js";
 import { YpPost } from "../../yp-post/yp-post.js";
+import { YpPostsList } from "../../yp-post/yp-posts-list.js";
+import { YpPostRatingsInfo } from "../../yp-rating/yp-post-ratings-info.js";
 
 // Real loaders, connection lifecycle and route handlers; no collection UI or
 // background services. Tests explicitly start loads to control response order.
@@ -145,7 +148,7 @@ describe("collection navigation and lifecycle", () => {
     }) as typeof document.addEventListener;
     window.appGlobals = {
       originalQueryParameters: {},
-      cache: { groupItemsCache: {}, getPostFromCache: () => undefined },
+      cache: new YpCache(),
       theme: { hasStaticTheme: false },
       activity() {},
       setCurrentDomain(domain: YpDomainData) { domains.push(domain.id); },
@@ -291,6 +294,174 @@ describe("collection navigation and lifecycle", () => {
     expect(contentId(element)).to.equal(202);
     expect(element.collectionItems).to.be.undefined;
     expect(domains).to.deep.equal([202]);
+  });
+
+  it("updates all cached copies only for the current detail response", async () => {
+    const element = await mount("post") as PostNavigationProbe;
+    const cache = window.appGlobals.cache;
+    const original = data(101) as unknown as YpPostData;
+    const posts = [original];
+    const request = { urlWithoutOffset: "/api/groups/20/posts", nextOffset: 1 };
+    cache.addPostsToCache(posts);
+    cache.setCurrentPostListForGroup(20, posts, request);
+    cache.cachedPostItem = original;
+    const pending = deferRequests();
+    const stale = element._getPost();
+    const current = element._getPost();
+    const refreshed = { ...original, public_data: { ratings: [{ averageRating: 4, count: 2 }] } };
+    pending[1].resolve(refreshed);
+    await current;
+    pending[0].resolve(original);
+    await stale;
+    expect(cache.getPostFromCache(101)).to.equal(refreshed);
+    expect(cache.cachedPostItem).to.equal(refreshed);
+    expect(cache.currentPostListForGroup[20]).to.equal(posts);
+    expect(posts[0]).to.equal(refreshed);
+    expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
+  });
+
+  for (const back of [false, true]) {
+    it(`keeps a newer detail rating ahead of a delayed list read ${back ? "after Back" : "on the post"}`, async () => {
+      const current = data(101) as unknown as YpPostData;
+      const cache = window.appGlobals.cache;
+      cache.cachedPostItem = current;
+      cache.setCurrentPostListForGroup(20, [current]);
+      const list = new YpPostsList();
+      list.posts = [current];
+      const pending = deferRequests();
+      window.serverApi.getPost = id => window.serverApi.getCollection("post", id);
+      const first = list._refreshPost(new CustomEvent("refresh", { detail: { id: 101 } }));
+
+      const detail = await mount("post") as PostNavigationProbe;
+      detail.post = current;
+      const ratings = new YpPostRatingsInfo();
+      ratings.post = current;
+      let second!: Promise<void>;
+      ratings.addEventListener("refresh", event => { second = detail._getPost(event); });
+      ratings.fire("refresh", { id: 101 });
+      if (back) detail.remove();
+      const newer = [{ count: 1, averageRating: 5 }];
+      pending[1].resolve({ ...data(101), public_data: { ratings: newer } });
+      await second;
+      pending[0].resolve({ ...data(101), public_data: { ratings: [{ count: 1, averageRating: 1 }] } });
+      await first;
+      expect(current.public_data?.ratings).to.eql(newer);
+      expect(cache.currentPostListForGroup[20][0]).to.equal(current);
+      expect(cache.getPostFromCache(101)).to.equal(current);
+    });
+  }
+
+  it("merges a delayed detail rating into each newer record after the list is sorted again", async () => {
+    const detail = await mount("post") as PostNavigationProbe;
+    const cache = window.appGlobals.cache;
+    const record = (name: string, count: number) => ({
+      ...data(101), name, counter_points: count, counter_endorsements_up: count + 1,
+      public_data: { tags: name, ratings: [{ count: 1, averageRating: 2 }] },
+    }) as unknown as YpPostData;
+    const original = record("Original", 1);
+    detail.post = original;
+    cache.setCurrentPostListForGroup(20, [original]);
+    const control = new YpPostRatingsInfo();
+    control.post = original;
+    const pending = deferRequests();
+    let loading!: Promise<void>;
+    control.addEventListener("refresh", event => { loading = detail._getPost(event); });
+    control.fire("refresh", { id: 101 });
+    detail.remove();
+
+    const request = { urlWithoutOffset: "/api/groups/20/posts/newest", nextOffset: 2 };
+    const other = data(202) as unknown as YpPostData;
+    const row = record("New list title", 5);
+    const sorted = [other, row];
+    cache.setCurrentPostListForGroup(20, sorted, request);
+    const indexed = cache.postItemsCache[101] = record("New indexed post", 6);
+    const selected = cache.cachedPostItem = record("Reopened idea", 7);
+    const ratings = [{ count: 2, averageRating: 3 }];
+    pending[0].resolve({ ...data(101), public_data: { tags: "Outdated", ratings } });
+    await loading;
+    expect(cache.currentPostListForGroup[20]).to.equal(sorted);
+    expect(sorted[0]).to.equal(other);
+    expect(other.public_data).to.be.undefined;
+    expect(sorted[1]).to.equal(row);
+    expect(cache.getPostFromCache(101)).to.equal(indexed);
+    expect(cache.cachedPostItem).to.equal(selected);
+    expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
+    for (const [post, name, count] of [
+      [original, "Original", 1], [row, "New list title", 5],
+      [indexed, "New indexed post", 6], [selected, "Reopened idea", 7],
+    ] as const) {
+      expect(post.name).to.equal(name);
+      expect(post.counter_points).to.equal(count);
+      expect(post.counter_endorsements_up).to.equal(count + 1);
+      expect(post.public_data).to.eql({ tags: name, ratings });
+    }
+  });
+
+  it("does not import unrelated rating response fields or reinsert filtered rows", () => {
+    const cache = window.appGlobals.cache;
+    const post = data(101) as unknown as YpPostData;
+    const filtered = [data(202) as unknown as YpPostData];
+    cache.setCurrentPostListForGroup(20, filtered);
+    const ratings = [{ count: 1, averageRating: 3 }];
+    cache.updatePostRatings(post, { ...post, public_data: { tags: "Other data", ratings } } as YpPostData);
+    expect(post.public_data).to.eql({ ratings });
+    cache.updatePostRatings(post, { ...post, public_data: undefined });
+    expect(post.public_data?.ratings).to.be.undefined;
+    expect(cache.currentPostListForGroup[20]).to.equal(filtered);
+    expect(filtered.map(row => row.id)).to.eql([202]);
+  });
+
+  it("applies only the latest rating aggregates and keeps the same debate post", async () => {
+    const element = await mount("post") as PostNavigationProbe;
+    const original = { ...data(101), counter_points: 9, public_data: { tags: "keep" } } as unknown as YpPostData;
+    element.post = original;
+    const ratings = new YpPostRatingsInfo();
+    ratings.post = original;
+    const pending = deferRequests();
+    let loading!: Promise<void>;
+    ratings.addEventListener("refresh", event => { loading = element._getPost(event); });
+    const refresh = () => {
+      ratings.fire("refresh", { id: 101 });
+      return loading;
+    };
+    const first = refresh();
+    const second = refresh();
+    expect(element.post).to.equal(original);
+    const aggregate = { count: 3, averageRating: 4 };
+    pending[1].resolve({ ...data(101), counter_points: 1, public_data: { ratings: [aggregate] } });
+    await second;
+    pending[0].resolve(data(101));
+    await first;
+    expect(element.post).to.equal(original);
+    expect(element.post.counter_points).to.equal(9);
+    expect(element.post.public_data).to.deep.equal({ tags: "keep", ratings: [aggregate] });
+    expect(window.appGlobals.cache.getPostFromCache(101)).to.equal(original);
+    expect(element.refreshed).to.deep.equal([]);
+
+    const failed = refresh();
+    pending[2].resolve({ error: true });
+    await failed;
+    expect(element.post).to.equal(original);
+    const cache = window.appGlobals.cache;
+    const next = data(202) as unknown as YpPostData;
+    const request = { urlWithoutOffset: "/api/groups/20/posts", nextOffset: 2 };
+    cache.setCurrentPostListForGroup(20, [original, next], request);
+    const delayed = refresh();
+    element.collectionId = 202;
+    cache.cachedPostItem = next;
+    element.collectionIdChanged();
+    const updated = { count: 4, averageRating: 3 };
+    pending[3].resolve({ ...data(101), counter_points: 0, public_data: { ratings: [updated] } });
+    await delayed;
+    expect(element.post).to.equal(next);
+    expect(cache.cachedPostItem).to.equal(next);
+    expect(next.public_data?.ratings).to.be.undefined;
+    expect(cache.getPostFromCache(101)).to.equal(original);
+    expect(cache.currentPostListForGroup[20][0]).to.equal(original);
+    expect(cache.getCurrentPostListRequestForGroup(20)).to.equal(request);
+    expect(original.public_data).to.deep.equal({ tags: "keep", ratings: [updated] });
+    expect(original.counter_points).to.equal(9);
+    expect(element.refreshed).to.deep.equal([202]);
   });
 
   it("invalidates an in-flight post request when using a cached post", async () => {

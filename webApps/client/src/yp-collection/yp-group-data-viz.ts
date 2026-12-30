@@ -1,16 +1,13 @@
-import { html, css, nothing } from 'lit';
-import { property, customElement } from 'lit/decorators.js';
-
-import './yp-group.js';
-
-import "@material/web/icon/icon.js";
-import { YpGroup } from './yp-group.js';
+import { html, nothing } from "lit";
+import { customElement } from "lit/decorators.js";
+import "./yp-data-visualization.js";
+import { YpGroup } from "./yp-group.js";
 
 @customElement('yp-group-data-viz')
 export class YpGroupDataViz extends YpGroup {
   override render() {
     return html`
-      ${this.renderHeader()}
+      <div class="topContainer">${this.renderHeader()}</div>
       ${this.collection
         ? html`
             <yp-data-visualization

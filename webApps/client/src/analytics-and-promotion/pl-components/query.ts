@@ -6,6 +6,16 @@ const PERIODS = ['realtime', 'day', 'month', '7d', '30d', '6mo', '12mo', 'year',
 import './pl-link.js';
 import { BrowserHistory } from './util/history.js';
 
+function parseProps(input: string | null) {
+  if (!input) return null;
+  try {
+    const props = JSON.parse(input);
+    return props && typeof props === 'object' && !Array.isArray(props) ? props : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseQuery(querystring: string, site: PlausibleSiteData): PlausibleQueryData {
   const q = new URLSearchParams(querystring)
   let period = q.get('period')
@@ -27,7 +37,7 @@ export function parseQuery(querystring: string, site: PlausibleSiteData): Plausi
     with_imported: q.get('with_imported') ? q.get('with_imported') === 'true' : true,
     filters: {
       'goal': q.get('goal'),
-      'props': JSON.parse(q.get('props')!),
+      'props': parseProps(q.get('props')),
       'source': q.get('source'),
       'utm_medium': q.get('utm_medium'),
       'utm_source': q.get('utm_source'),
@@ -57,50 +67,35 @@ export function appliedFilters(query: PlausibleQueryData) {
     .filter(([_key, value]) => !!value);
 }
 
-export function generateQueryString(data: any) {
-  const query = new URLSearchParams(window.location.search)
-  Object.keys(data).forEach(key => {
-    if (!data[key]) {
-      query.delete(key)
-      return
-    }
+export type AnalyticsQueryChanges = Partial<PlausibleQueryStringsData> | PlausibleQueryData |
+  Record<string, string | boolean | undefined>;
 
-    query.set(key, data[key])
-  })
-  return query.toString()
-}
-
-export function navigateToQuery(history: BrowserHistory, queryFrom: PlausibleQueryData, newData: PlausibleQueryData | PlausibleQueryStringsData) {
-  // if we update any data that we store in localstorage, make sure going back in history will
-  // revert them
-  const newQueryString = generateQueryString(newData);
-  if (newData.period && newData.period !== queryFrom.period) {
-    const replaceQuery = new URLSearchParams(window.location.search)
-    replaceQuery.set('period', queryFrom.period)
-//    history.replace({ search: replaceQuery.toString() })
-    const currentUri = `${location.pathname}?${replaceQuery.toString()}`;
-    window.history.pushState({}, "", currentUri);
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('popstate'));
-    });
-  } else {
-    const currentUri = `${location.pathname}?${newQueryString}`;
-    window.history.pushState({}, "", currentUri);
-    setTimeout(() => {
-      window.dispatchEvent(new CustomEvent('popstate'));
-    });
+export function generateQueryString(data: AnalyticsQueryChanges) {
+  const query = new URLSearchParams(window.location.search);
+  for (const [key, value] of Object.entries(data)) {
+    if (value === false || value == null || value === '') query.delete(key);
+    else query.set(key, value instanceof Date ? value.toISOString().slice(0, 10) : String(value));
   }
-
-  // then push the new query to the history
-  history.push({ search: newQueryString })
+  return query.toString();
 }
 
-//TODO: Fix routing
-//const QueryLinkWithRouter = withRouter(QueryLink)
-//export { QueryLinkWithRouter as QueryLink };
+export function navigateToQuery(
+  history: BrowserHistory | undefined, queryFrom: PlausibleQueryData, changes: AnalyticsQueryChanges
+) {
+  const next = generateQueryString(changes);
+  const previous = new URLSearchParams(location.search);
+  if (next === previous.toString()) return;
 
-//const QueryButtonWithRouter = withRouter(QueryButton)
-//export { QueryButtonWithRouter as QueryButton };
+  // Store the previous implicit period on the existing entry, so Back
+  // restores it even when the preferred period in localStorage changes.
+  if (changes.period && changes.period !== queryFrom.period && !previous.has('period')) {
+    previous.set('period', queryFrom.period);
+    window.history.replaceState(window.history.state, '', `${location.pathname}?${previous}`);
+  }
+  if (history?.push) history.push({ pathname: location.pathname, search: next });
+  else window.history.pushState({}, '', location.pathname + (next ? '?' + next : ''));
+  window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+}
 
 export function toHuman(query: PlausibleQueryData) {
   if (query.period === 'day') {

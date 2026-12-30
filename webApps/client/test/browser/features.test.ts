@@ -1,5 +1,5 @@
 import { expect, fixture, fixtureCleanup, html, oneEvent, waitUntil } from "@open-wc/testing/pure";
-import { executeServerCommand, sendMouse, setViewport } from "@web/test-runner-commands";
+import { executeServerCommand, sendMouse, sendKeys, setViewport } from "@web/test-runner-commands";
 import { YpAppGlobals } from "../../src/yp-app/YpAppGlobals.js";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import type { YpLanguageSelector } from "../../src/common/languages/yp-language-selector.js";
@@ -89,6 +89,26 @@ it("selects Portuguese through the language menu and loads translated labels", a
   expect(performance.getEntriesByType("resource").some((entry) => entry.name.endsWith("/locales/pt_br/translation.json"))).to.equal(true);
   noHorizontalOverflow();
   await screenshot("language-portuguese");
+});
+
+it("filters unique language choices and selects a regional language by keyboard", async () => {
+  const app = await appFixture();
+  const selector = await fixture<YpLanguageSelector>(html`<yp-language-selector></yp-language-selector>`);
+  const field = selector.shadowRoot!.querySelector<HTMLElement>("#textfield")!;
+  const menu = selector.shadowRoot!.querySelector("md-menu")!;
+  const codes = Array.from(menu.querySelectorAll<HTMLElement>("[data-language]"), item => item.dataset.language);
+  expect(codes.length).to.be.greaterThan(100);
+  expect(new Set(codes).size).to.equal(codes.length);
+  const opened = oneEvent(menu, "opened");
+  await click(field);
+  await opened;
+  await sendKeys({ type: "pt_br" });
+  await waitUntil(() => menu.querySelectorAll("[data-language]").length === 1);
+  expect(menu.querySelector("[data-language]")!.getAttribute("data-language")).to.equal("pt-br");
+  await sendKeys({ press: "Enter" });
+  await waitUntil(() => app.locale === "pt_br" && !menu.open);
+  expect(document.documentElement.lang).to.equal("pt-br");
+  expect(document.documentElement.dir).to.equal("ltr");
 });
 
 it("preserves the preferred language when a URL locale contains unsafe characters", async () => {

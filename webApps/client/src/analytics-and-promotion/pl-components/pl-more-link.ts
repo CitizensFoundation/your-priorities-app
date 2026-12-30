@@ -1,3 +1,4 @@
+import "./pl-link.js";
 import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 import { PlausibleStyles } from './plausibleStyles';
@@ -15,7 +16,7 @@ export class PlausibleMoreLink extends PlausibleBaseElement {
   site!: PlausibleSiteData;
 
   @property({ type: Array })
-  list!: PlausibleListItemData[];
+  list: readonly { name: string }[] = [];
 
   static override get styles() {
     return [...super.styles, css`
@@ -40,7 +41,7 @@ export class PlausibleMoreLink extends PlausibleBaseElement {
           >
             <svg
               class="feather mr-1"
-              style=${{ marginTop: '-2px' }}
+              style="margin-top: -2px"
               xmlns="http://www.w3.org/2000/svg"
               viewBox="0 0 24 24"
               fill="none"

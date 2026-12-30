@@ -4,15 +4,13 @@ import { property, customElement } from "lit/decorators.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
-import { YpIronListHelpers } from "../common/YpIronListHelpers.js";
 import { YpCollectionHelpers } from "../common/YpCollectionHelpers.js";
-import { LitVirtualizer } from "@lit-labs/virtualizer";
+import { virtualList } from "../common/virtualizer.js";
+import type { LitVirtualizer } from "@lit-labs/virtualizer";
 import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { grid } from "@lit-labs/virtualizer/layouts/grid.js";
 
-import { YpCollectionItemCard } from "./yp-collection-item-card.js";
-import { YpServerApi } from "../common/YpServerApi.js";
-import { ifDefined } from "lit/directives/if-defined.js";
+import type { YpCollectionItemCard } from "./yp-collection-item-card.js";
 
 import "./yp-collection-item-card.js";
 
@@ -36,64 +34,35 @@ export class YpCollectionItemsList extends YpBaseElement {
   @property({ type: Boolean })
   useEvenOddItemLayout = false;
 
-  resetListSize: Function | undefined;
-  skipIronListWidth = false;
-
   static override get styles() {
     return [
       super.styles,
       ShadowStyles,
       css`
-        .card {
-          padding: 0;
+        :host {
+          display: block;
+          box-sizing: border-box;
           width: 100%;
+          min-width: 0;
+          padding-inline: 64px;
         }
+        lit-virtualizer { display: block; width: 100%; }
 
-        .topLevelListItem {
-        }
-
-        lit-virtualizer {
-          margin-top: 32px;
-          margin-left: 32px;
-          margin-right: 32px;
-          padding-left: 32px;
-          padding-right: 32px;
-          //TODO: Check this !important usage
-          max-width: 888px !important;
-          min-width: 888px !important;
-        }
-
-        :host([grid]) lit-virtualizer {
-          max-width: 1360px !important;
-          min-width: 0 !important;
+        .card, .topLevelListItem {
+          box-sizing: border-box;
           width: 100%;
+          min-width: 0;
         }
 
-        a {
-          text-decoration: none;
-          width: 100%;
-        }
-
-        @media (max-width: 600px) {
-          lit-virtualizer {
-            margin-top: 32px;
-            margin-left: 0;
-            margin-right: 0;
-            padding-left: 0;
-            padding-right: 0;
-            width: 100% !important;
-            min-width: 100% !important;
-          }
-          .card {
-            margin-bottom: 16px;
-          }
+        @media (max-width: 960px) {
+          :host { padding-inline: 1rem; }
         }
       `,
     ];
   }
 
   get effectiveGrid() {
-    return this.grid && this.wide;
+    return this.grid && this.wide && !this.largeFont;
   }
 
   override render() {
@@ -104,17 +73,14 @@ export class YpCollectionItemsList extends YpBaseElement {
             role="main"
             .layout="${this.effectiveGrid
               ? grid({
-                  itemSize: { width: "420px", height: "520px" },
+                  itemSize: { width: "420px", height: "556px" },
                   gap: "32px",
                   justify: "center",
                   padding: "0",
                 })
               : flow()}"
             aria-label="${this.t(this.pluralItemType)}"
-            .items="${this.sortedCollectionItems}"
-            .scrollTarget="${window}"
-            .keyFunction="${(item: YpCollectionData) => item.id}"
-            .renderItem="${this.renderItem.bind(this)}"
+            ${virtualList(this.sortedCollectionItems, this.renderItem.bind(this), item => item.id)}
           ></lit-virtualizer>
         `
       : nothing;
@@ -131,9 +97,8 @@ export class YpCollectionItemsList extends YpBaseElement {
           ?useEvenOddItemLayout="${this.useEvenOddItemLayout &&
           this.wide &&
           !this.effectiveGrid}"
-          aria-label="${item.name}"
           .item="${item}"
-          @click="${this._selectedItemChanged.bind(this)}"
+          @click=${this._selectedItemChanged}
         ></yp-collection-item-card>
       </div>
     `;
@@ -153,14 +118,9 @@ export class YpCollectionItemsList extends YpBaseElement {
 
   async refresh() {}
 
-  override firstUpdated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ) {
-    super.firstUpdated(changedProperties);
-    YpIronListHelpers.attachListeners(this as YpElementWithIronList);
-  }
-
-  private updateSortedCollectionItems() {
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    if (!changes.has("collection") && !changes.has("collectionItems")) return;
     if (this.collection && this.collectionItems) {
       const splitCommunities = YpCollectionHelpers.splitByStatus(
         this.collectionItems,
@@ -175,66 +135,45 @@ export class YpCollectionItemsList extends YpBaseElement {
     }
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
-    this.updateSortedCollectionItems();
-  }
-
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    super.updated(changedProperties);
-
-    if (
-      changedProperties.has("collection") ||
-      changedProperties.has("collectionItems")
-    ) {
-      this.updateSortedCollectionItems();
-    }
-  }
-
-  override disconnectedCallback() {
-    super.disconnectedCallback();
-    YpIronListHelpers.detachListeners(this as YpElementWithIronList);
-  }
-
-  // TODO: Make sure this fires each time on keyboard, mouse & phone - make sure back key on browser works also just with the A
-  _selectedItemChanged(event: CustomEvent) {
-    const item = (event.target as YpCollectionItemCard).item;
+  // The virtualizer renders each row with itself as the Lit event host.
+  private _selectedItemChanged = (event: MouseEvent) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const card = event.currentTarget as YpCollectionItemCard;
+    const item = card.item;
 
     if (this.collectionItemType && item) {
       window.appGlobals.activity(
         "open",
         this.collectionItemType,
-        `/${this.collectionItemType}/${item.id}`,
+        card.contentHref,
         { id: item.id }
       );
 
       if (this.collectionItemType === "community") {
         const community = item as YpCommunityData;
-        if (community != undefined) {
-          window.appGlobals.cache.backToDomainCommunityItems[
-            community.domain_id!
-          ] = community;
+        if ((this.collection as YpCommunityData)?.is_community_folder) {
+          window.appGlobals.cache.backToFolderCommunityItems[this.collection!.id] = community;
+        } else if (community.domain_id != null) {
+          window.appGlobals.cache.backToDomainCommunityItems[community.domain_id] = community;
         }
       } else if (this.collectionItemType === "group" && item) {
         const group = item as YpGroupData;
-        window.appGlobals.cache.backToCommunityGroupItems[group.community_id] =
-          group;
-        window.appGlobals.cache.groupItemsCache[group.id] = group;
+        // Retain the scroll target. A card can have stale participation
+        // settings, so leave loading the group itself to the detail page.
+        window.appGlobals.cache.backToCommunityGroupItems[group.community_id] = group;
       }
     }
-  }
+  };
 
   scrollToItem(item: YpDatabaseItem | undefined) {
     if (item && this.sortedCollectionItems) {
       for (let i = 0; i < this.sortedCollectionItems.length; i++) {
-        if (this.sortedCollectionItems[i] == item) {
-          (this.$$("#list") as LitVirtualizer).scrollToIndex(i);
+        if (this.sortedCollectionItems[i].id === item.id) {
+          (this.$$("#list") as LitVirtualizer | null)?.element(i)?.scrollIntoView({ block: "nearest" });
           break;
         }
       }
       this.fireGlobal("yp-refresh-activities-scroll-threshold");
-    } else {
-      console.error("No item to scroll too");
     }
   }
 }

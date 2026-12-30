@@ -12,7 +12,7 @@ import './yp-user-image.js';
 @customElement('yp-user-with-organization')
 export class YpUserWithOrganization extends YpBaseElement {
   @property({ type: Object })
-  user!: YpUserData;
+  user?: YpUserData;
 
   @property({ type: Object })
   titleDate: Date | undefined;

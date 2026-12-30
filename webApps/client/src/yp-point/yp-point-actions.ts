@@ -1,9 +1,8 @@
+import type { ShareMenuShareEvent } from "share-menu/share-menu.js";
 import { html, css, nothing, PropertyValues } from "lit";
-import { property, customElement } from "lit/decorators.js";
+import { property, customElement, state } from "lit/decorators.js";
 
-import "@material/web/iconbutton/outlined-icon-button.js";
-
-import { removeClass } from "../common/RemoveClass.js";
+import "@material/web/iconbutton/icon-button.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 
@@ -58,35 +57,15 @@ export class YpPointActions extends YpBaseElement {
           --md-sys-color-primary: var(--yp-sys-color-up);
         }
 
-        .action-up {
-        }
-
-        .action-down {
-        }
-
-        .up-selected {
-        }
-
-        .down-selected {
-        }
-
-        .middle {
+        [role="status"] {
+          font-size: 0.875rem;
+          line-height: 1.45;
+          color: var(--md-sys-color-error);
         }
 
         .all-actions {
           padding-right: 8px;
           margin-top: 8px;
-        }
-
-        yp-ajax {
-          min-width: 32px;
-        }
-
-        .myButton {
-          --md-outlined-icon-button {
-            width: 10px;
-            height: 10px;
-          }
         }
 
         .shareIcon {
@@ -111,7 +90,7 @@ export class YpPointActions extends YpBaseElement {
     return this.point
       ? html`
           <div
-            class="all-actions layout horizontal center-center"
+            class="all-actions layout horizontal center-center" aria-busy=${this.pending}
             ?hidden="${this.hideNotHelpful}"
           >
             <div id="actionUp" class="actionUp layout horizontal">
@@ -120,11 +99,9 @@ export class YpPointActions extends YpBaseElement {
                 ?selected="${this.pointQualityValue
                   ? this.pointQualityValue > 0
                   : false}"
-                .label="${this.t("point.helpful")}"
                 aria-label="${this.t("point.helpful")}"
-                ?disabled="${this.allDisabled}"
-                up-voted="${this.isUpVoted}"
-                icon="arrow_upward"
+                ?disabled="${this.allDisabled || this.pending}"
+                ?up-voted="${this.isUpVoted}"
                 class="point-up-vote-icon myButton"
                 @click="${this.pointHelpful}"
                 ><md-icon>arrow_upward</md-icon></md-icon-button
@@ -139,11 +116,9 @@ export class YpPointActions extends YpBaseElement {
                 ?selected="${this.pointQualityValue
                   ? this.pointQualityValue < 0
                   : false}"
-                .label="${this.t("point.not_helpful")}"
                 aria-label="${this.t("point.not_helpful")}"
-                down-voted="${this.isDownVoted}"
-                ?disabled="${this.allDisabled}"
-                icon="arrow_downward"
+                ?down-voted="${this.isDownVoted}"
+                ?disabled="${this.allDisabled || this.pending}"
                 class="point-down-vote-icon myButton"
                 @click="${this.pointNotHelpful}"
                 ><md-icon>arrow_downward</md-icon></md-icon-button
@@ -151,29 +126,9 @@ export class YpPointActions extends YpBaseElement {
               <div class="action-text">${this.point.counter_quality_down}</div>
             </div>
           </div>
+          <div role="status">${this.failed ? this.t("voteFailed") : nothing}</div>
         `
       : nothing;
-  }
-
-  override connectedCallback() {
-    super.connectedCallback();
-    this.addGlobalListener(
-      "yp-got-endorsements-and-qualities",
-      this._updateQualitiesFromSignal.bind(this)
-    );
-  }
-
-  override disconnectedCallback() {
-    super.disconnectedCallback();
-    this.removeGlobalListener(
-      "yp-got-endorsements-and-qualities",
-      this._updateQualitiesFromSignal.bind(this)
-    );
-  }
-
-  protected override firstUpdated(_changedProperties: PropertyValues): void {
-    super.firstUpdated(_changedProperties);
-    this._updateQualities();
   }
 
   get masterHideSharing() {
@@ -182,184 +137,112 @@ export class YpPointActions extends YpBaseElement {
     );
   }
 
-  _sharedContent(event: CustomEvent) {
-    const shareData = event.detail;
-    window.appGlobals.activity(
-      "pointShared",
-      shareData.social,
-      this.point ? this.point.id : -1
-    );
+  _shareTap(event: Event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const id = this.point?.id;
+    const url = this.pointUrl;
+    if (!id || !url) return;
+    window.appGlobals.activity("pointShareHeaderOpen", undefined, id);
+    window.appDialogs.getDialogAsync("shareDialog", (dialog: YpShareDialogData) => {
+      dialog.open(url, this.t("sharePoint"), "", ({ detail }: ShareMenuShareEvent) => {
+        window.appGlobals.activity("pointShared", detail.target ?? detail.origin, id);
+      });
+    });
   }
 
-  _shareTap(event: CustomEvent) {
-    const detail = event.detail;
-    window.appGlobals.activity(
-      "pointShareHeaderOpen",
-      detail.brand,
-      this.point ? this.point.id : -1
-    );
+  @state() private pending = false;
+  @state() private failed = false;
+  private loginPointId?: number;
 
-    window.appDialogs.getDialogAsync(
-      "shareDialog",
-      (dialog: YpShareDialogData) => {
-        dialog.open(
-          this.pointUrl || "",
-          this.t("sharePoint"),
-          "",
-          this._sharedContent
-        );
-      }
-    );
+  override connectedCallback() {
+    super.connectedCallback();
+    this.addGlobalListener("yp-got-endorsements-and-qualities", this.syncQuality);
+    this.syncQuality();
   }
 
-  _onPointChanged() {
-    if (this.point) {
-      this._updateQualities();
-    } else {
-      this.isUpVoted = false;
-      this.isDownVoted = false;
+  override disconnectedCallback() {
+    this.removeGlobalListener("yp-got-endorsements-and-qualities", this.syncQuality);
+    super.disconnectedCallback();
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>) {
+    super.willUpdate(changed);
+    if (changed.has("point")) {
+      this.failed = false;
+      this.syncQuality();
     }
   }
 
-  _updateQualitiesFromSignal() {
-    this._updateQualities();
-  }
-
-  _updateQualities() {
-    if (
-      this.point &&
-      window.appUser &&
-      window.appUser.loggedIn() &&
-      window.appUser.user &&
-      window.appUser.user.PointQualities
-    ) {
-      this.isUpVoted = false;
-      this.isDownVoted = false;
-      const thisPointQuality =
-        window.appUser.pointQualitiesIndex[this.point.id];
-      if (thisPointQuality) {
-        this._setPointQuality(thisPointQuality.value);
-        if (thisPointQuality.value > 0) {
-          this.isUpVoted = true;
-        } else if (thisPointQuality.value < 0) {
-          this.isDownVoted = true;
-        }
-      } else {
-        this.isUpVoted = false;
-        this.isDownVoted = false;
-        this._setPointQuality(undefined);
-      }
-    } else {
-      this.isUpVoted = false;
-      this.isDownVoted = false;
-      this._setPointQuality(undefined);
-    }
-  }
-
-  _qualityChanged() {
-    // TODO: Fix where you can't vote up a newstory just after posting
-    //this._resetClasses();
-    //this.isUpVoted = false;
-  }
-
-  _resetClasses() {
-    if (this.pointQualityValue && this.pointQualityValue > 0) {
-      (this.$$("#actionUp") as HTMLElement).className += " " + "up-selected";
-      removeClass(this.$$("#actionDown") as HTMLElement, "down-selected");
-    } else if (this.pointQualityValue && this.pointQualityValue < 0) {
-      (this.$$("#actionDown") as HTMLElement).className +=
-        " " + "down-selected";
-      removeClass(this.$$("#actionUp") as HTMLElement, "up-selected");
-    } else {
-      removeClass(this.$$("#actionUp") as HTMLElement, "up-selected");
-      removeClass(this.$$("#actionDown") as HTMLElement, "down-selected");
-    }
-  }
-
-  _setPointQuality(value: number | undefined) {
-    this.pointQualityValue = value;
-    this._resetClasses();
-  }
+  private syncQuality = () => {
+    const user = window.appUser;
+    const vote = this.point && user?.loggedIn() && user.pointQualitiesIndex[this.point.id];
+    this.pointQualityValue = vote ? vote.value : undefined;
+    this.isUpVoted = this.pointQualityValue === 1;
+    this.isDownVoted = this.pointQualityValue === -1;
+  };
 
   async generatePointQuality(value: number) {
-    if (this.point && window.appUser.loggedIn() === true) {
-      let method;
-      if (this.pointQualityValue === value) {
-        method = "DELETE";
-      } else {
-        method = "POST";
+    const point = this.point;
+    if (!point || this.allDisabled || this.pending || (value !== 1 && value !== -1)) return;
+    const user = window.appUser;
+    if (!user.loggedIn() || !user.user) {
+      this.loginPointId = point.id;
+      user.loginForPointQuality(this, { value });
+      return;
+    }
+    const userId = user.user.id;
+    const method = this.pointQualityValue === value ? "DELETE" : "POST";
+    this.pending = true;
+    this.failed = false;
+    try {
+      const fingerprint = await user.getBrowserFingerprintData("quality");
+      if (user.user?.id !== userId || point !== this.point || !this.isConnected) return;
+      const result: YpPointQualityResponse | null = await window.serverApi.setPointQuality(
+        point.id, method, { point_id: point.id, value, ...fingerprint }
+      );
+      if (user.user?.id !== userId) return;
+      if (!result?.pointQuality || Number(result.pointQuality.point_id) !== point.id ||
+          result.pointQuality.value !== (method === "DELETE" ? 0 : value)) {
+        this.failed = point === this.point;
+        return;
       }
-      const fingerprintData =
-        await window.appUser.getBrowserFingerprintData("quality");
-      const pointQuality = (await window.serverApi.setPointQuality(
-        this.point.id,
-        method,
-        {
-          point_id: this.point.id,
-          value: value,
-          ...fingerprintData,
-        }
-      )) as YpPointQualityResponse;
-      this._pointQualityResponse(pointQuality);
-    } else {
-      this.allDisabled = false;
-      window.appUser.loginForPointQuality(this, { value: value });
+      const { pointQuality, oldPointQualityValue: old } = result;
+      point.counter_quality_up = Math.max(0,
+        (point.counter_quality_up || 0) - Number(old > 0) + Number(pointQuality.value > 0));
+      point.counter_quality_down = Math.max(0,
+        (point.counter_quality_down || 0) - Number(old < 0) + Number(pointQuality.value < 0));
+      user.updatePointQualityForPost(point.id, pointQuality);
+      this.syncQuality();
+      if (point === this.point) this.fire("changed");
+    } catch {
+      if (user.user?.id === userId && point === this.point) this.failed = true;
+    } finally {
+      this.pending = false;
     }
-  }
-
-  _pointQualityResponse(pointQualityResponse: YpPointQualityResponse) {
-    this.allDisabled = false;
-    const pointQuality = pointQualityResponse.pointQuality;
-    const oldPointQualityValue = pointQualityResponse.oldPointQualityValue;
-    this._setPointQuality(pointQuality.value);
-    window.appUser.updatePointQualityForPost(this.point!.id, pointQuality);
-
-    if (this.point!.counter_quality_up === undefined)
-      this.point!.counter_quality_up = 0;
-
-    if (this.point!.counter_quality_down === undefined)
-      this.point!.counter_quality_down = 0;
-
-    if (oldPointQualityValue) {
-      if (oldPointQualityValue > 0)
-        this.point!.counter_quality_up = Math.max(
-          0,
-          this.point!.counter_quality_up - 1
-        );
-      else if (oldPointQualityValue < 0)
-        this.point!.counter_quality_down = Math.max(
-          this.point!.counter_quality_down - 1
-        );
-    }
-    if (pointQuality.value > 0)
-      this.point!.counter_quality_up = this.point!.counter_quality_up + 1;
-    else if (pointQuality.value < 0)
-      this.point!.counter_quality_down = this.point!.counter_quality_down + 1;
-
-    this.fire("changed");
-
-    this.requestUpdate();
   }
 
   generatePointQualityFromLogin(value: number) {
-    if (this.point && !window.appUser.pointQualitiesIndex[this.point.id]) {
-      this.generatePointQuality(value);
+    if (this.isConnected && this.point && this.point.id === this.loginPointId &&
+        !window.appUser.pointQualitiesIndex[this.point.id]?.value) {
+      void this.generatePointQuality(value);
     }
+    this.loginPointId = undefined;
   }
 
-  pointHelpful() {
-    this.allDisabled = true;
-    this.generatePointQuality(1);
-    this.isUpVoted = true;
-    this.requestUpdate;
-    window.appGlobals.activity("clicked", "pointHelpful", this.point!.id);
+  pointHelpful(event?: Event) {
+    this.vote(1, event);
   }
 
-  pointNotHelpful() {
-    this.allDisabled = true;
-    window.appGlobals.activity("clicked", "pointNotHelpful", this.point!.id);
-    this.isDownVoted = true;
-    this.generatePointQuality(-1);
-    this.requestUpdate;
+  pointNotHelpful(event?: Event) {
+    this.vote(-1, event);
+  }
+
+  private vote(value: number, event?: Event) {
+    event?.preventDefault();
+    event?.stopPropagation();
+    if (!this.point || this.allDisabled || this.pending) return;
+    void this.generatePointQuality(value);
+    window.appGlobals.activity("clicked", value > 0 ? "pointHelpful" : "pointNotHelpful", this.point.id);
   }
 }

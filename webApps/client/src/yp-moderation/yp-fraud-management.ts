@@ -10,6 +10,7 @@ import "@material/web/progress/linear-progress.js";
 import "@material/web/tabs/tabs.js";
 import "@material/web/tabs/secondary-tab.js";
 
+import { columnRenderer, gridRows, textColumn } from "./grid-bindings.js";
 import "@vaadin/vaadin-grid/vaadin-grid.js";
 import type {
   GridElement,
@@ -87,7 +88,6 @@ export class YpFraudManagement extends YpBaseElement {
   @property({ type: Object })
   activeItem: YpFraudManagementItem | undefined;
 
-  @property({ type: Object })
   resizeTimeout: number | undefined;
 
   selectedItemId: number | undefined;
@@ -560,10 +560,7 @@ export class YpFraudManagement extends YpBaseElement {
         theme="row-dividers"
         column-reordering-allowed
         .multiSort="${this.multiSortEnabled}"
-        .activeItem="${this.activeItem}"
-        .rowDetailsRenderer="${this.renderItemDetail.bind(this)}"
-        .items="${this.items}"
-        .selectedItems="${this.selectedItems as Array<unknown>}"
+        ${gridRows(this.items, this.selectedItems, this.activeItem, this.renderItemDetail.bind(this))}
         @active-item-changed="${this._onActiveItemChanged.bind(this)}"
         @selected-items-changed="${this._selectedItemsChanged.bind(this)}"
       >
@@ -576,7 +573,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="80px"
           flexGrow="0"
           path="key"
-          .renderer="${this.renderKey.bind(this)}"
+          ${columnRenderer<YpFraudManagementItem>(this.renderKey.bind(this))}
           header="<G>"
         ></vaadin-grid-sort-column>
 
@@ -598,13 +595,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="100px"
           flexGrow="0"
           path="confidenceScoreSort"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.confidenceScore ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.confidenceScore)}
           header="%"
         ></vaadin-grid-sort-column>
 
@@ -612,13 +603,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="150px"
           flexGrow="0"
           path="createAtValue"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.created_at ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.created_at)}
           .header="${this.t("date")}"
         ></vaadin-grid-sort-column>
 
@@ -626,13 +611,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="120px"
           flexGrow="0"
           path="data.browserId"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.data?.browserId ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.data?.browserId)}
           header="BrowserId"
         ></vaadin-grid-sort-column>
 
@@ -640,13 +619,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="120px"
           flexGrow="0"
           path="data.browserFingerprint"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.data?.browserFingerprint ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.data?.browserFingerprint)}
           header="Fingerprint"
         ></vaadin-grid-sort-column>
 
@@ -654,13 +627,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="100px"
           flexGrow="0"
           path="User.id"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.User?.id?.toString() ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.User?.id)}
           header="UserId"
         ></vaadin-grid-sort-column>
 
@@ -668,13 +635,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="210px"
           flexGrow="0"
           path="User.email"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.User?.email?.toString() ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.User?.email)}
           .header="${this.t("email")}"
         ></vaadin-grid-sort-column>
 
@@ -683,13 +644,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="100px"
           flexGrow="0"
           path="Post.id"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.Post?.id?.toString() ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.Post?.id)}
           header="PostId"
         ></vaadin-grid-sort-column>
 
@@ -698,13 +653,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="100px"
           flexGrow="0"
           path="Point.id"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: FraudRowData
-          ) => {
-            root.textContent = rowData.item.Point?.id?.toString() ?? "";
-          }}"
+          ${textColumn<YpFraudManagementItem>(item => item.Point?.id)}
           header="Point"
         ></vaadin-grid-sort-column>
 
@@ -727,7 +676,7 @@ export class YpFraudManagement extends YpBaseElement {
           width="58px"
           flexGrow="0"
           .headerRenderer="${this.renderSelectedActionHeader.bind(this)}"
-          .renderer="${this.renderAction.bind(this)}"
+          ${columnRenderer<YpFraudManagementItem>(this.renderAction.bind(this))}
         ></vaadin-grid-column>
       </vaadin-grid>
     `;

@@ -18,165 +18,54 @@ export class YpCollectionStats extends YpBaseElement {
     return [
       super.styles,
       css`
+        :host { display: block; min-width: 0; max-width: 100%; }
         .stats {
-          padding-top: 16px;
-          padding-bottom: 0;
-          opacity: 0.7;
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: var(--yp-stats-align, flex-end);
+          gap: 0.375rem 1rem;
+          color: var(--md-sys-color-on-surface-variant);
+          font-size: 1.0625rem;
+          line-height: 1.5;
+          font-variant-numeric: tabular-nums;
         }
-
-        .stats-text {
-          font-size: 18px;
-          text-align: right;
-          vertical-align: bottom;
-          margin-right: 8px;
+        .stat {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.375rem;
+          max-width: 100%;
         }
-
-        .stats-icon {
-          margin-left: 8px;
-          margin-bottom: 8px;
-          margin-right: 8px;
-        }
-
-        @media (max-width: 600px) {
-          .stats {
-            flex-wrap: wrap;
-            justify-content: center;
-            margin-top: 8px;
-          }
-
-          .stats > .layout {
-            flex-wrap: wrap;
-            justify-content: center;
-          }
-
-          .stats-text {
-            text-align: center;
-            margin: 4px;
-          }
-
-          .stats-icon {
-            margin: 4px;
-          }
+        .stats-text { overflow-wrap: anywhere; }
+        .label {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
         }
       `,
     ];
   }
 
-  override render() {
-    const collection = this.collection;
-
-    if (!collection) {
-      return nothing;
-    }
-
-    const collectionType = this.collectionType;
-    const isGroup = collectionType === "group";
-    const isCommunity = collectionType === "community";
-    const isDomain = collectionType === "domain";
-
-    const postsCount = YpFormattingHelpers.number(collection.counter_posts);
-    const groupsCount = YpFormattingHelpers.number(collection.counter_groups);
-    const communitiesCount = YpFormattingHelpers.number(
-      collection.counter_communities
-    );
-    const pointsCount = YpFormattingHelpers.number(collection.counter_points);
-    const usersCount = YpFormattingHelpers.number(collection.counter_users);
-
+  private stat(icon: string, key: string, value?: number) {
+    const label = this.t(key);
     return html`
-      <div class="stats layout horizontal end-justified">
-        <div class="layout horizontal">
-          <md-icon
-            aria-hidden="true"
-            ?hidden="${isGroup}"
-            title="${this.t("stats.posts")}"
-            class="stats-icon bulb"
-            >lightbulb_outline</md-icon
-          >
-          <div
-            title="${this.t("stats.posts")}"
-            class="stats-text"
-            ?hidden="${isGroup}"
-            role="text"
-            aria-label="${this.t("stats.posts")}: ${postsCount}"
-          >
-            <span aria-hidden="true">${postsCount}</span>
-          </div>
+      <span class="stat" title=${label}>
+        <md-icon aria-hidden="true">${icon}</md-icon>
+        <span class="stats-text"><span class="label">${label} </span>${YpFormattingHelpers.number(value ?? 0)}</span>
+      </span>
+    `;
+  }
 
-          ${collectionType === "community"
-            ? html`
-                <md-icon
-                  hidden
-                  aria-hidden="true"
-                  title="${this.t("stats.groups")}"
-                  class="stats-icon"
-                  >groups</md-icon
-                >
-                <div
-                  hidden
-                  title="${this.t("stats.groups")}"
-                  class="stats-text"
-                  role="text"
-                  aria-label="${this.t("stats.groups")}: ${groupsCount}"
-                >
-                  <span aria-hidden="true">${groupsCount}</span>
-                </div>
-              `
-            : nothing}
-          ${isDomain
-            ? html`
-                <md-icon
-                  hidden
-                  aria-hidden="true"
-                  title="${this.t("stats.communities")}"
-                  class="stats-icon"
-                  >groups</md-icon
-                >
-                <div
-                  hidden
-                  title="${this.t("stats.communities")}"
-                  class="stats-text"
-                  role="text"
-                  aria-label="${this.t("stats.communities")}: ${communitiesCount}"
-                >
-                  <span aria-hidden="true">${communitiesCount}</span>
-                </div>
-              `
-            : nothing}
-
-          <md-icon
-            aria-hidden="true"
-            ?hidden="${isCommunity}"
-            title="${this.t("statsPoints")}"
-            icon="people"
-            class="stats-icon"
-            >comment</md-icon
-          >
-          <div
-            ?hidden="${isCommunity}"
-            title="${this.t("statsPoints")}"
-            class="stats-text"
-            role="text"
-            aria-label="${this.t("statsPoints")}: ${pointsCount}"
-          >
-            <span aria-hidden="true">${pointsCount}</span>
-          </div>
-
-          <md-icon
-            aria-hidden="true"
-            title="${this.t("stats.users")}"
-            icon="face"
-            class="stats-icon"
-            >person</md-icon
-          >
-          <div
-            title="${this.t("stats.users")}"
-            class="stats-text"
-            role="text"
-            aria-label="${this.t("stats.users")}: ${usersCount}"
-          >
-            <span aria-hidden="true">${usersCount}</span>
-          </div>
-        </div>
+  override render() {
+    if (!this.collection) return nothing;
+    const { counter_posts, counter_points, counter_users } = this.collection;
+    return html`
+      <div class="stats">
+        ${this.collectionType === "group" ? nothing : this.stat("lightbulb_outline", "stats.posts", counter_posts)}
+        ${this.collectionType === "community" ? nothing : this.stat("comment", "statsPoints", counter_points)}
+        ${this.stat("person", "stats.users", counter_users)}
       </div>
     `;
   }

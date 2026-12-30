@@ -1,7 +1,7 @@
 import { html, fixture, expect, aTimeout } from '@open-wc/testing';
 
 import { YpLanguageSelector } from '../languages/yp-language-selector.js';
-import '../yp-language-selector.js';
+import '../languages/yp-language-selector.js';
 import { YpTestHelpers } from '../../common/test/setup-app.js';
 
 describe('YpLanguageSelector', () => {
@@ -25,7 +25,6 @@ describe('YpLanguageSelector', () => {
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
     await expect(element).shadowDom.to.be.accessible();
   });
 });

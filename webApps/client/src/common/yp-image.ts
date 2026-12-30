@@ -12,7 +12,9 @@ subject to an additional IP rights grant found at http://polymer.github.io/PATEN
 import { LitElement, css, html } from "lit";
 import { property, customElement } from "lit/decorators.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { sourceColorFromImage } from "./getThemeFromImage";
+import { sourceColorFromImage } from "./getThemeFromImage.js";
+import { keyed } from "lit/directives/keyed.js";
+import { styleMap } from "lit/directives/style-map.js";
 /**
 `yp-image` is an element for displaying an image that provides useful sizing and
 preloading options not found on the standard `<img>` tag.
@@ -86,7 +88,7 @@ export class YpImage extends LitElement {
    * https://developer.mozilla.org/en-US/docs/Web/HTML/CORS_enabled_image
    */
   @property({ type: String })
-  crossorigin: string | undefined = undefined;
+  crossorigin?: "anonymous" | "use-credentials";
 
   /**
    * When true, the image is prevented from loading and any placeholder is
@@ -171,337 +173,140 @@ export class YpImage extends LitElement {
 
   _resolvedSrc: string | undefined = undefined;
 
-  ABS_URL = /(^\/[^\/])|(^#)|(^[\w-\d]*:)/;
-  workingURL: boolean | undefined = undefined;
-  resolveDoc: HTMLDocument | undefined = undefined;
-
   static override get styles() {
-    return [
-      css`
-        :host {
-          display: inline-block;
-          overflow: hidden;
-          position: relative;
-        }
+    return css`
+      :host {
+        display: inline-block;
+        overflow: hidden;
+        position: relative;
+      }
 
-        #baseURIAnchor {
-          display: none;
-        }
+      #img {
+        display: block;
+        width: var(--yp-image-width, auto);
+        height: var(--yp-image-height, auto);
+      }
 
-        #sizedImgDiv {
-          position: absolute;
-          top: 0px;
-          right: 0px;
-          bottom: 0px;
-          left: 0px;
+      :host([sizing]) #img, #placeholder {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
 
-          display: none;
-        }
+      #img[hidden], #placeholder[hidden] {
+        display: none;
+      }
 
-        #img {
-          display: block;
-          width: var(--yp-image-width, auto);
-          height: var(--yp-image-height, auto);
-        }
+      #placeholder {
+        pointer-events: none;
+        background-color: inherit;
+        background-repeat: no-repeat;
+      }
 
-        :host([sizing]) #sizedImgDiv {
-          display: block;
-        }
+      #placeholder.faded-out {
+        opacity: 0;
+      }
 
-        :host([sizing]) #img {
-          display: none;
-        }
+      @media (prefers-reduced-motion: no-preference) {
+        #placeholder.faded-out { transition: opacity 0.5s linear; }
+      }
+    `;
+  }
 
-        #placeholder {
-          position: absolute;
-          top: 0px;
-          right: 0px;
-          bottom: 0px;
-          left: 0px;
-
-          background-color: inherit;
-          opacity: 1;
-        }
-
-        #placeholder.faded-out {
-          transition: opacity 0.5s linear;
-          opacity: 0;
-        }
-      `,
-    ];
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    if (changes.has("src") || changes.has("preventLoad") || changes.has("crossorigin")) {
+      const source = this.preventLoad || !this.src ? undefined : this._resolveSrc(this.src);
+      if (source !== this._resolvedSrc || changes.has("crossorigin")) {
+        this._resolvedSrc = source;
+        this.loading = !!source;
+        this.loaded = this.error = false;
+      }
+    }
   }
 
   override render() {
+    // A single native image supports both intrinsic and cropped layouts.
+    // Key it by request so late load/error events cannot update a reused row.
+    const key = [this.crossorigin, this._resolvedSrc].join(":");
     return html`
-      <a id="baseURIAnchor" href="#"></a>
-      <div
-        id="sizedImgDiv"
-        role="img"
-        ?hidden="${this._computeImgDivHidden}"
-        aria-hidden="${this._computeImgDivARIAHidden}"
-        aria-label="${ifDefined(this._computeImgDivARIALabel)}"
-      ></div>
-      <img
+      ${keyed(key, html`<img
         id="img"
-        alt="${this.alt ? this.alt : ""}"
-        ?hidden="${this._computeImgHidden}"
-        crossorigin="${ifDefined(this.crossorigin)}"
-        @load="${this._imgOnLoad}"
-        @error="${this._imgOnError}"
-      />
+        alt=${this.alt ?? ""}
+        ?hidden=${!this._resolvedSrc || this.error}
+        decoding="async"
+        crossorigin=${ifDefined(this.crossorigin)}
+        style=${styleMap({ objectFit: this.sizing, objectPosition: this.position })}
+        @load=${this._imgOnLoad}
+        @error=${this._imgOnError}
+        src=${ifDefined(this._resolvedSrc)}
+      >`)}
       <div
         id="placeholder"
-        ?hidden="${this.computePlaceholderHidden}"
-        class="${this._computePlaceholderClassName}"
+        ?hidden=${this.computePlaceholderHidden}
+        class=${this._computePlaceholderClassName()}
+        style=${styleMap({
+          backgroundImage: this.preload && this.placeholder ? `url(${JSON.stringify(this.placeholder)})` : undefined,
+          backgroundSize: this.sizing,
+          backgroundPosition: this.position,
+        })}
       ></div>
     `;
   }
 
   $$(id: string): HTMLElement | null {
-    return this.shadowRoot ? this.shadowRoot.querySelector(id) : null;
+    return this.shadowRoot?.querySelector(id) ?? null;
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
-    this._resolvedSrc = "";
+  static async getThemeColorsFromImage(img: HTMLImageElement) {
+    return sourceColorFromImage(img);
   }
 
-  static async getThemeColorsFromImage(
-    img: HTMLImageElement
-  ): Promise<string | undefined> {
-    return await new Promise(async (resolve, reject) => {
-      try {
-        const color = await sourceColorFromImage(
-          img
-        );
-        resolve(color);
-      } catch (err) {
-        reject(err);
-      }
-    });
-  }
-
-  _imgOnLoad() {
-    if (
-      (this.$$("img") as HTMLImageElement).src !== this._resolveSrc(this.src!)
-    ) {
-      return;
-    }
-
+  _imgOnLoad(event: Event) {
+    if (event.currentTarget !== this.$$("#img") || !this._resolvedSrc || this.preventLoad) return;
     this.loading = false;
     this.loaded = true;
     this.error = false;
   }
 
-  _imgOnError() {
-    if (
-      (this.$$("img") as HTMLImageElement).src !== this._resolveSrc(this.src!)
-    ) {
-      return;
-    }
-
-    this.$$("img")!.removeAttribute("src");
-    this.$$("#sizedImgDiv")!.style.backgroundImage = "";
-
-    this.loading = false;
-    this.loaded = false;
+  _imgOnError(event: Event) {
+    if (event.currentTarget !== this.$$("#img") || !this._resolvedSrc || this.preventLoad) return;
+    this.loading = this.loaded = false;
     this.error = true;
   }
 
   get computePlaceholderHidden(): boolean {
-    return !this.preload || (!this.fade && !this.loading && this.loaded);
+    return !this.preload || (!this.fade && this.loaded);
   }
 
   _computePlaceholderClassName() {
-    return this.preload && this.fade && !this.loading && this.loaded
-      ? "faded-out"
-      : "";
-  }
-
-  get _computeImgDivHidden() {
-    return !this.sizing;
-  }
-
-  get _computeImgDivARIAHidden() {
-    return this.alt === "" ? true : false;
-  }
-
-  get _computeImgDivARIALabel() {
-    if (this.alt !== null) {
-      return this.alt;
-    }
-
-    // Polymer.ResolveUrl.resolveUrl will resolve '' relative to a URL x to
-    // that URL x, but '' is the default for src.
-    if (this.src === "") {
-      return "";
-    }
-
-    // NOTE: Use of `URL` was removed here because IE11 doesn't support
-    // constructing it. If this ends up being problematic, we should
-    // consider reverting and adding the URL polyfill as a dev dependency.
-    const resolved = this._resolveSrc(this.src!);
-    // Remove query parts, get file name.
-    if (resolved)
-      return resolved
-        .replace(/[?|#].*/g, "")
-        .split("/")
-        .pop();
-    else return "";
-  }
-
-  get _computeImgHidden() {
-    return !!this.sizing;
-  }
-
-  _widthChanged() {
-    if (this.width) {
-      this.style.width = this.width + "px";
-    }
-  }
-
-  _heightChanged() {
-    this.style.height = this.height + "px";
-  }
-
-  _loadStateObserver() {
-    const newResolvedSrc = this._resolveSrc(this.src!);
-    if (newResolvedSrc === this._resolvedSrc) {
-      return;
-    }
-
-    this._resolvedSrc = "";
-    this.$$("img")!.removeAttribute("src");
-    this.$$("#sizedImgDiv")!.style.backgroundImage = "";
-
-    if (this.src === "" || this.preventLoad) {
-      this.loading = false;
-      this.loaded = false;
-      this.error = false;
-    } else {
-      this._resolvedSrc = newResolvedSrc;
-      if (this._resolvedSrc)
-        (this.$$("img") as HTMLImageElement).src = this._resolvedSrc;
-      this.$$("#sizedImgDiv")!.style.backgroundImage =
-        'url("' + this._resolvedSrc + '")';
-
-      this.loading = true;
-      this.loaded = false;
-      this.error = false;
-    }
-  }
-
-  _placeholderChanged() {
-    this.$$("#placeholder")!.style.backgroundImage = this.placeholder
-      ? 'url("' + this.placeholder + '")'
-      : "";
-  }
-
-  _transformChanged() {
-    const sizedImgDivStyle = this.$$("#sizedImgDiv")!.style;
-    const placeholderStyle = this.$$("#placeholder")!.style;
-
-    if (this.sizing) {
-      sizedImgDivStyle.backgroundSize = placeholderStyle.backgroundSize =
-        this.sizing;
-    }
-
-    sizedImgDivStyle.backgroundPosition = placeholderStyle.backgroundPosition =
-      this.sizing ? this.position : "";
-
-    sizedImgDivStyle.backgroundRepeat = placeholderStyle.backgroundRepeat = this
-      .sizing
-      ? "no-repeat"
-      : "";
+    return this.preload && this.fade && this.loaded ? "faded-out" : "";
   }
 
   _resolveSrc(testSrc: string) {
-    let resolved = this.resolveUrl(
-      testSrc,
-      (this.$$("#baseURIAnchor") as HTMLAnchorElement).href
-    );
-    // NOTE: Use of `URL` was removed here because IE11 doesn't support
-    // constructing it. If this ends up being problematic, we should
-    // consider reverting and adding the URL polyfill as a dev dependency.
-    if (
-      resolved &&
-      resolved.length >= 2 &&
-      resolved[0] === "/" &&
-      resolved[1] !== "/"
-    ) {
-      // In IE location.origin might not work
-      // https://connect.microsoft.com/IE/feedback/details/1763802/location-origin-is-undefined-in-ie-11-on-windows-10-but-works-on-windows-7
-      resolved =
-        (location.origin || location.protocol + "//" + location.host) +
-        resolved;
-    }
-    return resolved;
+    return this.resolveUrl(testSrc, document.baseURI);
   }
 
   resolveUrl(url: string, baseURI: string) {
-    if (url && this.ABS_URL.test(url)) {
-      return url;
-    }
-    if (url === "//") {
-      return url;
-    }
-    // Lazy feature detection.
-    if (this.workingURL === undefined) {
-      this.workingURL = false;
-      try {
-        const u = new URL("b", "http://a");
-        u.pathname = "c%20d";
-        this.workingURL = u.href === "http://a/c%20d";
-      } catch (e) {
-        // silently fail
-      }
-    }
-    if (!baseURI) {
-      baseURI = document.baseURI || window.location.href;
-    }
-    if (this.workingURL) {
-      try {
-        return new URL(url, baseURI).href;
-      } catch (e) {
-        // Bad url or baseURI structure. Do not attempt to resolve.
-        return url;
-      }
-    } else {
+    try {
+      return url ? new URL(url, baseURI || document.baseURI).href : undefined;
+    } catch {
       return undefined;
     }
   }
 
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    super.updated(changedProperties);
+  private dimension(value?: string) {
+    if (!value) return "";
+    return /^\d+(?:\.\d+)?$/.test(value) ? value + "px" : value;
+  }
 
-    if (changedProperties.has("placeholder")) {
-      this._placeholderChanged();
-    }
-
-    if (changedProperties.has("loaded") && this.loaded) {
-      const event = new CustomEvent("loaded", {
-        detail: {
-          imageYp: this,
-        },
-      });
-
-      this.dispatchEvent(event);
-    }
-
-    if (changedProperties.has("width")) {
-      this._widthChanged();
-    }
-
-    if (changedProperties.has("height")) {
-      this._widthChanged();
-    }
-
-    if (changedProperties.has("sizing") || changedProperties.has("position")) {
-      this._transformChanged();
-    }
-
-    if (changedProperties.has("src") || changedProperties.has("preventLoad")) {
-      this._loadStateObserver();
+  override updated(changes: Map<PropertyKey, unknown>) {
+    super.updated(changes);
+    if (changes.has("width")) this.style.width = this.dimension(this.width);
+    if (changes.has("height")) this.style.height = this.dimension(this.height);
+    if (changes.has("loaded") && this.loaded) {
+      this.dispatchEvent(new CustomEvent("loaded", { detail: { imageYp: this } }));
     }
   }
 }

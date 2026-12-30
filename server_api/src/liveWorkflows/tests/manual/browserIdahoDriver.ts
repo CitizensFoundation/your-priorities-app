@@ -82,7 +82,7 @@ export async function driveBrowserIdaho(
   }[] = [];
   const download = async (asset: YpWorkflowAsset) => {
     const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: asset.name, exact: true }).click();
+    await page.getByRole("link", { name: `Download ${asset.name}`, exact: true }).click();
     const file = await pending;
     assert.equal(await file.failure(), null);
     const filename = path.join(
@@ -142,7 +142,7 @@ export async function driveBrowserIdaho(
       .setInputFiles(data.fixture);
     await expect(
       page.getByRole("link", {
-        name: path.basename(data.fixture),
+        name: `Download ${path.basename(data.fixture)}`,
         exact: true,
       }),
     ).toBeVisible();
@@ -154,7 +154,7 @@ export async function driveBrowserIdaho(
     await page
       .getByRole("row")
       .filter({
-        has: page.getByRole("link", { name: upload.name, exact: true }),
+        has: page.getByRole("link", { name: `Download ${upload.name}`, exact: true }),
       })
       .getByRole("button", { name: "Preview", exact: true })
       .click();

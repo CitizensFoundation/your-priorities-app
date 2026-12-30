@@ -48,10 +48,9 @@ export class YpHistorical extends PlausibleHistorical {
               ${!this.wide
                 ? html`
                     <md-icon-button
-                      icon="close"
                       @click="${() => this.fire('exit-to-app')}"
                       aria-label="${this.t('close')}"
-                    ></md-icon-button>
+                    ><md-icon>close</md-icon></md-icon-button>
                   `
                 : nothing}
               <pl-current-visitors

@@ -8,20 +8,22 @@ import '@material/web/labs/card/elevated-card.js';
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
-import { YpNavHelpers } from "../common/YpNavHelpers.js";
+import { ideaHref, openIdea, shareIdea } from "./idea-link.js";
+import { YpPostBaseWithAnswers } from "./yp-post-base-with-answers.js";
 
 
 import "../yp-magic-text/yp-magic-text.js";
 import "./yp-post-cover-media.js";
 import "./yp-post-actions.js";
+import "../yp-rating/yp-post-ratings-info.js";
 
 import "./yp-post-tags.js";
 
-import "@material/web/iconbutton/outlined-icon-button.js";
+import "@material/web/iconbutton/icon-button.js";
 import { YpPostCoverMedia } from "./yp-post-cover-media.js";
 
 @customElement("yp-post-card")
-export class YpPostCard extends YpBaseElement {
+export class YpPostCard extends YpPostBaseWithAnswers(YpBaseElement) {
   @property({ type: String })
   selectedMenuItem: string | undefined;
 
@@ -32,16 +34,7 @@ export class YpPostCard extends YpBaseElement {
   isAudioCover = false;
 
   @property({ type: Object })
-  post!: YpPostData;
-
-  static get propersties() {
-    return {
-      post: {
-        type: Object,
-        observer: "_postChanged",
-      },
-    };
-  }
+  override post!: YpPostData;
 
   //TODO: Make corners on posts card different
   static override get styles() {
@@ -55,7 +48,8 @@ export class YpPostCard extends YpBaseElement {
           cursor: pointer;
           vertical-align: middle !important;
           font-size: 20px;
-          text-align: left;
+          text-align: start;
+          overflow-wrap: anywhere;
         }
 
         .post-name[largefont] {
@@ -168,9 +162,8 @@ export class YpPostCard extends YpBaseElement {
         }
 
         .customRatings {
-          position: absolute;
-          bottom: 10px;
-          right: 6px;
+          flex: 1;
+          min-width: 0;
         }
 
         :host {
@@ -178,9 +171,6 @@ export class YpPostCard extends YpBaseElement {
         }
 
         @media (max-width: 960px) {
-          .customRatings {
-            bottom: 12px;
-          }
 
           :host {
             width: 100%;
@@ -285,9 +275,14 @@ export class YpPostCard extends YpBaseElement {
           display: none !important;
         }
 
-        a {
+        #mainArea {
+          display: block;
+          border-radius: 0.5rem;
           text-decoration: none;
+          overflow-wrap: anywhere;
         }
+        #mainArea:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+        #mainArea[href]:is(:focus-visible, :hover) .post-name { text-decoration: underline; }
 
         .share[mini] {
           display: none;
@@ -319,7 +314,8 @@ export class YpPostCard extends YpBaseElement {
               textType="postContent"
               .contentLanguage="${this.post.language}"
               ?hidden="${this.hideDescription}"
-              .content="${this.structuredAnswersFormatted}"
+              textOnly disableTranslation
+              .content="${this.structuredAnswerSummary}"
               .contentId="${this.post.id}"
               class="description"
               truncate="120"
@@ -339,27 +335,29 @@ export class YpPostCard extends YpBaseElement {
       ? html`
             <md-elevated-card
               ?mini="${this.mini}"
-              .hide-post-cover="${this.post.Group.configuration?.hidePostCover}"
-              .hide-description="${this.post.Group.configuration?.hidePostDescription}"
+              ?hide-post-cover="${this.post.Group.configuration?.hidePostCover}"
+              ?hide-description="${this.post.Group.configuration?.hidePostDescription}"
               ?hide-actions="${this.post.Group.configuration?.hidePostActionsInGrid}"
               audio-cover="${this.isAudioCover}"
-              classss="card postCard layout vertical shadow-elevation-2dp shadow-transition"
+              class="card postCard layout vertical"
               animated
             >
               <div class="layout vertical">
                 <a
-                  href="${ifDefined(this._getPostLink(this.post))}"
+                  href=${ifDefined(ideaHref(this.post))}
                   @click="${this.goToPostIfNotHeader}"
                   id="mainArea"
                 >
-                  <yp-post-cover-media
-                    ?mini="${this.mini}"
-                    top-radius
-                    ?audioCover="${this.isAudioCover}"
-                    .altTag="${this.post.name}"
-                    .post="${this.post}"
-                    ?hidden="${this.post.Group.configuration?.hidePostCover}"
-                  ></yp-post-cover-media>
+                  ${this.post.Group.configuration?.hidePostCover ? nothing : html`
+                      <yp-post-cover-media
+                        ?mini=${this.mini}
+                        .topRadius=${true}
+                        .disablePostNavigation=${true}
+                        ?audioCover=${this.isAudioCover}
+                        .altTag=${this.post.name}
+                        .post=${this.post}
+                      ></yp-post-cover-media>
+                    `}
                   <div class="postNameContainer">
                     <div
                       class="post-name"
@@ -395,7 +393,6 @@ export class YpPostCard extends YpBaseElement {
                             : html`
                                 <div class="share">
                                   <md-icon-button
-                                    .label="${this.t("post.shareInfo")}"
                                     aria-label="${this.t("post.shareInfo")}"
                                     @click="${this._shareTap}"
                                     ><md-icon
@@ -405,7 +402,7 @@ export class YpPostCard extends YpBaseElement {
                                 </div>
                               `}
                               <div class="flex"></div>
-                          ${this.post.Group.configuration?.customRatings
+                          ${this.post.Group.configuration?.customRatings?.length
                             ? html`
                                 <yp-post-ratings-info
                                   class="customRatings"
@@ -416,8 +413,7 @@ export class YpPostCard extends YpBaseElement {
                                 <yp-post-actions
                                   class="postActions"
                                   .post="${this.post}"
-                                  .forceShowDebate="${this.post.Group
-                                    .configuration.forceShowDebateCountOnPost}"
+                                  .forceShowDebate=${!!this.post.Group.configuration?.forceShowDebateCountOnPost}
                                   ?hidden="${this.mini}"
                                 >
                                 </yp-post-actions>
@@ -427,67 +423,9 @@ export class YpPostCard extends YpBaseElement {
                     : nothing}
                 </div>
               </div>
-            </div>
           </md-elevated-card>
         `
       : nothing;
-  }
-
-  _sharedContent(event: CustomEvent) {
-    const shareData = event.detail;
-    window.appGlobals.activity(
-      "postShared",
-      shareData.social,
-      this.post ? this.post.id : -1
-    );
-  }
-
-  get _fullPostUrl() {
-    return encodeURIComponent(
-      "https://" + window.location.host + "/post/" + this.post.id
-    );
-  }
-
-  get structuredAnswersFormatted(): string {
-    if (
-      this.post &&
-      this.post.public_data &&
-      this.post.public_data.structuredAnswersJson &&
-      this.post.Group.configuration &&
-      this.post.Group.configuration.structuredQuestionsJson
-    ) {
-      const questionHash: Record<string, YpStructuredQuestionData> = {};
-      let outText = "";
-      this.post.Group.configuration.structuredQuestionsJson.forEach(
-        (question) => {
-          if (question.uniqueId) {
-            questionHash[question.uniqueId] = question;
-          }
-        }
-      );
-
-      for (
-        let i = 0;
-        i < this.post.public_data.structuredAnswersJson.length;
-        i++
-      ) {
-        const answer = this.post.public_data.structuredAnswersJson[i];
-        if (answer && answer.value) {
-          const question = questionHash[answer.uniqueId];
-          if (question) {
-            outText += question.text + ": ";
-            outText += answer.value + " ";
-          }
-          if (outText.length > 120) {
-            break;
-          }
-        }
-      }
-
-      return outText;
-    } else {
-      return "";
-    }
   }
 
   _onBottomClick(event: CustomEvent) {
@@ -500,45 +438,10 @@ export class YpPostCard extends YpBaseElement {
     this.$$("#mainArea")?.click();
   }
 
-  _getPostLink(post: YpPostData) {
-    if (post) {
-      if (
-        post.Group.configuration &&
-        post.Group.configuration.disablePostPageLink
-      ) {
-        return "#";
-      } else if (
-        post.Group.configuration &&
-        post.Group.configuration.resourceLibraryLinkMode
-      ) {
-        return post.description.trim();
-      } else {
-        return "/post/" + post.id;
-      }
-    } else {
-      console.warn("Trying to get empty post link");
-      return "#";
-    }
-  }
 
-  _shareTap(event: CustomEvent) {
-    window.appGlobals.activity(
-      "postShareCardOpen",
-      event.detail.brand,
-      this.post ? this.post.id : -1
-    );
-
-    window.appDialogs.getDialogAsync(
-      "shareDialog",
-      (dialog: YpShareDialogData) => {
-        dialog.open(
-          this._fullPostUrl,
-          this.post.name,
-          (this.$$("yp-post-cover-media") as YpPostCoverMedia).anyImagePath || "",
-          this._sharedContent
-        );
-      }
-    );
+  _shareTap(event: Event) {
+    const cover = this.$$("yp-post-cover-media") as YpPostCoverMedia | null;
+    shareIdea(event, this.post, cover?.anyImagePath);
   }
 
   get hideDescription(): boolean {
@@ -548,26 +451,13 @@ export class YpPostCard extends YpBaseElement {
         this.post.Group.configuration.hidePostDescription)) as boolean;
   }
 
-  goToPostIfNotHeader(event: CustomEvent) {
-    event.preventDefault();
-
-    if (
-      this.post.Group.configuration &&
-      this.post.Group.configuration.disablePostPageLink
-    ) {
-      console.log("goToPostDisabled");
-    } else if (
-      this.post.Group.configuration &&
-      this.post.Group.configuration.resourceLibraryLinkMode
-    ) {
-      // Do nothing
-    } else {
-      YpNavHelpers.goToPost(this.post.id);
+  goToPostIfNotHeader(event: MouseEvent) {
+    if (event.composedPath().some(item => item instanceof HTMLMediaElement)) {
+      // Playback controls own the click, including when nested in the idea link.
+      event.preventDefault();
+      return;
     }
-
-    if (this.post && !this.mini) {
-      window.appGlobals.cache.cachedPostItem = this.post;
-    }
+    openIdea(this.post, event, this.mini);
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>) {

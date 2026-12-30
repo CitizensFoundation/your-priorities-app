@@ -8,7 +8,7 @@ import { YpMediaHelpers } from '../common/YpMediaHelpers.js';
 import { YpNavHelpers } from '../common/YpNavHelpers.js';
 
 import '../common/yp-image.js';
-import 'lit-google-map';
+import { LazyViews } from '../common/LazyViews.js';
 
 //TODO: Integrate https://github.com/sachinchoolur/lightGallery/tree/master/lightgallery-lit
 
@@ -47,9 +47,9 @@ export class YpPostCoverMedia extends YpBaseElement {
   @property({ type: Boolean })
   tiny = false;
 
-  //TODO: Make this dynamic from server, even if this key is host protected
   @property({ type: String })
-  staticMapsApiKey = 'AIzaSyBYy8UvdDD650mz7k1pY0j2hBFQmCPVnxA';
+  staticMapsApiKey?: string;
+  private readonly views = new LazyViews(this);
 
   @property({ type: Number })
   uploadedDefaultPostImageId: number | undefined;
@@ -162,8 +162,14 @@ export class YpPostCoverMedia extends YpBaseElement {
           border-top-left-radius: 4px;
         }
 
-        video {
-          outline: none !important;
+        .emptyCover {
+          display: grid;
+          height: 100%;
+          place-items: center;
+          background: var(--md-sys-color-surface-container);
+          color: var(--md-sys-color-on-surface-variant);
+          border-radius: inherit;
+          --md-icon-size: 3rem;
         }
 
         .topContainer[top-left-radius] > yp-image,
@@ -307,15 +313,9 @@ export class YpPostCoverMedia extends YpBaseElement {
           }
         }
 
-        video {
-        }
-
         #videoPlayer[portrait] {
           width: 100% !important;
           height: 100%;
-        }
-
-        .topContainer[portrait] {
         }
 
         #videoPreviewImage[portrait] {
@@ -327,8 +327,6 @@ export class YpPostCoverMedia extends YpBaseElement {
           height: 100%;
         }
 
-        .videoPreviewContainer[portrait] {
-        }
       `,
     ];
   }
@@ -344,33 +342,21 @@ export class YpPostCoverMedia extends YpBaseElement {
     return html`
       <div
         class="topContainer"
-        top-radius="${this.topRadius}"
-        top-left-radius="${this.topLeftRadius}">
+        ?top-radius=${this.topRadius}
+        ?top-left-radius=${this.topLeftRadius}>
         ${this.isNoneActive
-          ? html`
-              <yp-image
-                ?header-mode="${this.headerMode}"
+          ? this.activeDefaultImageUrl
+            ? html`<yp-image
+                ?header-mode=${this.headerMode}
+                .alt=${this.altTag || this.post?.name || ""}
+                .title=${this.post?.name ?? ""}
                 sizing="cover"
-                .alt="${ifDefined(this.altTag || this.post?.name)}"
-                .title="${ifDefined(this.post?.name)}"
-                ?hidden="${this.defaultPostImageEnabled}"
                 class="main-image pointer"
-                src="https://i.imgur.com/sdsFAoT.png"
-                @click="${this._goToPost}"></yp-image>
-
-              ${this.activeDefaultImageUrl
-                ? html`
-                    <yp-image
-                      ?headerMode="${this.headerMode}"
-                      alt="${ifDefined(this.altTag)}"
-                      .title="${ifDefined(this.post?.name)}"
-                      sizing="cover"
-                      class="main-image pointer"
-                      src="${this.activeDefaultImageUrl}"
-                      @click="${this._goToPost}"></yp-image>
-                  `
-                : nothing}
-            `
+                src=${this.activeDefaultImageUrl}
+                @click=${this._goToPost}></yp-image>`
+            : html`<div aria-hidden="true" class="emptyCover" @click=${this._goToPost}>
+                <md-icon>lightbulb</md-icon>
+              </div>`
           : nothing}
         ${this.isCategoryActive
           ? html`
@@ -403,11 +389,11 @@ export class YpPostCoverMedia extends YpBaseElement {
         ${this.isImageActive
           ? html`
               <yp-image
-                .header-mode="${this.headerMode}"
+                ?header-mode="${this.headerMode}"
                 @click="${this._goToPost}"
                 .sizing="${this.sizingMode}"
-                .alt="${ifDefined(this.altTag || this.post?.name)}"
-                .title="${ifDefined(this.post?.name)}"
+                .alt=${this.altTag || this.post?.name || ""}
+                .title=${this.post?.name ?? ""}
                 class="main-image pointer"
                 src="${this.postImagePath}"></yp-image>
             `
@@ -432,15 +418,15 @@ export class YpPostCoverMedia extends YpBaseElement {
                 : html`
                     <div
                       class="layout vertical center-center videoPreviewContainer"
-                      .portrait="${this.portraitVideo}">
+                      ?portrait="${this.portraitVideo}">
                       <yp-image
-                        id="videoPreviewImage layout-self-center"
-                        .portrait="${this.portraitVideo}"
+                        id="videoPreviewImage"
+                        ?portrait="${this.portraitVideo}"
                         ?headerMode="${this.headerMode}"
                         @click="${this._goToPost}"
                         sizing="cover"
-                        .alt="${ifDefined(this.altTag || this.post?.name)}"
-                        .title="${ifDefined(this.post?.name)}"
+                        .alt=${this.altTag || this.post?.name || ""}
+                        .title=${this.post?.name ?? ""}
                         class="main-image pointer"
                         src="${this.postVideoPosterPath}"></yp-image>
                     </div>
@@ -487,68 +473,39 @@ export class YpPostCoverMedia extends YpBaseElement {
               </div>
             `
           : nothing}
-        ${!this.disableMaps
-          ? html`
-              ${this.isStreetViewActive
-                ? html`
-                    <yp-image
-                      @click="${this._goToPost}"
-                      class="main-image pointer"
-                      sizing="cover"
-                      .alt="${ifDefined(this.altTag || this.post?.name)}"
-                      .title="${ifDefined(this.post?.name)}"
-                      src="https://maps.googleapis.com/maps/api/staticmap?center=${this.latitude},${this.longitude}&amp;zoom=${this.zoomLevel}&amp;size=432x243&amp;maptype=hybrid&amp;markers=color:red%7Clabel:%7C${this.latitude},${this.longitude}&amp;key=${this.googleMapsStaticApiKey}"
-                      ?hidden="${this.streetViewActivated && !this.headerMode}"></yp-image>
-
-                    ${this.streetViewActivated && !this.headerMode
-                      ? html`
-                          <google-streetview-pano
-                            .position="${this.mapPosition}"
-                            heading="330"
-                            api-key="AIzaSyDkF_kak8BVZA5zfp5R4xRnrX8HP3hjiL0"
-                            pitch="2"
-                            zoom="0.8"
-                            disable-default-ui=""></google-streetview-pano>
-                        `
-                      : nothing}
-                  `
-                : nothing}
-              ${this.isMapActive
-                ? html`
-                    <yp-image
-                      @click="${this._goToPost}"
-                      class="main-image pointer"
-                      ?hidden="${this.mapActivated}"
-                      sizing="cover"
-                      .alt="${ifDefined(this.altTag || this.post?.name)}"
-                      .title="${ifDefined(this.post?.name)}"
-                      src="https://maps.googleapis.com/maps/api/staticmap?center=${this.latitude},${this.longitude}&amp;size=432x243&amp;zoom=${this.zoomLevel}&amp;maptype=${this.mapType}&amp;markers=color:red%7Clabel:%7C${this.latitude},${this.longitude}&amp;key=${this.googleMapsStaticApiKey}"></yp-image>
-
-                    ${this.mapActivated
-                      ? html`
-                          <lit-google-map
-                            id="coverMediaMap"
-                            class="map"
-                            libraries="places"
-                            fit-to-markers
-                            .styles="${[]}"
-                            .zoom="${this.zoomLevel}"
-                            .mapType="${this.mapType}"
-                            api-key="${ifDefined(window.appGlobals.googleMapsApiKey)}">
-                            <lit-google-map-marker
-                              slot="markers"
-                              .latitude="${this.latitude}"
-                              .longitude="${this
-                                .longitude}"></lit-google-map-marker>
-                          </lit-google-map>
-                        `
-                      : nothing}
-                  `
-                : nothing}
-            `
+        ${!this.disableMaps && (this.isStreetViewActive || this.isMapActive)
+          ? this.renderMap()
           : nothing}
       </div>
     `;
+  }
+
+  private renderMap() {
+    const key = this.googleMapsStaticApiKey;
+    if (!key) {
+      return html`<div class="emptyCover">
+        <bdi>${this.latitude}, ${this.longitude}</bdi>
+      </div>`;
+    }
+    if (this.isMapActive && this.mapActivated) {
+      return this.views.render("lit-google-map", () => import("lit-google-map"), html`
+        <lit-google-map id="coverMediaMap" class="map" libraries="places" fit-to-markers
+          .styles=${[]} .zoom=${this.zoomLevel} .mapType=${this.mapType} api-key=${key}>
+          <lit-google-map-marker slot="markers" .latitude=${this.latitude}
+            .longitude=${this.longitude}></lit-google-map-marker>
+        </lit-google-map>
+      `);
+    }
+    const center = `${this.latitude},${this.longitude}`;
+    const params = new URLSearchParams({
+      center, zoom: String(this.zoomLevel), size: "432x243",
+      maptype: this.isStreetViewActive ? "hybrid" : this.mapType,
+      markers: "color:red|label:|" + center, key,
+    });
+    return html`<yp-image class="main-image pointer" sizing="cover"
+      @click=${this._goToPost} .alt=${this.altTag || this.post?.name || ""}
+      .title=${this.post?.name ?? ""}
+      src=${"https://maps.googleapis.com/maps/api/staticmap?" + params}></yp-image>`;
   }
 
   get sizingMode() {
@@ -678,7 +635,7 @@ export class YpPostCoverMedia extends YpBaseElement {
     if (
       this.post &&
       this.post.location &&
-      this.post.location.latitude &&
+      Number.isFinite(this.post.location.latitude) && Number.isFinite(this.post.location.longitude) &&
       (this._withCoverMediaType(this.post, 'map') ||
         this.useMapAsHeaderFallback)
     )
@@ -692,7 +649,7 @@ export class YpPostCoverMedia extends YpBaseElement {
       !this.disableMaps &&
       this.post &&
       this.post.location &&
-      this.post.location.latitude &&
+      Number.isFinite(this.post.location.latitude) && Number.isFinite(this.post.location.longitude) &&
       !this.post.Category &&
       (!this.post.cover_media_type || this.post.cover_media_type == 'none')
     );
@@ -702,7 +659,7 @@ export class YpPostCoverMedia extends YpBaseElement {
     if (
       this.post &&
       this.post.location &&
-      this.post.location.latitude &&
+      Number.isFinite(this.post.location.latitude) && Number.isFinite(this.post.location.longitude) &&
       this._withCoverMediaType(this.post, 'streetView')
     ) {
       return true;
@@ -729,7 +686,7 @@ export class YpPostCoverMedia extends YpBaseElement {
   }
 
   get googleMapsStaticApiKey() {
-    return window.appGlobals.googleMapsApiKey || this.staticMapsApiKey;
+    return window.appGlobals?.googleMapsApiKey || this.staticMapsApiKey;
   }
 
   _withCoverMediaType(post: YpPostData, mediaType: string) {

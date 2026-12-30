@@ -16,6 +16,7 @@ const output = ts.transpileModule(source, {
 function createApp({ query = "", stored = "", hostname = "example.test", localesFolder = "locales" } = {}) {
   const translation = i18next.createInstance();
   const requests: string[] = [];
+  const delayed = new Map<string, () => void>();
   const storage = new Map(stored ? [["yp-user-locale", stored]] : []);
   const document = { documentElement: { lang: "", dir: "" } };
   const window = { location: { hostname, search: query }, appGlobals: null as any };
@@ -28,14 +29,16 @@ function createApp({ query = "", stored = "", hostname = "example.test", locales
         request(_options: unknown, url: string, _payload: unknown, callback: any) {
           requests.push(url);
           const locale = new URL(url, "https://example.test").pathname.split("/").at(-2);
-          callback(null, { status: 200, data: JSON.stringify({ greeting: `Hello from ${locale}` }) });
+          const reply = () => callback(null, { status: 200, data: JSON.stringify({ greeting: `Hello from ${locale}` }) });
+          if (locale && delayed.has(locale)) delayed.set(locale, reply);
+          else reply();
         },
       }, allOptions);
     }
   }
   const imports: Record<string, unknown> = {
-    i18next: { default: translation },
-    "i18next-http-backend": { default: Backend },
+    i18next: { __esModule: true, default: translation },
+    "i18next-http-backend": { __esModule: true, default: Backend },
     "../common/YpCodeBaseclass.js": { YpCodeBase: class { fireGlobal(name: string) { events.push(name); } } },
     "../common/YpNavHelpers.js": { YpNavHelpers: {} },
     "./YpRecommendations.js": { YpRecommendations: class {} },
@@ -59,7 +62,7 @@ function createApp({ query = "", stored = "", hostname = "example.test", locales
   app.language = "";
   app.parseQueryString();
   return {
-    app, translation, requests, storage, document, events, timers,
+    app, translation, requests, storage, document, events, timers, delayed,
     async start(prefix = "") {
       const initialized = new Promise<void>((resolve) => translation.on("initialized", () => resolve()));
       app.setupTranslationSystem(prefix);
@@ -142,6 +145,47 @@ test("valid runtime changes respect stored preferences and normalize forced sele
   assert.equal(fixture.translation.t("greeting"), "Hello from pt_br");
   assert.equal(fixture.document.documentElement.lang, "pt-br");
   assert.ok(fixture.requests.includes("/locales/pt_br/translation.json"));
+});
+
+test("only the latest language request can change visible text and direction", async () => {
+  const fixture = createApp();
+  await fixture.start();
+  fixture.delayed.set("is", () => assert.fail("Icelandic was never requested"));
+  fixture.app.changeLocaleIfNeeded("is", true);
+  fixture.app.changeLocaleIfNeeded("ar-EG", true);
+  await new Promise(resolve => setImmediate(resolve));
+  fixture.delayed.get("is")!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.app.locale, "ar_eg");
+  assert.equal(fixture.translation.language, "ar_eg");
+  assert.equal(fixture.document.documentElement.dir, "rtl");
+  fixture.app.changeLocaleIfNeeded("en", true);
+  assert.equal(fixture.document.documentElement.dir, "ltr");
+});
+
+test("a user preference during startup supersedes collection defaults without a polling loop", async () => {
+  const fixture = createApp();
+  fixture.app.changeLocaleIfNeeded("es");
+  fixture.app.changeLocaleIfNeeded("pt-BR", true);
+  fixture.app.changeLocaleIfNeeded("fr");
+  await fixture.start();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fixture.app.language, "pt_br");
+  assert.equal(fixture.translation.language, "pt_br");
+  assert.deepEqual(fixture.timers, []);
+  assert.equal(fixture.requests.some(path => /\/(fr|es)\//.test(path)), false);
+});
+
+test("regional languages fall back through the base language before English and keep plural forms", async () => {
+  const fixture = createApp({ stored: "pt_br" });
+  await fixture.start();
+  fixture.translation.addResources("pt", "translation", {
+    residents_one: "{{count}} residente", residents_other: "{{count}} residentes",
+  });
+  fixture.translation.addResource("en", "translation", "onlyEnglish", "Residents");
+  assert.equal(fixture.translation.t("residents", { count: 1 }), "1 residente");
+  assert.equal(fixture.translation.t("residents", { count: 7 }), "7 residentes");
+  assert.equal(fixture.translation.t("onlyEnglish"), "Residents");
 });
 
 test("the backend itself rejects unsafe language and namespace URL interpolation", async () => {

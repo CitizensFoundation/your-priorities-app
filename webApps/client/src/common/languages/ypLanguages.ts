@@ -1,65 +1,45 @@
 import { ISO6391 } from "./iso6391.js";
 
 export class YpLanguages {
+  private static catalog?: YpLanguageData[];
+  private static unsupportedCodes?: string[];
+
   static get allLanguages(): YpLanguageData[] {
-    const allLanguages = ISO6391.getLanguages(ISO6391.getAllCodes()).map(
-      (language) => {
-        return {
-          englishName: language.name,
-          nativeName: language.nativeName,
-          code: language.code as string,
-        };
+    if (!this.catalog) {
+      const languages = new Map<string, YpLanguageData>();
+      for (const language of ISO6391.getLanguages(ISO6391.getAllCodes())) {
+        languages.set(language.code, {
+          englishName: language.name, nativeName: language.nativeName, code: language.code,
+        });
       }
-    );
-
-    YpLanguages.additionalLanguages.map((language) => {
-      if (!allLanguages.find((lang) => lang.code === language.code)) {
-        allLanguages.push(language as YpLanguageData);
-      } else {
-        //console.log("additionaLanguage already exists:", language.code);
+      for (const language of [...this.additionalLanguages, ...this.googleTranslateLanguages]) {
+        if (!languages.has(language.code)) languages.set(language.code, language as YpLanguageData);
       }
-    });
-
-    YpLanguages.googleTranslateLanguages.map((language) => {
-      if (!allLanguages.find((lang) => lang.code === language.code)) {
-        allLanguages.push(language as YpLanguageData);
-      } else {
-        //console.log("googleTranslateLanguages already exists:", language.code);
-      }
-    });
-
-    return allLanguages;
+      this.catalog = Array.from(languages.values());
+    }
+    return this.catalog;
   }
 
   static get isoCodesNotInGoogleTranslate() {
-    return YpLanguages.allLanguages
-      .map((languages) => languages.code)
-      .filter(
-        (code) =>
-          !this.googleTranslateLanguages
-            .map((languages) => languages.code)
-            .includes(code)
-      );
+    if (!this.unsupportedCodes) {
+      const supported = new Set(this.googleTranslateLanguages.map(language => language.code));
+      this.unsupportedCodes = this.allLanguages.map(language => language.code)
+        .filter(code => !supported.has(code));
+    }
+    return this.unsupportedCodes;
+  }
+
+  private static findLanguage(code: string) {
+    const normalized = code.toLowerCase().replaceAll("_", "-");
+    return this.allLanguages.find(language => language.code.toLowerCase().replaceAll("_", "-") === normalized);
   }
 
   static getEnglishName(code: string): string {
-    let name = YpLanguages.allLanguages.find(
-      (language) => language.code.toLowerCase() === code.toLowerCase()
-    )?.englishName;
-
-    if (!name) {
-      name = YpLanguages.allLanguages.find(
-        (language) => language.code.toLowerCase() === code.toLowerCase().replace("_","-")
-      )?.englishName;
-    }
-
-    return name || code;
+    return this.findLanguage(code)?.englishName || code;
   }
 
   static getNativeName(code: string): string | undefined {
-    return YpLanguages.allLanguages.find(
-      (language) => language.code.toLowerCase() === code.toLowerCase()
-    )?.nativeName;
+    return this.findLanguage(code)?.nativeName;
   }
 
   static additionalLanguages = [

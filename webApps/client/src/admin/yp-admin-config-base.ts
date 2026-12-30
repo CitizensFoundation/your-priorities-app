@@ -1,3 +1,5 @@
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
+import { configValue } from "./config-value.js";
 import {
   LitElement,
   css,
@@ -6,7 +8,7 @@ import {
   TemplateResult,
   PropertyValueMap,
 } from "lit";
-import { property, customElement, query } from "lit/decorators.js";
+import { property, customElement, query, state } from "lit/decorators.js";
 import "@material/web/button/filled-button.js";
 import "@material/web/progress/circular-progress.js";
 import "@material/web/tabs/tabs.js";
@@ -26,7 +28,6 @@ import { YpForm } from "../common/yp-form.js";
 import "../common/yp-form.js";
 //import { YpEmojiSelector } from './@yrpri/common/yp-emoji-selector.js';
 import { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
-import { MdCircularProgress } from "@material/web/progress/circular-progress.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
 import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
@@ -60,6 +61,8 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
 
   @property({ type: Boolean })
   configChanged = false;
+
+  @state() private saving = false;
 
   @property({ type: String })
   method = "POST";
@@ -171,6 +174,11 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     this.configChanged = false;
   }
 
+  protected _formError(event: CustomEvent) {
+    const offline = event.detail?.offline || !navigator.onLine;
+    this._showErrorDialog(this.t(offline ? "youAreOfflineCantSend" : "submissionFailed"));
+  }
+
   _selectTab(event: CustomEvent) {
     this.selectedTab = (event.target as MdTabs).activeTabIndex;
   }
@@ -184,13 +192,11 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         YpMediaHelpers.getImageFormatUrl(this.currentLogoImages);
 
       const imgObj = new Image();
-      imgObj.src = ypImageUrl + "?" + new Date().getTime();
-      imgObj.setAttribute("crossOrigin", "");
+      imgObj.crossOrigin = "anonymous";
+      imgObj.src = ypImageUrl;
       await imgObj.decode();
 
       let newThemeColor = await YpImage.getThemeColorsFromImage(imgObj);
-      this.gettingImageColor = false;
-      console.error("New theme color", newThemeColor);
 
       if (newThemeColor) {
         newThemeColor = newThemeColor.replace("#", "");
@@ -199,7 +205,9 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         this._configChanged();
       }
     } catch (error) {
-      console.log(error);
+      console.warn("Unable to read theme color from image", error);
+    } finally {
+      this.gettingImageColor = false;
     }
   }
 
@@ -219,6 +227,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     if (window.appGlobals.hasVideoUpload) this.hasVideoUpload = true;
     if (window.appGlobals.hasAudioUpload) this.hasAudioUpload = true;
     this.addListener("yp-form-response", this._formResponse);
+    this.addListener("yp-form-error", this._formError);
     this.addListener("yp-updated-collection", this._updateCollection);
   }
 
@@ -231,6 +240,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       this.hasAudioUpload = true;
     });
     this.removeListener("yp-form-response", this._formResponse);
+    this.removeListener("yp-form-error", this._formError);
     this.removeListener("yp-updated-collection", this._updateCollection);
   }
 
@@ -385,8 +395,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
         <md-filled-button
           raised
           class="saveButton"
-          ?disabled="${!this.configChanged ||
-          this.disableSaveButtonForCollection}"
+          ?disabled="${this.saving || !this.configChanged || this.disableSaveButtonForCollection}"
           @click="${this._save}"
           >${this.saveText || ""}</md-filled-button
         >
@@ -394,7 +403,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       <div>
         <md-circular-progress
           id="spinner"
-          hidden
+          ?hidden="${!this.saving}"
           indeterminate
           closed="${!this.configChanged}"
         ></md-circular-progress>
@@ -439,7 +448,8 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
     event.stopPropagation();
     this.requestUpdate();
     const generator = this.$$("#aiImageGenerator") as YpGenerateAiImage;
-    generator.open();
+    if (generator) generator.open();
+    else this.fire("yp-error", this.t("featureLoadError"));
   }
 
   renderTabPage(configItems: Array<YpStructuredConfigData>, itemIndex: number) {
@@ -453,6 +463,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             ${question.type == "html"
               ? html`<div class="layout vertical">
                   <div
+                    data-config-key=${question.text}
                     class="htmlItem ${question.text === "htmlContent"
                       ? "fullWidthHtmlItem"
                       : ""}"
@@ -463,6 +474,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               : html`
                   <div class="layout vertical">
                     <yp-structured-question-edit
+                      data-config-key=${question.text}
                       index="${index}"
                       id="configQuestion_${index}"
                       @yp-answer-content-changed="${question.onChange ||
@@ -644,7 +656,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             sizing="cover"
             .skipCloudFlare="${true}"
             .alt="${this.collection?.name}"
-            .title="${this.collection?.name}"
+            .title=${this.collection?.name ?? ""}
             src="${this.imagePreviewUrl}"
           ></yp-image>
           ${this.gettingImageColor
@@ -664,7 +676,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
             class="image"
             sizing="cover"
             .alt="${this.collection?.name}"
-            .title="${this.collection?.name}"
+            .title=${this.collection?.name ?? ""}
             src="${YpMediaHelpers.getImageFormatUrl(this.currentLogoImages)}"
           ></yp-image>
           ${this.gettingImageColor
@@ -683,7 +695,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
           class="image"
           sizing="contain"
           .alt="${this.collection?.name}"
-          .title="${this.collection?.name}"
+          .title=${this.collection?.name ?? ""}
           src="https://yrpri-eu-direct-assets.s3.eu-west-1.amazonaws.com/ypPlaceHolder2.jpg"
         ></yp-image>
       `;
@@ -1150,7 +1162,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
       collectionId = this.parentCollectionId;
     } else if (this.collection) {
       collectionType = this.collectionType;
-      collectionId = this.collectionId;
+      collectionId = this.collection.id;
     }
 
     name = this.nameInput?.value;
@@ -1188,7 +1200,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               />
             </form>
           </yp-form>
-          <yp-generate-ai-image
+          ${collectionType && collectionId ? html`<yp-generate-ai-image
             id="aiImageGenerator"
             .collectionType="${collectionType}"
             .collectionId="${collectionId}"
@@ -1200,7 +1212,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
               ._logoGeneratingInBackground}"
             @got-image="${this._gotAiImage}"
           >
-          </yp-generate-ai-image>
+          </yp-generate-ai-image>` : nothing}
           ${this.renderTemplatesDialog()}
         `
       : nothing;
@@ -1288,20 +1300,22 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   async _save(event: CustomEvent) {
     event.preventDefault();
     event.stopPropagation();
+    if (this.saving) return;
     this.beforeSave();
-    console.error("Saving collection", this.collection);
     const form = this.$$("#form") as YpForm;
+    if (!form.validate()) {
+      this.fire("yp-form-invalid");
+      this._showErrorDialog(this.t("form.invalid"));
+      return;
+    }
 
-    if (form.validate()) {
-      (this.$$("#spinner") as MdCircularProgress).hidden = false;
-      await form.submit();
-      (this.$$("#spinner") as MdCircularProgress).hidden = true;
+    this.saving = true;
+    try {
+      if (!await form.submit()) return;
       this.sendUpdateCollectionEvents();
       this.afterSave();
-    } else {
-      this.fire("yp-form-invalid");
-      const error = this.t("form.invalid");
-      this._showErrorDialog(error);
+    } finally {
+      this.saving = false;
     }
   }
 
@@ -1325,11 +1339,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   }
 
   _getSaveCollectionPath(path: string) {
-    try {
-      return eval(`this.collection.${path}`);
-    } catch (e) {
-      return undefined;
-    }
+    return configValue(this.collection, path);
   }
 
   _clear() {
@@ -1365,20 +1375,7 @@ export abstract class YpAdminConfigBase extends YpAdminPage {
   }
 
   _getCurrentValue(question: YpStructuredQuestionData) {
-    if (this.collection && this.collection.configuration) {
-      if (["textheader", "textdescription"].indexOf(question.type!) == -1) {
-        const looseConfig = this.collection.configuration as LooseObject;
-        if (question.text.indexOf(".") > -1) {
-          try {
-            return eval(`this.collection.configuration.${question.text}`);
-          } catch (e) {
-            console.error(e);
-          }
-        } else {
-          const config = looseConfig[question.text];
-          if (config !== undefined) return config;
-        }
-      }
-    }
+    if (question.type === "textheader" || question.type === "textdescription") return undefined;
+    return configValue(this.collection?.configuration, question.text);
   }
 }

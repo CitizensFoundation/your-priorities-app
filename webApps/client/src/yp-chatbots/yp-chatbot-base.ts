@@ -87,42 +87,16 @@ export abstract class YpChatbotBase extends YpStreamingLlmScrolling {
 
   override connectedCallback() {
     super.connectedCallback();
+    window.addEventListener("scroll", this.handleScroll.bind(this), {
+      signal: this.connectionSignal, passive: true,
+    });
   }
 
   protected override firstUpdated(
     _changedProperties: PropertyValueMap<any> | Map<PropertyKey, unknown>
   ): void {
-    // focus the text input
-    setTimeout(() => {
-      this.chatInputField?.focus();
-    }, 420);
-
-    setTimeout(() => {
-      window.addEventListener(
-        'scroll',
-        this.handleScroll.bind(this)
-      );
-    }, 500);
-  }
-
-  override updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ): void {
-    super.updated(changedProperties);
-    if (changedProperties.has('themeDarkMode')) {
-    }
-  }
-
-  override disconnectedCallback(): void {
-    super.disconnectedCallback();
-
-
-    if (this.chatMessagesElement) {
-      window.removeEventListener(
-        'scroll',
-        this.handleScroll.bind(this)
-      );
-    }
+    const focus = setTimeout(() => this.chatInputField?.focus(), 420);
+    this.connectionSignal.addEventListener("abort", () => clearTimeout(focus), { once: true });
   }
 
   addToChatLogWithMessage(
@@ -568,7 +542,7 @@ export abstract class YpChatbotBase extends YpStreamingLlmScrolling {
             ?hidden="${!this.defaultInfoMessage}"
             class="chatElement assistant-chat-element"
             .detectedLanguage="${this.language}"
-            .message="${this.defaultInfoMessage}"
+            .message=${this.defaultInfoMessage ?? ""}
             type="info"
             sender="assistant"
           ></yp-chatbot-item-base>
@@ -583,7 +557,7 @@ export abstract class YpChatbotBase extends YpStreamingLlmScrolling {
                   .clusterId="${this.clusterId}"
                   class="chatElement ${chatElement.sender}-chat-element"
                   .detectedLanguage="${this.language}"
-                  .message="${chatElement.message}"
+                  .message=${chatElement.message ?? ""}
                   @scroll-down-enabled="${() => (this.userScrolled = false)}"
                   .type="${chatElement.type}"
                   .sender="${chatElement.sender}"

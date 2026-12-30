@@ -1,3 +1,7 @@
+import "../yp-user/yp-user-image.js";
+import "@material/web/button/filled-button.js";
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
+import "@material/web/labs/badge/badge.js";
 import {
   LitElement,
   html,
@@ -189,7 +193,7 @@ export class YpAgentBundleTopBar extends YpBaseElementWithLogin {
               id="notificationBadge"
               class="activeBadge"
               ?has-static-theme="${this.hasStaticBadgeTheme}"
-              .value="${this.numberOfUnViewedNotifications}"
+              .value=${this.numberOfUnViewedNotifications ?? ""}
               ?hidden="${!this.numberOfUnViewedNotifications}"
             >
             </md-badge>

@@ -1,7 +1,7 @@
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
 
-import { ifDefined } from "lit/directives/if-defined.js";
+import { sanitizeContent } from "../common/sanitizeContent.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 
 import linkifyHtml from "linkify-html";
@@ -73,6 +73,7 @@ export class YpMagicText extends YpBaseElement {
   @property({ type: Boolean })
   simpleFormat = false;
 
+  /** @deprecated Formatted content is always sanitized before rendering. */
   @property({ type: Boolean })
   skipSanitize = false;
 
@@ -91,20 +92,24 @@ export class YpMagicText extends YpBaseElement {
   @property({ type: Boolean, reflect: true })
   widetext = false;
 
+  private translation?: AbortController;
+  private refreshContent = true;
+
   override connectedCallback() {
     super.connectedCallback();
-    this.addGlobalListener(
-      "yp-auto-translate",
-      this._autoTranslateEvent.bind(this)
-    );
+    this.autoTranslate = !!window.appGlobals.autoTranslate || (!this.hasUpdated && this.autoTranslate);
+    this.addGlobalListener("yp-auto-translate", this._autoTranslateEvent.bind(this));
+    this.addGlobalListener("yp-logged-in", () => {
+      this.refreshContent = true;
+      this.requestUpdate();
+    });
+    this.refreshContent = true;
+    if (this.hasUpdated) this.requestUpdate();
   }
 
   override disconnectedCallback() {
+    this.translation?.abort();
     super.disconnectedCallback();
-    this.removeGlobalListener(
-      "yp-auto-translate",
-      this._autoTranslateEvent.bind(this)
-    );
   }
 
   static override get styles() {
@@ -115,21 +120,24 @@ export class YpMagicText extends YpBaseElement {
           display: block;
         }
 
-        :host[use-full-width] {
+        :host([use-full-width]) {
           width: 100%;
           box-sizing: border-box;
         }
 
-        .container[use-full-width] {
+        .container.fullWidth {
           width: 100%;
           box-sizing: border-box;
         }
 
-        .container[rtl] {
-          direction: rtl;
+        /* User content may be written in a different direction to the UI. */
+        .container > div:first-child {
+          unicode-bidi: plaintext;
         }
 
-        .container[more-text] {
+        .container img {
+          max-width: 100%;
+          height: auto;
         }
 
         .moreText {
@@ -166,19 +174,18 @@ export class YpMagicText extends YpBaseElement {
     ];
   }
 
+  protected renderContent() {
+    const text = this.finalContent ?? this.truncatedContent ?? "";
+    if (!this.textOnly && (this.unsafeHtml || this.finalContent != null) && text.includes("<")) {
+      return unsafeHTML(sanitizeContent(text, { includeImages: this.unsafeHtml }));
+    }
+    return text;
+  }
+
   override render() {
     return html`
-      <div
-        class="container layout vertical"
-        ?rlt="${this.rtl}"
-        ?more-text="${this.showMoreText}"
-        ?use-full-width="${this.useFullWidth}"
-      >
-        ${this.finalContent
-          ? html` <div>${unsafeHTML(`${this.finalContent}${this.postfixText}`)}</div> `
-          : this.unsafeHtml
-          ? html` <div>${unsafeHTML(`${this.truncatedContent}${this.postfixText}`)}</div> `
-          : html` <div>${this.truncatedContent}${this.postfixText}</div> `}
+      <div class="container layout vertical ${this.useFullWidth ? "fullWidth" : ""}">
+        <div>${this.renderContent()}${this.postfixText}</div>
         ${this.showMoreText && this.moreText
           ? html`<div class="layout vertical center-center">
               <md-filled-tonal-button
@@ -189,6 +196,7 @@ export class YpMagicText extends YpBaseElement {
             </div> `
           : nothing}
         <md-linear-progress
+          aria-label=${this.t("Loading")}
           indeterminate
           ?hidden="${!this.isFetchingTranslation}"
         ></md-linear-progress>
@@ -209,14 +217,8 @@ export class YpMagicText extends YpBaseElement {
   }
 
   get showMoreText(): boolean {
-    //TODO: Find a more appropiate place for this logic below
-    if (!this.isDialog && !this.truncate) {
-      //  this.truncate = 500;
-    } else if (this.isDialog) {
-      this.truncate = undefined;
-    }
-
     return (
+      !this.isDialog &&
       this.moreText !== undefined &&
       this.content !== undefined &&
       this.truncate !== undefined &&
@@ -267,192 +269,162 @@ export class YpMagicText extends YpBaseElement {
     return this.finalContent || this.content!;
   }
 
-  override updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ): void {
-    //console.error(`Map Contents: ${JSON.stringify(Array.from(changedProperties.entries()))}`);
-    super.updated(changedProperties);
-    if (changedProperties.has("content")) {
-      if (this.content && this.content !== "") {
-        this.finalContent = undefined;
-        if (window.appGlobals.autoTranslate) {
-          this.autoTranslate = window.appGlobals.autoTranslate;
-        }
-        if (this.autoTranslate && this.truncate) {
-          this.truncatedContent = YpMagicText.truncateText(
-            YpMagicText.trim(this.content),
-            this.truncate
-          );
-        } else {
-          this.truncatedContent = this.content;
-        }
-
-        if (
-          (this.contentLanguage && this.largeFont) ||
-          YpMagicText.widerLanguages.indexOf(this.contentLanguage!) > -1
-        ) {
-          this.widetext = true;
-        } else {
-          this.widetext = false;
-        }
-
-        this._update();
-      } else {
-        this.truncatedContent = undefined;
-        this.finalContent = undefined;
-      }
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    this.widetext = !!this.contentLanguage &&
+      (this.largeFont || YpMagicText.widerLanguages.includes(this.contentLanguage));
+    if (this.refreshContent || [
+      "content", "contentId", "textType", "extraId", "additionalId", "language",
+      "contentLanguage", "autoTranslate", "disableTranslation", "truncate", "isDialog",
+      "simpleFormat", "structuredQuestionsConfig", "textOnly", "removeUrls", "linkifyCutoff",
+    ].some(key => changes.has(key))) {
+      this.refreshContent = false;
+      this._update();
     }
   }
 
-  _autoTranslateEvent(event: CustomEvent) {
+  _autoTranslateEvent(event: CustomEvent<boolean>) {
     this.autoTranslate = event.detail;
-    this._update();
-  }
-
-  override _languageEvent(event: CustomEvent) {
-    super._languageEvent(event);
-    this._update();
   }
 
   get indexKey(): string {
-    if (this.extraId && this.additionalId) {
-      return `${this.textType}-${this.contentId}-${this.language}-${this.extraId}-${this.additionalId}`;
-    } else if (this.extraId) {
-      return `${this.textType}-${this.contentId}-${this.language}-${this.extraId}`;
-    } else {
-      return `${this.textType}-${this.contentId}-${this.language}`;
+    // An index of zero is a real rating or survey choice.
+    return JSON.stringify([window.appUser?.user?.id, this.textType, this.contentId,
+      this.extraId, this.additionalId, this.contentLanguage, this.language]);
+  }
+
+  private translationUrl() {
+    if (!this.contentId || !this.textType || !this.language) return;
+    let url;
+    switch (this.textType) {
+      case "postName":
+      case "postContent":
+      case "postTags":
+      case "postTranscriptContent":
+        url = "/api/posts/" + this.contentId + "/translatedText";
+        break;
+      case "pointContent":
+      case "pointAdminCommentContent":
+        url = "/api/points/" + this.contentId + "/translatedText";
+        break;
+      case "domainName":
+      case "domainContent":
+      case "domainWelcomeHtml":
+        url = "/api/domains/" + this.contentId + "/translatedText";
+        break;
+      case "customRatingName":
+        url =
+          "/api/ratings/" +
+          this.contentId +
+          "/" +
+          this.extraId +
+          "/translatedText";
+        break;
+      case "communityName":
+      case "communityContent":
+        url = "/api/communities/" + this.contentId + "/translatedText";
+        break;
+      case "aoiQuestionName":
+        url =
+          "/api/allOurIdeas/" +
+          this.contentId +
+          "/content/" +
+          this.extraId +
+          "/translatedText";
+        break;
+      case "aoiChoiceContent":
+        url =
+          "/api/allOurIdeas/" +
+          this.contentId +
+          "/content/" +
+          this.extraId +
+          "/" +
+          this.additionalId +
+          "/translatedText";
+        break;
+      case "aoiWelcomeMessage":
+      case "aoiWelcomeHtml":
+      case "alternativeTextForNewIdeaButton":
+      case "alternativeTextForNewIdeaButtonClosed":
+      case "alternativeTextForNewIdeaButtonHeader":
+      case "alternativeTextForNewIdeaSaveButton":
+      case "customThankYouTextNewPosts":
+      case "customTitleQuestionText":
+      case "alternativePointForHeader":
+      case "customAdminCommentsTitle":
+      case "alternativePointAgainstHeader":
+      case "urlToReviewActionText":
+      case "alternativePointForLabel":
+      case "alternativePointAgainstLabel":
+      case "groupName":
+      case "groupContent":
+        url = "/api/groups/" + this.contentId + "/translatedText";
+        break;
+      case "categoryName":
+        url = "/api/categories/" + this.contentId + "/translatedText";
+        break;
+      case "statusChangeContent":
+        url =
+          "/api/posts/" +
+          this.extraId +
+          "/" +
+          this.contentId +
+          "/translatedStatusText";
+        break;
+      default:
+        return;
     }
+    const query = new URLSearchParams({
+      textType: this.textType, contentId: String(this.contentId), targetLanguage: this.language,
+    });
+    return url + "?" + query;
   }
 
   async _startTranslationAndFinalize() {
-    if (window.appGlobals.cache.autoTranslateCache[this.indexKey]) {
-      this.processedContent = window.appGlobals.cache.autoTranslateCache[
-        this.indexKey
-      ] as string;
+    const url = this.translationUrl();
+    const source = this.content;
+    if (!url || !source || !this.isConnected) return;
+    const key = this.indexKey;
+    const cache = window.appGlobals.cache;
+    const cached = cache.textTranslation(key, source);
+    if (cached) {
+      this.processedContent = cached;
       this._finalize();
-    } else {
-      if (this.contentId) {
-        let url;
+      return;
+    }
 
-        switch (this.textType) {
-          case "postName":
-          case "postContent":
-          case "postTags":
-          case "postTranscriptContent":
-            url = "/api/posts/" + this.contentId + "/translatedText";
-            break;
-          case "pointContent":
-          case "pointAdminCommentContent":
-            url = "/api/points/" + this.contentId + "/translatedText";
-            break;
-          case "domainName":
-          case "domainContent":
-          case "domainWelcomeHtml":
-            url = "/api/domains/" + this.contentId + "/translatedText";
-            break;
-          case "customRatingName":
-            url =
-              "/api/ratings/" +
-              this.contentId +
-              "/" +
-              this.extraId +
-              "/translatedText";
-            break;
-          case "communityName":
-          case "communityContent":
-            url = "/api/communities/" + this.contentId + "/translatedText";
-            break;
-          case "aoiQuestionName":
-            url =
-              "/api/allOurIdeas/" +
-              this.contentId +
-              "/content/" +
-              this.extraId +
-              "/translatedText";
-            break;
-          case "aoiChoiceContent":
-            url =
-              "/api/allOurIdeas/" +
-              this.contentId +
-              "/content/" +
-              this.extraId +
-              "/" +
-              this.additionalId +
-              "/translatedText";
-            break;
-          case "aoiWelcomeMessage":
-          case "aoiWelcomeHtml":
-          case "alternativeTextForNewIdeaButton":
-          case "alternativeTextForNewIdeaButtonClosed":
-          case "alternativeTextForNewIdeaButtonHeader":
-          case "alternativeTextForNewIdeaSaveButton":
-          case "customThankYouTextNewPosts":
-          case "customTitleQuestionText":
-          case "alternativePointForHeader":
-          case "customAdminCommentsTitle":
-          case "alternativePointAgainstHeader":
-          case "urlToReviewActionText":
-          case "alternativePointForLabel":
-          case "alternativePointAgainstLabel":
-          case "groupName":
-          case "groupContent":
-            url = "/api/groups/" + this.contentId + "/translatedText";
-            break;
-          case "categoryName":
-            url = "/api/categories/" + this.contentId + "/translatedText";
-            break;
-          case "statusChangeContent":
-            url =
-              "/api/posts/" +
-              this.extraId +
-              "/" +
-              this.contentId +
-              "/translatedStatusText";
-            break;
-          default:
-            console.error(
-              "No valid textType for magic text to translate: " + this.textType
-            );
-            return;
-        }
-
-        url = `${url}?textType=${this.textType}&contentId=${this.contentId}&targetLanguage=${this.language}`;
-        this.isFetchingTranslation = true;
-        const translation = (await window.serverApi.getTranslation(url)) as
-          | YpTranslationTextData
-          | undefined;
-
+    const request = this.translation = new AbortController();
+    this.isFetchingTranslation = true;
+    try {
+      const translation = await window.serverApi.getTranslation(url, request.signal);
+      if (request.signal.aborted || !this.isConnected || this.indexKey !== key ||
+          this.content !== source || !this.autoTranslate || this.disableTranslation ||
+          typeof translation?.content !== "string" || !translation.content.trim()) return;
+      cache.rememberTranslation(key, source, translation.content);
+      this.processedContent = translation.content;
+      this._finalize();
+      this.fire("new-translation");
+    } catch (error) {
+      // The original remains visible when translation is unavailable.
+      if (!request.signal.aborted) console.warn("Translation unavailable", error);
+    } finally {
+      if (this.translation === request) {
+        this.translation = undefined;
         this.isFetchingTranslation = false;
-
-        this.processedContent = translation?.content;
-
-        if (this.processedContent) {
-          window.appGlobals.cache.autoTranslateCache[this.indexKey] =
-            this.processedContent;
-          this.fire("new-translation");
-        } else {
-          console.error("No content from translation");
-        }
-        this._finalize();
-      } else {
-        console.error("No content id for: " + this.textType);
-        this._finalize();
       }
     }
   }
 
   _update() {
-    this.processedContent = this.content;
-    if (this.processedContent) {
-      if (
-        this.autoTranslate &&
-        this.language !== this.contentLanguage &&
-        !this.disableTranslation
-      ) {
-        this._startTranslationAndFinalize();
-      } else {
-        this._finalize();
-      }
+    this.translation?.abort();
+    this.translation = undefined;
+    this.isFetchingTranslation = false;
+    this.truncatedContent = this.processedContent = this.content;
+    this.finalContent = undefined;
+    if (!this.content) return;
+    this._finalize();
+    if (this.autoTranslate && this.language !== this.contentLanguage && !this.disableTranslation) {
+      void this._startTranslationAndFinalize();
     }
   }
 
@@ -468,12 +440,12 @@ export class YpMagicText extends YpBaseElement {
       if (structuredQuestionsJson) {
         // TODO: setup json display
       } else {
-        const structuredQuestions = [];
         const questionComponents = this.structuredQuestionsConfig.split(",");
-        if (questionComponents && questionComponents.length > 1) {
-          for (let i = 0; i < questionComponents.length; i += 2) {
-            structuredQuestions.push(questionComponents[i]);
-          }
+        if (questionComponents.length > 1) {
+          const structuredQuestions = questionComponents
+            .filter((question, index) => index % 2 === 0 && !!question)
+            .map(question => question.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+          if (!structuredQuestions.length) return;
           const regEx = new RegExp(
             "(" + structuredQuestions.join("|") + ")",
             "ig"
@@ -490,97 +462,41 @@ export class YpMagicText extends YpBaseElement {
   }
 
   _finalize() {
-    if (!this.textOnly) {
-      this._linksAndEmojis();
+    if (!this.isDialog && this.truncate && this.processedContent) {
+      const width = this.autoTranslate && YpMagicText.doubleWidthLanguages.includes(this.language)
+        ? Math.floor(this.truncate / 2) : this.truncate;
+      this.processedContent = YpMagicText.truncateText(
+        this.processedContent.trim(), Math.max(1, width), "..."
+      );
     }
 
-    if (
-      this.truncate &&
-      this.content &&
-      (this.content.length > this.truncate || this.autoTranslate)
-    ) {
-      let truncateBy = this.truncate;
-      if (
-        this.autoTranslate &&
-        YpMagicText.doubleWidthLanguages.indexOf(this.language) > -1
-      ) {
-        truncateBy = truncateBy / 2;
-      }
-      if (this.processedContent)
-        this.processedContent = YpMagicText.truncateText(
-          YpMagicText.trim(this.processedContent),
-          truncateBy,
-          "..."
-        );
+    if (this.removeUrls && this.processedContent) {
+      this.processedContent = this.processedContent.replace(/(?:https?|ftp):\/\/\S+/g, "");
     }
 
-    if (this.simpleFormat && this.processedContent) {
+    if (!this.textOnly) this._linksAndEmojis();
+
+    if (this.simpleFormat && !this.textOnly && this.processedContent) {
       this.processedContent = this.processedContent
         .trim()
         .replace(/(\n)/g, "<br>");
     }
 
-    if (this.removeUrls && this.processedContent) {
-      this.processedContent = this.processedContent.replace(
-        /(?:https?|ftp):\/\/[\n\S]+/g,
-        ""
-      );
+    if (!this.textOnly) {
+      this._setupStructuredQuestions();
+      this.subClassProcessing();
     }
 
-    this._setupStructuredQuestions();
-
-    this.subClassProcessing();
-
-    if (this.processedContent !== this.finalContent) {
-      if (!window.appGlobals.magicTextIronResizeDebouncer) {
-        window.appGlobals.magicTextIronResizeDebouncer = window.setTimeout(
-          () => {
-            window.appGlobals.magicTextIronResizeDebouncer = undefined;
-            //TODO: See if we need to do something like that still
-            //this.fire('iron-resize');
-          },
-          100
-        );
-      }
-    }
-
-    if (
-      this.processedContent &&
-      this.processedContent !== "undefined" &&
-      this.content !== this.processedContent
-    ) {
-      this.finalContent = this.processedContent;
-    } else {
-      this.finalContent = undefined;
-    }
+    this.finalContent = this.processedContent !== this.content ? this.processedContent : undefined;
   }
 
   _linksAndEmojis() {
-    if (!this.skipSanitize && this.processedContent) {
-      //this.processedContent = sanitizeHtml(this.processedContent, {allowedTags: ['b', 'i', 'em', 'strong']});
-      this.processedContent = this.processedContent.replace(/&amp;/g, "&");
-      this.processedContent = linkifyHtml(this.processedContent, {
-        target: "_blank",
-        format: (value: string, type: string) => {
-          if (type === "url" && value.length > this.linkifyCutoff - 1) {
-            value = value.slice(0, this.linkifyCutoff) + "…";
-          }
-          return value;
-        },
-      }) as string;
-      this.processedContent = this.processedContent.replace(/&amp;/g, "&");
-    } else if (this.processedContent) {
-      this.processedContent = linkifyHtml(this.processedContent, {
-        target: "_blank",
-        format: (value: string, type: string) => {
-          if (type === "url" && value.length > this.linkifyCutoff - 1) {
-            value = value.slice(0, this.linkifyCutoff) + "…";
-          }
-          return value;
-        },
-      }) as string;
-      this.processedContent = this.processedContent.replace(/&amp;/g, "&");
-    }
+    if (!this.processedContent) return;
+    this.processedContent = linkifyHtml(this.processedContent, {
+      target: "_blank",
+      format: (value: string, type: string) => type === "url" && value.length > this.linkifyCutoff
+        ? value.slice(0, this.linkifyCutoff) + "…" : value,
+    }).replace(/&amp;/g, "&");
   }
 
   static truncateText(

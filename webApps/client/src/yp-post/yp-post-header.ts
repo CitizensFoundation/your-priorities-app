@@ -1,4 +1,5 @@
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
+import { shareIdea } from "./idea-link.js";
 import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 
 import { YpCollection } from "../yp-collection/yp-collection.js";
@@ -11,7 +12,9 @@ import "@material/web/labs/card/outlined-card.js";
 
 //import '../yp-post/yp-posts-list.js';
 //import '../yp-post/yp-post-card-add.js';
+import "../yp-magic-text/yp-magic-text.js";
 import "./yp-post-actions.js";
+import "../yp-rating/yp-post-ratings-info.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
@@ -24,7 +27,8 @@ import "./yp-post-transcript.js";
 //import { any /*YpApiActionDialog*/ } from '../yp-api-action-dialog/yp-api-action-dialog.js';
 import { YpPostBaseWithAnswers } from "./yp-post-base-with-answers.js";
 import { Corner, MdMenu } from "@material/web/menu/menu.js";
-import { YpPostCoverMedia } from "./yp-post-cover-media.js";
+import type { YpPostCoverMedia } from "./yp-post-cover-media.js";
+import "./yp-post-cover-media.js";
 
 @customElement("yp-post-header")
 export class YpPostHeader extends YpPostBaseWithAnswers(
@@ -63,14 +67,26 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
       css`
         .innerMediaContainer {
           width: 100%;
+          min-width: 0;
+          overflow-wrap: anywhere;
         }
 
         :host {
           display: block;
         }
 
+        .ideaNavigation, .postTools {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+          max-width: 100%;
+        }
+        .postTools { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
+        .ideaNavigation { margin-inline: auto; }
         .postPositionCounter {
-          font-size: 22px;
+          font-variant-numeric: tabular-nums;
+          overflow-wrap: anywhere;
+          font-size: 1.125rem;
           font-weight: 400;
           line-height: 33px;
           margin-top: 2px;
@@ -82,9 +98,9 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           height: 100px;
         }
 
-        .topActionButton {
-          margin-left: 32px;
-        }
+        .plainPost { max-width: 48rem; margin-inline: auto; }
+        .plainPost .postActions { margin-top: 1.25rem; }
+        .issueStatus { overflow-wrap: anywhere; }
 
         yp-post-cover-media {
           width: 420px;
@@ -97,6 +113,7 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           line-height: 25px;
         }
 
+        .postTitle { margin: 0; font: inherit; overflow-wrap: anywhere; }
         .postHeaderHeading {
           margin: 0;
           padding: 0;
@@ -114,7 +131,7 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           font-size: var(--md-sys-typescale-title-medium-size, 36px);
           font-weight: var(--md-sys-typescale-title-medium-weight, 700);
           line-height: var(--md-sys-typescale-title-medium-line-height, 48px);
-          text-align: left;
+          text-align: start;
           margin-bottom: 16px;
         }
 
@@ -136,10 +153,16 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
         }
 
         .actionBar {
-          margin-bottom: 48px;
+          padding-inline: 0.5rem;
+          flex-wrap: wrap;
+          align-items: center;
+          row-gap: 0.75rem;
+          margin-bottom: 28px;
         }
 
-        .moreVert {
+        @media (max-width: 960px) {
+          .actionBar { margin-bottom: 1rem; }
+          .ideaNavigation { margin-inline: 0; }
         }
 
         .userInfo {
@@ -152,13 +175,12 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
         }
 
         .customRatings {
-          position: absolute;
-          bottom: 12px;
-          right: 85px;
+          flex: 1;
+          min-width: 0;
         }
 
         .coverContainer {
-          margin-right: 24px;
+          margin-inline-end: 24px;
           margin-bottom: 40px;
         }
 
@@ -167,9 +189,6 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
             padding-bottom: 18px;
           }
 
-          .customRatings {
-            right: 46px;
-          }
 
           .postCard {
             width: 100%;
@@ -181,15 +200,10 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           }
 
           .coverContainer {
-            margin-right: 0;
+            margin-inline-end: 0;
             width: 100%;
           }
 
-          .infoContainer {
-          }
-
-          .description {
-          }
         }
 
         @media (max-width: 800px) {
@@ -209,7 +223,7 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           }
 
           .coverContainer {
-            margin-right: 0;
+            margin-inline-end: 0;
           }
 
           .postCard {
@@ -257,6 +271,22 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
           }
         }
 
+        @media (max-width: 960px) {
+          .postWithMedia { flex-wrap: wrap; }
+          .innerMediaContainer {
+            box-sizing: border-box;
+            padding-inline: var(--yp-page-inset, 1rem);
+            min-width: 0;
+            overflow-wrap: anywhere;
+          }
+          .coverContainer yp-post-cover-media {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 16 / 9;
+          }
+        }
+
         @media (min-width: 960px) {
           yp-post-cover-media[has-transcript][audio-cover] {
             margin-bottom: 16px;
@@ -282,7 +312,6 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
                 content="${this.post.description}"
                 ?noUserInfo="${!this.post.Group.configuration
                   ?.showWhoPostedPosts}"
-                disableTranslation
                 .structuredQuestionsConfig="${this.post.Group.configuration
                   ?.structuredQuestions}"
                 ?hasCustomRatings="${this.post.Group.configuration
@@ -307,7 +336,7 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
                 ?noUserInfo="${!this.post.Group.configuration
                   ?.showWhoPostedPosts}"
                 simpleFormat
-                skipSanitize
+                disableTranslation
                 .contentId="${this.post.id}"
                 class="description"
                 .truncate="${this.post.Group.configuration
@@ -317,6 +346,8 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
               >
               </yp-magic-text>
             `}
+        ${this.post.public_data?.law_issue?.issueStatus
+          ? html`<p class="issueStatus">${this.post.public_data.law_issue.issueStatus}</p>` : nothing}
       </div>
     `;
   }
@@ -346,22 +377,19 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
             </md-menu-item>
             <md-menu-item
               @click="${this._openMovePost}"
-              ?hidden="${true ||
-              !YpAccessHelpers.checkPostAdminOnlyAccess(this.post)}"
+              hidden
             >
               ${this.t("post.move")}
             </md-menu-item>
             <md-menu-item
               @click="${this._openPostStatusChange}"
-              ?hidden="${true ||
-              !YpAccessHelpers.checkPostAdminOnlyAccess(this.post)}"
+              hidden
             >
               ${this.t("post.statusChange")}
             </md-menu-item>
             <md-menu-item
               @click="${this._openPostStatusChangeNoEmails}"
-              ?hidden="${true ||
-              !YpAccessHelpers.checkPostAdminOnlyAccess(this.post)}"
+              hidden
             >
               ${this.t("post.statusChangeNoEmails")}
             </md-menu-item>
@@ -393,7 +421,7 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
   }
 
   renderActions() {
-    return html`${this.post.Group.configuration?.customRatings
+    return html`${this.post.Group.configuration?.customRatings?.length
       ? html`
           <yp-post-ratings-info
             class="customRatings"
@@ -440,9 +468,9 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
   renderCoverMedia() {
     return html` <div class="layout vertical center-center coverContainer">
       <yp-post-cover-media
-        top-left-radius
-        show-video
-        show-audio
+        .topLeftRadius=${true}
+        .showVideo=${true}
+        .showAudio=${true}
         ?hasTranscript="${this.post.public_data?.transcript?.text}"
         .altTag="${this.post.name}"
         ?audio-cover="${this.isAudioCover}"
@@ -486,8 +514,8 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
         type="button"
         class="topActionButton"
         @click="${this._openReport}"
-        title="${this.t("openReportPost")}"
-        aria-label="${this.t("openReportPost")}"
+        title="${this.t("post.report")}"
+        aria-label="${this.t("post.report")}"
         ><md-icon>report</md-icon>
       </md-filled-tonal-icon-button>
       <md-filled-tonal-icon-button
@@ -495,50 +523,56 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
         ?hidden="${this.post.Group.configuration?.hideSharing}"
         class="topActionButton"
         @click="${this._shareTap}"
-        title="${this.t("openShare")}"
-        aria-label="${this.t("openShare")}"
+        title="${this.t("post.share")}"
+        aria-label="${this.t("post.share")}"
         ><md-icon>share</md-icon>
       </md-filled-tonal-icon-button>
     `;
   }
 
+  private renderBody() {
+    const { cover_media_type: media, Category, Group, location } = this.post;
+    const hasCover = (media && media !== "none") || Category ||
+      Group.configuration?.uploadedDefaultPostImageId || this.transcriptActive ||
+      (location && Number.isFinite(location.latitude) && Number.isFinite(location.longitude));
+    const text = html`<div class="layout vertical innerMediaContainer">
+      <h1 class="postTitle">${this.renderName()}</h1>
+      ${this.renderPostInformation()}
+    </div>`;
+    return html`
+      ${Group.configuration?.showWhoPostedPosts ? this.renderUser() : nothing}
+      ${hasCover ? html`
+        <div class="layout horizontal postWithMedia">
+          <div class="layout vertical center-center mediaContainer">
+            ${this.renderCoverMedia()} ${this.renderActions()}
+          </div>
+          ${text}
+        </div>` : html`
+        <div class="layout vertical center-center plainPost">
+          ${text} ${this.renderActions()}
+        </div>`}
+    `;
+  }
+
   override render() {
     return html`
-      <h1
-        class="layout vertical postHeaderHeading"
-        aria-label="${this.post.name}"
-      >
-        ${!this.hideTopActionBar
-          ? html`
-              <div class="layout horizontal actionBar">
-                ${this.renderClose()}
-                <div class="flex"></div>
-                ${this.postPositionCounter
-                  ? html`<div class="postPositionCounter">
-                      ${this.postPositionCounter}
-                    </div>`
-                  : nothing}
-                <div class="flex"></div>
-                ${this.renderTopActionButtons()} ${this.renderMenu()}
-              </div>
-            `
-          : nothing}
-        ${this.onlyRenderTopActionBar
-          ? nothing
-          : html`
-              ${this.post.Group.configuration?.showWhoPostedPosts
-                ? this.renderUser()
-                : nothing}
-              <div class="layout horizontal ${!this.wide ? "wrap" : ""}">
-                <div class="layout vertical center-center mediaContainer">
-                  ${this.renderCoverMedia()} ${this.renderActions()}
-                </div>
-                <div class="layout vertical innerMediaContainer">
-                  ${this.renderName()} ${this.renderPostInformation()}
-                </div>
-              </div>
-            `}
-      </h1>
+      <div class="layout vertical postHeaderHeading">
+        ${!this.hideTopActionBar ? html`
+          <div class="layout horizontal actionBar">
+            ${this.renderClose()}
+            <div class="ideaNavigation">
+              <slot name="previous"></slot>
+              ${this.postPositionCounter
+                ? html`<span class="postPositionCounter" dir="ltr" role="status">
+                    ${this.postPositionCounter}
+                  </span>` : nothing}
+              <slot name="next"></slot>
+            </div>
+            <div class="postTools">${this.renderTopActionButtons()} ${this.renderMenu()}</div>
+          </div>
+        ` : nothing}
+        ${this.onlyRenderTopActionBar ? nothing : this.renderBody()}
+      </div>
     `;
   }
 
@@ -546,42 +580,10 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
     (this.$$("#actionMenu") as MdMenu).open = true;
   }
 
-  _sharedContent(event: CustomEvent) {
-    const shareData = event.detail;
-    window.appGlobals.activity(
-      "postShared",
-      shareData.social,
-      this.post ? this.post.id : -1
-    );
-  }
-
-  _shareTap(event: CustomEvent) {
-    const detail = event.detail;
-    window.appGlobals.activity(
-      "postShareHeaderOpen",
-      detail.brand,
-      this.post ? this.post.id : -1
-    );
-
-    window.appDialogs.getDialogAsync(
-      "shareDialog",
-      (dialog: YpShareDialogData) => {
-        const url = "https://" + window.location.host + "/post/" + this.post.id;
-        const coverMedia = this.$$(
-          "yp-post-cover-media"
-        ) as YpPostCoverMedia | undefined;
-        const imagePath =
-          coverMedia?.anyImagePath ||
-          YpMediaHelpers.getImageFormatUrl(this.post.PostHeaderImages, 0) ||
-          "";
-        dialog.open(
-          url,
-          this.post.name,
-          imagePath,
-          this._sharedContent
-        );
-      }
-    );
+  _shareTap(event: Event) {
+    const cover = this.$$("yp-post-cover-media") as YpPostCoverMedia | null;
+    shareIdea(event, this.post, cover?.anyImagePath ||
+      YpMediaHelpers.getImageFormatUrl(this.post.PostHeaderImages, 0), true);
   }
 
   get hasPostAccess() {
@@ -592,49 +594,12 @@ export class YpPostHeader extends YpPostBaseWithAnswers(
     }
   }
 
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    super.updated(changedProperties);
-
-    if (changedProperties.has("post")) {
-      this._postChanged();
-    }
-  }
-
-  _postChanged() {
-    if (this.post && this.post.description) {
-      setTimeout(() => {
-        const description = this.$$("#description");
-        if (description) {
-          // Special case for law Issue from a parliement
-          if (
-            this.post.public_data &&
-            this.post.public_data.law_issue &&
-            this.post.public_data.law_issue.issueStatus
-          ) {
-            description.innerHTML +=
-              " - " + this.post.public_data.law_issue.issueStatus;
-          }
-        } else {
-          console.debug("Can't find description element");
-        }
-      });
-
-      if (
-        this.hasPostAccess &&
-        window.appGlobals.hasTranscriptSupport === true
-      ) {
-        if (this.post.public_data && this.post.public_data.transcript) {
-          this.transcriptActive = true;
-        }
-      }
-    }
-
-    if (this.post) {
-      if (this.post.cover_media_type === "audio") {
-        this.isAudioCover = true;
-      } else {
-        this.isAudioCover = false;
-      }
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    if (changes.has("post")) {
+      this.isAudioCover = this.post?.cover_media_type === "audio";
+      this.transcriptActive = !!this.post?.public_data?.transcript &&
+        this.hasPostAccess && window.appGlobals.hasTranscriptSupport === true;
     }
   }
 

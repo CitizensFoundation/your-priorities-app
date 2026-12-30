@@ -48,16 +48,16 @@ export class AcActivityPostStatusUpdate extends YpBaseElement {
   }
 
   override render() {
+    if (!this.activity?.Post || !this.activity.PostStatusChange) return nothing;
     return html`
       <div class="layout vertical">
         <div class="groupName">
-          ${this.activity.Group!.name}
+          ${this.activity.Group?.name ?? this.activity.Post.Group?.name}
         </div>
         <a
           href="${this.postUrl}"
           class="postName"
           @click="${this._goToPost}"
-          aria-label="${this.activity.Post!.name}"
         >
           <yp-magic-text
             textOnly
@@ -101,7 +101,7 @@ export class AcActivityPostStatusUpdate extends YpBaseElement {
     ) {
       return this.activity.PostStatusChange.content;
     } else {
-      return null;
+      return undefined;
     }
   }
 }

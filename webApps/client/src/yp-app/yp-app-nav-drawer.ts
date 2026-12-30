@@ -401,7 +401,7 @@ export class YpAppNavDrawer extends YpBaseElement {
         ${this.homeLink
           ? html`
               <div hidden class="header layout vertical center-center">
-                <md-icon icon="home" @click="${this._goBack}"></md-icon>
+                <md-icon @click="${this._goBack}">home</md-icon>
                 <div
                   role="button"
                   tabindex="0"

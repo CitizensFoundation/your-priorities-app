@@ -1,10 +1,10 @@
+import "@material/web/divider/divider.js";
 import {
   LitElement,
   html,
   css,
   CSSResult,
   TemplateResult,
-  PropertyValues,
   nothing,
 } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
@@ -26,9 +26,6 @@ interface BreadcrumbItem {
 
 @customElement("yp-top-app-bar")
 export class YpTopAppBar extends YpBaseElement {
-  @state()
-  private isTitleLong: boolean = false;
-
   @state()
   private isMenuOpen: boolean = false;
 
@@ -224,7 +221,6 @@ export class YpTopAppBar extends YpBaseElement {
       css`
         :host {
           --top-app-bar-height: 60px;
-          --top-app-bar-expanded-height: 80px;
         }
 
         a {
@@ -247,7 +243,8 @@ export class YpTopAppBar extends YpBaseElement {
           left: 0;
           right: 0;
           transition: top 0.3s;
-          z-index: 1;
+          /* Material tab indicators also use z-index 1. */
+          z-index: 4;
           max-width: 100vw;
         }
 
@@ -255,43 +252,36 @@ export class YpTopAppBar extends YpBaseElement {
           background-color: var(--md-sys-color-surface-container-lowest);
         }
 
-        .top-app-bar[restrict-width] {
-        }
-
         .middleContainer {
           width: 100%;
+          min-width: 0;
           display: flex;
           align-items: center;
-          justify-content: space-between;
-          padding-left: 12px;
-          display: flex;
-          justify-content: center;
-          align-items: center;
-        }
-
-        .middleContainer[restrict-width] {
-          /*width: 982px;*/
+          padding-inline-start: 12px;
         }
 
         .title {
           display: flex;
+          min-width: 0;
           justify-content: center;
           align-items: center;
         }
 
         .titleText {
-          margin-right: 4px;
-          margin-left: 8px;
-          cursor: pointer;
+          margin-inline: 8px 4px;
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
         }
 
-        .chevronIcon {
+        a.titleText:is(:hover, :focus-visible) {
+          text-decoration: underline;
         }
 
-        .title md-icon-button {
+        .chevronIcon:dir(rtl) {
+          transform: scaleX(-1);
         }
 
-        /* Restore this rule */
         slot[name="action"]::slotted(*) {
           display: flex;
           flex-direction: row;
@@ -302,65 +292,13 @@ export class YpTopAppBar extends YpBaseElement {
         }
 
         @media (max-width: 480px) {
-          .middleContainer {
-            width: auto;
-          }
-
-          /* Restore this rule */
-          slot[name="action"]::slotted(*) {
-            margin-left: 4px;
-            margin-right: 4px;
-          }
-
-          .title {
-            margin-bottom: 4px;
-          }
-
-          .titleText {
-            margin-left: 0;
-          }
-
           .top-app-bar {
-            padding-top: 0;
-            padding-bottom: 0;
-            padding-left: 0;
-            padding-right: 0;
+            padding: 0;
             background: var(--md-sys-color-surface);
           }
 
-          .top-app-bar.expanded {
-            height: var(--top-app-bar-expanded-height);
-            flex-direction: column;
-            justify-content: center;
-          }
-          .top-app-bar {
-            height: var(--top-app-bar-height);
-            flex-direction: row;
-            justify-content: space-between;
-            align-items: center;
-          }
-          .top-app-bar.expanded {
-            height: var(--top-app-bar-expanded-height);
-            flex-direction: column;
-            justify-content: center;
-            align-items: start;
-          }
-
-          .title.expanded {
-            order: 2;
-            margin-left: 12px;
-            margin-bottom: 0;
-            margin-top: 6px;
-          }
-
-          .pathTitles {
-          }
-
-          slot[name="action"] {
-            position: absolute;
-            right: 0;
-            display: flex;
-            align-items: center;
+          slot[name="action"]::slotted(*) {
+            margin-inline: 4px;
           }
         }
       `,
@@ -371,13 +309,6 @@ export class YpTopAppBar extends YpBaseElement {
 
   constructor() {
     super();
-  }
-
-  override updated(changedProperties: PropertyValues) {
-    super.updated(changedProperties);
-    if (changedProperties.has("titleString")) {
-      this.isTitleLong = this.titleString.trim().length > 16;
-    }
   }
 
   override connectedCallback(): void {
@@ -442,10 +373,6 @@ export class YpTopAppBar extends YpBaseElement {
   }
 
   override render(): TemplateResult {
-    const appBarClass = this.isTitleLong
-      ? "top-app-bar expanded"
-      : "top-app-bar";
-
     let computedBreadcrumbs = this.computedBreadcrumbs.map((crumb) => ({
       ...crumb,
       isLink: true,
@@ -468,19 +395,7 @@ export class YpTopAppBar extends YpBaseElement {
     }
 
     if (!this.wide) {
-      // On mobile, show only the parent (second to last breadcrumb) and the final title
-      if (computedBreadcrumbs.length > 0) {
-        breadcrumbsWithTitle = [
-          computedBreadcrumbs[computedBreadcrumbs.length - 1],
-        ];
-        // Truncate the name if it's too long
-        if (breadcrumbsWithTitle[0].name.length > 16) {
-          breadcrumbsWithTitle[0].name =
-            breadcrumbsWithTitle[0].name.substring(0, 17) + "...";
-        }
-      } else {
-        breadcrumbsWithTitle = [];
-      }
+      breadcrumbsWithTitle = [];
     } else if (this.disableArrowBasedNavigation) {
       // On desktop, show all breadcrumbs and the final title
       breadcrumbsWithTitle = [...computedBreadcrumbs];
@@ -501,40 +416,30 @@ export class YpTopAppBar extends YpBaseElement {
       }
     }
 
-    // Ensure the last item is not a link if it's the final title derived from breadcrumbs
-    if (
-      breadcrumbsWithTitle.length > 0 &&
-      !breadcrumbsWithTitle[breadcrumbsWithTitle.length - 1].isLink &&
-      breadcrumbsWithTitle[breadcrumbsWithTitle.length - 1].name ===
-        lastBreadcrumbName &&
-      !(this.titleString && this.titleString !== lastBreadcrumbName)
-    ) {
-      // This logic seems redundant now with the separate finalTitle handling, review if needed.
-    }
-
     return html`
       <div
         ?useLowestContainerColor="${this.useLowestContainerColor}"
-        class="${appBarClass} layout"
+        class="top-app-bar layout"
         ?restrict-width="${this.restrictWidth}"
       >
         <div class="middleContainer" ?restrict-width="${this.restrictWidth}">
           <slot name="navigation"></slot>
           ${this.renderMyDomainsDropdown()}
           <div
-            class="title ${this.isTitleLong ? "expanded" : ""}"
+            class="title"
             ?hidden="${this.hideTitle || !this.wide}"
           >
             ${breadcrumbsWithTitle.map(
               (crumb, index) => html`
                 ${crumb.isLink
                   ? html`
-                      <div
-                        class="titleText"
-                        @click="${() => this.redirectTo(crumb.url)}"
-                      >
-                        ${crumb.name}
-                      </div>
+                      <a class="titleText" href=${crumb.url}
+                        @click=${(event: MouseEvent) => {
+                          if (event.defaultPrevented || event.metaKey || event.ctrlKey ||
+                              event.shiftKey || event.altKey || event.button > 0) return;
+                          event.preventDefault();
+                          this.redirectTo(crumb.url);
+                        }}>${crumb.name}</a>
                     `
                   : html` <span class="titleText">${crumb.name}</span> `}
                 ${index < breadcrumbsWithTitle.length - 1

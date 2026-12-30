@@ -6,11 +6,9 @@ import { YpTestHelpers } from '../../common/test/setup-app.js';
 
 describe('YpForgotPassword', () => {
   let element: YpForgotPassword;
-  let fetchMock: any;
-  let server: any;
 
   before(async () => {
-
+    YpTestHelpers.getFetchMock();
     await YpTestHelpers.setupApp();
   });
 
@@ -19,12 +17,11 @@ describe('YpForgotPassword', () => {
       ${YpTestHelpers.renderCommonHeader()}
       <yp-forgot-password></yp-forgot-password>
       `);
-        await aTimeout(100);
-    element.open({ email: "robert@citizens.is"});
+    await aTimeout(100);
+    element.open({ email: "person@example.test" });
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
     await expect(element).shadowDom.to.be.accessible();
   });
 });

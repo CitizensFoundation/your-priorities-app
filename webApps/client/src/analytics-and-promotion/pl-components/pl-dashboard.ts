@@ -13,27 +13,10 @@ import * as api from './api';
 import { BrowserHistory, createBrowserHistory } from './util/history.js';
 import { PlausibleBaseElementWithState } from './pl-base-element-with-state.js';
 
-const THIRTY_SECONDS = 30000;
+import { AnalyticsTimer } from './analytics-timer.js';
 
-class Timer {
-  listeners: Array<any> = [];
-  //@ts-ignore
-  intervalId: NodeJS.Timeout | undefined;
-
-  constructor() {
-    this.intervalId = setInterval(this.dispatchTick.bind(this), THIRTY_SECONDS);
-  }
-
-  onTick(listener: any) {
-    this.listeners.push(listener);
-  }
-
-  dispatchTick() {
-    for (const listener of this.listeners) {
-      listener();
-    }
-  }
-}
+// The browser-history adapter installs its popstate listener when constructed.
+let analyticsHistory: BrowserHistory | undefined;
 
 @customElement('pl-dashboard')
 export class PlausibleDashboard extends PlausibleBaseElementWithState {
@@ -49,22 +32,21 @@ export class PlausibleDashboard extends PlausibleBaseElementWithState {
     { path: '/about', render: () => html`<h1>About</h1>` },
   ]);*/
 
-  constructor() {
-    super();
-  }
+  resetState() {}
 
-  resetState() {
-    //this.timer = new Timer();
-  }
-
- override connectedCallback(): void {
+  override connectedCallback() {
     super.connectedCallback();
-    this.timer = new Timer();
-    this.history = createBrowserHistory();
-    this.query = parseQuery(location.search, this.site);
-    window.addEventListener('popstate',  () => {
-      this.query = parseQuery(location.search, this.site);
-    });
+    this.timer ??= new AnalyticsTimer();
+    this.history = analyticsHistory ??= createBrowserHistory();
+    if (this.hasUpdated && this.site) this.query = parseQuery(location.search, this.site);
+    window.addEventListener('popstate', () => {
+      if (this.site) this.query = parseQuery(location.search, this.site);
+    }, { signal: this.connectionSignal });
+  }
+
+  override disconnectedCallback() {
+    this.timer?.stop();
+    super.disconnectedCallback();
   }
 
   static override get styles() {
@@ -75,6 +57,7 @@ export class PlausibleDashboard extends PlausibleBaseElementWithState {
 
   override updated(changedProperties: Map<string | number | symbol, unknown>): void {
     super.updated(changedProperties);
+    if (changedProperties.has('site') && this.site) this.query = parseQuery(location.search, this.site);
     if (changedProperties.has('query')) {
       api.cancelAll();
       this.resetState();

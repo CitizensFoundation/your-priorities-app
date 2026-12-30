@@ -50,6 +50,7 @@ export class AcActivityPointNewsStory extends AcActivityWithGroupBase {
   }
 
   override render() {
+    if (!this.activity?.Point) return nothing;
     return html`
       <div class="layout vertical mainContainer">
         ${this.activity.Post
@@ -58,7 +59,6 @@ export class AcActivityPointNewsStory extends AcActivityWithGroupBase {
                 href="${this.postUrl}"
                 @click="${this._goToPost}"
                 class="postName"
-                aria-label="${this.activity.Post.name}"
                 ?hidden="${!this.activity.Post.name}"
               >
                 <yp-magic-text

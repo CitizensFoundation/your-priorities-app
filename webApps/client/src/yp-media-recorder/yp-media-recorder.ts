@@ -1,933 +1,381 @@
-import { html, css, nothing } from "lit";
-import { property, customElement, state } from "lit/decorators.js";
+import { css, html, nothing } from "lit";
+import { customElement, state } from "lit/decorators.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
+import { RecordingSession, recordingFormat, type RecordingOptions, type RecordingAspect } from "./RecordingSession.js";
 import "@material/web/button/filled-button.js";
-import "@material/web/radio/radio.js";
+import "@material/web/button/outlined-button.js";
+import "@material/web/button/text-button.js";
+import "@material/web/icon/icon.js";
 
-import * as RecordRTC from "recordrtc";
-import * as WaveSurfer from "wavesurfer.js";
-import * as RecorderPlugin from "wavesurfer.js/dist/plugin/wavesurfer.microphone.min.js";
-
-import "@material/web/dialog/dialog.js";
-import "@material/web/checkbox/checkbox.js";
-import "@material/web/radio/radio.js";
-
-import { Checkbox } from "@material/web/checkbox/internal/checkbox.js";
-import { Dialog } from "@material/web/dialog/internal/dialog.js";
+type Phase = "closed" | "choose" | "requesting" | "ready" | "recording" | "paused" | "preview" | "error";
 
 @customElement("yp-media-recorder")
 export class YpMediaRecorder extends YpBaseElement {
-  @property({ type: Object })
-  recorder: RecordRTC | undefined;
+  @state() private phase: Phase = "closed";
+  @state() private error?: string;
+  @state() private devices: MediaDeviceInfo[] = [];
+  @state() private rememberDevice = false;
+  @state() videoAspect: RecordingAspect = "landscape";
+  @state() recordSecondsLeft = 0;
+  @state() recordedData?: File;
 
-  @property({ type: Object })
-  mediaStream: MediaStream | undefined;
+  private options?: RecordingOptions;
+  private session?: RecordingSession;
+  private generation = 0;
+  private previewUrl?: string;
+  private microphone?: string;
+  private camera?: string;
 
-  @property({ type: Object })
-  captureStream: MediaStream | undefined;
+  get videoRecording() { return this.options?.videoRecording === true; }
+  get audioRecording() { return this.options?.audioRecording === true; }
+  get previewActive() { return this.phase === "preview"; }
+  get isRecording() { return this.phase === "recording" || this.phase === "paused"; }
+  get mediaStream() { return this.session?.stream; }
+  get maxLength() {
+    const seconds = Number(this.options?.maxLength);
+    return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 600;
+  }
+  private get dialog() { return this.shadowRoot?.querySelector("dialog"); }
 
-  @property({ type: Boolean })
-  audioRecording = false;
-
-  @property({ type: Boolean })
-  videoRecording = false;
-
-  @property({ type: Number })
-  maxLength = 5;
-
-  @property({ type: Object })
-  recordedData: File | undefined;
-
-  @property({ type: Boolean })
-  recordingFinished = false;
-
-  @property({ type: Boolean })
-  isRecording = false;
-
-  @property({ type: Boolean })
-  rememberDevice = false;
-
-  @property({ type: Boolean })
-  previewActive = false;
-
-  @property({ type: Object })
-  callbackFunction: Function | undefined;
-
-  @property({ type: Object })
-  captureCallback: Function | undefined;
-
-  @property({ type: Object })
-  uploadFileFunction: Function | undefined;
-
-  @property({ type: Object })
-  selectDeviceFunction: Function | undefined;
-
-  @property({ type: String })
-  error: string | undefined;
-
-  @property({ type: String })
-  selectDeviceTitle: string | undefined;
-
-  @property({ type: Number })
-  recordSecondsLeft = 0;
-
-  @property({ type: Array })
-  audioDevices: Array<MediaDeviceInfo> | undefined;
-
-  @property({ type: Array })
-  videoDevices: Array<MediaDeviceInfo> | undefined;
-
-  @property({ type: Array })
-  allDevices: Array<MediaDeviceInfo> | undefined;
-
-  @property({ type: Object })
-  videoOptions: object | undefined;
-
-  @property({ type: Object })
-  surfer: WaveSurfer | undefined;
-
-  @state()
-  videoAspect = "portrait";
-
-  @property({ type: String }) selectedCamera = "user";
-  @property({ type: Boolean }) hasFacingMode = false;
-  @property({ type: Boolean }) isMobile = false;
-
-  selectedAudioDeviceId: string | null = null;
-  selectedVideoDeviceId: string | null = null;
-
-  videoSettings:
-    | { width: number; height: number; deviceId?: string }
-    | undefined;
-
-  static override get styles() {
-    return [
-      super.styles,
-      css`
-        #dialog[audio-recording] {
-          width: 430px;
-        }
-
-        .checkboxContainer {
-          margin-bottom: 16px;
-          margin-top: 8px;
-        }
-
-        md-radio {
-          margin-left: 4px;
-        }
-
-        .mainbuttons {
-          width: 100%;
-          margin-top: 8px;
-          margin-bottom: 8px;
-        }
-
-        .videoAspectDescription {
-          margin-top: 24px;
-          margin-bottom: 12px;
-          font-size: 14px;
-        }
-
-        label {
-          padding: 8px;
-          margin-bottom: 8px;
-        }
-
-        .recording {
-          color: #f00;
-          animation-name: pulse;
-          animation-duration: 1.3s;
-          animation-iteration-count: infinite;
-          animation-timing-function: linear;
-        }
-
-        .recordingTime {
-          color: #f00;
-          animation-name: pulse;
-          animation-duration: 1s;
-          animation-iteration-count: infinite;
-          animation-timing-function: linear;
-        }
-
-        @keyframes pulse {
-          from {
-            opacity: 1;
-          }
-          to {
-            opacity: 0.5;
-          }
-        }
-
-        .buttonText {
-          margin-left: 6px;
-        }
-
-        .actionButton {
-        }
-
-        .iconButtons {
-          margin-top: 2px;
-        }
-
-        #secondsLeft {
-          margin-top: 12px;
-          margin-left: 4px;
-          margin-right: 4px;
-        }
-
-        .mainContainer {
-          padding: 0 24px;
-        }
-
-        @media (max-width: 640px) {
-          #dialog {
-            padding: 0;
-            margin: 0;
-          }
-          .mainContainer {
-            padding: 0 0;
-          }
-
-          .mainbuttons {
-            position: absolute;
-            bottom: 0;
-            left: 0;
-            width: 100%;
-          }
-
-          #dialog {
-            min-height: 242px;
-            min-width: 320px;
-            width: 100%;
-          }
-        }
-
-        @media (max-width: 360px) {
-          .uploadFileText {
-            display: none;
-          }
-        }
-
-        .rememberBox {
-          margin-top: 8px;
-        }
-
-        #checkBox {
-          margin-left: 6px;
-        }
-
-        .header {
-          font-weight: bold;
-          font-size: 18px;
-          margin-bottom: 10px;
-        }
-
-        #waveform {
-          height: 128px;
-        }
-
-        [hidden] {
-          display: none !important;
-        }
-      `,
-    ];
+  async open(options: RecordingOptions) {
+    this.release();
+    this.options = options;
+    this.phase = "choose";
+    this.error = undefined;
+    this.recordSecondsLeft = this.maxLength;
+    this.videoAspect = window.innerHeight > window.innerWidth ? "portrait" : "landscape";
+    this.microphone = this.camera = undefined;
+    try {
+      this.microphone = localStorage.getItem("selectedAudioDeviceId") || undefined;
+      this.camera = localStorage.getItem("selectedVideoDeviceId") || undefined;
+    } catch {
+      // Remembering a device is optional.
+    }
+    this.rememberDevice = !!(this.microphone || this.camera);
+    const generation = this.generation;
+    await this.updateComplete;
+    if (generation === this.generation && this.isConnected && !this.dialog?.open) this.dialog?.showModal();
   }
 
-  _closeMediaStream() {
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach((track) => {
-        track.stop();
-      });
-      this.mediaStream = undefined;
-    }
-    if (this.surfer) {
-      (this.surfer.getActivePlugins()[0] as any).stop();
-      this.surfer.destroy();
-      this.surfer = undefined;
-    }
-    this.previewActive = false;
-  }
-
-  private _uploadFileThroughPhoneCamera() {
-    // Close any open dialogs or media streams before starting the upload process
+  override disconnectedCallback() {
     this._close();
-
-    // Assuming `uploadFileFunction` is a method passed via properties that handles the file upload,
-    // and `videoAspect` is a property that determines the aspect ratio of the video to be uploaded.
-    if (this.uploadFileFunction) {
-      this.uploadFileFunction(this.videoAspect, true);
-    } else {
-      console.error("Upload file function is not defined");
-    }
+    super.disconnectedCallback();
   }
 
-  private async _openRecorderDialog() {
-    if (this.videoRecording && this.isMobile) {
-      this._uploadFileThroughPhoneCamera();
-    } else if (this.videoRecording) {
-      const videoElement = this.shadowRoot!.querySelector(
-        "#videoRecorder"
-      ) as HTMLVideoElement;
-      const videoPreviewElement = this.shadowRoot!.querySelector(
-        "#videoPreviewer"
-      ) as HTMLVideoElement;
-      let width: number, height: number;
-
-      if (window.innerHeight > window.innerWidth) {
-        this.videoSettings = { width: 720, height: 1280 };
-        height = Math.min(1280, Math.abs(window.innerHeight));
-        width = Math.min(720, Math.abs(height * 0.5625));
-        console.info(
-          `Portrait - width: ${width} height: ${height} video width: 720 height: 1280`
-        );
-      } else {
-        this.videoSettings = { width: 1280, height: 720 };
-        let scaleFactor = 0.8;
-        if (window.innerHeight < 700) scaleFactor = 0.7;
-        if (window.innerHeight < 500) scaleFactor = 0.6;
-        height = Math.min(720, Math.abs(window.innerHeight * scaleFactor));
-        width = Math.min(1280, Math.abs(height * 1.77777777778));
-        console.info(`Landscape - width: ${width} height: ${height}`);
-      }
-      videoElement.style.height = `${height}px`;
-      videoElement.style.width = `${width}px`;
-      videoPreviewElement.style.height = `${height * 0.8}px`;
-      videoPreviewElement.style.width = `${width * 0.8}px`;
+  private release() {
+    this.generation++;
+    this.session?.dispose();
+    this.session = undefined;
+    for (const media of this.shadowRoot?.querySelectorAll<HTMLMediaElement>("video, audio") ?? []) {
+      media.pause();
+      media.srcObject = null;
+      media.removeAttribute("src");
+      media.load();
     }
-
-    if (this.audioRecording || !this.isMobile) {
-      await this.updateComplete;
-      (this.shadowRoot!.querySelector("#dialog") as Dialog).open = true;
-      this.setupRecorders();
-    }
-  }
-
-  //TODO: Get WebRTC working again, it almost does
-  override render() {
-    return html`
-      <md-dialog id="optionsDialog" modal>
-        <div class="layout vertical center-center" slot="content">
-          <div class="layout vertical center-center optionsButtons">
-            <div hidden class="layout horizontal center-center">
-              <md-filled-button
-                raised
-                class="uploadFileButton"
-                @click="${this._openRecorderDialog}"
-              >
-                <md-icon slot="icon">fiber_manual_record</md-icon>
-                <div class="buttonText">${this.t("record")}</div>
-              </md-filled-button>
-            </div>
-            <div class="layout horizontal center-center">
-              <md-filled-button
-                raised
-                class="uploadFileButton"
-                @click="${this._uploadFile}"
-              >
-                <md-icon slot="icon">file_upload</md-icon>
-                <div class="buttonText">${this.t("upload")}</div>
-              </md-filled-button>
-            </div>
-          </div>
-          <div class="videoAspectDescription">${this.t("videoFormat")}</div>
-          <div ?hidden="${this.audioRecording}" class="checkboxContainer">
-            <label>
-              Landscape
-              <md-radio
-                name="videoAspectOptions"
-                @change="${this._setVideoAspect}"
-                ?checked="${this.videoAspect === "landscape"}"
-                value="landscape"
-                ><md-icon>landscape</md-icon></md-radio
-              >
-            </label>
-            <label
-              >Portrait
-              <md-radio
-                name="videoAspectOptions"
-                value="portrait"
-                @change="${this._setVideoAspect}"
-                ?checked="${this.videoAspect === "portrait"}"
-                ><md-icon>portrait</md-icon></md-radio
-              >
-            </label>
-          </div>
-        </div>
-        <div class="layout horizontal center-center" slot="actions">
-          <md-text-button @click="${this._closeOptionsDialog}"
-            >${this.t("cancel")}</md-text-button
-          >
-        </div>
-      </md-dialog>
-      <md-dialog id="dialog" modal ?audioRecording="${this.audioRecording}">
-        <div class="layout vertical no-padding mainContainer">
-          ${this.videoRecording
-            ? html`
-                <video
-                  id="videoRecorder"
-                  class="videoRecorder"
-                  ?hidden="${this.previewActive}"
-                ></video>
-                <video
-                  id="videoPreviewer"
-                  preload="auto"
-                  class="videoRecorder"
-                  ?hidden="${!this.previewActive}"
-                ></video>
-              `
-            : nothing}
-          ${this.audioRecording
-            ? html`
-                <div class="layout vertical center-center">
-                  <div class="layout horizontal center-center header">
-                    ${this.t("voiceRecorder")}
-                  </div>
-                  <div
-                    id="waveform"
-                    ?hidden="${this.recordedData != null}"
-                  ></div>
-                  <audio
-                    id="audioRecorder"
-                    class="audioRecorder"
-                    ?hidden
-                  ></audio>
-                  <audio
-                    id="audioPreviewer"
-                    controls
-                    preload="auto"
-                    class="audioRecorder"
-                    ?hidden="${!this.previewActive}"
-                  ></audio>
-                </div>
-              `
-            : nothing}
-
-          <div class="layout horizontal mainbuttons">
-            <md-icon-button
-              @click="${this._close}"
-              aria-label="${this.t("close")}"
-            >
-              <md-icon>clear</md-icon>
-            </md-icon-button>
-            <div class="layout horizontal" ?hidden="${!this.recorder}">
-              <md-icon-button
-                @click="${this._deleteRecording}"
-                ?hidden="${!this.recordedData}"
-                aria-label="${this.t("delete")}"
-              >
-                <md-icon>delete</md-icon>
-              </md-icon-button>
-              <md-text-button
-                @click="${this._startRecording}"
-                ?hidden="${this.recordedData != null}"
-              >
-                <md-icon>fiber_manual_record</md-icon>
-                ${this.t("record")}
-              </md-text-button>
-              <div id="secondsLeft" ?hidden="${this.recordedData != null}">
-                ${this.recordSecondsLeft} ${this.t("seconds")}
-              </div>
-              <md-text-button
-                @click="${this._stopRecording}"
-                ?hidden="${!this.isRecording}"
-              >
-                <md-icon>stop</md-icon>
-                ${this.t("stop")}
-              </md-text-button>
-            </div>
-            <span ?hidden="${this.isRecording || this.audioRecording}">
-              <div class="layout horizontal">
-                <md-text-button
-                  id="uploadFileButton"
-                  @click="${this._uploadFile}"
-                  ?hidden="${this.recordedData != null}"
-                >
-                  <md-icon>file_upload</md-icon>
-                  ${this.t("uploadFile")}
-                </md-text-button>
-                <label>
-                  <md-radio
-                    name="videoAspect"
-                    @change="${this._setVideoAspect}"
-                    value="landscape"
-                    ?checked="${this.videoAspect === "landscape"}"
-                  >
-                  </md-radio>
-                  landscape
-                </label>
-                <label>
-                  <md-radio
-                    name="videoAspect"
-                    @change="${this._setVideoAspect}"
-                    value="portrait"
-                    ?checked="${this.videoAspect === "portrait"}"
-                  >
-                  </md-radio>
-                  portrait
-                </label>
-              </div>
-            </span>
-            <md-text-button
-              @click="${this._sendBack}"
-              ?hidden="${!this.recordedData}"
-            >
-              <md-icon>send</md-icon>
-              ${this.t("send")}
-            </md-text-button>
-          </div>
-        </div>
-        <div ?hidden="${!this.error}">${this.error}</div>
-      </md-dialog>
-      ${this.allDevices
-        ? html`
-            <md-dialog id="selectDevices" modal>
-              <div slot="headline" id="selectDevicesTitle">
-                ${this.selectDeviceTitle}
-              </div>
-              <md-select id="deviceListBox" aria-labelledby="selectDevicesTitle">
-                ${this.allDevices.map(
-                  (item) => html`
-                    <md-select-option
-                      @click="${this.selectDeviceFunction}"
-                      value="${item.deviceId}"
-                    >
-                      ${item.label}
-                    </md-select-option>
-                  `
-                )}
-              </md-select>
-              <div class="layout horizontal rememberBox">
-                <div>${this.t("rememberDevice")}</div>
-                <md-checkbox id="checkBox"></md-checkbox>
-              </div>
-            </md-dialog>
-          `
-        : nothing}
-      <md-dialog id="noDevices">
-        <div slot="headline">${this.t("noDevicesFound")}</div>
-        <div class="button layout horizontal center-center">
-          <md-text-button
-            slot="actions"
-            raised
-            @click="${() => (this.$$("#noDevices") as Dialog).close()}"
-          >
-            ${this.t("ok")}
-          </md-text-button>
-        </div>
-      </md-dialog>
-    `;
-  }
-
-  _setVideoAspect(event: CustomEvent) {
-    const target = event.currentTarget as HTMLElement;
-    const value =
-      (target as HTMLInputElement).value ||
-      target.getAttribute?.("value") ||
-      (event.target as HTMLInputElement).value;
-
-    if (value === "landscape" || value === "portrait") {
-      this.videoAspect = value;
-    }
-  }
-
-  _selectAudioDevice(event: CustomEvent) {
-    const target = event.target as HTMLElement;
-    if (target.id) {
-      this.selectedAudioDeviceId = target.id;
-    }
-
-    if ((this.$$("#checkBox") as Checkbox).checked) {
-      localStorage.setItem(
-        "selectedAudioDeviceId",
-        this.selectedAudioDeviceId!
-      );
-    }
-
-    (this.$$("#selectDevices") as Dialog).open = false;
-    this._openMediaSession(this.captureCallback);
-  }
-
-  _selectVideoDevice(event: CustomEvent) {
-    if ((event.target as HTMLElement).id) {
-      this.selectedVideoDeviceId = (event.target as HTMLElement).id;
-    }
-
-    if ((this.$$("#checkBox") as Checkbox).checked) {
-      localStorage.setItem(
-        "selectedVideoDeviceId",
-        this.selectedVideoDeviceId!
-      );
-    }
-
-    (this.$$("#selectDevices") as Dialog).open = false;
-    this._checkAudioDevices();
-  }
-
-  async _checkAudioDevices() {
-    if (this.audioDevices && this.audioDevices.length > 1) {
-      if (localStorage.getItem("selectedAudioDeviceId")) {
-        this.selectedAudioDeviceId = localStorage.getItem(
-          "selectedAudioDeviceId"
-        );
-        this._openMediaSession(this.captureCallback);
-      } else {
-        this.selectDeviceTitle = this.t("selectAudioDevice");
-        this.selectDeviceFunction = this._selectAudioDevice.bind(this);
-        this.allDevices = this.audioDevices;
-        //TODO: Fix this back in
-        //this.$$('#deviceListBox').selected = null;
-        await this.updateComplete;
-        (this.$$("#checkBox") as Checkbox).checked = false;
-        (this.$$("#selectDevices") as Dialog).open = true;
-      }
-    } else {
-      this._openMediaSession(this.captureCallback);
-    }
-  }
-
-  async _checkVideoDevices() {
-    if (
-      this.videoRecording &&
-      this.videoDevices &&
-      this.videoDevices.length > 1
-    ) {
-      if (localStorage.getItem("selectedVideoDeviceId")) {
-        this.selectedVideoDeviceId = localStorage.getItem(
-          "selectedVideoDeviceId"
-        );
-        await this._checkAudioDevices();
-      } else {
-        this.selectDeviceTitle = this.t("selectVideoDevice");
-        this.rememberDevice = false;
-        this.selectDeviceFunction = this._selectVideoDevice.bind(this);
-        this.allDevices = this.videoDevices;
-        //TODO: Fix this back in
-        //this.$$('#deviceListBox').selected = null;
-        await this.updateComplete;
-        (this.$$("#checkBox") as Checkbox).checked = false;
-        (this.$$("#selectDevices") as Dialog).open = true;
-      }
-    } else {
-      await this._checkAudioDevices();
-    }
+    if (this.previewUrl) URL.revokeObjectURL(this.previewUrl);
+    this.previewUrl = undefined;
+    this.recordedData = undefined;
+    this.devices = [];
   }
 
   _close() {
-    if (this.mediaStream) {
-      this.mediaStream.getTracks().forEach(function (track) {
-        track.stop();
-      });
-    }
-    if (this.surfer) {
-      (this.surfer.getActivePlugins()[0] as any).stop();
-      this.surfer.destroy();
-    }
-    this.previewActive = false;
-    (this.$$("#dialog") as Dialog).open = false;
-    (this.$$("#optionsDialog") as Dialog).open = false;
+    this.release();
+    this.options = undefined;
+    this.phase = "closed";
+    this.dialog?.close();
   }
 
-  _closeOptionsDialog() {
-    (this.$$("#optionsDialog") as Dialog).open = false;
+  private fail(message: string) {
+    this.release();
+    this.phase = "error";
+    this.error = message;
   }
 
-  _uploadFile() {
-    this._close();
-    this.uploadFileFunction!(this.videoAspect);
-  }
-
-  _sendBack() {
-    if (this.callbackFunction && this.recorder) {
-      this.callbackFunction(this.recordedData);
-      this.recordedData = undefined;
-      this.recorder.clearRecordedData();
-      this.recorder.reset();
-      this.recorder = undefined;
-      this._close();
-    } else {
-      console.error("No callback function for media player");
-    }
-  }
-
-  checkDevices() {
-    navigator.mediaDevices.enumerateDevices().then((devicesIn) => {
-      this.audioDevices = devicesIn.filter((d) => {
-        return d.kind === "audioinput";
-      });
-
-      this.videoDevices = devicesIn.filter((d) => {
-        return d.kind === "videoinput";
-      });
-
-      let hasLabels = false;
-
-      this.videoDevices.forEach(function (device) {
-        if (device.label && device.label != "") {
-          hasLabels = true;
-        }
-      });
-
-      if (!hasLabels) {
-        this.videoDevices = undefined;
-        this.audioDevices = undefined;
+  private rememberSelection() {
+    try {
+      for (const [key, id] of [
+        ["selectedAudioDeviceId", this.microphone],
+        ["selectedVideoDeviceId", this.camera],
+      ] as const) {
+        if (this.rememberDevice && id) localStorage.setItem(key, id);
+        else localStorage.removeItem(key);
       }
-
-      this._checkVideoDevices();
-    });
-  }
-
-  override connectedCallback() {
-    super.connectedCallback();
-    if (window.innerHeight > window.innerWidth) {
-      this.videoAspect = "portrait";
-    } else {
-      this.videoAspect = "landscape";
+    } catch {
+      this.rememberDevice = false;
     }
   }
 
-  captureUserMedia(callback: Function) {
-    this.captureCallback = callback;
-    this.checkDevices();
-  }
-
-  _openMediaSession(callback: Function | undefined) {
-    if (callback) {
-      if (this.selectedVideoDeviceId) {
-        this.videoSettings!.deviceId = this.selectedVideoDeviceId;
-      }
-
-      const constraints = {
-        audio: this.selectedAudioDeviceId
-          ? { deviceId: this.selectedAudioDeviceId }
-          : true,
-        video: this.videoRecording ? this.videoSettings : undefined,
-      };
-
-      navigator.mediaDevices
-        .getUserMedia(constraints)
-        .then((stream) => {
-          stream.getTracks().forEach(function (track) {
-            console.info(track.getCapabilities());
-          });
-          callback(stream);
-        })
-        .catch(function (error) {
-          console.error(error);
-          //TODO: Fire user error
-          callback(null);
-        });
+  async setupRecorders() {
+    this.release();
+    const generation = this.generation;
+    const current = () => this.isConnected && generation === this.generation;
+    const format = recordingFormat(this.videoRecording);
+    if (!format) {
+      this.fail("captureUnsupported");
+      return;
     }
-  }
-
-  async open(options: {
-    callbackFunction: Function | undefined;
-    videoRecording: boolean;
-    audioRecording: boolean;
-    maxLength: number;
-    uploadFileFunction: Function | undefined;
-  }) {
-    this.callbackFunction = options.callbackFunction;
-    this.recordingFinished = false;
+    this.phase = "requesting";
     this.error = undefined;
-    this.audioRecording = options.audioRecording;
-    this.videoRecording = options.videoRecording;
-    this.maxLength = options.maxLength;
-    this.uploadFileFunction = options.uploadFileFunction;
     this.recordSecondsLeft = this.maxLength;
-
-    // Determine if the device is mobile
-    this.isMobile =
-      /Android|iPhone|iPad/i.test(navigator.userAgent) ||
-      window.matchMedia("only screen and (max-width: 480px)").matches;
-
-    // Set the video aspect based on the orientation
-    this.videoAspect =
-      window.innerHeight > window.innerWidth ? "portrait" : "landscape";
-
-    await this.requestUpdate();
-
-    if (this.videoRecording) {
-      // Open the options dialog
-      (this.$$("#optionsDialog") as Dialog).open = true;
-    } else {
-      // Open the dialog and set up the recorders
-      (this.$$("#dialog") as Dialog).open = true;
-      this.setupRecorders();
-    }
-  }
-
-  _generateRandomString() {
-    if (window.crypto) {
-      const a = window.crypto.getRandomValues(new Uint32Array(3));
-      let token = "";
-      for (let i = 0, l = a.length; i < l; i++) token += a[i].toString(36);
-      return token;
-    } else {
-      return (Math.random() * new Date().getTime())
-        .toString(36)
-        .replace(/\./g, "");
-    }
-  }
-
-  _startRecording() {
-    if (!this.isRecording) {
-      this.recorder!.startRecording();
-      this.recordSecondsLeft = this.maxLength;
-      this.isRecording = true;
-      (this.$$("#recordingIcon") as HTMLElement).className = "recording";
-      this._recordingTimer();
-    } else {
-      this._stopRecording();
-    }
-  }
-
-  _stopRecording() {
-    (this.$$("#recordingIcon") as HTMLElement).className = "";
-    this.isRecording = false;
-    this.recorder!.stopRecording(this._storeRecordedData.bind(this));
-    (this.$$("#secondsLeft") as HTMLElement).className = "";
-  }
-
-  _deleteRecording() {
-    this.recorder!.reset();
-    this.previewActive = false;
-    this.recordedData = undefined;
-    this.recordSecondsLeft = this.maxLength;
-    (this.$$("#secondsLeft") as HTMLElement).className = "";
-    (this.$$("#recordingIcon") as HTMLElement).className = "";
-  }
-
-  _storeRecordedData() {
-    const blob = this.recorder!.getBlob();
-    let fileName;
-
-    if (this.videoRecording) {
-      const videoElement = this.shadowRoot!.querySelector(
-        "#videoRecorder"
-      ) as HTMLVideoElement;
-      const videoPreviewer = this.shadowRoot!.querySelector(
-        "#videoPreviewer"
-      ) as HTMLVideoElement;
-      fileName = this._generateRandomString() + ".webm";
-      this.recordedData = new File([blob], fileName, {
-        type: "video/webm",
+    const portrait = this.videoAspect === "portrait";
+    let stream: MediaStream | undefined;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: this.microphone ? { deviceId: { ideal: this.microphone } } : true,
+        video: this.videoRecording && {
+          deviceId: this.camera ? { ideal: this.camera } : undefined,
+          width: { ideal: portrait ? 720 : 1280 },
+          height: { ideal: portrait ? 1280 : 720 },
+          aspectRatio: { ideal: portrait ? 9 / 16 : 16 / 9 },
+        },
       });
-      videoElement.controls = true;
-      this.recorder!.reset();
-      videoPreviewer.src = window.URL.createObjectURL(this.recordedData);
-      videoPreviewer.controls = true;
-      this.previewActive = true;
-    } else if (this.audioRecording) {
-      const audioElement = this.shadowRoot!.querySelector(
-        "#audioRecorder"
-      ) as HTMLAudioElement;
-      const audioPreviewer = this.shadowRoot!.querySelector(
-        "#audioPreviewer"
-      ) as HTMLAudioElement;
-      fileName = this._generateRandomString() + ".mp3";
-      this.recordedData = new File([blob], fileName, {
-        type: "audio/mp3",
+      if (!current()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+
+      const session = this.session = new RecordingSession(stream, format, this.maxLength, {
+        progress: seconds => this.recordSecondsLeft = seconds,
+        failed: () => { if (current()) this.fail("captureFailed"); },
+        finished: file => {
+          if (!current()) return;
+          this.release();
+          this.recordedData = file;
+          this.previewUrl = URL.createObjectURL(file);
+          this.phase = "preview";
+        },
       });
-      audioElement.controls = true;
-      audioElement.pause();
-      audioPreviewer.src = window.URL.createObjectURL(this.recordedData);
-      audioPreviewer.controls = true;
-      this.previewActive = true;
+      this.microphone = stream.getAudioTracks()[0]?.getSettings().deviceId;
+      if (this.videoRecording) this.camera = stream.getVideoTracks()[0]?.getSettings().deviceId;
+      if (this.rememberDevice) this.rememberSelection();
+      this.phase = "ready";
+      await this.updateComplete;
+      if (!current()) return;
+      const video = this.shadowRoot!.querySelector("video");
+      if (video) video.srcObject = stream;
+      const level = this.shadowRoot!.querySelector("meter");
+      if (level) session.monitor(level);
+      // Labels are available only after permission. One broken enumeration
+      // must not prevent recording with the already granted default device.
+      const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+      if (current()) this.devices = devices;
+    } catch (error) {
+      stream?.getTracks().forEach(track => track.stop());
+      if (!current()) return;
+      const name = (error as DOMException)?.name;
+      this.fail(name === "NotAllowedError" ? "captureDenied" :
+        name === "NotFoundError" ? "noDevicesFound" : "captureFailed");
     }
   }
 
-  _recordingTimer() {
-    if (this.isRecording) {
-      setTimeout(() => {
-        if (this.isRecording) {
-          if (this.recordSecondsLeft > 0) {
-            this._recordingTimer();
-          } else {
-            this._stopRecording();
-          }
-          if (this.recordSecondsLeft > 0) this.recordSecondsLeft -= 1;
-          if (this.recordSecondsLeft <= 5) {
-            (this.$$("#secondsLeft") as HTMLElement).className =
-              "recordingTime";
-          }
-        }
-      }, 1000);
-    } else {
-      console.error("_recordingTimer called without in recording mode");
+  private start() {
+    if (this.phase !== "ready" || !this.session) return;
+    try {
+      this.session.start();
+      this.phase = "recording";
+    } catch {
+      this.fail("captureFailed");
     }
   }
 
-  setupRecorders() {
-    this.recordSecondsLeft = this.maxLength;
-    if (this.videoRecording) {
-      const videoElement = this.shadowRoot!.querySelector(
-        "#videoRecorder"
-      ) as HTMLVideoElement;
-
-      this.captureUserMedia((stream: MediaStream) => {
-        if (stream) {
-          this.mediaStream = stream;
-          try {
-            videoElement.srcObject = stream;
-          } catch (error) {
-            console.error(error);
-            videoElement.src = window.URL.createObjectURL(stream as any);
-          }
-          videoElement.play();
-          videoElement.muted = true;
-          videoElement.controls = false;
-
-          //@ts-ignore
-          this.recorder = RecordRTC(stream, {
-            type: "video",
-          });
-        } else {
-          console.error("Can't find stream");
-          (this.$$("#noDevices") as Dialog).open = true;
-          (this.$$("#uploadFileButton") as HTMLElement).style.color = "#F00";
-        }
-      });
-    } else if (this.audioRecording) {
-      const audioElement = this.shadowRoot!.querySelector(
-        "#audioRecorder"
-      ) as HTMLAudioElement;
-
-      this.captureUserMedia((stream: MediaStream) => {
-        if (stream) {
-          this.mediaStream = stream;
-          try {
-            audioElement.srcObject = stream;
-          } catch (error) {
-            console.error(error);
-            audioElement.src = window.URL.createObjectURL(stream as any);
-          }
-          audioElement.play();
-          audioElement.muted = true;
-          audioElement.controls = false;
-          this.surfer = WaveSurfer.create({
-            container: this.$$("#waveform") as HTMLElement,
-            waveColor: "#ff3d00",
-            progressColor: "#ff3d00",
-            cursorWidth: 0,
-            plugins: [RecorderPlugin.create({ stream: this.mediaStream })],
-          });
-
-          (this.surfer!.getActivePlugins()[0] as any).play();
-
-          this.recorder = new RecordRTC(stream, {
-            type: "audio",
-          });
-        } else {
-          console.error("Can't find stream");
-          (this.$$("#noDevices") as Dialog).open = true;
-          (this.$$("#uploadFileButton") as HTMLElement).style.color = "#F00";
-        }
-      });
+  private togglePause() {
+    if (!this.isRecording || !this.session) return;
+    try {
+      this.session.pauseOrResume();
+      this.phase = this.session.state === "paused" ? "paused" : "recording";
+    } catch {
+      this.fail("captureFailed");
     }
-    setTimeout(() => {
-      //TODO: Check this and add back if needed
-      //(this.$$('#dialog') as Dialog).center();
-    });
+  }
+
+  private stop() {
+    if (this.isRecording) this.session?.stop();
+  }
+
+  private submitRecording() {
+    const file = this.recordedData;
+    const callback = this.options?.callbackFunction;
+    if (!file || !callback) return;
+    this._close();
+    callback(file, this.videoAspect);
+  }
+
+  private uploadFile() {
+    const upload = this.options?.uploadFileFunction;
+    this._close();
+    upload?.(this.videoAspect);
+  }
+
+  private deviceMenu(kind: "audioinput" | "videoinput") {
+    const devices = this.devices.filter(device => device.kind === kind);
+    if (devices.length < 2) return nothing;
+    const audio = kind === "audioinput";
+    const label = this.t(audio ? "selectAudioDevice" : "selectVideoDevice");
+    return html`<label>
+      ${label}
+      <select @change=${(event: Event) => {
+        const value = (event.target as HTMLSelectElement).value;
+        if (audio) this.microphone = value;
+        else this.camera = value;
+        void this.setupRecorders();
+      }}>
+        ${devices.map((device, index) => html`
+          <option .value=${device.deviceId}
+            .selected=${device.deviceId === (audio ? this.microphone : this.camera)}>
+            ${device.label || label + " " + (index + 1)}
+          </option>
+        `)}
+      </select>
+    </label>`;
+  }
+
+  private renderSettings() {
+    return html`
+      ${this.deviceMenu("audioinput")}
+      ${this.videoRecording ? this.deviceMenu("videoinput") : nothing}
+      ${this.devices.length ? html`
+        <label class="remember">
+          <input type="checkbox" .checked=${this.rememberDevice}
+            @change=${(event: Event) => {
+              this.rememberDevice = (event.target as HTMLInputElement).checked;
+              this.rememberSelection();
+            }}>
+          ${this.t("rememberDevice")}
+        </label>` : nothing}
+    `;
+  }
+
+  private renderCapture() {
+    return html`
+      ${this.videoRecording ? html`
+        <video id="videoRecorder" autoplay .muted=${true} playsinline
+          aria-label=${this.t("cameraPreview")}></video>` : nothing}
+      <meter min="0" max="1" aria-label=${this.t("microphoneLevel")}></meter>
+      <div class="timer" role="timer">
+        ${this.isRecording ? html`<span class="dot" ?paused=${this.phase === "paused"}></span>` : nothing}
+        ${this.recordSecondsLeft} ${this.t("seconds")}
+      </div>
+      ${this.phase === "ready" ? this.renderSettings() : nothing}
+      <div class="actions">
+        ${this.isRecording ? html`
+          ${this.session?.canPause ? html`
+            <md-outlined-button id="pause" @click=${this.togglePause}>
+              ${this.t(this.phase === "paused" ? "resumeRecording" : "pauseRecording")}
+            </md-outlined-button>` : nothing}
+          <md-filled-button id="stop" @click=${this.stop}>
+            <md-icon slot="icon">stop</md-icon>${this.t("stop")}
+          </md-filled-button>
+        ` : html`<md-filled-button id="record" @click=${this.start}>
+          <md-icon slot="icon">fiber_manual_record</md-icon>${this.t("record")}
+        </md-filled-button>`}
+      </div>
+    `;
+  }
+
+  private renderPreview() {
+    return html`
+      ${this.videoRecording
+        ? html`<video id="videoPreviewer" playsinline controls .src=${this.previewUrl!}
+            aria-label=${this.t("recordingPreview")}></video>`
+        : html`<audio id="audioPreviewer" controls .src=${this.previewUrl!}
+            aria-label=${this.t("recordingPreview")}></audio>`}
+      <div class="actions">
+        <md-outlined-button id="delete" @click=${this.setupRecorders}>
+          ${this.t("recordAgain")}
+        </md-outlined-button>
+        <md-filled-button id="send" @click=${this.submitRecording}>
+          <md-icon slot="icon">upload</md-icon>${this.t("send")}
+        </md-filled-button>
+      </div>
+    `;
+  }
+
+  private renderDeviceOptions() {
+    const supported = recordingFormat(this.videoRecording);
+    return html`
+      ${this.videoRecording ? html`
+        <label>
+          ${this.t("videoFormat")}
+          <select id="aspect" @change=${(event: Event) => {
+            this.videoAspect = (event.target as HTMLSelectElement).value as RecordingAspect;
+          }}>
+            <option value="landscape" .selected=${this.videoAspect === "landscape"}>${this.t("videoLandscape")}</option>
+            <option value="portrait" .selected=${this.videoAspect === "portrait"}>${this.t("videoPortrait")}</option>
+          </select>
+        </label>` : nothing}
+      ${this.error || !supported
+        ? html`<p role="alert">${this.t(this.error ?? "captureUnsupported")}</p>`
+        : html`<p>${this.t("recordingLimit")} ${this.maxLength} ${this.t("seconds")}</p>`}
+      ${supported ? html`<md-filled-button id="enable" @click=${this.setupRecorders}>
+          <md-icon slot="icon">${this.videoRecording ? "videocam" : "mic"}</md-icon>
+          ${this.t(this.error ? "retryAction" : this.videoRecording ? "enableCamera" : "enableMicrophone")}
+        </md-filled-button>` : nothing}
+    `;
+  }
+
+  override render() {
+    if (this.phase === "closed") return nothing;
+    return html`
+      <dialog id="dialog" aria-labelledby="recorderTitle" dir=${this.rtl ? "rtl" : "ltr"}
+        @cancel=${this._close} @close=${() => { if (!this.dialog?.open) this._close(); }}>
+        <h2 id="recorderTitle">${this.t(this.videoRecording ? "videoRecorder" : "voiceRecorder")}</h2>
+        <section>
+          ${this.previewActive ? this.renderPreview()
+            : this.phase === "requesting"
+              ? html`<p role="status">${this.t("captureRequesting")}</p>`
+              : this.isRecording || this.phase === "ready"
+                ? this.renderCapture() : this.renderDeviceOptions()}
+        </section>
+        <div class="actions">
+          ${this.options?.uploadFileFunction && !this.isRecording && !this.previewActive ? html`
+            <md-outlined-button id="uploadFile" @click=${this.uploadFile}>
+              <md-icon slot="icon">upload_file</md-icon>${this.t("uploadFile")}
+            </md-outlined-button>` : nothing}
+          <md-text-button id="cancel" @click=${this._close}>${this.t("cancel")}</md-text-button>
+        </div>
+      </dialog>
+    `;
+  }
+
+  static override get styles() {
+    return [super.styles, css`
+      dialog {
+        box-sizing: border-box;
+        width: min(32rem, calc(100% - 24px));
+        max-height: calc(100dvh - 24px);
+        overflow: auto;
+        padding: clamp(16px, 5vw, 28px);
+        border: 0;
+        border-radius: 24px;
+        background: var(--md-sys-color-surface-container-high, Canvas);
+        color: var(--md-sys-color-on-surface, CanvasText);
+        overflow-wrap: anywhere;
+      }
+      dialog::backdrop { background: rgb(0 0 0 / 46%); }
+      section, label { display: grid; gap: 12px; min-width: 0; }
+      h2 { margin: 0 0 20px; font-size: 1.5rem; line-height: 1.3; }
+      p { margin: 0; line-height: 1.5; }
+      [role="alert"] { color: var(--md-sys-color-error); }
+      label.remember { display: flex; align-items: center; min-height: 44px; }
+      input { width: 20px; height: 20px; accent-color: var(--md-sys-color-primary); }
+      select {
+        width: 100%;
+        min-height: 44px;
+        padding-inline: 12px;
+        font: inherit;
+        background: var(--md-sys-color-surface);
+        color: inherit;
+        border: 1px solid var(--md-sys-color-outline);
+        border-radius: 8px;
+      }
+      .timer { text-align: center; font-variant-numeric: tabular-nums; }
+      .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--md-sys-color-error); }
+      .dot[paused] { background: var(--md-sys-color-outline); }
+      video, audio, meter { width: 100%; min-width: 0; }
+      meter { height: 14px; }
+      video { max-height: 42dvh; object-fit: contain; background: black; border-radius: 10px; }
+      .actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+      section + .actions { margin-top: 16px; }
+    `];
   }
 }

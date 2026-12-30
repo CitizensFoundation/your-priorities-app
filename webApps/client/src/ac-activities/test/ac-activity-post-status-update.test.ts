@@ -18,6 +18,7 @@ describe('AcActivityPostStatusUpdate', () => {
         type: 'activity.post.status.change',
         created_at: new Date().toISOString(),
         domain_id: 2,
+        Group: YpTestHelpers.getGroup(),
         Point: YpTestHelpers.getPoint(),
         Post: YpTestHelpers.getPost(),
         User: YpTestHelpers.getUser(),
@@ -39,7 +40,6 @@ describe('AcActivityPostStatusUpdate', () => {
   });
 
   it('passes the a11y audit', async () => {
-   debugger;
     await expect(element).shadowDom.to.be.accessible();
   });
 });

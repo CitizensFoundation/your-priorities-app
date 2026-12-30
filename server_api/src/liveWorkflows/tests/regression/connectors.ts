@@ -54,7 +54,7 @@ export function connectorsScenario(
         signal,
       );
       const row = workflow.getByRole("row").filter({
-        has: page.getByRole("link", { name: uploaded.name, exact: true }),
+        has: page.getByRole("link", { name: `Download ${uploaded.name}`, exact: true }),
       });
       await row.getByRole("button", { name: "Preview" }).click();
       await expect(workflow.locator(".inspector")).toContainText(
@@ -141,7 +141,7 @@ export function connectorsScenario(
       await page.reload();
       await button("Data").click();
       const inputRow = workflow.getByRole("row").filter({
-        has: page.getByRole("link", { name: uploaded.name, exact: true }),
+        has: page.getByRole("link", { name: `Download ${uploaded.name}`, exact: true }),
       });
       await inputRow.getByRole("checkbox").check();
       await workflow.getByLabel("Trial records", { exact: true }).fill("1");

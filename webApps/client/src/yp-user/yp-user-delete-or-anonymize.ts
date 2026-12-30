@@ -69,26 +69,14 @@ export class YpUserDeleteOrAnonymize extends YpBaseElement {
 
         <div class="buttons layout vertical center-center" slot="actions">
           <div class="layout horizontal ajaxElements">
-            <md-circular-progress hidden?="${!this.spinnerActive}" indeterminate></md-circular-progress>
+            <md-circular-progress ?hidden=${!this.spinnerActive} aria-label=${this.t("Loading")} indeterminate></md-circular-progress>
           </div>
           <div class="layout horizontal center-center">
-            <md-text-button
-              .label="${this.t('cancel')}"
-              slot="secondaryAction"
-              dialog-dismiss=""></md-text-button>
-            <md-text-button
-              .label="${this.t('deleteAccount')}"
-              raised
-              slot="primaryAction"
-
-              class="boldButton"
-              @click="${this._deleteUser}"></md-text-button>
-            <md-text-button
-              .label="${this.t('anonymizeAccount')}"
-              slot="primaryAction"
-              raised
-              class="boldButton"
-              @click="${this._anonymizeUser}"></md-text-button>
+            <md-text-button ?disabled=${this.spinnerActive} @click=${this.close}>${this.t('cancel')}</md-text-button>
+            <md-text-button ?disabled=${this.spinnerActive} class="boldButton"
+              @click=${this._deleteUser}>${this.t('deleteAccount')}</md-text-button>
+            <md-text-button ?disabled=${this.spinnerActive} class="boldButton"
+              @click=${this._anonymizeUser}>${this.t('anonymizeAccount')}</md-text-button>
           </div>
         </div>
       </md-dialog>
@@ -152,17 +140,29 @@ export class YpUserDeleteOrAnonymize extends YpBaseElement {
   }
 
   async _deleteUserForReal() {
-    this.spinnerActive = true
-    await window.serverApi.deleteUser()
-    this.spinnerActive = false
-    this._completed()
+    await this._submit(() => window.serverApi.deleteUser());
   }
 
   async _anonymizeUserForReal() {
-    this.spinnerActive = true
-    await window.serverApi.anonymizeUser()
-    this.spinnerActive = false
-    this._completed()
+    await this._submit(() => window.serverApi.anonymizeUser());
+  }
+
+  private async _submit(send: () => Promise<unknown>) {
+    if (this.spinnerActive) return;
+    this.spinnerActive = true;
+    try {
+      const result = await send();
+      if (result === true) this._completed();
+      else this.fire('yp-error', this.t('submissionFailed'));
+    } catch {
+      this.fire('yp-error', this.t('submissionFailed'));
+    } finally {
+      this.spinnerActive = false;
+    }
+  }
+
+  close() {
+    (this.$$('#dialog') as Dialog).close();
   }
 
   open() {

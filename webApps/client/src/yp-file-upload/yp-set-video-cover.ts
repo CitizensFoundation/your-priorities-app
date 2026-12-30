@@ -194,8 +194,9 @@ export class YpSetVideoCover extends YpBaseElement {
 
   async _getVideoMeta() {
     if (this.videoId) {
-      const response = await window.serverApi.getVideoFormatsAndImages(this.videoId);
-      if (response.previewVideoUrl && response.videoImages) {
+      const videoId = this.videoId;
+      const response = await window.serverApi.getVideoFormatsAndImages(videoId);
+      if (this.videoId === videoId && response?.previewVideoUrl && response.videoImages) {
         this.previewVideoUrl = response.previewVideoUrl;
         this.videoImages = response.videoImages;
       }

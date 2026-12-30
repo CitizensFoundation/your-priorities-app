@@ -1,0 +1,19 @@
+{
+  "extends": "../browser/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "esnext",
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "types": ["node", "mocha", "google.analytics"]
+  },
+  "include": [
+    "./*.ts",
+    "../../scripts/**/*.ts",
+    "../../src/**/*.d.ts",
+    "../../node_modules/@policysynth/agents/agents.d.ts",
+    "../../node_modules/@policysynth/agents/connectors.d.ts",
+    "../../node_modules/@policysynth/agents/streamingLlms.d.ts",
+    "../../node_modules/@policysynth/agents/validation.d.ts"
+  ]
+}

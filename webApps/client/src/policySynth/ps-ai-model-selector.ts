@@ -1,3 +1,4 @@
+import "@material/web/iconbutton/icon-button.js";
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import {
@@ -328,7 +329,6 @@ export class PsAiModelSelector extends YpBaseElement {
         composed: true,
       })
     );
-    debugger;
   }
 
   static override get styles() {

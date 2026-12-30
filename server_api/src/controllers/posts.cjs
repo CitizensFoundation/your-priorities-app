@@ -2,6 +2,12 @@ var express = require("express");
 const { Op } = require("sequelize");
 var router = express.Router();
 var models = require("../models/index.cjs");
+const {
+  removePostEndorsement,
+  saveIdeaWithAuthorVote,
+  savePostEndorsement,
+} = require("../utils/savePostContribution.cjs");
+const { countPublishedPoints, invalidateGroupPosts } = require("../utils/groupPostCache.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -18,26 +24,6 @@ const { isValidDbId } = require("../utils/is_valid_db_id.cjs");
 const {
   getFingerprintDataFromBody,
 } = require("../utils/fingerprint_data.cjs");
-
-var changePostCounter = function (req, postId, column, upDown, next) {
-  models.Post.findOne({
-    where: { id: postId },
-  }).then(function (post) {
-    if (post) {
-      if (upDown === 1) {
-        post.increment(column);
-      } else if (upDown === -1) {
-        post.decrement(column);
-      }
-      models.Group.addUserToGroupIfNeeded(post.group_id, req, function () {
-        next();
-      });
-    } else {
-      log.error("No post for changePostCounter");
-      next();
-    }
-  });
-};
 
 //TODO: Refactor this as not to repeate it in controlelrs
 const addAgentFabricUserToSessionIfNeeded = async (req) => {
@@ -65,43 +51,6 @@ const addAgentFabricUserToSessionIfNeeded = async (req) => {
     }
   } else {
     log.info("Creating group with user id: " + userId);
-  }
-};
-
-var decrementOldCountersIfNeeded = function (
-  req,
-  oldEndorsementValue,
-  postId,
-  endorsement,
-  next
-) {
-  if (oldEndorsementValue) {
-    if (oldEndorsementValue > 0) {
-      changePostCounter(
-        req,
-        postId,
-        "counter_endorsements_up",
-        -1,
-        function () {
-          next();
-        }
-      );
-    } else if (oldEndorsementValue < 0) {
-      changePostCounter(
-        req,
-        postId,
-        "counter_endorsements_down",
-        -1,
-        function () {
-          next();
-        }
-      );
-    } else {
-      log.error("Strange state of endorsements");
-      next();
-    }
-  } else {
-    next();
   }
 };
 
@@ -1529,6 +1478,11 @@ const shouldDisablePointRedisCache = (req, done) => {
 };
 
 router.get("/:id/points", auth.can("view post"), function (req, res) {
+  if (req.query.countOnly === "true") {
+    return countPublishedPoints(models, Number(req.params.id))
+      .then((count) => res.send({ count }))
+      .catch((error) => sendPostOrError(res, null, "viewPoints", req.user, error));
+  }
   const redisKey =
     "cache:post_points:" +
     req.params.id +
@@ -1768,12 +1722,7 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
           req.body.location != "" ? JSON.parse(req.body.location) : null,
         cover_media_type: req.body.coverMediaType,
         user_id: req.user.id,
-        status:
-          group &&
-          group.configuration &&
-          group.configuration.allPostsBlockedByDefault === true
-            ? "blocked"
-            : "published",
+        // saveIdeaWithAuthorVote chooses the status from the locked group.
         counter_endorsements_up: 1,
         content_type: models.Post.CONTENT_IDEA,
         user_agent: req.useragent.source,
@@ -1782,9 +1731,14 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
 
       updatePostData(req, post);
 
-      post
-        .save()
-        .then(function () {
+      return saveIdeaWithAuthorVote(models, res, post, {
+        user_id: req.user.id,
+        user_agent: req.useragent.source,
+        ip_address: req.clientIp,
+        data: getFingerprintDataFromBody(req.body, "post"),
+      })
+        .then(function (endorsement) {
+          if (!endorsement) return;
           log.info("Post Created", {
             id: post ? post.id : -1,
             userId: req.user ? req.user.id : -1,
@@ -1806,87 +1760,85 @@ router.post("/:groupId", auth.can("create post"), async function (req, res) {
                   req,
                   function () {
                     post.setupImages(req.body, function (error) {
-                      models.Endorsement.build({
-                        post_id: post.id,
-                        value: 1,
-                        user_id: req.user.id,
-                        status: "active",
-                        user_agent: req.useragent.source,
-                        ip_address: req.clientIp,
-                        data: {
-                          ...getFingerprintDataFromBody(req.body, "post"),
+                      models.AcActivity.createActivity(
+                        {
+                          type: "activity.post.new",
+                          userId: post.user_id,
+                          domainId:
+                            group && group.Community
+                              ? group.Community.domain_id
+                              : req.ypDomain.id,
+                          groupId: post.group_id,
+                          //                communityId: req.ypCommunity ?  req.ypCommunity.id : null,
+                          postId: post.id,
+                          access: models.AcActivity.ACCESS_PUBLIC,
                         },
-                      })
-                        .save()
-                        .then(function (endorsement) {
-                          models.AcActivity.createActivity(
-                            {
-                              type: "activity.post.new",
-                              userId: post.user_id,
-                              domainId:
-                                group && group.Community
-                                  ? group.Community.domain_id
-                                  : req.ypDomain.id,
-                              groupId: post.group_id,
-                              //                communityId: req.ypCommunity ?  req.ypCommunity.id : null,
-                              postId: post.id,
-                              access: models.AcActivity.ACCESS_PUBLIC,
-                            },
-                            function (error) {
-                              if (!error && post) {
-                                post.setDataValue(
-                                  "newEndorsement",
-                                  endorsement
-                                );
-                                log.info(
-                                  "process-moderation post toxicity in post controller"
-                                );
-                                const skipModerationForAgentFabric =
-                                  !req.query.skipModerationForAgentFabric &&
-                                  process.env
-                                    .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-                                  req.headers["x-api-key"] ===
-                                    process.env
-                                      .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY;
+                        async function (error) {
+                          if (!error && post) {
+                            post.setDataValue(
+                              "newEndorsement",
+                              endorsement
+                            );
+                            log.info(
+                              "process-moderation post toxicity in post controller"
+                            );
+                            const skipModerationForAgentFabric =
+                              !req.query.skipModerationForAgentFabric &&
+                              process.env
+                                .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
+                              req.headers["x-api-key"] ===
+                                process.env
+                                  .PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY;
 
-                                if (!skipModerationForAgentFabric) {
-                                  queue.add(
-                                    "process-moderation",
-                                    {
-                                      type: "estimate-post-toxicity",
-                                      postId: post.id,
-                                    },
-                                    "high"
-                                  );
-                                }
-
-                                queue.add(
-                                  "process-moderation",
-                                  {
-                                    type: "post-review-and-annotate-images",
-                                    postId: post.id,
-                                  },
-                                  "medium"
-                                );
-                                sendPostOrError(
-                                  res,
-                                  post,
-                                  "setupImages",
-                                  req.user,
-                                  error
-                                );
-                              } else {
-                                sendPostOrError(
-                                  res,
-                                  post,
-                                  "setupImages",
-                                  req.user,
-                                  error
-                                );
-                              }
+                            if (!skipModerationForAgentFabric) {
+                              queue.add(
+                                "process-moderation",
+                                {
+                                  type: "estimate-post-toxicity",
+                                  postId: post.id,
+                                },
+                                "high"
+                              );
                             }
-                          );
-                        });
+
+                            queue.add(
+                              "process-moderation",
+                              {
+                                type: "post-review-and-annotate-images",
+                                postId: post.id,
+                              },
+                              "medium"
+                            );
+                            try {
+                              await invalidateGroupPosts(
+                                req.redisClient,
+                                post.group_id
+                              );
+                            } catch (err) {
+                              // The post and author vote are already saved.
+                              log.warn("Could not invalidate group posts", {
+                                err,
+                                groupId: post.group_id,
+                              });
+                            }
+                            sendPostOrError(
+                              res,
+                              post,
+                              "setupImages",
+                              req.user,
+                              error
+                            );
+                          } else {
+                            sendPostOrError(
+                              res,
+                              post,
+                              "setupImages",
+                              req.user,
+                              error
+                            );
+                          }
+                        }
+                      );
                     });
                   }
                 );
@@ -2538,6 +2490,19 @@ router.delete(
   }
 );
 
+// These writes have already counted the vote inside the transaction.
+async function confirmStoredVote(req, res, saved, authorizedGroupId) {
+  const groupId = res.locals.reviewedPost?.group_id ?? authorizedGroupId;
+  try {
+    await invalidateGroupPosts(req.redisClient, groupId);
+  } catch (err) {
+    log.warn("Could not invalidate group posts", { err, groupId });
+  }
+  const send = () => res.send(saved);
+  if (saved.oldEndorsementValue === saved.endorsement.value) return send();
+  return models.Group.addUserToGroupIfNeeded(groupId, req, send);
+}
+
 router.post(
   "/:id/endorse",
   auth.can("vote on post"),
@@ -2569,48 +2534,26 @@ router.post(
       ],
     })
       .then((corePost) => {
-        if (corePost) {
-          if (
-            corePost.Group.configuration &&
-            corePost.Group.configuration.canVote === true
-          ) {
-            models.Endorsement.findOne({
-              where: {
-                post_id: req.params.id,
-                user_id: req.user.id,
-              },
-              include: [
-                {
-                  model: models.Post,
-                  attributes: ["id", "group_id"],
-                },
-              ],
-            })
-              .then(function (endorsement) {
-                var oldEndorsementValue;
-                if (endorsement) {
-                  post = endorsement.Post;
-                  if (endorsement.value > 0) oldEndorsementValue = 1;
-                  else if (endorsement.value < 0) oldEndorsementValue = -1;
-                  endorsement.value = req.body.value;
-                  endorsement.status = "active";
-                  endorsement.set("data", {
-                    ...getFingerprintDataFromBody(req.body, "endorsement"),
-                  });
+        if (corePost?.Group) {
+          // Guarded requests get a definitive policy response from the locked group.
+          if (res.locals.reviewedPost || corePost.Group.configuration?.canVote === true) {
+            return savePostEndorsement(models, res, {
+              post_id: Number(req.params.id),
+              user_id: req.user.id,
+              value: req.body.value,
+              data: getFingerprintDataFromBody(req.body, "endorsement"),
+              user_agent: req.useragent.source,
+              ip_address: req.clientIp,
+            }, corePost.Group.id)
+              .then(function (saved) {
+                if (!saved) return;
+                const { endorsement, oldEndorsementValue } = saved;
+                // A concurrent device can have selected the same direction.
+                // Acknowledge it without a second activity or counter change.
+                if (oldEndorsementValue === endorsement.value) {
+                  return confirmStoredVote(req, res, saved, corePost.Group.id);
                 } else {
-                  endorsement = models.Endorsement.build({
-                    post_id: req.params.id,
-                    value: req.body.value,
-                    user_id: req.user.id,
-                    data: {
-                      ...getFingerprintDataFromBody(req.body, "endorsement"),
-                    },
-                    status: "active",
-                    user_agent: req.useragent.source,
-                    ip_address: req.clientIp,
-                  });
-                }
-                endorsement.save().then(function () {
+                  post = endorsement.Post;
                   log.info("Endorsements Created", {
                     endorsementId: endorsement ? endorsement.id : -1,
                     userId: req.user ? req.user.id : -1,
@@ -2649,7 +2592,7 @@ router.post(
                             } else {
                               seriesCallback("Can't find post");
                             }
-                          });
+                          }, seriesCallback);
                         }
                       },
                       function (seriesCallback) {
@@ -2679,64 +2622,12 @@ router.post(
                       },
                     ],
                     function (error) {
-                      if (error) {
-                        log.error("Endorsements Error", {
-                          context: "create",
-                          endorsement: toJson(endorsement),
-                          user: toJson(req.user),
-                          err: error,
-                          errorStatus: 500,
-                        });
-                        res.sendStatus(500);
-                      } else {
-                        decrementOldCountersIfNeeded(
-                          req,
-                          oldEndorsementValue,
-                          req.params.id,
-                          endorsement,
-                          function () {
-                            if (endorsement.value > 0) {
-                              changePostCounter(
-                                req,
-                                req.params.id,
-                                "counter_endorsements_up",
-                                1,
-                                function () {
-                                  res.send({
-                                    endorsement: endorsement,
-                                    oldEndorsementValue: oldEndorsementValue,
-                                  });
-                                }
-                              );
-                            } else if (endorsement.value < 0) {
-                              changePostCounter(
-                                req,
-                                req.params.id,
-                                "counter_endorsements_down",
-                                1,
-                                function () {
-                                  res.send({
-                                    endorsement: endorsement,
-                                    oldEndorsementValue: oldEndorsementValue,
-                                  });
-                                }
-                              );
-                            } else {
-                              log.error("Endorsements Error State", {
-                                context: "create",
-                                endorsement: toJson(endorsement),
-                                user: toJson(req.user),
-                                err: error,
-                                errorStatus: 500,
-                              });
-                              res.sendStatus(500);
-                            }
-                          }
-                        );
-                      }
+                      // The vote and its counters have already committed.
+                      if (error) log.error("Could not create activity for saved vote", { err: error, postId: endorsement.post_id });
+                      return confirmStoredVote(req, res, saved, corePost.Group.id);
                     }
                   );
-                });
+                }
               })
               .catch(function (error) {
                 log.error("Endorsements Error", {
@@ -2789,66 +2680,15 @@ router.delete("/:id/endorse", auth.can("vote on post"), function (req, res) {
     ],
   })
     .then((corePost) => {
-      if (corePost) {
-        if (
-          corePost.Group.configuration &&
-          corePost.Group.configuration.canVote === true
-        ) {
-          models.Endorsement.findOne({
-            where: { post_id: req.params.id, user_id: req.user.id },
-            include: [
-              {
-                model: models.Post,
-                attributes: ["id", "group_id"],
-              },
-            ],
-          })
-            .then(function (endorsement) {
-              if (endorsement) {
-                var oldEndorsementValue;
-                if (endorsement.value > 0) oldEndorsementValue = 1;
-                else if (endorsement.value < 0) oldEndorsementValue = -1;
-                endorsement.value = 0;
-                //endorsement.deleted = true;
-                endorsement.save().then(function () {
-                  if (oldEndorsementValue > 0) {
-                    changePostCounter(
-                      req,
-                      req.params.id,
-                      "counter_endorsements_up",
-                      -1,
-                      function () {
-                        res.status(200).send({
-                          endorsement: endorsement,
-                          oldEndorsementValue: oldEndorsementValue,
-                        });
-                      }
-                    );
-                  } else if (oldEndorsementValue < 0) {
-                    changePostCounter(
-                      req,
-                      req.params.id,
-                      "counter_endorsements_down",
-                      -1,
-                      function () {
-                        res.status(200).send({
-                          endorsement: endorsement,
-                          oldEndorsementValue: oldEndorsementValue,
-                        });
-                      }
-                    );
-                  } else {
-                    log.error("Endorsement Strange state", {
-                      context: "delete",
-                      post: req.params.id,
-                      user: toJson(req.user),
-                      err: "Strange state of endorsements",
-                      errorStatus: 500,
-                    });
-                    res.sendStatus(500);
-                  }
-                });
-              } else {
+      if (corePost?.Group) {
+        if (res.locals.reviewedPost || corePost.Group.configuration?.canVote === true) {
+          return removePostEndorsement(
+            models, res, Number(req.params.id), req.user.id, req.body?.value, corePost.Group.id
+          )
+            .then(function (removed) {
+              if (removed) {
+                return confirmStoredVote(req, res, removed, corePost.Group.id);
+              } else if (!res.headersSent) {
                 log.error("Endorsement Not found", {
                   context: "delete",
                   post: req.params.id,

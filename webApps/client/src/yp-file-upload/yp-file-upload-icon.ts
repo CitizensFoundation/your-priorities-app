@@ -70,9 +70,7 @@ export class YpFileUploadIcon extends YpFileUpload {
             <md-icon-button
               id="button"
               class="blue"
-              ?raised="${this.raised}"
-              .label="${this.buttonText}"
-              aria-label="${this.buttonText}"
+              aria-label="${this.buttonText || this.t("uploadFile")}"
               @click="${this._fileClick}"
               ?hidden="${isUploading}"
             ><md-icon>${this.buttonIcon}</md-icon>
@@ -82,9 +80,7 @@ export class YpFileUploadIcon extends YpFileUpload {
             <md-outlined-icon-button
               id="button"
               class="blue"
-              ?raised="${this.raised}"
-              .label="${this.buttonText}"
-              aria-label="${this.buttonText}"
+              aria-label="${this.buttonText || this.t("uploadFile")}"
               @click="${this._fileClick}"
               ?hidden="${isUploading}"
             ><md-icon>${this.buttonIcon}</md-icon>
@@ -99,11 +95,16 @@ export class YpFileUploadIcon extends YpFileUpload {
         hidden
         ?multiple="${this.multi}"
       />
-      <div class="statusRow" ?hidden="${!showStatus}" ?error="${isError}">
+      <div role="status" class="statusRow" part="status" ?hidden="${!showStatus}" ?error="${isError}">
         ${isDone
         ? html`<div class="statusContent"><md-icon>check_circle</md-icon> ${this.t("uploadCompleted")}</div>`
         : isError
-          ? html`<div class="statusContent"><md-icon>error</md-icon> ${this.t("errorUploading")}</div>`
+          ? html`<div class="statusContent">
+              <md-icon>error</md-icon> ${this.t("errorUploading")}
+              <md-icon-button aria-label=${this.t("retryAction")} @click=${() => this.retry(firstFile)}>
+                <md-icon>refresh</md-icon>
+              </md-icon-button>
+            </div>`
           : html`
                 <div class="statusContent">
                   <md-icon>cloud_upload</md-icon>
@@ -111,10 +112,16 @@ export class YpFileUploadIcon extends YpFileUpload {
                 </div>
                 ${showProgress
               ? html`<md-linear-progress
-                      .value="${firstFile?.progress || 0}"
+                      aria-label=${this.uploadStatus || this.t("uploadFile")}
+                      max="100" .value="${firstFile?.progress || 0}"
                       ?indeterminate="${this.indeterminateProgress}"
                     ></md-linear-progress>`
               : nothing}
+              ${isUploading && firstFile ? html`
+                <md-icon-button aria-label=${this.t("cancel")} @click=${() => this.cancel(firstFile)}>
+                  <md-icon>cancel</md-icon>
+                </md-icon-button>
+              ` : nothing}
               `}
       </div>
     `;

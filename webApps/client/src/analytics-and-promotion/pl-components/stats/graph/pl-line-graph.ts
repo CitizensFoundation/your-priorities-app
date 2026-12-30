@@ -17,7 +17,7 @@ import {
   METRIC_MAPPING,
   METRIC_FORMATTER,
   METRIC_LABELS,
-} from './pl-visitors-graph.js';
+} from './metrics.js';
 import { PlausibleBaseElementWithState } from '../../pl-base-element-with-state.js';
 
 @customElement('pl-line-graph')
@@ -143,7 +143,9 @@ export class PlausibleLineGraph extends PlausibleBaseElementWithState {
           y: {
             beginAtZero: true,
             ticks: {
-              callback: METRIC_FORMATTER[this.metric],
+              callback: value => typeof value === 'number'
+                ? METRIC_FORMATTER[this.metric]?.(value) ?? value
+                : value,
               maxTicksLimit: 8,
               color: this.darkTheme ? 'rgb(243, 244, 246)' : undefined,
             },

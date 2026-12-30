@@ -1,4 +1,4 @@
-import { METRIC_LABELS, METRIC_FORMATTER } from './pl-visitors-graph.js';
+import { METRIC_LABELS, METRIC_FORMATTER } from './metrics.js';
 import { parseUTCDate, formatMonthYYYY, formatDay } from '../../util/date.js';
 
 interface GraphData {

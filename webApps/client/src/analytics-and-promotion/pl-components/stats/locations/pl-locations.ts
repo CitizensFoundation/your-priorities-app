@@ -28,7 +28,7 @@ export class PlausableLocations extends PlausibleBaseElementWithState {
     super.connectedCallback();
     this.tabKey = `pageTab__${this.site.domain}`;
     this.mode = this.storedTab || 'map';
-    if (this.timer) this.timer.onTick(this.renderCountries.bind(this));
+    this.timer?.onTick(this.renderCountries.bind(this), this.connectionSignal);
 
   }
 

@@ -1,5 +1,6 @@
 import { customElement, property } from "lit/decorators.js";
-import { YpAssistantBase } from "./yp-assistant-base.js";
+import "./yp-assistant.js";
+import type { YpAssistantBase } from "./yp-assistant-base.js";
 import { YpLanguages } from "../common/languages/ypLanguages.js";
 import { YpAssistantServerApi } from "./AssistantServerApi.js";
 import { css, html } from "lit";

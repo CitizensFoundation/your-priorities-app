@@ -1,331 +1,154 @@
-/* eslint-disable @typescript-eslint/ban-ts-ignore */
-import { html, css, nothing } from 'lit';
-import { property, customElement } from 'lit/decorators.js';
+import { html, css, nothing } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import "@material/web/button/outlined-button.js";
+import "@material/web/button/text-button.js";
+import "@material/web/textfield/outlined-text-field.js";
+import "lit-google-map";
+import { YpBaseElement } from "../common/yp-base-element.js";
 
-import '@material/web/button/outlined-button.js';
-import '@material/web/progress/circular-progress.js';
+type Place = {
+  formatted_address?: string;
+  geometry?: { location: { lat(): number; lng(): number } };
+};
+type PlacesService = new (node: HTMLElement) => {
+  findPlaceFromQuery(request: { query: string; fields: string[] },
+    receive: (places: Place[] | null, status: string) => void): void;
+};
 
-import 'lit-google-map';
-
-import { YpBaseElement } from '../common/yp-base-element.js';
-
-import { MdOutlinedTextField } from '@material/web/textfield/outlined-text-field.js';
-import { ifDefined } from 'lit/directives/if-defined.js';
-
-@customElement('yp-post-location')
+@customElement("yp-post-location")
 export class YpPostLocation extends YpBaseElement {
-  @property({ type: Object })
-  map: YpLitGoogleMapElement | undefined;
-
-  @property({ type: Object })
-  group: YpGroupData | undefined;
-
-  @property({ type: Object })
-  post: YpPostData | undefined;
-
-  @property({ type: Number })
-  defaultLatitude = 64.13897027178841;
-
-  @property({ type: Number })
-  defaultLongitude = -21.876912117004395;
-
-  @property({ type: String })
-  mapSearchString = '';
-
-  @property({ type: String })
-  mapSearchResultAddress = '';
-
-  @property({ type: Object })
-  location: YpLocationData | undefined;
-
-  @property({ type: String })
-  encodedLocation: string | undefined;
-
-  @property({ type: Object })
-  marker: HTMLElement | undefined;
-
-  @property({ type: Boolean })
-  active = false;
-
-  @property({ type: Boolean })
-  narrowPad = false;
-
-  override updated(changedProperties: Map<string | number | symbol, unknown>): void {
-    super.updated(changedProperties);
-    if (changedProperties.has('group')) {
-      this._groupChanged();
-    }
-
-    if (changedProperties.has('location')) {
-      this._locationChanged();
-    }
-
-    if (changedProperties.has('post')) {
-      this._postChanged();
-    }
-  }
+  @property({ attribute: false }) group?: YpGroupData;
+  @property({ attribute: false }) post?: YpPostData;
+  @property({ attribute: false }) location?: YpLocationData;
+  @state() private busy = false;
+  @state() private message = "";
+  private request = 0;
+  private searchTimer?: number;
 
   static override get styles() {
-    return [
-      super.styles,
-      css`
-        :host {
-          display: block;
-          width: 100%;
-          height: 100%;
-        }
+    return [super.styles, css`
+      :host { display: block; width: 100%; min-width: 0; }
+      #map { width: 100%; height: clamp(11rem, 36vw, 16rem); }
+      .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-block: 0.75rem; }
+      md-outlined-text-field { flex: 1 1 10rem; min-width: 0; }
+      [role="status"] { overflow-wrap: anywhere; }
+    `];
+  }
 
-        .location-button {
-        }
+  override disconnectedCallback() {
+    ++this.request;
+    clearTimeout(this.searchTimer);
+    this.busy = false;
+    super.disconnectedCallback();
+  }
 
-        #map {
-          width: 100%;
-          height: 100%;
-        }
-
-        @media screen and (-ms-high-contrast: active),
-          (-ms-high-contrast: none) {
-          #map {
-            min-height: 220px;
-          }
-        }
-
-        .mapSearchInput {
-          width: 100%;
-          margin-top: 8px;
-        }
-
-        md-outlined-text-field {
-          width: 250px;
-        }
-
-        .searchResultText {
-          width: 100%;
-          text-align: right;
-          padding-top: 8px;
-        }
-
-        md-outlined-button {
-          margin: 8px;
-        }
-
-        md-outlined-text-field {
-          margin: 8px;
-        }
-
-        @media (max-width: 390px) {
-          #map {
-            max-height: 180px;
-          }
-        }
-
-        @media (max-width: 320px) {
-          #map {
-            max-height: 160px;
-          }
-        }
-
-        .mapContainer {
-          width: 400px;
-          height: 225px;
-          margin-left: 40px;
-        }
-      `,
-    ];
+  override willUpdate(changes: Map<PropertyKey, unknown>) {
+    // Removing the slotted element alone leaves its native pin and listeners on the map.
+    if (!this.location || !this.group || !window.appGlobals.googleMapsApiKey) {
+      this.shadowRoot?.querySelector<HTMLElement & { changeMap(map: null): void }>(
+        "lit-google-map-marker"
+      )?.changeMap(null);
+    }
+    if (changes.has("post") || changes.has("group")) {
+      ++this.request;
+      clearTimeout(this.searchTimer);
+      this.busy = false;
+      this.message = "";
+    }
   }
 
   override render() {
-    return this.group
-      ? html`<div class="mapContainer vertical center-center">
-            <lit-google-map
-              id="map"
-              @map-zoom-changed="${this._mapZoomChanged}"
-              api-key="${ifDefined(window.appGlobals.googleMapsApiKey)}"
-              version="weekly"
-              @map-type-changed="${this._mapTypeChanged}"
-              class="map"
-              zoom="${this.mapZoom}"
-              .styles="${[]}"
-              @zoom-changed="${this._zoomChanged}"
-              fit-to-markers>
-              <lit-google-map-marker
-                slot="markers"
-                .latitude="${this.location ? this.location.latitude : this.defaultLatitude}"
-                .longitude="${this.location ? this.location.longitude : this.defaultLongitude}"
-                id="marker"></lit-google-map-marker>
-            </lit-google-map>
-          </div>
-          <div class="mapSearchInput layout vertical center-center">
-            <div class="layout horizontal">
-              <md-outlined-text-field
-                maxlength="60"
-                id="mapSearchInput"
-                .label="${this.t('maps.searchInput')}"
-                .value="${this.mapSearchString}"
-                @keydown="${this._submitOnEnter}"></md-outlined-text-field>
-              <md-text-button
-                @click="${this._searchMap}"
-                >${this.t('maps.search')}</md-text-button>
-            </div>
-            <div class="searchResultText layout horizontal center-center">
-              ${this.mapSearchResultAddress}
-            </div>
-            <md-circular-progress
-              hidden indeterminate
-              id="spinner"></md-circular-progress>
-          </div> `
-      : nothing;
+    if (!this.group || !window.appGlobals.googleMapsApiKey) return nothing;
+    const setting = this.group.configuration.defaultLocationLongLat ||
+      this.group.Community?.configuration?.defaultLocationLongLat;
+    const [longitude, latitude] = setting?.split(",").map(Number) ?? [];
+    const lat = this.location?.latitude ?? (Number.isFinite(latitude) ? latitude : 64.13897);
+    const lng = this.location?.longitude ?? (Number.isFinite(longitude) ? longitude : -21.87691);
+    return html`
+      <div class="tools">
+        <md-outlined-text-field id="mapSearchInput" .label=${this.t("maps.searchInput")}
+          .maxLength=${100} @keydown=${this.submitOnEnter}></md-outlined-text-field>
+        <md-text-button type="button" ?disabled=${this.busy}
+          @click=${this.search}>${this.t("maps.search")}</md-text-button>
+      </div>
+      <lit-google-map id="map" api-key=${window.appGlobals.googleMapsApiKey}
+        version="weekly" .zoom=${this.location?.map_zoom ?? 13}
+        .centerLatitude=${lat} .centerLongitude=${lng} .styles=${[]} fit-to-markers>
+        ${this.location ? html`<lit-google-map-marker
+          slot="markers" .latitude=${lat} .longitude=${lng}></lit-google-map-marker>` : nothing}
+      </lit-google-map>
+      <div id="attribution"></div>
+      <div role="status">${this.busy ? this.t("Loading") : this.message}</div>
+      <div class="tools">
+        ${navigator.geolocation ? html`<md-outlined-button id="usePosition" type="button"
+          ?disabled=${this.busy} @click=${this.usePosition}>${this.t("useMyPosition")}</md-outlined-button>` : nothing}
+        ${this.location ? html`<md-text-button type="button" id="removePosition"
+          @click=${() => this.select(undefined)}>${this.t("removePosition")}</md-text-button>` : nothing}
+      </div>
+    `;
   }
 
-  _mapZoomChanged(event: CustomEvent) {
-    if (this.location) this.location.map_zoom = event.detail;
+  private submitOnEnter(event: KeyboardEvent) {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    this.search();
   }
 
-  get mapZoom() {
-    if (this.location && this.location.map_zoom) return this.location.map_zoom;
-    else return 15;
-  }
-
-  _submitOnEnter(event: KeyboardEvent) {
-    if (event.keyCode === 13) {
-      this._searchMap();
+  private select(location?: YpLocationData, address = "") {
+    this.request++;
+    clearTimeout(this.searchTimer);
+    this.busy = false;
+    this.message = address;
+    this.location = location;
+    this.fire("yp-location-changed", location ?? null);
+    if (location) {
+      const map = this.$$("#map") as YpLitGoogleMapElement & {
+        map?: { setCenter(point: {lat: number; lng: number}): void; setZoom(zoom: number): void };
+      };
+      map.map?.setCenter({ lat: location.latitude, lng: location.longitude });
+      map.map?.setZoom(location.map_zoom ?? 15);
     }
   }
 
-  _searchMap() {
-    const map = this.$$('#map') as YpLitGoogleMapElement;
-    //@ts-ignore
-    const service = new google.maps.places.PlacesService(map);
-
-    (this.$$('#spinner') as HTMLElement).hidden = false;
-    const request = {
-      query: (this.$$("#mapSearchInput") as MdOutlinedTextField).value,
-      fields: ['name', 'geometry'],
-    };
-
-    //@ts-ignore
-    service.findPlaceFromQuery(request, async (results, status) => {
-      //@ts-ignore
-      if (status === google.maps.places.PlacesServiceStatus.OK) {
-        (this.$$('#spinner') as HTMLElement).hidden = true;
-        if (results && results.length > 0) {
-          this.mapSearchResultAddress = results[0].formatted_address;
-          (this.$$('#map') as YpLitGoogleMapElement).zoom = 15;
-          this.location = {
-            latitude: results[0].geometry.location.lat(),
-            longitude: results[0].geometry.location.lng(),
-            map_zoom: 15,
-          };
-          const map = this.$$('#map') as YpLitGoogleMapElement
-
-          map.requestUpdate()
-          map.updateMarkers()
-          map.fitToMarkersChanged()
-          this.requestUpdate();
-          debugger;
-
-          //this.$$('#map').resize();
-        }
-      }
-    });
-
-    this.mapSearchResultAddress = '';
+  private failed(id: number) {
+    if (id !== this.request) return;
+    clearTimeout(this.searchTimer);
+    this.busy = false;
+    this.message = this.t("positionFailed");
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
-    if (!this.location) {
-      setTimeout(() => {
-        if ('geolocation' in navigator) {
-          navigator.geolocation.getCurrentPosition(position => {
-            if (!this.location)
-              this.location = {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                map_zoom: 13,
-              };
-          });
-        }
-      }, 50);
-    }
+  private usePosition() {
+    if (this.busy) return;
+    this.busy = true;
+    const id = ++this.request;
+    navigator.geolocation.getCurrentPosition(position => {
+      if (this.request === id) this.select({
+        latitude: position.coords.latitude, longitude: position.coords.longitude, map_zoom: 15,
+      });
+    }, () => this.failed(id), { timeout: 10000 });
   }
 
-  _zoomChanged(event: CustomEvent) {
-    if (this.location && event.detail && event.detail.value) {
-      this.location.map_zoom = event.detail.value;
-    }
-    this.encodedLocation = JSON.stringify(this.location);
-  }
-
-  _mapTypeChanged(event: CustomEvent) {
-    if (this.location && event.detail && event.detail.value) {
-      this.location.mapType = event.detail.value;
-    }
-    this.encodedLocation = JSON.stringify(this.location);
-  }
-
-  _locationChanged() {
-    if (this.location) {
-      console.error(JSON.stringify(this.location));
-
-      const map = this.$$('#map') as YpLitGoogleMapElement
-      if (this.location.map_zoom)
-        map.zoom = this.location.map_zoom;
-      if (this.location.mapType)
-        map.mapType = this.location.mapType;
-
-      map.updateMarkers()
-      map.fitToMarkersChanged()
-      map.requestUpdate()
-
-      //TODO: See if this is needed
-      //this.$$('#map').resize();
-      this.encodedLocation = JSON.stringify(this.location);
-    }
-  }
-
-  _setLocation(event: CustomEvent) {
-    this.location = {
-      latitude: event.detail.latLng.lat(),
-      longitude: event.detail.latLng.lng(),
-      mapType: (this.$$('#map') as YpLitGoogleMapElement).mapType,
-      map_zoom: (this.$$('#map') as YpLitGoogleMapElement).zoom,
-    };
-  }
-
-  _groupChanged() {
-    const group = this.group;
-    if (group) {
-      let longLat;
-      if (
-        group.configuration &&
-        group.configuration.defaultLocationLongLat &&
-        group.configuration.defaultLocationLongLat != '' &&
-        group.configuration.defaultLocationLongLat.split(',').length > 1
-      ) {
-        longLat = group.configuration.defaultLocationLongLat.trim().split(',');
-        this.defaultLongitude = parseFloat(longLat[0]);
-        this.defaultLatitude = parseFloat(longLat[1]);
-      } else if (
-        group.Community &&
-        group.Community.configuration &&
-        group.Community.configuration.defaultLocationLongLat &&
-        group.Community.configuration.defaultLocationLongLat != '' &&
-        group.Community.configuration.defaultLocationLongLat.split(',').length >
-          1
-      ) {
-        longLat = group.Community.configuration.defaultLocationLongLat
-          .trim()
-          .split(',');
-        this.defaultLongitude = parseFloat(longLat[0]);
-        this.defaultLatitude = parseFloat(longLat[1]);
-      }
-    }
-  }
-
-  _postChanged() {
-    if (!this.post) {
-      this.location = undefined;
+  private search() {
+    const query = (this.$$("#mapSearchInput") as HTMLInputElement).value.trim();
+    if (this.busy || !query) return;
+    const id = ++this.request;
+    this.busy = true;
+    try {
+      const Service = (window as Window & {
+        google?: { maps?: { places?: { PlacesService?: PlacesService } } };
+      }).google?.maps?.places?.PlacesService;
+      if (!Service) return this.failed(id);
+      const service = new Service(this.$$("#attribution") as HTMLElement);
+      this.searchTimer = window.setTimeout(() => this.failed(id), 15000);
+      service.findPlaceFromQuery({ query, fields: ["geometry", "formatted_address"] }, (results, status) => {
+        if (this.request !== id || !this.busy) return;
+        const result = results?.[0];
+        const point = result?.geometry?.location;
+        if (status !== "OK" || !point) return this.failed(id);
+        this.select({ latitude: point.lat(), longitude: point.lng(), map_zoom: 15 }, result?.formatted_address);
+      });
+    } catch {
+      this.failed(id);
     }
   }
 }

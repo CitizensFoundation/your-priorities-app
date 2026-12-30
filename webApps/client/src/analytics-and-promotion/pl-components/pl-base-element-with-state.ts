@@ -1,4 +1,4 @@
-import { LitElement, css } from 'lit';
+import type { AnalyticsTimer } from './analytics-timer.js';
 import { property } from 'lit/decorators.js';
 import { Layouts } from 'lit-flexbox-literals';
 import { PlausibleStyles } from './plausibleStyles';
@@ -18,7 +18,7 @@ export class PlausibleBaseElementWithState extends PlausibleBaseElement {
   proxyFaviconBaseUrl: string | undefined
 
   @property({ type: Object })
-  timer: any;
+  timer?: AnalyticsTimer;
 
   @property({ type: String })
   currentUserRole!: string;

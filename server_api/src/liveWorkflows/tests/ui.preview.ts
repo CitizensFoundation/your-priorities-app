@@ -378,6 +378,7 @@ const server = createServer(async (req, res) => {
         state.revision = 1;
         state.config = structuredClone(initialConfig);
         assistantSession = { active: false };
+        state.sessionId = null;
         run.graph = structuredClone(initialGraph);
         addedAssets = [];
         connected = false;
@@ -537,6 +538,7 @@ const server = createServer(async (req, res) => {
           assistantSession.turnId = randomUUID();
           assistantSession.turnSettings = assistantSettings(state.config);
         }
+        state.sessionId = "fixture";
         assistantSession.active = true;
         emit("chat.user", {
           text: body.text,
@@ -572,6 +574,7 @@ const server = createServer(async (req, res) => {
       }
       if (url.pathname.endsWith("/session/approval"))
         emit("session.event", {
+          sessionId: state.sessionId,
           eventType: "approval.resolved",
           payload: { requestId: body.requestId },
         });

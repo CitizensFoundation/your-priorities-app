@@ -32,6 +32,7 @@ import activities from "./services/controllers/activities.cjs";
 import notifications from "./services/controllers/notifications.cjs";
 import recommendations from "./services/controllers/recommendations.cjs";
 import posts from "./controllers/posts.cjs";
+import { pendingSubmissions } from "./pendingSubmissions.js";
 import groups from "./controllers/groups.cjs";
 import communities from "./controllers/communities.cjs";
 import domains from "./controllers/domains.cjs";
@@ -867,6 +868,7 @@ export class YourPrioritiesApi {
     this.app.use("/api/organizations", organizations);
     this.app.use("/api/communities", communities);
     this.app.use("/api/groups", groups);
+    this.app.use("/api/pending", pendingSubmissions(posts, points, auth.visiblePostGroup, groups));
     this.app.use("/api/posts", posts);
     this.app.use(
       "/api/points/url_preview",

@@ -5,7 +5,7 @@ import { navigateToQuery, generateQueryString } from '../../query.js';
 import numberFormatter, {
   durationFormatter,
 } from '../../util/number-formatter.js';
-import { METRIC_MAPPING, METRIC_LABELS } from './pl-visitors-graph.js';
+import { METRIC_MAPPING, METRIC_LABELS } from './metrics.js';
 import { ifDefined } from 'lit/directives/if-defined.js';
 import { PlausibleStyles } from '../../plausibleStyles.js';
 import { PlausibleBaseElement } from '../../pl-base-element.js';
@@ -114,11 +114,7 @@ export class PlausibleTopStats extends PlausibleBaseElement {
     >
       <b
         class="mr-4 text-xl md:text-2xl dark:text-gray-100"
-        tooltip="${ifDefined(
-          this.topStatTooltip(stat) === null
-            ? undefined
-            : this.topStatTooltip(stat)
-        )}"
+        tooltip=${ifDefined(this.topStatTooltip(stat) ?? undefined)}
         >${this.topStatNumberShort(stat)}</b
       >
       ${this.renderComparison(stat.name, stat.change!)}
@@ -185,7 +181,7 @@ export class PlausibleTopStats extends PlausibleBaseElement {
         html`<div
           key="dot"
           class="block pulsating-circle"
-          .style=${{ left: '125px', top: '52px' }}
+          style="left: 125px; top: 52px"
         ></div>`
       );
     }

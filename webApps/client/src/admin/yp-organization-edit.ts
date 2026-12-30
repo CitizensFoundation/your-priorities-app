@@ -123,7 +123,7 @@ export class YpOrganizationEdit extends YpEditBase {
           ? html` <input
               type="hidden"
               name="uploadedLogoImageId"
-              .value="${this.uploadedLogoImageId}"
+              .value=${String(this.uploadedLogoImageId ?? "")}
             />`
           : nothing}
       </yp-edit-dialog>

@@ -1,14 +1,13 @@
 import { html, css, nothing } from "lit";
-import { property, customElement } from "lit/decorators.js";
-
-import { YpBaseElement } from "../common/yp-base-element.js";
-import * as linkify from "linkifyjs";
-
+import { property, customElement, state } from "lit/decorators.js";
+import "@material/web/button/filled-button.js";
 import "@material/web/button/text-button.js";
-
-import { YpCollection } from "../yp-collection/yp-collection.js";
-import { YpStructuredQuestionEdit } from "./yp-structured-question-edit.js";
+import { YpBaseElement } from "../common/yp-base-element.js";
+import "../yp-magic-text/yp-magic-text.js";
+import type { StructuredDraftAnswer, YpStructuredQuestionEdit } from "./yp-structured-question-edit.js";
+import "./yp-structured-question-edit.js";
 import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
+import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
 
 @customElement("yp-survey-group")
 export class YpSurveyGroup extends YpBaseElement {
@@ -31,377 +30,360 @@ export class YpSurveyGroup extends YpBaseElement {
   structuredQuestions: Array<YpStructuredQuestionData> | undefined;
 
   @property({ type: Array })
-  structuredAnswers: Array<YpStructuredAnswer> | undefined;
+  structuredAnswers: StructuredDraftAnswer[] | undefined;
 
   @property({ type: Array })
-  initiallyLoadedAnswers: Array<YpStructuredAnswer> | undefined;
+  initiallyLoadedAnswers: StructuredDraftAnswer[] | undefined;
 
   liveQuestionIds: Array<number> = [];
 
-  uniqueIdsToElementIndexes: Record<string, number> = {};
+  // An ID alone cannot identify the originating field when it occurs twice.
+  uniqueIdsToElementIndexes: Record<string, number | null> = Object.create(null);
 
   liveUniqueIds: Array<string> = [];
 
   liveUniqueIdsAll: Array<{ uniqueId: string; atIndex: number }> = [];
 
-  override updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ): void {
-    super.updated(changedProperties);
+  @state() private sending = false;
+  @state() private loadFailed = false;
+  private request?: AbortController;
+  private owner?: number;
+  private anonymousOwner = false;
 
-    if (changedProperties.has("surveyGroupId")) {
-      this._surveyGroupIdChanged();
+  private get surveyUser() {
+    return window.appUser?.user ?? window.appGlobals.currentAnonymousUser;
+  }
+
+  private get sameOwner() {
+    const user = this.surveyUser;
+    return this.owner === user?.id && this.anonymousOwner === !!user?.profile_data?.isAnonymousUser;
+  }
+
+  protected override willUpdate(changed: Map<PropertyKey, unknown>) {
+    super.willUpdate(changed);
+    if (changed.has("surveyGroupId")) void this._getSurveyGroup();
+  }
+
+  override connectedCallback() {
+    super.connectedCallback();
+    this.addListener("yp-goto-next-index", this._goToNextIndex);
+    this.addListener("yp-answer-content-changed", this.onAnswerChange);
+    this.addListener("yp-answer-content-changed-debounced", this._saveState);
+    this.addGlobalListener("yp-logged-in", this.accountChanged);
+    if (this.hasUpdated && (!this.sameOwner || !this.surveyGroup)) {
+      void this._getSurveyGroup();
     }
   }
+
+  override disconnectedCallback() {
+    this.request?.abort();
+    if (this.dirty) this.persistDraft();
+    super.disconnectedCallback();
+  }
+
+  private accountChanged = () => {
+    if (!this.sameOwner) void this._getSurveyGroup();
+  };
 
   static override get styles() {
     return [
       super.styles,
       css`
-        :host {
-          display: block;
-          width: 100%;
-        }
-
-        #submitButton {
-          margin-top: 8px;
-          margin-bottom: 128px;
-          font-size: 18px;
-          padding: 16px;
-        }
-
-        .submitSpinnerContainer {
-          height: 90px;
-        }
-
+        :host { display: block; width: 100%; overflow-wrap: anywhere; }
+        [hidden] { display: none !important; }
         .surveyContainer {
-          margin-left: 32px;
-          margin-right: 32px;
-          max-width: 800px;
-          width: 800px;
+          margin: 0 auto;
+          box-sizing: border-box;
+          max-width: 864px;
+          padding: 0 clamp(16px, 4vw, 32px) 64px;
         }
-
-        @media (max-width: 800px) {
-          yp-structured-question-edit {
-            margin-left: 16px;
-            padding-left: 0;
-            padding-right: 0;
-            margin-right: 16px;
-          }
-
-          .surveyContainer {
-            margin-left: 0;
-            margin-right: 0;
-            max-width: 100%;
-            width: 100%;
-          }
-
-          :host {
-            width: 100vw;
-          }
-        }
-
+        #submitButton { margin-top: 24px; }
+        [role="alert"] { color: var(--md-sys-color-error); }
         .surveyCompleted {
-          font-size: 28px;
-          margin: 128px;
+          font-size: 1.5rem;
+          padding: clamp(16px, 8vw, 80px);
+          text-align: center;
         }
       `,
     ];
   }
 
   override render() {
-    return this.surveyGroup
-      ? html`
-          ${!this.surveyCompleted
-            ? html`
-                ${this.structuredQuestions
-                  ? html`
-                      <div class="layout vertical center-center">
-                        <div class="surveyContainer">
-                          <div id="surveyContainer" class="layout vertical center-center">
-                            ${this.structuredQuestions.map(
-                              (question, index) => html`
-                                <yp-structured-question-edit
-                                  index="${index}"
-                                  id="structuredQuestionContainer_${index}"
-                                  .structuredAnswers="${this
-                                    .initiallyLoadedAnswers}"
-                                  @changed="${this._saveState}"
-                                  .question="${question}"
-                                  is-last-rating="${this._isLastRating(index)}"
-                                  is-first-rating="${this._isFirstRating(
-                                    index
-                                  )}"
-                                >
-                                </yp-structured-question-edit>
-                              `
-                            )}
-                          </div>
-                          <div
-                            class="layout horizontal center-center submitSpinnerContainer"
-                          ></div>
-                          <div
-                            class="layout horizontal center-center"
-                            ?hidden="${this.submitHidden}"
-                          >
-                            <md-text-button
-                              id="submitButton"
-                              raised
-                              .label="${this.t("submitSurvey")}"
-                              @click="${this._submit}"
-                            ></md-text-button>
-                          </div>
-                        </div>
-                      </div>
-                    `
-                  : html``}
-              `
-            : html`
-                <div class="surveyCompleted layout vertical center-center">
-                  ${this.surveyGroup.configuration.customThankYouTextNewPosts
-                    ? html`
-                        <yp-magic-text
-                          id="customThankYouTextNewPostsId"
-                          hidden
-                          contentId="${this.surveyGroup.id}"
-                          textOnly
-                          content="${this.surveyGroup.configuration
-                            .customThankYouTextNewPosts}"
-                          .contentLanguage="${this.surveyGroup.language}"
-                          textType="customThankYouTextNewPosts"
-                        ></yp-magic-text>
-                      `
-                    : html` ${this.t("thankYouForCompletingTheSurvey")} `}
-                </div>
-              `}
-        `
-      : nothing;
-  }
-
-  override connectedCallback() {
-    super.connectedCallback();
-    this.addListener("yp-skip-to-unique-id", this._skipToId);
-    this.addListener("yp-open-to-unique-id", this._openToId);
-    this.addListener("yp-goto-next-index", this._goToNextIndex);
-    this.addListener("yp-answer-content-changed-debounced", this._saveState);
-  }
-
-  override disconnectedCallback() {
-    super.disconnectedCallback();
-    this.removeListener("yp-skip-to-unique-id", this._skipToId);
-    this.removeListener("yp-open-to-unique-id", this._openToId);
-    this.removeListener("yp-goto-next-index", this._goToNextIndex);
-    this.removeListener("yp-answer-content-changed-debounced", this._saveState);
+    if (this.loadFailed) {
+      return html`<div class="surveyContainer">
+        <p role="alert">${this.t("featureLoadError")}</p>
+        <md-text-button @click=${this._getSurveyGroup}>${this.t("retryAction")}</md-text-button>
+      </div>`;
+    }
+    if (!this.surveyGroup) {
+      return this.surveyGroupId ? html`<p role="status">${this.t("Loading")}</p>` : nothing;
+    }
+    if (this.surveyCompleted) {
+      const thanks = this.surveyGroup.configuration.customThankYouTextNewPosts;
+      return html`<div role="status" class="surveyCompleted">
+        ${thanks ? html`
+          <yp-magic-text id="customThankYouTextNewPostsId" textOnly
+            .contentId=${this.surveyGroup.id} .content=${thanks}
+            .contentLanguage=${this.surveyGroup.language}
+            textType="customThankYouTextNewPosts"></yp-magic-text>
+        ` : this.t("thankYouForCompletingTheSurvey")}
+      </div>`;
+    }
+    return html`
+      <div class="surveyContainer">
+        <div id="surveyContainer" .inert=${this.sending} aria-busy=${this.sending ? "true" : "false"}>
+          ${this.structuredQuestions?.map((question, index) => html`
+            <yp-structured-question-edit
+              .index=${index} id="structuredQuestionContainer_${index}"
+              .structuredAnswers=${this.initiallyLoadedAnswers} .question=${question}
+              .isLastRating=${this._isLastRating(index)}
+              .isFirstRating=${this._isFirstRating(index)}
+            ></yp-structured-question-edit>
+          `)}
+        </div>
+        ${this.surveySubmitError
+          ? html`<p role="alert">${this.t(this.surveySubmitError)}</p>` : nothing}
+        <div class="layout horizontal center-center" ?hidden=${this.submitHidden}>
+          <md-filled-button id="submitButton" .disabled=${this.sending} @click=${this._submit}>
+            ${this.t(this.sending ? "surveySending" : "submitSurvey")}
+          </md-filled-button>
+        </div>
+      </div>`;
   }
 
   _isLastRating(index: number) {
-    return (
-      this.structuredQuestions![index].subType === "rating" &&
-      index + 2 < this.structuredQuestions!.length &&
-      this.structuredQuestions![index + 1].subType !== "rating"
-    );
+    return this.structuredQuestions?.[index].subType === "rating" &&
+      this.structuredQuestions[index + 1]?.subType !== "rating";
   }
 
   _isFirstRating(index: number) {
-    return (
-      this.structuredQuestions![index].subType === "rating" &&
-      this.structuredQuestions![index - 1] &&
-      this.structuredQuestions![index - 1].subType !== "rating"
-    );
+    return this.structuredQuestions?.[index].subType === "rating" &&
+      this.structuredQuestions[index - 1]?.subType !== "rating";
   }
 
-  _openToId(event: CustomEvent) {
-    this._skipToId(event, true);
+  private get editors() {
+    return Array.from(this.renderRoot.querySelectorAll<YpStructuredQuestionEdit>(
+      "yp-structured-question-edit"
+    ));
   }
 
-  _skipToId(event: CustomEvent, showItems: boolean) {
-    let foundFirst = false;
-    const children = this.$$("#surveyContainer")!
-      .children as unknown as Array<YpStructuredQuestionEdit>;
-    for (let i = 0; i < children.length; i++) {
-      const toId = event.detail.toId.replace(/]/g, "");
-      const fromId = event.detail.fromId.replace(/]/g, "");
-      if (
-        children[i + 1] &&
-        children[i + 1].question &&
-        children[i + 1].question.uniqueId &&
-        children[i + 1].question.uniqueId!.substring(
-          children[i + 1].question.uniqueId!.length - 1
-        ) === "a"
-      ) {
-        children[i].question.uniqueId = children[
-          i + 1
-        ].question.uniqueId!.substring(
-          0,
-          children[i + 1].question.uniqueId!.length - 1
-        );
-      }
-      if (
-        children[i].question &&
-        event.detail.fromId &&
-        children[i].question.uniqueId === fromId
-      ) {
-        foundFirst = true;
-      } else if (
-        children[i].question &&
-        event.detail.toId &&
-        (children[i].question.uniqueId === toId ||
-          children[i].question.uniqueId === toId + "a")
-      ) {
-        break;
-      } else {
-        if (foundFirst) {
-          if (showItems) {
-            children[i].hidden = false;
-          } else {
-            children[i].hidden = true;
-          }
-        }
-      }
-    }
+  // Recalculate from visible radio choices, including after restoring a draft.
+  // Branches can overlap and a skipped question must never hide another one.
+  private updateBranches() {
+    const editors = this.editors;
+    let until = 0;
+    editors.forEach((editor, index) => {
+      editor.hidden = index < until;
+      if (editor.hidden || editor.questionType !== "radios") return;
+      const target = editor.selectedSkipTarget?.replace(/]/g, "");
+      if (!target) return;
+      const to = editors.findIndex(({ question }, i) => i > index &&
+        (question.uniqueId === target || question.uniqueId === target + "a"));
+      if (to > index) until = to;
+    });
   }
 
-  //TODO: Get working on Safari
   _goToNextIndex(event: CustomEvent) {
-    if (false && !this.isSafari) {
-      const currentPos = this.liveQuestionIds.indexOf(
-        event.detail.currentIndex
-      );
-      if (currentPos < this.liveQuestionIds.length - 1) {
-        const item = this.$$(
-          "#structuredQuestionContainer_" + this.liveQuestionIds[currentPos + 1]
-        ) as HTMLInputElement;
-        item.scrollIntoView({
-          block: "center",
-          inline: "center",
-          behavior: "smooth",
-        });
-        item.focus();
-      }
-    } else {
-      console.warn("_goToNextIndex not working on Safari");
-    }
+    const editors = this.editors;
+    const index = this.liveQuestionIds.find(i => i > event.detail.currentIndex && !editors[i]?.hidden);
+    if (index == null) return;
+    const next = editors[index];
+    next?.scrollIntoView({ block: "center", inline: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    next?.focus();
+  }
+
+  private get visibleFields() {
+    const editors = this.editors;
+    return this.liveQuestionIds.map(i => editors[i]).filter(editor => editor && !editor.hidden);
   }
 
   _serializeAnswers() {
-    const answers: Array<YpStructuredAnswer> = [];
-    this.liveQuestionIds.forEach((liveIndex) => {
-      const questionElement = this.$$(
-        "#structuredQuestionContainer_" + liveIndex
-      ) as YpStructuredQuestionEdit;
-      if (questionElement) {
-        const answer = questionElement.getAnswer();
-        if (answer) answers.push(answer);
-      }
+    this.structuredAnswers = this.visibleFields.flatMap(editor => {
+      if (YpSurveyHelpers.hasPasswordField(editor.question)) return [];
+      const answer = editor.getDraftAnswer();
+      if (!answer) return [];
+      return this.uniqueIdsToElementIndexes[answer.uniqueId] === null
+        ? { ...answer, questionIndex: editor.index } : answer;
     });
-    this.structuredAnswers = answers;
+  }
+
+  private get current() {
+    return this.surveyGroup && this.surveyGroup.id === this.surveyGroupId && this.sameOwner;
   }
 
   async _submit() {
-    if (this.surveyGroupId) {
-      this._serializeAnswers();
-      const response = (await window.serverApi.postSurvey(
-        this.surveyGroup!.id,
-        {
-          structuredAnswers: this.structuredAnswers,
-        }
-      )) as YpSurveyPostResponse;
+    const group = this.surveyGroup;
+    if (!this.isConnected || !group || !this.current || this.sending || this.surveyCompleted) return;
+    this.updateBranches();
+    const fields = this.visibleFields;
+    const invalid = fields.find(editor => !editor.checkValidity());
+    fields.forEach(editor => editor.classList.toggle("error", editor === invalid));
+    if (invalid) {
+      this.surveySubmitError = "form.invalid";
+      invalid.focus();
+      return;
+    }
 
-      if (response) {
-        if (response.error) {
-          this.surveySubmitError = response.error;
-        } else {
-          this.surveyCompleted = true;
-        }
-      }
-    } else {
-      console.error("No survey id to post to");
+    const draft = this._saveState();
+    if (!navigator.onLine) {
+      this.surveySubmitError = "youAreOfflineCantSend";
+      return;
+    }
+    this.sending = true;
+    this.surveySubmitError = undefined;
+    try {
+      const confirmed = await window.serverApi.postSurvey(group.id, {
+        // Only the API uses comma-delimited checkboxes. Keep the saved draft
+        // lossless if submission fails or the response is lost.
+        structuredAnswers: fields.flatMap(editor => editor.getAnswer(true) ?? []),
+      }, this.owner ?? "anonymous");
+      if (!confirmed) throw new Error("Unconfirmed survey");
+      if (draft) this._clearState(draft);
+      if (group === this.surveyGroup && this.current) this.surveyCompleted = true;
+    } catch {
+      if (group === this.surveyGroup && this.current) this.surveySubmitError = "submissionFailed";
+    } finally {
+      if (group === this.surveyGroup) this.sending = false;
     }
   }
 
-  _saveState(event: CustomEvent) {
-    const detail = event.detail;
-    if (detail && detail.value && (detail.value !== "" || detail.value > 1)) {
-      this.submitHidden = false;
-      this._serializeAnswers();
-      localStorage.setItem(
-        "yp-survey-response-for-" + this.surveyGroup!.id,
-        JSON.stringify(this.structuredAnswers)
-      );
+  private dirty = false;
+
+  private onAnswerChange(event: Event) {
+    if (!this.current || this.sending || this.surveyCompleted) return;
+    this.dirty = true;
+    this.submitHidden = false;
+    const editor = event.composedPath()[0] as YpStructuredQuestionEdit;
+    if (editor.questionType === "radios") this.updateBranches();
+    if (this.surveySubmitError === "form.invalid") {
+      this.surveySubmitError = undefined;
+      editor.classList.remove("error");
     }
   }
 
-  _clearState() {
-    localStorage.setItem("yp-survey-response-for-" + this.surveyGroup!.id, "");
+  private get draftKey() {
+    return `yp-survey-v2-${this.owner ?? "anonymous"}-${this.surveyGroup!.id}`;
+  }
+
+  private get draftStorage() {
+    return this.owner == null || this.anonymousOwner ? sessionStorage : localStorage;
+  }
+
+  _saveState() {
+    if (this.current) return this.persistDraft();
+    return undefined;
+  }
+
+  private persistDraft() {
+    if (!this.surveyGroup || this.sending || this.surveyCompleted) return;
+    this._serializeAnswers();
+    this.dirty = false;
+    try {
+      const storage = this.draftStorage;
+      const key = this.draftKey;
+      const value = JSON.stringify(this.structuredAnswers);
+      storage.setItem(key, value);
+      return { storage, key, value };
+    } catch {
+      // Storage can be denied. The live form still works.
+      return;
+    }
+  }
+
+  _clearState({ storage, key, value }: { storage: Storage; key: string; value: string }) {
+    try {
+      if (storage.getItem(key) === value) storage.removeItem(key);
+    } catch {
+      // A storage failure must not turn a confirmed post into a retry.
+    }
   }
 
   _checkAndLoadState() {
-    const answers = localStorage.getItem(
-      "yp-survey-response-for-" + this.surveyGroup!.id
-    );
-    if (answers) {
-      this.structuredAnswers = JSON.parse(answers);
-      this.initiallyLoadedAnswers = JSON.parse(answers);
-    }
-  }
-
-  _isIpad() {
-    return /iPad/.test(navigator.userAgent) && !window.MSStream;
-  }
-
-  _surveyGroupIdChanged() {
-    if (this.surveyGroupId) {
-      this.surveyGroup = undefined;
-      this._getSurveyGroup();
+    try {
+      const storage = this.draftStorage;
+      const key = this.draftKey;
+      const raw = storage.getItem(key);
+      const answers: unknown = JSON.parse(raw ?? "null");
+      if (!Array.isArray(answers)) return;
+      const safe = answers.filter(answer => {
+        if (typeof answer?.uniqueId !== "string") return false;
+        // Old drafts only have an ID. Discard ambiguous entries instead of
+        // guessing which question (possibly a password) produced the value.
+        const index = answer.questionIndex ?? this.uniqueIdsToElementIndexes[answer.uniqueId];
+        if (!Number.isSafeInteger(index)) return false;
+        const question = this.structuredQuestions?.[index];
+        if (!question || question.uniqueId !== answer.uniqueId || !YpSurveyHelpers.isAnswerQuestion(question) ||
+            YpSurveyHelpers.hasPasswordField(question)) return false;
+        if (!Array.isArray(answer.value)) return ["string", "number", "boolean"].includes(typeof answer.value);
+        return YpSurveyHelpers.questionType(question) === "checkboxes" &&
+          answer.value.every((choice: unknown) => typeof choice === "string");
+      });
+      this.initiallyLoadedAnswers = this.structuredAnswers = safe;
+      // Clean older copies without replacing edits made in another tab.
+      if (safe.length !== answers.length && storage.getItem(key) === raw) {
+        storage.setItem(key, JSON.stringify(safe));
+      }
+    } catch {
+      // Invalid or unavailable browser storage should not prevent a fresh survey.
     }
   }
 
   async _getSurveyGroup() {
-    const surveyGroup = (await window.serverApi.getSurveyGroup(
-      this.surveyGroupId!
-    )) as YpGroupData | void;
-    if (surveyGroup) {
-      this.surveyGroup = surveyGroup;
-      this.structuredQuestions =
-        this.surveyGroup.configuration.structuredQuestionsJson;
-      this.surveyGroup.configuration =
-        window.appGlobals.overrideGroupConfigIfNeeded(
-          this.surveyGroup.id,
-          this.surveyGroup.configuration
-        );
+    const id = this.surveyGroupId;
+    // The route or user may already have changed. The mounted fields,
+    // surveyGroup and owner still belong to the outgoing draft.
+    if (this.dirty) this.persistDraft();
+    this.request?.abort();
+    this.surveyGroup = this.structuredQuestions = this.structuredAnswers = this.initiallyLoadedAnswers = undefined;
+    this.surveySubmitError = undefined;
+    this.loadFailed = this.surveyCompleted = this.sending = this.dirty = false;
+    if (!id || !this.isConnected) return;
 
-      this.refresh();
-      setTimeout(() => {
-        this.liveQuestionIds = [];
-        this.liveUniqueIds = [];
-        this.liveUniqueIdsAll = [];
-        this.uniqueIdsToElementIndexes = {};
-        if (this.structuredQuestions) {
-          this.structuredQuestions.forEach((question, index) => {
-            if (
-              question.type &&
-              question.uniqueId &&
-              (question.type.toLowerCase() === "textfield" ||
-                question.type.toLowerCase() === "textfieldlong" ||
-                question.type.toLowerCase() === "textarea" ||
-                question.type.toLowerCase() === "textarealong" ||
-                question.type.toLowerCase() === "numberfield" ||
-                question.type.toLowerCase() === "checkboxes" ||
-                question.type.toLowerCase() === "radios" ||
-                question.type.toLowerCase() === "dropdown")
-            ) {
-              this.liveQuestionIds.push(index);
-              this.uniqueIdsToElementIndexes[question.uniqueId!] = index;
-              this.liveUniqueIds.push(question.uniqueId!);
-              this.liveUniqueIdsAll.push({
-                uniqueId: question.uniqueId!,
-                atIndex: index,
-              });
-            }
-          });
-        }
-        this._checkAndLoadState();
+    const { signal } = this.request = new AbortController();
+    try {
+      const app = window.appUser;
+      // Leaving an anonymous group can deactivate a guest locally while
+      // the server still has that guest's numbered session.
+      if (!this.surveyUser) {
+        await app.verifySurveySession(signal);
+        // Setting the signed-in user may have started a replacement load.
+        if (signal.aborted || this.surveyGroupId !== id) return;
+      }
+      // Keep the storage choice with the draft, even if the profile changes in place.
+      const user = this.surveyUser;
+      this.owner = user?.id;
+      this.anonymousOwner = !!user?.profile_data?.isAnonymousUser;
+      const result = await window.serverApi.getSurveyGroup(id, signal);
+      if (signal.aborted || this.surveyGroupId !== id || !this.sameOwner) return;
+      const group: YpGroupData = result?.surveyGroup ?? result;
+      const questions = group?.configuration?.structuredQuestionsJson;
+      if (group?.id !== id || !Array.isArray(questions) || !questions.length) {
+        this.loadFailed = true;
+        return;
+      }
+      this.surveyGroup = { ...group, configuration:
+        window.appGlobals.overrideGroupConfigIfNeeded(id, group.configuration) };
+      this.structuredQuestions = questions;
+      this.liveQuestionIds = [];
+      this.liveUniqueIds = [];
+      this.liveUniqueIdsAll = [];
+      this.uniqueIdsToElementIndexes = Object.create(null);
+      questions.forEach((question, index) => {
+        const { uniqueId } = question;
+        if (!uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return;
+        this.liveQuestionIds.push(index);
+        this.uniqueIdsToElementIndexes[uniqueId] = uniqueId in this.uniqueIdsToElementIndexes ? null : index;
+        this.liveUniqueIds.push(uniqueId);
+        this.liveUniqueIdsAll.push({ uniqueId, atIndex: index });
       });
+      this._checkAndLoadState();
+      this.refresh();
+      await this.updateComplete;
+      if (!signal.aborted) this.updateBranches();
+    } catch {
+      if (!signal.aborted && this.surveyGroupId === id) this.loadFailed = true;
     }
   }
 
@@ -417,39 +399,23 @@ export class YpSurveyGroup extends YpBaseElement {
         this.surveyGroup.Community?.google_analytics_code
       );
 
-      if (
-        this.surveyGroup.configuration.theme != null ||
-        (this.surveyGroup.configuration &&
-          this.surveyGroup.configuration.themeOverrideColorPrimary != null)
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.theme_id,
-          this.surveyGroup.configuration
-        );
-      } else if (
-        this.surveyGroup.Community &&
-        (this.surveyGroup.Community.configuration.theme != null ||
-          (this.surveyGroup.Community.configuration &&
-            this.surveyGroup.Community.configuration.themeOverrideColorPrimary))
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.Community.theme_id,
-          this.surveyGroup.Community.configuration
-        );
-      } else if (
-        this.surveyGroup.Community &&
-        this.surveyGroup.Community.Domain &&
-        this.surveyGroup.Community.Domain.configuration.theme != null
-      ) {
-        window.appGlobals.theme.setTheme(
-          this.surveyGroup.Community.Domain.theme_id,
-          this.surveyGroup.Community.Domain.configuration
-        );
+      const { configuration, theme_id, Community: community } = this.surveyGroup;
+      const domain = community?.Domain;
+      const theme = window.appGlobals.theme;
+      if (configuration.theme != null || configuration.themeOverrideColorPrimary != null) {
+        theme.setTheme(theme_id, configuration);
+      } else if (community?.configuration?.theme != null || community?.configuration?.themeOverrideColorPrimary) {
+        theme.setTheme(community.theme_id, community.configuration);
+      } else if (domain?.configuration?.theme != null) {
+        theme.setTheme(domain.theme_id, domain.configuration);
       } else {
-        window.appGlobals.theme.setTheme(1);
+        // The survey endpoint supplies only the domain's ID, theme ID and name.
+        theme.setTheme(1, {});
       }
 
       window.appGlobals.setAnonymousGroupStatus(this.surveyGroup);
+      // Restoring a guest can synchronously start a new survey request.
+      if (!this.current) return;
       window.appGlobals.setRegistrationQuestionGroup(this.surveyGroup);
 
       if (

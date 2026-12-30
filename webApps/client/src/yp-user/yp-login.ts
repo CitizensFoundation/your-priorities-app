@@ -1,5 +1,7 @@
+import "../common/languages/yp-language-selector.js";
+import "../common/yp-image.js";
+import "../yp-magic-text/yp-magic-text.js";
 import { html, css, nothing } from "lit";
-import { ifDefined } from "lit/directives/if-defined.js";
 import { customElement, property } from "lit/decorators.js";
 
 import "./yp-registration-questions.js";
@@ -137,6 +139,7 @@ export class YpLogin extends YpBaseElement {
   registrationPasswordErrorMessage: string | undefined;
 
   onLoginFunction: Function | undefined;
+  private cancelLoginRequest?: () => void;
 
   isSending = false;
 
@@ -145,6 +148,8 @@ export class YpLogin extends YpBaseElement {
   private _boundLoggedInViaPolling = () => this.close();
 
   _logingDialogClose() {
+    // A provider can finish verification before the scheduled reload.
+    this.cancelLoginRequest?.();
     if (this.reloadPageOnDialogClose) {
       setTimeout(() => {
         window.location.reload();
@@ -803,7 +808,7 @@ export class YpLogin extends YpBaseElement {
         autocomplete="username"
         @input="${this._onLoginEmailInput}"
         ?error="${!!this.emailErrorMessage}"
-        .errorText="${ifDefined(this.emailErrorMessage)}"
+        .errorText=${this.emailErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="password"
@@ -816,7 +821,7 @@ export class YpLogin extends YpBaseElement {
         @keyup="${this.onEnterLogin}"
         @input="${this._onLoginPasswordInput}"
         ?error="${!!this.passwordErrorMessage}"
-        .errorText="${ifDefined(this.passwordErrorMessage)}"
+        .errorText=${this.passwordErrorMessage ?? ""}
       ></md-outlined-text-field>
       <div style="width: 100%">${this.renderForgotPasswordButton()}</div> `;
   }
@@ -976,7 +981,7 @@ export class YpLogin extends YpBaseElement {
         charCounter
         @input="${this._onRegistrationNameInput}"
         ?error="${!!this.registrationNameErrorMessage}"
-        .errorText="${ifDefined(this.registrationNameErrorMessage)}"
+        .errorText=${this.registrationNameErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="regEmail"
@@ -989,7 +994,7 @@ export class YpLogin extends YpBaseElement {
         autocomplete="username"
         @input="${this._onRegistrationEmailInput}"
         ?error="${!!this.registrationEmailErrorMessage}"
-        .errorText="${ifDefined(this.registrationEmailErrorMessage)}"
+        .errorText=${this.registrationEmailErrorMessage ?? ""}
       ></md-outlined-text-field>
       <md-outlined-text-field
         id="regPassword"
@@ -1001,7 +1006,7 @@ export class YpLogin extends YpBaseElement {
         @keyup="${this.onEnterRegistration}"
         @input="${this._onRegistrationPasswordInput}"
         ?error="${!!this.registrationPasswordErrorMessage}"
-        .errorText="${ifDefined(this.registrationPasswordErrorMessage)}"
+        .errorText=${this.registrationPasswordErrorMessage ?? ""}
       ></md-outlined-text-field>
       ${this.registrationQuestionsGroup
         ? html`
@@ -1078,11 +1083,9 @@ export class YpLogin extends YpBaseElement {
         >
         <md-filled-button
           ?hidden="${this.forceSecureSamlLogin}"
-          raised
           class="boldButton"
-          .label="${this.submitText}"
           @click="${() => this._validateAndSend(false)}"
-        ></md-filled-button>
+        >${this.submitText}</md-filled-button>
       </div>
     `;
   }
@@ -1098,7 +1101,7 @@ export class YpLogin extends YpBaseElement {
         @cancel="${this.scrimDisableAction}"
         ?is-safari="${this.isSafari}"
       >
-        <div slot="headline">[[t('oneTimeLoginWithName')]]</div>
+        <div slot="headline">${this.t("oneTimeLoginWithName")}</div>
         <div slot="content">
           <md-filled-text-field
             id="oneTimeLoginWithNameId"
@@ -1393,20 +1396,17 @@ export class YpLogin extends YpBaseElement {
 
       this._startSpinner();
 
-      const user = (await window.serverApi.registerAnonymously({
+      const user = await this.requestLogin(window.serverApi.registerAnonymously({
         groupId: window.appGlobals.currentAnonymousGroup.id,
         trackingParameters: window.appGlobals.originalQueryParameters,
         oneTimeLoginName: this.hasOneTimeLoginWithName
           ? this.oneTimeLoginName
           : null,
         registration_answers: registrationAnswers,
-      })) as YpUserData;
-
-      this._cancel();
-
-      this.isSending = false;
+      }));
 
       if (user) {
+        this._cancel();
         window.appGlobals.analytics.sendLoginAndSignup(
           user.id,
           "Signup Success",
@@ -1417,10 +1417,8 @@ export class YpLogin extends YpBaseElement {
           (this.$$("#dialogOneTimeWithName") as Dialog).close();
         }
         return true;
-      } else {
-        console.error("No user in anonymousLogin");
-        return false;
       }
+      return false;
     } else {
       console.error("No anon group in config");
       return false;
@@ -1439,10 +1437,7 @@ export class YpLogin extends YpBaseElement {
 
   _openSamlLogin() {
     if (this.forceSecureSamlLogin && window.appUser && window.appUser.user) {
-      window.appUser.logout();
-      setTimeout(() => {
-        window.appUser.logout();
-      });
+      void window.appUser.logout();
     }
 
     const domainName = window.location.hostname.split(".").slice(-2).join(".");
@@ -1663,6 +1658,7 @@ export class YpLogin extends YpBaseElement {
   //TODO: Test and make sure this works as expected
   _networkError(event: CustomEvent) {
     const response = event.detail.response;
+    if (!response?.url) return;
 
     if (response.url.indexOf("/api/users/register") > -1) {
       this.isSending = false;
@@ -1747,8 +1743,9 @@ export class YpLogin extends YpBaseElement {
     }
   }
 
-  setup(onLoginFunction: Function, domain: YpDomainData) {
+  setup(onLoginFunction: Function, domain: YpDomainData, onCancel?: () => void) {
     this.onLoginFunction = onLoginFunction;
+    this.cancelLoginRequest = onCancel;
     if (domain) {
       this.domain = domain;
     }
@@ -1829,39 +1826,36 @@ export class YpLogin extends YpBaseElement {
       return (this.$$("#fullname") as HTMLInputElement).value.trim();
   }
 
-  async _registerUser() {
-    const user = (await window.serverApi.registerUser(
-      this.credentials!
-    )) as YpUserData;
-    this.isSending = false;
-    if (user) {
-      window.appGlobals.analytics.sendLoginAndSignup(
-        user.id,
-        "Signup Success",
-        "Email"
-      );
-      this._loginCompleted(user);
-      console.debug(
-        "Got register response for: " + user ? user.email : "unknown"
-      );
-      (this.$$("#createUserDialog") as Dialog).close();
-    } else {
-      this.fire("yp-error", this.t("user.alreadyRegisterred"));
-      console.error("No user in registerUser");
+  private async requestLogin(request: Promise<YpUserData | null>, errorKey?: string) {
+    try {
+      const user = await request;
+      if (user?.id) return user;
+      if (errorKey) this.fire("yp-error", this.t(errorKey));
+      else this.reportWriteFailure();
+    } catch {
+      this.reportWriteFailure();
+    } finally {
+      this.isSending = false;
+      this.userSpinner = false;
     }
+    return undefined;
+  }
+
+  async _registerUser() {
+    const user = await this.requestLogin(
+      window.serverApi.registerUser(this.credentials!), "user.alreadyRegisterred"
+    );
+    if (!user) return;
+    window.appGlobals.analytics.sendLoginAndSignup(user.id, "Signup Success", "Email");
+    this._loginCompleted(user);
+    (this.$$("#createUserDialog") as Dialog).close();
   }
 
   async _loginUser() {
-    const user = (await window.serverApi.loginUser(
-      this.credentials!
-    )) as YpUserData;
-    this.isSending = false;
-    if (user) {
-      this._loginCompleted(user);
-    } else {
-      this.fire("yp-error", this.t("user.loginNotAuthorized"));
-      console.error("No user in loginUser");
-    }
+    const user = await this.requestLogin(
+      window.serverApi.loginUser(this.credentials!), "user.loginNotAuthorized"
+    );
+    if (user) this._loginCompleted(user);
   }
 
   _validateAndSend(registerMode: boolean) {

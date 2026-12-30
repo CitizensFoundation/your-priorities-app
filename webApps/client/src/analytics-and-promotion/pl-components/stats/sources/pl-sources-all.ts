@@ -1,3 +1,4 @@
+import "../../pl-more-link.js";
 import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 import numberFormatter from '../../util/number-formatter';
@@ -17,7 +18,7 @@ export class PlausibleSourcesAll extends PlausibleSourcesBase {
 
  override connectedCallback() {
     super.connectedCallback();
-    if (this.timer) this.timer.onTick(this.fetchReferrers.bind(this));
+    this.timer?.onTick(this.fetchReferrers.bind(this), this.connectionSignal);
   }
 
   override fetchReferrers() {

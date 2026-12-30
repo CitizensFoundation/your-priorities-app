@@ -1,6 +1,8 @@
 var express = require("express");
 var router = express.Router();
 var models = require("../models/index.cjs");
+const { countNewPoint } = require("../utils/groupPostCache.cjs");
+const { savePostContribution } = require("../utils/savePostContribution.cjs");
 var auth = require("../authorization.cjs");
 var log = require("../utils/logger.cjs");
 var toJson = require("../utils/to_json.cjs");
@@ -999,9 +1001,9 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
       screen_width: req.body.screen_width,
     },
   });
-  point
-    .save()
-    .then(function () {
+  return savePostContribution(models, res, point, req.body)
+    .then(function (saved) {
+      if (!saved) return;
       log.info("Point Created", {
         pointId: point ? point.id : -1,
         context: "create",
@@ -1084,13 +1086,20 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
                   "up",
                   "counter_points",
                   function () {
-                    post.increment("counter_points");
-                    parallelCallback();
+                    countNewPoint(post, req.redisClient, (err, groupId, step) => {
+                      const context = { err, groupId, postId: post.id, pointId: point.id };
+                      if (step === "count") log.error("Could not update argument count", context);
+                      else log.warn("Could not invalidate group posts", context);
+                    }).then(() => parallelCallback(), parallelCallback);
                   }
                 );
               } else {
-                parallelCallback("Post not found for point");
+                log.error("Post missing while counting saved argument", { postId: point.post_id, pointId: point.id });
+                parallelCallback();
               }
+            }).catch((err) => {
+              log.error("Could not load post for saved argument count", { err, postId: point.post_id, pointId: point.id });
+              parallelCallback();
             });
           },
 
@@ -1218,7 +1227,11 @@ router.post("/:groupId", auth.can("create point"), function (req, res) {
                   }
                 }
                 const newPointRedisKey = `newUserPoint_${req.user.id}`;
-                req.redisClient.setEx(newPointRedisKey, 30, JSON.stringify({}));
+                if (req.redisClient.isReady) {
+                  req.redisClient.setEx(newPointRedisKey, 30, JSON.stringify({})).catch((err) => {
+                    log.warn("Could not mark recent point", { err, pointId: loadedPoint.id });
+                  });
+                }
                 res.send(loadedPoint);
               }
             });

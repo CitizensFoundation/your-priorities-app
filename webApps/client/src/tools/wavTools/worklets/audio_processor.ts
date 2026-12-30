@@ -121,6 +121,7 @@ class AudioProcessor extends AudioWorkletProcessor {
     let receiptData = {};
     switch (event) {
       case 'start':
+        this.retainAudio = e.data.data?.retainAudio !== false;
         this.recording = true;
         break;
       case 'stop':
@@ -197,7 +198,7 @@ class AudioProcessor extends AudioWorkletProcessor {
       // We need to copy the TypedArray, because the \`process\`
       // internals will reuse the same buffer to hold each input
       const chunk = inputs.map((input) => input.slice(sliceIndex));
-      this.chunks.push(chunk);
+      if (this.retainAudio) this.chunks.push(chunk);
       this.sendChunk(chunk);
     }
     return true;

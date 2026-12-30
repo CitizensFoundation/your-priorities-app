@@ -2,19 +2,14 @@ import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 import { PlausibleBaseElement } from '../pl-base-element';
 
-function barWidth(
-  count: number,
-  all: Array<Record<string, number>>,
-  plot: string
-) {
-  let maxVal = all[0][plot];
-
-  for (const val of all) {
-    // @ts-ignore
-    if (val > maxVal) maxVal = val[plot];
+export function barWidth(count: number, all: readonly object[] = [], plot = 'visitors') {
+  let max = 0;
+  for (const row of all) {
+    const value = (row as Record<string, unknown>)[plot];
+    if (typeof value === 'number' && Number.isFinite(value)) max = Math.max(max, value);
   }
-
-  return (count / maxVal) * 100;
+  if (!max || !Number.isFinite(count) || count <= 0) return 0;
+  return Math.min(100, count / max * 100);
 }
 
 @customElement('pl-bar')
@@ -23,7 +18,7 @@ export class PlausibleBar extends PlausibleBaseElement {
   count!: number;
 
   @property({ type: Array })
-  all!: Array<Record<string, number>>;
+  all?: readonly object[];
 
   @property({ type: String })
   maxWidthDeduction!: string;
@@ -60,13 +55,13 @@ export class PlausibleBar extends PlausibleBaseElement {
     return html`
       <div
         class="w-full relative"
-        .not-used-old-style="max-width: calc(100% - ${this.maxWidthDeduction});"
+        style="max-width: calc(100% - ${this.maxWidthDeduction || '0px'});"
       >
         <div
           class="${`absolute top-0 left-0 h-full test rounded ${
             this.bg || ''
           }`}"
-          .style="width: ${width}%;"
+          style="width: ${width}%;"
         ></div>
         <slot></slot>
       </div>

@@ -52,12 +52,12 @@ export function lifecycleScenario(
       };
       await button("Data").click();
       await workflow.locator("input[type=file]").setInputFiles(fixturePath);
-      await expect(
-        workflow.getByRole("link", {
-          name: "skills-first-jobs.json",
-          exact: true,
-        }),
-      ).toBeVisible();
+      const inputLink = workflow.getByRole("link", {
+        name: "Download skills-first-jobs.json",
+        exact: true,
+      });
+      await expect(inputLink).toBeVisible();
+      await expect(inputLink).toHaveText("skills-first-jobs.json");
       const uploaded = (await state()).assets.find(
         (a) => a.source === "upload",
       )!;

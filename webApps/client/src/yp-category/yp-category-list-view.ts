@@ -6,6 +6,8 @@ import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 
 import "../common/yp-image.js";
+import "@material/web/button/text-button.js";
+import { CategoryCounts } from "./CategoryCounts.js";
 import "@material/web/icon/icon.js";
 import "@material/web/iconbutton/icon-button.js";
 import "@material/web/textfield/outlined-text-field.js";
@@ -29,14 +31,7 @@ export class YpCategoryListView extends YpBaseElement {
   @property({ type: Boolean })
   hideFilterAndSearch = false;
 
-  @state()
-  categoriesWithCount: Array<YpCategoryData> = [];
-
-  @state()
-  allPostCount = 0;
-
-  @state()
-  loading = false;
+  private readonly counts = new CategoryCounts(this, () => [this.group, this.statusFilter]);
 
   @state()
   searchingFor: string | undefined;
@@ -220,7 +215,6 @@ export class YpCategoryListView extends YpBaseElement {
                     : html`
                         <md-icon-button
                           slot="trailing-icon"
-                          .label="${this.t("startSearch")}"
                           aria-label="${this.t("startSearch")}"
                           @click="${this._search}"
                           ?hidden="${!this.showSearchIcon}"
@@ -231,8 +225,6 @@ export class YpCategoryListView extends YpBaseElement {
                 <md-outlined-select
                   id="filterMenu"
                   class="filterBox"
-                  icon="reorder"
-                  outlined
                   .value="${this.filter}"
                   label="${this.t("post.filterMenuLabel")}"
                   @change="${this._changeFilter}"
@@ -252,9 +244,13 @@ export class YpCategoryListView extends YpBaseElement {
                 </md-outlined-select>
               </div>
             `}
-        <div class="grid">
-          ${this.categoriesWithCount.length > 0
-            ? this.categoriesWithCount.map((category) =>
+        ${this.counts.failed ? html`<div role="alert">
+          ${this.t("loadCategoriesFailed")}
+          <md-text-button @click=${this.counts.retry}>${this.t("retryAction")}</md-text-button>
+        </div>` : nothing}
+        <div class="grid" aria-busy=${this.counts.loading}>
+          ${this.counts.categories.length > 0
+            ? this.counts.categories.map((category) =>
                 this._renderCategory(category)
               )
             : nothing}
@@ -369,17 +365,6 @@ export class YpCategoryListView extends YpBaseElement {
     return YpMediaHelpers.getImageFormatUrl(category.CategoryIconImages, 0);
   }
 
-  _getCategoryCount(id: number, categoryCounts: Array<YpCategoriesCount>) {
-    const foundCategory = categoryCounts.find((categoryCount) => {
-      return categoryCount.category_id == id;
-    });
-    if (foundCategory) {
-      return foundCategory.count;
-    } else {
-      return 0;
-    }
-  }
-
   _setDefaultFilter() {
     const allowedForceByValues = [
       "oldest",
@@ -413,39 +398,6 @@ export class YpCategoryListView extends YpBaseElement {
     }
   }
 
-  async _setupCategories() {
-    if (!this.group) {
-      this.categoriesWithCount = [];
-      return;
-    }
-
-    this.loading = true;
-    let categoriesCount: Array<YpCategoriesCount> = [];
-    let allPostCount = 0;
-
-    const categoryCountsInfo = (await window.serverApi.getCategoriesCount(
-      this.group.id,
-      this.statusFilter
-    )) as YpCategoriesCountInfo | void;
-
-    if (categoryCountsInfo) {
-      categoriesCount = categoryCountsInfo.categoriesCount || [];
-      allPostCount = categoryCountsInfo.allPostCount || 0;
-    }
-
-    this.allPostCount = allPostCount;
-
-    const categories = this.group.Categories || [];
-    this.categoriesWithCount = categories.map((category) => {
-      return {
-        ...category,
-        count: this._getCategoryCount(category.id, categoriesCount),
-      };
-    });
-
-    this.loading = false;
-  }
-
   override updated(
     changedProperties: Map<string | number | symbol, unknown>
   ) {
@@ -453,7 +405,6 @@ export class YpCategoryListView extends YpBaseElement {
 
     if (changedProperties.has("group") || changedProperties.has("statusFilter")) {
       this._setDefaultFilter();
-      this._setupCategories();
     }
   }
 }

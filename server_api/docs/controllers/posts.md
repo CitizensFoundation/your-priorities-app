@@ -315,6 +315,7 @@ Get points (up and down) for a post, with optional Redis caching.
 | id        | string | path  | ID of the post             | Yes      |
 | offsetUp  | number | query | Offset for up points       | No       |
 | offsetDown| number | query | Offset for down points     | No       |
+| countOnly | boolean | query | Return the live count only | No       |
 
 ### Response
 
@@ -322,11 +323,18 @@ Get points (up and down) for a post, with optional Redis caching.
 
 ```json
 {
-  "points": [ /* array of points */ ],
-  "count": 42
+  "points": [],
+  "count": 0
 }
 ```
-Returns points and their count.
+
+The default response includes the ranked page and the total across both sides. Both modes require permission to view the post.
+
+With `?countOnly=true`, the server bypasses the ranked page cache, ignores offsets and counts all published supporting and opposing arguments. The response contains only the count.
+
+```json
+{ "count": 42 }
+```
 
 #### Error (500)
 

@@ -10,7 +10,21 @@ const rootDir = fileURLToPath(new URL("../../", import.meta.url));
 const mode = process.env.MODE || "dev";
 if (!["dev", "prod"].includes(mode)) throw new Error(`Unknown MODE: ${mode}`);
 const output = path.join(rootDir, "test-results/browser", mode);
-const browser = chromeLauncher({ launchOptions: { executablePath: process.env.CHROME_PATH } });
+const browser = chromeLauncher({
+  launchOptions: { executablePath: process.env.CHROME_PATH },
+  async createPage({ context }) {
+    const page = await context.newPage();
+    await page.setRequestInterception(true);
+    page.on("request", request => {
+      const url = new URL(request.url());
+      const local = ["127.0.0.2", "localhost", "127.0.0.1"].includes(url.hostname) ||
+        ["blob:", "data:", "about:"].includes(url.protocol);
+      if (local) void request.continue();
+      else void request.abort("blockedbyclient");
+    });
+    return page;
+  },
+});
 const captures = new Set<string>();
 const analysisRequests: string[] = [];
 
@@ -68,7 +82,8 @@ const screenshots: TestRunnerPlugin<{ name?: string }> = {
 export default {
   rootDir,
   hostname: "127.0.0.2",
-  files: ["test/browser/features.test.ts"],
+  files: ["test/browser/*.test.ts", "src/**/*.test.ts"],
+  // Mouse input, viewport screenshots and locale preferences need the active tab.
   concurrency: 1,
   browsers: [browser],
   nodeResolve: { browser: true, exportConditions: mode === "dev" ? ["development"] : [] },
@@ -99,6 +114,7 @@ export default {
   }],
   testRunnerHtml: (testRunnerImport) => `<!doctype html><html lang="en"><head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/node_modules/@material-symbols/font-400/outlined.css">
     <style>
       @font-face{font-family:Roboto;src:url('/styles/fonts/Roboto-Regular.ttf') format('truetype')}
       body{margin:0;font:16px Roboto,Arial,sans-serif;background:#f6f7fa;color:#172238;
@@ -113,5 +129,12 @@ export default {
       yp-language-selector,aoi-streaming-analysis{display:block}
       [slot=navigation]{font-size:20px;white-space:nowrap;margin-inline-end:24px}
       @media(max-width:600px){main{margin:104px 12px 12px;padding:20px}h1{font-size:24px}}
-    </style></head><body><script type="module" src="${testRunnerImport}"></script></body></html>`,
+    </style>
+    <script>
+      // Mocha otherwise logs rejected promises outside a test without failing it.
+      window.addEventListener("unhandledrejection", event => {
+        throw event.reason instanceof Error ? event.reason : new Error(String(event.reason));
+      });
+    </script>
+    </head><body><script type="module" src="${testRunnerImport}"></script></body></html>`,
 } satisfies Partial<TestRunnerConfig>;

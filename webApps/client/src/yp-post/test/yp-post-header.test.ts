@@ -24,8 +24,7 @@ describe('YpPostHeader', () => {
   });
 
   it('passes the a11y audit', async () => {
-    debugger;
-    await new Promise(resolve => setTimeout(resolve, 10000));
+    expect(element.shadowRoot!.querySelector('h1 yp-magic-text')).to.be.instanceOf(customElements.get('yp-magic-text')!);
     await expect(element).shadowDom.to.be.accessible();
   });
 

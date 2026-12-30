@@ -221,7 +221,6 @@ export class AcNotificationListPoint extends YpBaseElement {
         href="${this.pointUrl}"
         class="notificationRow pointerCursor"
         @click="${this.goToPost}"
-        aria-label="${this.postNameTruncated}"
         ?hidden="${!this.post}">
           <div class="iconRail">
             ${this.user

@@ -133,7 +133,7 @@ export async function runManualScenario(
     await page.locator("input[type=file]").setInputFiles(fixturePath);
     await expect(
       page.getByRole("link", {
-        name: "skills-first-jobs.json",
+        name: "Download skills-first-jobs.json",
         exact: true,
       }),
     ).toBeVisible({ timeout: 30_000 });
@@ -252,7 +252,7 @@ export async function runManualScenario(
         (asset) => asset.name === name && asset.source === "artifact",
       );
       assert.ok(asset, `Missing ${extension} export`);
-      const link = page.getByRole("link", { name, exact: true });
+      const link = page.getByRole("link", { name: `Download ${name}`, exact: true });
       await expect(link).toBeVisible({ timeout: 30_000 });
       const pending = page.waitForEvent("download");
       await link.click();

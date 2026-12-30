@@ -106,7 +106,11 @@ export class YpApiActionDialog extends YpBaseElement {
         this.action,
         this.method,
         { deleteConfirmed: true }
-      );
+      ).catch(() => null);
+      if (!response || response.error || response.isError) {
+        this.reportWriteFailure();
+        return;
+      }
       this.fire("api-action-finished");
       if (this.onFinishedFunction) {
         this.onFinishedFunction(response);

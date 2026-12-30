@@ -1,3 +1,5 @@
+import "../../yp-magic-text/yp-magic-text.js";
+import "@material/web/iconbutton/icon-button.js";
 import { css, html, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";

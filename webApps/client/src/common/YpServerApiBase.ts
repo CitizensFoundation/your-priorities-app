@@ -42,33 +42,33 @@ export class YpServerApiBase extends YpCodeBase {
         "Content-Type": "application/json",
       };
     }
-    if (
-      !navigator.onLine &&
-      options.method === "POST" &&
-      window.fetch !== undefined
-    ) {
-      window.appGlobals.offline.sendWhenOnlineNext({
-        body: options.body,
-        method: options.method,
-        params: {},
-        url: url,
-      });
-      throw new Error("offlineSendLater");
-    } else if (
-      !navigator.onLine &&
-      ["POST", "PUT", "DELETE"].indexOf(options.method!) > -1
-    ) {
-      this.showToast(this.t("youAreOfflineCantSend"));
-      throw new Error("offlineSendLater");
-    } else {
-      const response = await fetch(url, options);
-      return await this.handleResponse(
-        response,
-        showUserError,
-        errorId,
-        throwError
-      );
+    // A generic write could contain credentials or have non-repeatable effects.
+    // Only the originating editor knows if a draft can be offered for review.
+    const isWrite = ["POST", "PATCH", "PUT", "DELETE"].includes(options.method?.toUpperCase() ?? "");
+    if (isWrite && !navigator.onLine) {
+      if (showUserError) this.showToast(this.t("youAreOfflineCantSend"));
+      throw new Error("offline");
     }
+    let response: Response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      if (options.signal?.aborted || throwError) throw error;
+      this.fireGlobal("yp-network-error", { showUserError, errorId });
+      // A caller may treat a resolved write as permission to discard its draft.
+      if (isWrite) throw error;
+      return null;
+    }
+    options.signal?.throwIfAborted();
+    // Group settings or the remaining allowance can change after preflight.
+    if (response.status === 409 && url.startsWith(this.baseUrlPath + "/pending/")) {
+      const conflict = await response.clone().json().catch(() => null);
+      if (conflict?.code === "GROUP_VOTE_LIMIT" || conflict?.code === "GROUP_POSTS_CLOSED" ||
+          conflict?.code === "GROUP_DEBATE_CLOSED" || conflict?.code === "GROUP_VOTING_CLOSED") {
+        return { isError: true, code: conflict.code };
+      }
+    }
+    return this.handleResponse(response, showUserError, errorId, throwError);
   }
 
   accessError() {
@@ -118,7 +118,7 @@ export class YpServerApiBase extends YpCodeBase {
     } else {
       if (response.status == 401) {
         this.accessError();
-      } else if (response.status == 429) {
+      } else if (response.status == 429 && errorId !== "formError" && !throwError) {
         let responseJson = null;
         try {
           responseJson = await response.json();

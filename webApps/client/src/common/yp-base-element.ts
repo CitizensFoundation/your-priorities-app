@@ -3,6 +3,7 @@ import { property } from "lit/decorators.js";
 import { Layouts } from "../flexbox-literals/classes.js";
 import { styles as typescaleStyles } from "@material/web/typography/md-typescale-styles.js";
 
+import "@material/web/icon/icon.js";
 import "@material/web/iconbutton/outlined-icon-button.js";
 
 export class YpBaseElement extends LitElement {
@@ -45,6 +46,23 @@ export class YpBaseElement extends LitElement {
       css`
         [hidden] {
           display: none !important;
+        }
+
+        .viewLoadStatus {
+          display: grid;
+          gap: 0.75rem;
+          width: min(32rem, calc(100% - 2rem));
+          box-sizing: border-box;
+          margin: 2rem auto;
+          padding: 1rem;
+          border-radius: 1rem;
+          background: var(--md-sys-color-surface-container);
+          color: var(--md-sys-color-on-surface);
+          overflow-wrap: anywhere;
+        }
+
+        .viewLoadStatus .retryFeature {
+          justify-self: start;
         }
 
         /* Tiny viewport support for md-dialog (e.g. 500% zoom in landscape) */
@@ -117,16 +135,27 @@ export class YpBaseElement extends LitElement {
     return /Macintosh|iPhone|iPad/.test(navigator.userAgent);
   }
 
+  private connectionController = new AbortController();
+
+  // A cached Lit view can disconnect and reconnect many times. All listeners
+  // installed during one connection share a single lifetime.
+  protected get connectionSignal() {
+    return this.connectionController.signal;
+  }
+
   installMediaQueryWatcher = (
     mediaQuery: string,
     layoutChangedCallback: (mediaQueryMatches: boolean) => void
   ) => {
-    let mql = window.matchMedia(mediaQuery);
-    mql.addListener((e) => layoutChangedCallback(e.matches));
+    const mql = window.matchMedia(mediaQuery);
+    mql.addEventListener("change", event => layoutChangedCallback(event.matches), {
+      signal: this.connectionSignal,
+    });
     layoutChangedCallback(mql.matches);
   };
 
   override connectedCallback() {
+    if (this.connectionSignal.aborted) this.connectionController = new AbortController();
     super.connectedCallback();
 
     this.hasLlm = window.appGlobals.hasLlm;
@@ -138,7 +167,8 @@ export class YpBaseElement extends LitElement {
       this._languageEvent.bind(this)
     );
 
-    //TODO: Do the large font thing with css custom properties
+    // Virtualized rows can be mounted after the theme event was dispatched.
+    if (window.appGlobals.theme.largeFont != null) this.largeFont = window.appGlobals.theme.largeFont;
     this.addGlobalListener("yp-large-font", this._largeFont.bind(this));
 
     this.addGlobalListener("yp-theme-color", this._changeThemeColor.bind(this));
@@ -182,35 +212,14 @@ export class YpBaseElement extends LitElement {
     this.addGlobalListener("yp-boot-from-server", this.hasBooted.bind(this));
   }
 
-  //TODO: See if we can do this without this arbitrary delay
   async setupThemeSettings() {
-    await new Promise((resolve) => setTimeout(resolve, 50));
     this.themeDarkMode = window.appGlobals.theme.themeDarkMode;
     this.themeHighContrast = window.appGlobals.theme.themeHighContrast;
   }
 
   override disconnectedCallback() {
+    this.connectionController.abort();
     super.disconnectedCallback();
-    this.removeGlobalListener(
-      "yp-language-loaded",
-      this._languageEvent.bind(this)
-    );
-
-    this.removeGlobalListener("yp-large-font", this._largeFont.bind(this));
-
-    this.removeGlobalListener(
-      "yp-theme-color",
-      this._changeThemeColor.bind(this)
-    );
-
-    this.removeGlobalListener(
-      "yp-theme-dark-mode",
-      this._changeThemeDarkMode.bind(this)
-    );
-
-    this.removeGlobalListener("yp-boot-from-server", this.hasBooted.bind(this));
-
-    this.removeGlobalListener("yp-theme-applied", this.setStaticThemeFromConfig.bind(this));
   }
 
   _changeThemeColor(event: CustomEvent) {
@@ -252,12 +261,7 @@ export class YpBaseElement extends LitElement {
   }
 
   _setupRtl() {
-    const twoFirstCharsOfLanguage = this.language.substring(0, 2).toLowerCase();
-    if (YpBaseElement.rtlLanguages.indexOf(twoFirstCharsOfLanguage) > -1) {
-      this.rtl = true;
-    } else {
-      this.rtl = false;
-    }
+    this.rtl = YpBaseElement.rtlLanguages.includes(this.language.toLowerCase().split(/[-_]/)[0]);
   }
 
   scrimDisableAction(event: CustomEvent) {
@@ -272,11 +276,9 @@ export class YpBaseElement extends LitElement {
   _languageEvent(event: CustomEvent) {
     this.language = event.detail.language;
     window.appGlobals.locale = event.detail.language;
-    if (this.rtl !== undefined) {
-      this._setupRtl();
-    }
+    this._setupRtl();
     this.languageLoaded = true;
-    //this.requestUpdate();
+    this.requestUpdate();
   }
 
   fire(
@@ -299,12 +301,18 @@ export class YpBaseElement extends LitElement {
     this.fire(eventName, data, document);
   }
 
+  protected reportWriteFailure() {
+    this.fireGlobal("yp-open-toast", {
+      text: this.t(navigator.onLine ? "submissionFailed" : "youAreOfflineCantSend"),
+    });
+  }
+
   addListener(
     name: string,
     callback: Function,
     target: LitElement | Document = this
   ) {
-    target.addEventListener(name, callback as EventListener, false);
+    target.addEventListener(name, callback as EventListener, { signal: this.connectionSignal });
   }
 
   addGlobalListener(name: string, callback: Function) {

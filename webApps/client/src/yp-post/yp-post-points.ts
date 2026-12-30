@@ -7,7 +7,8 @@ import { customElement, property } from "lit/decorators.js";
 
 import "@material/web/progress/linear-progress.js";
 //import { Radio } from '@material/md-radio';
-import "@material/web/textfield/outlined-text-field.js";
+import "@material/web/button/filled-button.js";
+import "@material/web/textfield/filled-text-field.js";
 import "@material/web/radio/radio.js";
 
 import "../yp-file-upload/yp-file-upload.js";
@@ -20,14 +21,17 @@ import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import "../yp-point/yp-point.js";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers.js";
 import { YpBaseElementWithLogin } from "../common/yp-base-element-with-login.js";
-//import { RangeChangedEvent } from '@lit-labs/virtualizer/Virtualizer.js';
+import { virtualList } from "../common/virtualizer.js";
 import { LitVirtualizer } from "@lit-labs/virtualizer";
-import { FlowLayout } from "@lit-labs/virtualizer/layouts/flow.js";
+import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
 import { ifDefined } from "lit/directives/if-defined.js";
-import { MdOutlinedTextField } from "@material/web/textfield/outlined-text-field.js";
+import type { MdFilledTextField } from "@material/web/textfield/filled-text-field.js";
 
 //import { YpAutoTranslateDialog } from '../yp-dialog-container/yp-autotranslate-dialog.js';
+
+const pointComposers = ["Up", "Down", "Mobile"] as const;
+type PointComposer = typeof pointComposers[number];
 
 @customElement("yp-post-points")
 export class YpPostPoints extends YpBaseElementWithLogin {
@@ -37,8 +41,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   @property({ type: Boolean })
   isAdmin = false;
 
-  @property({ type: Boolean })
-  disableDebate = false;
+  get disableDebate() {
+    return YpAccessHelpers.debateDisabled(this.post?.Group?.configuration, this.isAdmin);
+  }
 
   @property({ type: Array })
   points: Array<YpPointData> | undefined;
@@ -86,15 +91,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   @property({ type: Number })
   currentVideoId: number | undefined;
 
-  @property({ type: Boolean })
-  hideUpVideo = false;
-
-  @property({ type: Boolean })
-  hideDownVideo = false;
-
-  @property({ type: Boolean })
-  hideMobileVideo = false;
-
   @property({ type: Number })
   uploadedAudioUpId: number | undefined;
 
@@ -106,15 +102,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   @property({ type: Number })
   currentAudioId: number | undefined;
-
-  @property({ type: Boolean })
-  hideUpAudio = false;
-
-  @property({ type: Boolean })
-  hideDownAudio = false;
-
-  @property({ type: Boolean })
-  hideMobileAudio = false;
 
   @property({ type: Boolean })
   videoUploadStartedUp = false;
@@ -133,15 +120,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   @property({ type: Boolean })
   audioUploadStartedMobile = false;
-
-  @property({ type: Boolean })
-  hideUpText = false;
-
-  @property({ type: Boolean })
-  hideDownText = false;
-
-  @property({ type: Boolean })
-  hideMobileText = false;
 
   @property({ type: Boolean })
   selectedPointForMobile = false;
@@ -183,38 +161,45 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   noMorePoints = false;
 
   private pointRequestSerial = 0;
+  // A symbol identifies the current read. A failed read is retried on
+  // reconnect, without replaying the confirmed submission or replacing drafts.
+  private countRequest?: symbol | "retry";
+  private detachedCounterPost?: YpPostData;
+  private lastRefreshedPointId?: number;
+  private changesWhileLoading?: {
+    sentPointId?: number;
+    initialCount: number;
+    added: YpPointData[];
+    replacements: Map<number, YpPointData>;
+  };
+
+  private get lastSentPointId() {
+    return this.post && window.appGlobals.offline?.lastSentPointId?.(this.post.id);
+  }
 
   get textValueUp() {
     if (this.$$("#up_point"))
-      return (this.$$("#up_point") as MdOutlinedTextField).value;
+      return (this.$$("#up_point") as MdFilledTextField).value;
     else return "";
-  }
-
-  _clearTextValueUp() {
-    if (this.$$("#up_point"))
-      (this.$$("#up_point") as MdOutlinedTextField).value = "";
   }
 
   get textValueDown() {
     if (this.$$("#down_point"))
-      return (this.$$("#down_point") as MdOutlinedTextField).value;
+      return (this.$$("#down_point") as MdFilledTextField).value;
     else return "";
-  }
-
-  _clearTextValueDown() {
-    if (this.$$("#down_point"))
-      (this.$$("#down_point") as MdOutlinedTextField).value = "";
   }
 
   get textValueMobileUpOrDown() {
     if (this.$$("#mobile_point"))
-      return (this.$$("#mobile_point") as MdOutlinedTextField).value;
+      return (this.$$("#mobile_point") as MdFilledTextField).value;
     else return "";
   }
 
-  _clearTextValueMobileUpOrDown() {
-    if (this.$$("#mobile_point"))
-      (this.$$("#mobile_point") as MdOutlinedTextField).value = "";
+  protected override willUpdate(changed: Map<string | number | symbol, unknown>) {
+    super.willUpdate(changed);
+    // The media query also runs on reconnect, after a cached page may have
+    // missed the viewport change. Build the right lists before rendering.
+    if (changed.has("wide") && this.storedPoints) this._processStoredPoints();
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>) {
@@ -231,38 +216,11 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       this._postChanged();
     }
 
-    if (changedProperties.has("isAdmin")) {
-      this._isAdminChanged();
-    }
-
     if (
       changedProperties.has("pointUpOrDownSelected") ||
       changedProperties.has("post")
     ) {
       this._pointUpOrDownSelectedChanged();
-    }
-
-    if (changedProperties.has("hasCurrentUpVideo")) {
-      this._hasCurrentUpVideo();
-    }
-
-    if (changedProperties.has("hasCurrentDownVideo")) {
-      this._hasCurrentDownVideo();
-    }
-
-    if (changedProperties.has("hasCurrentMobileVideo")) {
-      this._hasCurrentMobileVideo();
-    }
-    if (changedProperties.has("hasCurrentUpAudio")) {
-      this._hasCurrentUpAudio();
-    }
-
-    if (changedProperties.has("hasCurrentDownAudio")) {
-      this._hasCurrentDownAudio();
-    }
-
-    if (changedProperties.has("hasCurrentMobileAudio")) {
-      this._hasCurrentMobileAudio();
     }
   }
 
@@ -368,7 +326,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           width: 100%;
           margin-top: 16px;
           margin-bottom: 32px;
-          margin-left: 24px;
         }
 
         md-filled-text-field[is-up] {
@@ -565,12 +522,32 @@ export class YpPostPoints extends YpBaseElementWithLogin {
           margin-bottom: 32px;
         }
 
-        .uploadSection {
-          justify-content: space-evenly;
-          width: 50%;
-          margin-left: 8px;
-          margin-right: 8px;
-          vertical-align: top;
+        .recordingControls {
+          display: flex;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+          gap: 4px;
+        }
+
+        .uploadSection,
+        .uploadSection yp-file-upload-icon {
+          min-width: 0;
+          max-width: 100%;
+        }
+
+        .uploadSection yp-file-upload-icon {
+          display: flex;
+          align-items: center;
+        }
+
+        .uploadSection yp-file-upload-icon::part(status) {
+          position: static;
+          margin-top: 0;
+          flex-flow: row wrap;
+          align-items: center;
+          justify-content: flex-end;
+          white-space: normal;
+          overflow-wrap: anywhere;
         }
 
         .videoUploadDisclamer {
@@ -596,17 +573,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   renderAudioUpload(
-    type: string,
+    type: PointComposer,
     hideAudio: boolean,
     hasCurrentAudio: string | undefined,
-    uploadAudioPointHeader: string,
-    uploadedVideoId: number | undefined,
-    videoUploadStarted: boolean,
-    audioUploadStartingFunc: Function
+    uploadAudioPointHeader: string
   ) {
     return this.post.Group.configuration?.allowPointAudioUploads
       ? html`
-          <div ?hidden="${hideAudio || uploadedVideoId != undefined || videoUploadStarted}" class="uploadSection">
+          <div ?hidden="${hideAudio}" class="uploadSection">
             <div
               class="layout vertical center-center"
               ?hidden="${!this.isLoggedIn}"
@@ -615,8 +589,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 simple
                 id="audioFileUpload${type}"
                 current-file="${ifDefined(hasCurrentAudio)}"
-                container-type="points"
-                .uploadlimitSeconds="${this.post.Group.configuration
+                containerType="points"
+                .uploadLimitSeconds="${this.post.Group.configuration
                   .audioPointUploadLimitSec}"
                 .group="${this.post.Group}"
                 raised
@@ -624,8 +598,9 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 buttonIcon="keyboard_voice"
                 .buttonText="${uploadAudioPointHeader}"
                 method="POST"
-                @success="${this._audioUpUploaded}"
-                @file-upload-starting="${audioUploadStartingFunc}"
+                @success=${(event: CustomEvent) => this.setComposerUpload(type, "audio", event.detail.audioId)}
+                @file-upload-starting=${() => this.startComposerUpload(type, "audio")}
+                @file-upload-complete=${() => { this[`audioUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
             </div>
@@ -634,7 +609,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="uploadNotLoggedIn"
                 ?hidden="${this.isLoggedIn}"
                 @click="${this._openLogin}"
-                .label="${uploadAudioPointHeader}"
                 aria-label="${uploadAudioPointHeader}"
                 ><md-icon>keyboard_voice</md-icon>
               </md-icon-button>
@@ -645,19 +619,15 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   renderVideoUpload(
-    type: string,
+    type: PointComposer,
     hideVideo: boolean,
     hasCurrentVideo: string | undefined,
     uploadVideoHeader: string,
-    videoUploadedFunc: Function,
-    uploadedVideoId: number | undefined,
-    uploadedAudioId: number | undefined,
-    audioUploadStarted: boolean,
-    videoUploadStartingFunc: Function
+    uploadedVideoId: number | undefined
   ) {
     return this.post.Group.configuration?.allowPointVideoUploads
       ? html`
-          <div ?hidden="${hideVideo || uploadedAudioId != undefined || audioUploadStarted}" class="uploadSection">
+          <div ?hidden="${hideVideo}" class="uploadSection">
             <div
               class="layout vertical center-center self-start"
               ?hidden="${!this.isLoggedIn}"
@@ -676,9 +646,10 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 method="POST"
                 buttonIcon="videocam"
                 .buttonText="${uploadVideoHeader}"
-                @success="${videoUploadedFunc}"
-                @error="${this._videoUploadError}"
-                @file-upload-starting="${videoUploadStartingFunc}"
+                @success=${(event: CustomEvent) => this.setComposerUpload(type, "video", event.detail.videoId)}
+                @error="${(event: CustomEvent) => this._videoUploadError(event, type)}"
+                @file-upload-starting=${() => this.startComposerUpload(type, "video")}
+                @file-upload-complete=${() => { this[`videoUploadStarted${type}`] = false; }}
               >
               </yp-file-upload-icon>
             </div>
@@ -694,7 +665,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="uploadNotLoggedIn"
                 ?hidden="${this.isLoggedIn}"
                 @click="${this._openLogin}"
-                .label="${uploadVideoHeader}"
                 aria-label="${uploadVideoHeader}"
                 ><md-icon>videocam</md-icon>
               </md-icon-button>
@@ -776,7 +746,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       ? html`
           <h2
             class="pointMainHeader layout horizontal"
-            ?hidden="${this.post.Group.configuration?.disableDebate}"
+            ?hidden="${this.disableDebate}"
           >
             ${this.renderHeaderIcon(headerTextType)} ${header}
             ${pointsLengthText}
@@ -799,39 +769,43 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         `;
   }
 
+  private readonly pointLayout = flow();
+  private readonly pointKey = (point: YpPointData) => point.id;
+
+  private uploadInProgress(type: PointComposer) {
+    return this[`audioUploadStarted${type}`] || this[`videoUploadStarted${type}`];
+  }
+
   renderPointList(
-    type: string,
+    type: PointComposer,
     header: string,
     alternativeHeader: string | undefined,
     headerTextType: string,
     label: string | undefined,
-    hideVideo: boolean,
-    hideText: boolean,
+    textValue: string,
     hasCurrentVideo: string | undefined,
-    videoUploadedFunc: Function,
     uploadVideoHeader: string,
     uploadedVideoId: number | undefined,
     pointFocusFunction: Function,
-    hideAudio: boolean,
     hasCurrentAudio: string | undefined,
     uploadAudioPointHeader: string,
     uploadedAudioId: number | undefined,
-    videoUploadStarted: boolean,
-    audioUploadStarted: boolean,
-    videoUploadStartingFunc: Function,
-    audioUploadStartingFunc: Function,
-    ifLengthIsRight: boolean,
     addPointFunc: Function,
     points: Array<YpPointData> | undefined,
     mobile = false
   ) {
-    if (false && points && points!.length == 0) {
-      return html`<div class="point">
-        ${this.renderPointHeader(header, "Engin rök til", headerTextType, 0)}
-      </div> `;
-    } else {
-      const missingMobilePointDirection =
-        mobile && !this.hasMobilePointDirectionSelected;
+    // Derive visibility from this draft on every render. Clearing the field
+    // restores both recorders without resetting a replacement upload.
+    const hasText = !!textValue?.trim();
+    const hasVideo = uploadedVideoId != null || !!hasCurrentVideo;
+    const hasAudio = uploadedAudioId != null || !!hasCurrentAudio;
+    // Keep progress and cancellation accessible even after the user starts typing.
+    const uploading = this.uploadInProgress(type);
+    const hideText = !uploading && !hasText && (hasVideo || hasAudio);
+    const hideVideo = uploading ? !this[`videoUploadStarted${type}`] : hasAudio || (hasText && !hasVideo);
+    const hideAudio = uploading ? !this[`audioUploadStarted${type}`] : hasVideo || (hasText && !hasAudio);
+    const hasContent = hasText || uploadedVideoId != null || uploadedAudioId != null;
+    const missingMobilePointDirection = mobile && !this.hasMobilePointDirectionSelected;
 
       return html`
         <div class="point">
@@ -848,7 +822,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
             id="point${type}Material"
             class="pointInputMaterial
                     layout vertical"
-            ?hidden="${this.post.Group.configuration?.disableDebate}"
+            ?hidden="${this.disableDebate}"
           >
             <div class="layout vertical">
               ${window.appUser.user
@@ -865,46 +839,26 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 id="${type.toLowerCase()}_point"
                 @focus="${pointFocusFunction}"
                 @blur="${this.blurOutlinedTextField}"
-                .label="${label ? label : ""}"
+                .label="${label || this.t("postPoint")}"
                 charCounter
                 hasTrailingIcon
                 type="textarea"
                 rows="6"
-                @keyup="${() => {
-                  this.requestUpdate();
-                }}"
+                @input="${() => this.requestUpdate()}"
                 ?hidden="${hideText}"
                 maxrows="6"
                 .maxLength="${this.pointMaxLength}"
-                ><div class="layout vertical" slot="trailing-icon">
-                  <yp-emoji-selector
-                    id="point${type}EmojiSelector"
-                    ?hidden="${hideText ||
-                    this.post.Group.configuration?.hideEmoji}"
-                  ></yp-emoji-selector>
-
-                  ${this.renderVideoUpload(
-                    type,
-                    hideVideo,
-                    hasCurrentVideo,
-                    uploadVideoHeader,
-                    videoUploadedFunc,
-                    uploadedVideoId,
-                    uploadedAudioId,
-                    audioUploadStarted,
-                    videoUploadStartingFunc
-                  )}
-                  ${this.renderAudioUpload(
-                    type,
-                    hideAudio,
-                    hasCurrentAudio,
-                    uploadAudioPointHeader,
-                    uploadedVideoId,
-                    videoUploadStarted,
-                    audioUploadStartingFunc
-                  )}
-                </div>
+              >
+                <yp-emoji-selector
+                  slot="trailing-icon"
+                  id="point${type}EmojiSelector"
+                  ?hidden="${hideText || this.post.Group.configuration?.hideEmoji}"
+                ></yp-emoji-selector>
               </md-filled-text-field>
+              <div class="recordingControls">
+                ${this.renderVideoUpload(type, hideVideo, hasCurrentVideo, uploadVideoHeader, uploadedVideoId)}
+                ${this.renderAudioUpload(type, hideAudio, hasCurrentAudio, uploadAudioPointHeader)}
+              </div>
               ${uploadedVideoId
                 ? html`<yp-set-video-cover
                     expanded
@@ -923,10 +877,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 class="submitButton"
                 ?is-up="${type == "Up"}"
                 ?is-down="${type == "Down"}"
-                ?hidden="${!ifLengthIsRight}"
-                ?disabled="${this.addPointDisabled ||
-                !ifLengthIsRight ||
-                missingMobilePointDirection}"
+                ?hidden="${!hasContent}"
+                ?disabled="${this.addPointDisabled || uploading || !hasContent || missingMobilePointDirection}"
                 @click="${addPointFunc}"
                 >${this.t("postPoint")}</md-filled-button
               >
@@ -937,17 +889,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
             ? html`
                 <lit-virtualizer
                   id="list${type}"
-                  .items=${points}
-                  .layout="${FlowLayout}"
-                  .scrollTarget="${window}"
-                  .renderItem=${this.renderPointItem.bind(this)}
+                  ${virtualList(points, this.renderPointItem.bind(this), this.pointKey)}
+                  .layout=${this.pointLayout}
                   @rangeChanged=${this.scrollEvent}
                 ></lit-virtualizer>
               `
             : nothing}
         </div>
       `;
-    }
   }
 
   scrollEvent(event: any /*RangeChangedEvent*/) {
@@ -995,7 +944,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         class="pointInfo layout vertical center-center"
         ?hidden="${(this.post.Group.configuration?.hidePointAgainst &&
           this.post.Group.configuration?.hidePointFor) ||
-        this.post.Group.configuration?.disableDebate}"
+        this.disableDebate}"
       >
         <div>
           ${this.t("upvote")}
@@ -1042,22 +991,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                       this.post.Group.configuration?.alternativePointForHeader,
                       "alternativePointForHeader",
                       this.labelUp,
-                      this.hideUpVideo,
-                      this.hideUpText,
+                      this.textValueUp,
                       this.hasCurrentUpVideo,
-                      this._videoUpUploaded,
                       this.t("uploadVideoPointFor"),
                       this.uploadedVideoUpId,
                       this.focusUpPoint,
-                      this.hideUpAudio,
                       this.hasCurrentUpAudio,
                       this.t("uploadAudioPointFor"),
                       this.uploadedAudioUpId,
-                      this.videoUploadStartedUp,
-                      this.audioUploadStartedUp,
-                      this._videoUpUploadStarting,
-                      this._audioUpUploadStarting,
-                      this.ifLengthUpIsRight,
                       this.addPointUp,
                       this.upPoints
                     )
@@ -1070,22 +1011,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                         ?.alternativePointAgainstHeader,
                       "alternativePointAgainstHeader",
                       this.labelDown,
-                      this.hideDownVideo,
-                      this.hideDownText,
+                      this.textValueDown,
                       this.hasCurrentDownVideo,
-                      this._videoDownUploaded,
                       this.t("uploadVideoPointAgainst"),
                       this.uploadedVideoDownId,
                       this.focusDownPoint,
-                      this.hideDownAudio,
                       this.hasCurrentDownAudio,
                       this.t("uploadAudioPointAgainst"),
                       this.uploadedAudioDownId,
-                      this.videoUploadStartedDown,
-                      this.audioUploadStartedDown,
-                      this._videoDownUploadStarting,
-                      this._audioDownUploadStarting,
-                      this.ifLengthDownIsRight,
                       this.addPointDown,
                       this.downPoints
                     )
@@ -1103,22 +1036,14 @@ export class YpPostPoints extends YpBaseElementWithLogin {
                 this.post.Group.configuration?.alternativePointAgainstHeader,
                 "alternativePointAgainstHeader",
                 this.labelMobileUpOrDown,
-                this.hideMobileVideo,
-                this.hideMobileText,
+                this.textValueMobileUpOrDown,
                 this.hasCurrentMobileVideo,
-                this._videoMobileUploaded,
                 this.t("uploadVideoPointAgainst"),
                 this.uploadedVideoMobileId,
                 this.focusMobilePoint,
-                this.hideMobileAudio,
                 this.hasCurrentMobileAudio,
                 this.t("uploadAudioPointAgainst"),
                 this.uploadedAudioMobileId,
-                this.videoUploadStartedMobile,
-                this.audioUploadStartedMobile,
-                this._videoMobileUploadStarting,
-                this._audioMobileUploadStarting,
-                this.ifLengthMobileIsRight,
                 this.addMobilePointUpOrDown,
                 this.points,
                 true
@@ -1162,48 +1087,23 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.fire("yp-open-login");
   }
 
-  _videoUpUploaded(event: CustomEvent) {
-    this.uploadedVideoUpId = event.detail.videoId;
+  private startComposerUpload(type: PointComposer, kind: "audio" | "video") {
+    // The composer can retain an ID across a layout change even though
+    // the newly mounted uploader has no record of the previous file.
+    this.setComposerUpload(type, kind, null);
+    this[`${kind}UploadStarted${type}`] = true;
   }
 
-  _videoDownUploaded(event: CustomEvent) {
-    this.uploadedVideoDownId = event.detail.videoId;
+  private setComposerUpload(type: PointComposer, kind: "audio" | "video", id: number | null) {
+    if (kind === "audio") this[`uploadedAudio${type}Id`] = id ?? undefined;
+    else this[`uploadedVideo${type}Id`] = id ?? undefined;
+    // Clearing an uploader can also emit a null ID without an active request.
+    if (id == null) this[`${kind}UploadStarted${type}`] = false;
   }
 
-  _videoMobileUploaded(event: CustomEvent) {
-    this.uploadedVideoMobileId = event.detail.videoId;
-  }
-
-  _videoUpUploadStarting() {
-    this.videoUploadStartedUp = true;
-  }
-
-  _videoDownUploadStarting() {
-    this.videoUploadStartedDown = true;
-  }
-
-  _videoMobileUploadStarting() {
-    this.videoUploadStartedMobile = true;
-  }
-
-  _audioUpUploadStarting() {
-    this.audioUploadStartedUp = true;
-  }
-
-  _audioDownUploadStarting() {
-    this.audioUploadStartedDown = true;
-  }
-
-  _audioMobileUploadStarting() {
-    this.audioUploadStartedMobile = true;
-  }
-
-  _videoUploadError(event: CustomEvent) {
+  _videoUploadError(event: CustomEvent, type: PointComposer) {
     console.error("Video upload failed", event.detail);
-    // Reset video upload started flags so audio upload becomes available again
-    this.videoUploadStartedUp = false;
-    this.videoUploadStartedDown = false;
-    this.videoUploadStartedMobile = false;
+    this[`videoUploadStarted${type}`] = false;
     if (window.appDialogs && window.appDialogs.getDialogAsync) {
       window.appDialogs.getDialogAsync("masterToast", (toast: any) => {
         toast.labelText = this.t("errorUploading");
@@ -1212,18 +1112,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     } else {
       this.fire("yp-error", { message: this.t("errorUploading") });
     }
-  }
-
-  _audioUpUploaded(event: CustomEvent) {
-    this.uploadedAudioUpId = event.detail.audioId;
-  }
-
-  _audioDownUploaded(event: CustomEvent) {
-    this.uploadedAudioDownId = event.detail.audioId;
-  }
-
-  _audioMobileUploaded(event: CustomEvent) {
-    this.uploadedAudioMobileId = event.detail.audioId;
   }
 
   get mobileScrollOffset() {
@@ -1267,20 +1155,32 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     if (isAndroid) {
       this.isAndroid = true;
     }
-    window.addEventListener("resize", this._processStoredPoints.bind(this));
     this.addListener("yp-point-deleted", this._pointDeleted);
     this.addListener("yp-update-point-in-list", this._updatePointInLists);
     this.addListener("yp-list-resize", this._listResize);
-    this.addListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
+    this.addGlobalListener("yp-update-points-for-post", this._loadNewPointsIfNeeded);
+    // Cached pages miss the live event. A successful ranked snapshot can
+    // account for a sent point even if the point itself is outside the page.
+    const sentPointId = this.lastSentPointId;
+    if (this.hasUpdated && sentPointId && !this.loadedPointIds[sentPointId] &&
+        sentPointId !== this.lastRefreshedPointId) {
+      if (sentPointId !== this.changesWhileLoading?.sentPointId) void this._getPoints();
+    } else if (this.countRequest === "retry" && !this.changesWhileLoading) {
+      void this.refreshRankedCount();
+    } else if (!this.countRequest && this.detachedCounterPost && this.detachedCounterPost === this.post) {
+      // Only republish a cached count if no later confirmation was missed.
+      this._processStoredPoints();
+      this._updateCounterInfo();
+    }
+    this.detachedCounterPost = undefined;
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    window.removeEventListener("resize", this._processStoredPoints);
     this.removeListener("yp-point-deleted", this._pointDeleted);
     this.removeListener("yp-update-point-in-list", this._updatePointInLists);
     this.removeListener("yp-list-resize", this._listResize);
-    this.removeListener(
+    this.removeGlobalListener(
       "yp-update-points-for-post",
       this._loadNewPointsIfNeeded
     );
@@ -1290,15 +1190,20 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     window.scrollBy(0, 200);
   }
 
-  _loadNewPointsIfNeeded(event: CustomEvent) {
-    if (this.post && this.post.id == event.detail.postId) {
-      if (this.latestPointCreatedAt) {
-        this._getNewPoints();
-      } else {
-        console.error("Trying to send point without latestPointCreatedAt");
-      }
+  _loadNewPointsIfNeeded = (event: CustomEvent<{ postId: number; point?: YpPointData }>) => {
+    const { postId, point } = event.detail;
+    if (!this.post || this.post.id !== postId || this.post.Group?.configuration?.hideDebate) return;
+    if (point?.id && this.loadedPointIds[point.id]) return;
+    if (point?.id && (point.value === 1 || point.value === -1) &&
+        (point.content || point.PointRevisions?.length || point.PointVideos?.length || point.PointAudios?.length)) {
+      void this._insertNewPoint(point, false);
+    } else if (!point) {
+      void this._getNewPoints();
+    } else {
+      // An ID-only confirmation needs a full read.
+      void this._getPoints();
     }
-  }
+  };
 
   _loadMorePoints() {
     if (!this.loadMoreInProgress && !this.noMorePoints) {
@@ -1370,20 +1275,19 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   }
 
   async _getNewPoints() {
-    if (this.latestPointCreatedAt) {
-      let points = (await window.serverApi.getNewPoints(
-        this.post.id,
-        this.latestPointCreatedAt
-      )) as Array<YpPointData>;
-      points = this._preProcessPoints(points);
-      points.forEach((point) => {
-        this._insertNewPoint(point);
-      });
-      await this.updateComplete;
-
-      this._listResize();
-      this._updateCounterInfo();
-      this.addPointDisabled = false;
+    // The ranked page counts every argument, including lower-ranked entries
+    // newer than the last one loaded. Only a complete list can use a timestamp.
+    if (!this.latestPointCreatedAt || this.storedPoints?.length !== this.totalCount) {
+      return this._getPoints();
+    }
+    const post = this.post;
+    const serial = this.pointRequestSerial;
+    const points = await window.serverApi.getNewPoints(post.id, this.latestPointCreatedAt);
+    if (!this.isConnected || this.post !== post || serial !== this.pointRequestSerial ||
+        !Array.isArray(points)) return;
+    for (const point of points) {
+      // The incremental endpoint also returns neutral entries.
+      if (point.value === 1 || point.value === -1) void this._insertNewPoint(point, false);
     }
   }
 
@@ -1457,79 +1361,26 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _clearVideo() {
-    this.uploadedVideoUpId = undefined;
-    this.uploadedVideoDownId = undefined;
-    this.uploadedVideoMobileId = undefined;
-    this.currentVideoId = undefined;
-    this.hideUpVideo = false;
-    this.hideDownVideo = false;
-    this.hideMobileVideo = false;
-    this.hideUpText = false;
-    this.hideDownText = false;
-    this.hideMobileText = false;
-    this.hideUpAudio = false;
-    this.hideDownAudio = false;
-    this.hideMobileAudio = false;
-    this.videoUploadStartedUp = false;
-    this.videoUploadStartedDown = false;
-    this.videoUploadStartedMobile = false;
-    if (this.$$("#videoFileUploadUp"))
-      (this.$$("#videoFileUploadUp") as YpFileUpload).clear();
-    if (this.$$("#videoFileUploadDown"))
-      (this.$$("#videoFileUploadDown") as YpFileUpload).clear();
-    if (this.$$("#videoFileUploadMobile"))
-      (this.$$("#videoFileUploadMobile") as YpFileUpload).clear();
-  }
-
-  _clearAudio() {
-    this.uploadedAudioUpId = undefined;
-    this.uploadedAudioDownId = undefined;
-    this.uploadedAudioMobileId = undefined;
-    this.currentAudioId = undefined;
-    this.hideUpAudio = false;
-    this.hideDownAudio = false;
-    this.hideMobileAudio = false;
-    this.hideUpText = false;
-    this.hideDownText = false;
-    this.hideMobileText = false;
-    this.hideUpVideo = false;
-    this.hideDownVideo = false;
-    this.hideMobileVideo = false;
-    this.audioUploadStartedUp = false;
-    this.audioUploadStartedDown = false;
-    this.audioUploadStartedMobile = false;
-    if (this.$$("#audioFileUploadUp"))
-      (this.$$("#audioFileUploadUp") as YpFileUpload).clear();
-    if (this.$$("#audioFileUploadDown"))
-      (this.$$("#audioFileUploadDown") as YpFileUpload).clear();
-    if (this.$$("#audioFileUploadMobile"))
-      (this.$$("#audioFileUploadMobile") as YpFileUpload).clear();
-  }
-
-  _isAdminChanged() {
-    if (
-      this.post &&
-      this.post.Group &&
-      this.post.Group.configuration &&
-      this.post.Group.configuration?.hideDebate
-    ) {
-      this.disableDebate = true;
-      return;
+  private clearComposerMedia(type: PointComposer) {
+    this[`uploadedVideo${type}Id`] = undefined;
+    this[`uploadedAudio${type}Id`] = undefined;
+    this[`videoUploadStarted${type}`] = false;
+    this[`audioUploadStarted${type}`] = false;
+    this[`hasCurrent${type}Video`] = undefined;
+    this[`hasCurrent${type}Audio`] = undefined;
+    for (const kind of ["video", "audio"]) {
+      const upload = this.$$(`#${kind}FileUpload${type}`) as YpFileUpload | null;
+      upload?.clear(true);
     }
-    if (
-      this.post &&
-      this.post.Group &&
-      this.post.Group.configuration &&
-      this.post.Group.configuration?.disableDebate
-    ) {
-      if (this.isAdmin && this.post.Group.configuration?.allowAdminsToDebate) {
-        this.disableDebate = false;
-      } else {
-        this.disableDebate = true;
-      }
-    } else {
-      this.disableDebate = false;
+  }
+
+  private clearSubmittedDraft(type: PointComposer, content: string, videoId?: number, audioId?: number) {
+    const field = this.$$(`#${type.toLowerCase()}_point`) as MdFilledTextField | null;
+    if (field?.value === content) field.value = "";
+    // Leave a new upload alone if the selection changed while saving.
+    if ((videoId || audioId) && this[`uploadedVideo${type}Id`] === videoId &&
+        this[`uploadedAudio${type}Id`] === audioId) {
+      this.clearComposerMedia(type);
     }
   }
 
@@ -1547,6 +1398,12 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
 
     const requestSerial = ++this.pointRequestSerial;
+    const additions: YpPointData[] = [];
+    const replacements = new Map<number, YpPointData>();
+    const sentPointId = this.lastSentPointId;
+    this.changesWhileLoading = {
+      added: additions, replacements, sentPointId, initialCount: this.post.counter_points ?? 0,
+    };
     this.fetchActive = true;
     let pointsWithCount: YpGetPointsResponse | void;
 
@@ -1556,40 +1413,55 @@ export class YpPostPoints extends YpBaseElementWithLogin {
       )) as YpGetPointsResponse;
     } finally {
       if (requestSerial === this.pointRequestSerial) {
+        this.changesWhileLoading = undefined;
         this.fetchActive = false;
       }
     }
 
-    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId) {
+    if (requestSerial !== this.pointRequestSerial || this.post?.id !== postId) return;
+
+    // A cached debate can miss the event entirely. Do not let its older
+    // read overwrite a live debate's count. Reconnect will fetch a new page.
+    const latest = this.lastSentPointId;
+    const missed = latest && latest !== sentPointId && !additions.some(point => point.id === latest);
+    if (!Array.isArray(pointsWithCount?.points)) {
+      if (!missed && (additions.length || this.countRequest === "retry")) void this.refreshRankedCount();
       return;
     }
+    if (missed && !pointsWithCount.points.some(point => point.id === latest)) return;
 
-    if (pointsWithCount) {
-      this.storedPoints = this._preProcessPoints(pointsWithCount.points);
-      this.totalCount = pointsWithCount.count;
-      this.storedUpPointsCount = 0;
-      this.storedDownPointsCount = 0;
-
-      if (this.storedPoints) {
-        for (let i = 0; i < this.storedPoints.length; i++) {
-          if (this.storedPoints[i].value > 0) {
-            this.storedUpPointsCount += 1;
-          } else if (this.storedPoints[i].value < 0) {
-            this.storedDownPointsCount += 1;
-          }
-          this.loadedPointIds[this.storedPoints[i].id] = true;
-        }
-        this._processStoredPoints();
-        this.removeElementsByClass(this, "inserted-outside-list");
-        this._updateCounterInfo();
-        this._scrollPointIntoView();
-        this._checkForMultipleLanguages();
-      }
+    this.countRequest = undefined;
+    this.lastRefreshedPointId = sentPointId;
+    // A write can finish after the server took this snapshot.
+    const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
+    this.loadedPointIds = {};
+    this.latestPointCreatedAt = undefined;
+    // A transcript completed after this request began is newer than its snapshot.
+    this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points])
+      .map(point => replacements.get(point.id) ?? point);
+    // A ranked page can omit the confirmed point even when its count includes it.
+    const needsCount = missing.length > 0 && pointsWithCount.count > pointsWithCount.points.length;
+    if (!needsCount) this.totalCount = Math.max(pointsWithCount.count, this.storedPoints.length);
+    this.storedUpPointsCount = 0;
+    this.storedDownPointsCount = 0;
+    for (const point of this.storedPoints) {
+      if (point.value > 0) this.storedUpPointsCount++;
+      else if (point.value < 0) this.storedDownPointsCount++;
+      this.loadedPointIds[point.id] = true;
     }
+    this._processStoredPoints();
+    this.removeElementsByClass(this, "inserted-outside-list");
+    if (needsCount) void this.refreshRankedCount();
+    else this._updateCounterInfo();
+    this._scrollPointIntoView();
+    this._checkForMultipleLanguages();
   }
 
   _postChanged() {
     this.pointRequestSerial += 1;
+    this.countRequest = undefined;
+    this.lastRefreshedPointId = undefined;
+    this.changesWhileLoading = undefined;
     this.fetchActive = false;
 
     // Remove any manually inserted points when the list is updated
@@ -1598,8 +1470,8 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.downPoints = undefined;
     this.latestPointCreatedAt = undefined;
     this.storedPoints = undefined;
-    this._clearVideo();
-    this._clearAudio();
+    this.currentVideoId = this.currentAudioId = undefined;
+    for (const type of pointComposers) this.clearComposerMedia(type);
     this.loadedPointIds = {};
     this.loadMoreInProgress = false;
     this.noMorePoints = false;
@@ -1609,23 +1481,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this.storedDownPointsCount = 0;
 
     if (this.post) {
-      if (
-        this.post.Group &&
-        this.post.Group.configuration &&
-        this.post.Group.configuration?.hideDebate
-      ) {
-        this.disableDebate = true;
-        return;
-      }
-      if (
-        this.post.Group &&
-        this.post.Group.configuration &&
-        this.post.Group.configuration?.disableDebate
-      ) {
-        this.disableDebate = true;
-      } else {
-        this.disableDebate = false;
-      }
+      if (this.post.Group?.configuration?.hideDebate) return;
 
       if (
         this.post &&
@@ -1707,26 +1563,15 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     this._clearScrollTrigger();
   }
 
-  _updatePointInLists(event: CustomEvent) {
-    const changedPoint = event.detail as YpPointData;
-    this.upPoints?.forEach((point, index) => {
-      if (point.id === changedPoint.id) {
-        this.upPoints![index] = changedPoint;
-      }
-    });
-
-    this.downPoints?.forEach((point, index) => {
-      if (point.id === changedPoint.id) {
-        this.downPoints![index] = changedPoint;
-      }
-    });
-
-    if (this.points && this.points.length > 0) {
-      this.points.forEach((point, index) => {
-        if (point.id === changedPoint.id) {
-          this.points![index] = changedPoint;
-        }
-      });
+  _updatePointInLists({ detail: point }: CustomEvent<YpPointData>) {
+    if (!this.loadedPointIds[point.id]) return;
+    this.changesWhileLoading?.replacements.set(point.id, point);
+    // The child has already updated its editor. Swap the backing records in
+    // place so the virtualizer can keep that editor mounted.
+    for (const list of [this.storedPoints, this.upPoints, this.downPoints, this.points]) {
+      if (!list) continue;
+      const index = list.findIndex(item => item.id === point.id);
+      if (index !== -1) list[index] = point;
     }
   }
 
@@ -1793,7 +1638,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   interleaveArrays(arrayA: Array<YpPointData>, arrayB: Array<YpPointData>) {
     const arrs = [arrayA, arrayB];
-    // eslint-disable-next-line prefer-spread
     const maxLength = Math.max.apply(
       Math,
       arrs.map((arr) => {
@@ -1856,70 +1700,79 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _preProcessPoints(points: Array<YpPointData>): Array<YpPointData> {
-    for (let i = 0; i < points.length; i++) {
-      if (
-        !this.latestPointCreatedAt ||
-        !this.latestPointCreatedAt ||
-        points[i].created_at > this.latestPointCreatedAt
-      ) {
-        this.latestPointCreatedAt = points[i].created_at;
+  _preProcessPoints(points: YpPointData[]) {
+    for (const point of points) {
+      if (!this.latestPointCreatedAt || point.created_at > this.latestPointCreatedAt) {
+        this.latestPointCreatedAt = point.created_at;
       }
-      if (
-        points &&
-        points.length > 0 &&
-        points[i].PointRevisions &&
-        points![i].PointRevisions!.length > 0 &&
-        points![i].PointRevisions![points![i].PointRevisions!.length - 1] &&
-        points![i].PointRevisions![points![i].PointRevisions!.length - 1]
-          .content
-      ) {
-        points[i].latestContent =
-          points![i].PointRevisions![
-            points![i].PointRevisions!.length - 1
-          ].content;
-      } else {
-        console.warn("No content for point in _preProcessPoints");
-      }
+      const revisions = point.PointRevisions;
+      point.latestContent = revisions?.[revisions.length - 1]?.content ?? point.latestContent ?? point.content;
     }
     return points;
   }
 
   _updateCounterInfo() {
-    if (this.wide && this.upPoints) {
-      this.fire("yp-debate-info", {
-        count: this.totalCount,
-        firstPoint: this.upPoints[0],
-      });
-    } else if (this.points) {
-      this.fire("yp-debate-info", {
-        count: this.totalCount,
-        firstPoint: this.points[0],
-      });
+    if (!this.post || this.totalCount === undefined) return;
+    this.post.counter_points = this.totalCount;
+    if (!this.isConnected) {
+      this.detachedCounterPost = this.post;
+      this.fireGlobal("yp-debate-info", { postId: this.post.id, count: this.totalCount });
+      return;
     }
+    this.fire("yp-debate-info", {
+      postId: this.post.id,
+      count: this.totalCount,
+      firstPoint: this.wide ? this.upPoints?.[0] ?? this.downPoints?.[0] : this.points?.[0],
+    });
   }
 
-  async _insertNewPoint(point: YpPointData) {
-    if (!this.loadedPointIds[point.id]) {
-      this.loadedPointIds[point.id] = true;
-      if (this.wide) {
-        if (point.value > 0) {
-          this.upPoints?.unshift(point);
-        } else if (point.value < 0) {
-          this.downPoints?.unshift(point);
-        }
-      } else {
-        this.points?.unshift(point);
-      }
-      this.requestUpdate();
-      await this.updateComplete;
-      this.scrollToId = point.id;
-      this._scrollPointIntoView();
-      setTimeout(() => {
-        this._listResize();
-      }, 10);
-      this.storedPoints?.unshift(point);
+  private async refreshRankedCount() {
+    // A newer insertion or full page supersedes this read. A detached
+    // instance can also miss a confirmation received by another composer.
+    const token = this.countRequest = Symbol();
+    const sent = this.lastSentPointId;
+    const post = this.post;
+    const result = await window.serverApi.getPoints(post.id, true).catch(() => undefined);
+    if (this.countRequest !== token || this.post !== post) return;
+    this.countRequest = undefined;
+    const latest = this.lastSentPointId;
+    if (latest && latest !== sent && !this.loadedPointIds[latest]) return;
+    if (!Number.isSafeInteger(result?.count) || result.count < (this.storedPoints?.length ?? 0)) {
+      this.countRequest = "retry";
+      window.appGlobals.groupNeedsRefresh = true;
+      return;
     }
+    this.totalCount = result.count;
+    this._updateCounterInfo();
+  }
+
+  async _insertNewPoint(point: YpPointData, scroll = true) {
+    if (this.loadedPointIds[point.id]) return;
+    // A detached composer may already have updated the shared post while
+    // this replacement debate was still loading its initial snapshot.
+    const previous = this.totalCount ?? this.changesWhileLoading?.initialCount ?? this.post.counter_points ?? 0;
+    const incomplete = !!this.countRequest || (this.storedPoints?.length ?? 0) < previous;
+    this._preProcessPoints([point]);
+    this.loadedPointIds[point.id] = true;
+    this.changesWhileLoading?.added.unshift(point);
+    this.storedPoints = [point, ...(this.storedPoints ?? [])];
+    if (point.value > 0) this.storedUpPointsCount++;
+    else this.storedDownPointsCount++;
+    // An unseen ID on a partial page can already be included in its total.
+    // Show the confirmed point immediately, but never publish a guessed count.
+    if (!incomplete) this.totalCount = previous + 1;
+    this._processStoredPoints();
+    if (!incomplete) this._updateCounterInfo();
+    else if (this.changesWhileLoading) this.countRequest = "retry";
+    else void this.refreshRankedCount();
+
+    if (!scroll) return;
+    const post = this.post;
+    await this.updateComplete;
+    if (!this.isConnected || this.post !== post) return;
+    this.scrollToId = point.id;
+    this._scrollPointIntoView();
+    setTimeout(() => this._listResize(), 10);
   }
 
   _addMorePoint(point: YpPointData) {
@@ -1951,7 +1804,6 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   _completeNewPointResponse(point: YpPointData) {
     this.addPointDisabled = false;
-    point = this._preProcessPoints([point])[0];
     if (!point.checkTranscriptFor && window.appGlobals.hasTranscriptSupport === true) {
       if (this.currentVideoId || (point.PointVideos && point.PointVideos.length > 0)) {
         point.checkTranscriptFor = "video";
@@ -1973,27 +1825,18 @@ export class YpPostPoints extends YpBaseElementWithLogin {
         this.t("point.forAdded") +
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
-      this._clearTextValueUp();
     } else {
       this.newPointTextCombined =
         this.t("point.againstAdded") +
         " " +
         YpFormattingHelpers.truncate(point.content, 21);
-      this._clearTextValueDown();
     }
-    this._clearTextValueMobileUpOrDown();
-    this._insertNewPoint(point);
-    this.post.counter_points = this.post.counter_points + 1;
-    //TODO: Get working with a global dialog with  this.newPointTextCombined
-    //this.$$('#newPointToast').show();
-    this._updateCounterInfo();
+    void this._insertNewPoint(point, this.isConnected);
     if (point.value > 0) {
       window.appGlobals.activity("completed", "newPointFor");
     } else {
       window.appGlobals.activity("completed", "newPointAgainst");
     }
-    this._clearVideo();
-    this._clearAudio();
   }
 
   addPointUp() {
@@ -2044,51 +1887,69 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     videoId: number | undefined,
     audioId: number | undefined
   ) {
-    if (window.appUser.loggedIn() === true) {
-      if (videoId) this.currentVideoId = videoId;
-      else if (audioId) this.currentAudioId = audioId;
-      this.addPointDisabled = true;
-      let point;
-      try {
-        const fingerprintData =
-          await window.appUser.getBrowserFingerprintData("point");
-        point = await window.serverApi.addPoint(this.post.group_id, {
-          postId: this.post.id,
-          content: content,
-          value: value,
-          ...fingerprintData,
-          videoId: this.currentVideoId,
-          audioId: this.currentAudioId,
-          appLanguage: this.language,
-        });
-        console.info("[transcript-debug] addPoint response", {
-          pointId: point?.id,
-          currentVideoId: this.currentVideoId,
-          currentAudioId: this.currentAudioId,
-          checkTranscriptFor: point?.checkTranscriptFor,
-          pointVideoIds: point?.PointVideos?.map((video: YpVideoData) => video.id),
-          pointAudioIds: point?.PointAudios?.map((audio: YpAudioData) => audio.id),
-          hasTranscriptSupport: window.appGlobals.hasTranscriptSupport,
-        });
-      } catch (error: unknown) {
-        if ((error as YpErrorData).offlineSendLater) {
-          this.addPointDisabled = false;
-          this._clearTextValueDown();
-          this._clearTextValueUp();
-          this._clearTextValueMobileUpOrDown();
-        } else {
-          console.error(error);
+    const composer = this.wide ? (value > 0 ? "Up" : "Down") : "Mobile";
+    if (this.addPointDisabled || this.uploadInProgress(composer)) return;
+    const user = window.appUser;
+    if (!user.loggedIn() || !user.user) {
+      user.loginForNewPoint(this, { content, value });
+      return;
+    }
+    const owner = user.user.id;
+    const post = this.post;
+    const { id: postId, group_id: groupId } = post;
+    const current = () => post === this.post && post.id === postId &&
+      post.group_id === groupId && owner === window.appUser.user?.id;
+    const error = (key: string) => {
+      if (this.isConnected) this.fireGlobal("yp-open-toast", { text: this.t(key) });
+    };
+    this.addPointDisabled = true;
+    this.currentVideoId = videoId;
+    this.currentAudioId = audioId;
+    try {
+      const fingerprint = await user.getBrowserFingerprintData("point");
+      // Only start a write from the active editor. Once sent, reconcile its
+      // confirmation even if navigation has put this same editor in the cache.
+      if (!this.isConnected || !current() || this.uploadInProgress(composer) ||
+          this[`uploadedVideo${composer}Id`] !== videoId || this[`uploadedAudio${composer}Id`] !== audioId) return;
+      const body = {
+        postId, content, value, ...fingerprint,
+        videoId, audioId, appLanguage: this.language,
+      };
+      if (!navigator.onLine) {
+        const saved = window.appGlobals.offline.save({
+          kind: "point", targetId: groupId, method: "POST",
+          groupName: post.Group?.id === groupId ? post.Group.name : undefined,
+          body: JSON.stringify(body), summary: [post.name, content].filter(Boolean).join(" · "),
+        }, owner);
+        if (!saved) {
+          error("pendingSaveFailed");
+          return;
         }
+        this.clearSubmittedDraft(composer, content, videoId, audioId);
+        this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
+        return;
       }
-      point = this._preProcessPoints([point])[0];
-      // Video/audio are attached during addPoint (backend handles completeUploadAndAddToPoint)
-      if (this.currentVideoId || this.currentAudioId) {
-        window.appGlobals.showSpeechToTextInfoIfNeeded();
+      const point = await window.serverApi.addPoint(groupId, body, owner);
+      if (owner !== window.appUser.user?.id) return;
+      if (!point?.id || point.error || point.isError ||
+          (point.post_id != null && Number(point.post_id) !== postId) ||
+          (point.group_id != null && Number(point.group_id) !== groupId) ||
+          (point.user_id != null && Number(point.user_id) !== owner)) {
+        if (current()) error(point?.code === "GROUP_DEBATE_CLOSED" ? "pendingRestricted" : "submissionFailed");
+        return;
       }
-      this._completeNewPointResponse(point);
-      this.requestUpdate();
-    } else {
-      window.appUser.loginForNewPoint(this, { content: content, value: value });
+      if (current()) {
+        if (this.isConnected && (videoId || audioId)) window.appGlobals.showSpeechToTextInfoIfNeeded();
+        this._completeNewPointResponse(point);
+        this.clearSubmittedDraft(composer, content, videoId, audioId);
+        this.requestUpdate();
+      }
+      window.appGlobals.offline.confirmPoint(postId, point);
+    } catch {
+      if (current()) error("submissionFailed");
+    } finally {
+      this.currentVideoId = this.currentAudioId = undefined;
+      this.addPointDisabled = false;
     }
   }
 
@@ -2114,181 +1975,5 @@ export class YpPostPoints extends YpBaseElementWithLogin {
   blurOutlinedTextField(event: CustomEvent) {
     //TODO: Get working again
     //event.currentTarget.parentElement.elevation = 1;
-  }
-
-  _hasCurrentUpVideo() {
-    if (this.hasCurrentUpVideo) {
-      this.hideUpAudio = true;
-      this.hideUpText = true;
-    } else {
-      this.hideUpAudio = false;
-      this.hideUpText = false;
-    }
-  }
-
-  _hasCurrentDownVideo() {
-    if (this.hasCurrentDownVideo) {
-      this.hideDownAudio = true;
-      this.hideDownText = true;
-    } else {
-      this.hideDownAudio = false;
-      this.hideDownText = false;
-    }
-  }
-
-  _hasCurrentUpAudio() {
-    if (this.hasCurrentUpAudio) {
-      this.hideUpVideo = true;
-      this.hideUpText = true;
-    } else {
-      this.hideUpVideo = false;
-      this.hideUpText = false;
-    }
-  }
-
-  _hasCurrentDownAudio() {
-    if (this.hasCurrentDownAudio) {
-      this.hideDownVideo = true;
-      this.hideDownText = true;
-    } else {
-      this.hideDownVideo = false;
-      this.hideDownText = false;
-    }
-  }
-
-  _hasCurrentMobileVideo() {
-    if (this.hasCurrentMobileVideo) {
-      this.hideMobileAudio = true;
-      this.hideMobileText = true;
-    } else {
-      this.hideMobileAudio = false;
-      this.hideMobileText = false;
-    }
-  }
-
-  _hasCurrentMobileAudio() {
-    if (this.hasCurrentMobileAudio) {
-      this.hideMobileVideo = true;
-      this.hideMobileText = true;
-    } else {
-      this.hideMobileVideo = false;
-      this.hideMobileText = false;
-    }
-  }
-
-  get ifLengthUpIsRight() {
-    return this.ifLengthIsRight(
-      "up",
-      this.textValueUp,
-      this.uploadedVideoUpId,
-      this.uploadedAudioUpId
-    );
-  }
-
-  get ifLengthDownIsRight() {
-    return this.ifLengthIsRight(
-      "down",
-      this.textValueDown,
-      this.uploadedVideoDownId,
-      this.uploadedAudioDownId
-    );
-  }
-
-  get ifLengthMobileIsRight() {
-    return this.ifLengthIsRight(
-      "mobile",
-      this.textValueMobileUpOrDown,
-      this.uploadedVideoMobileId,
-      this.uploadedAudioMobileId
-    );
-  }
-
-  ifLengthIsRight(
-    type: string,
-    textValue: string | undefined,
-    hasVideoId: number | undefined,
-    hasAudioId: number | undefined
-  ) {
-    if (hasVideoId != undefined) {
-      if (type === "up") {
-        this.hideUpVideo = false;
-        this.hideUpAudio = true;
-        this.hideUpText = true;
-      }
-      if (type === "down") {
-        this.hideDownVideo = false;
-        this.hideDownAudio = true;
-        this.hideDownText = true;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = false;
-        this.hideMobileAudio = true;
-        this.hideMobileText = true;
-      }
-      return true;
-    } else if (hasAudioId != undefined) {
-      if (type === "up") {
-        this.hideUpAudio = false;
-        this.hideUpVideo = true;
-        this.hideUpText = true;
-      }
-      if (type === "down") {
-        this.hideDownAudio = false;
-        this.hideDownVideo = true;
-        this.hideDownText = true;
-      }
-      if (type === "mobile") {
-        this.hideMobileAudio = false;
-        this.hideMobileVideo = true;
-        this.hideMobileText = true;
-      }
-      return true;
-    } else if (textValue && textValue.length === 0) {
-      if (type === "up") {
-        this.hideUpVideo = false;
-        this.hideUpAudio = false;
-        this.hideUpText = false;
-      }
-      if (type === "down") {
-        this.hideDownVideo = false;
-        this.hideDownAudio = false;
-        this.hideDownText = false;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = false;
-        this.hideMobileAudio = false;
-        this.hideMobileText = false;
-      }
-      return false;
-    } else if (
-      textValue != null &&
-      textValue.length > 0 &&
-      textValue.trim().length > 0
-    ) {
-      if (type === "up") {
-        this.hideUpVideo = true;
-        this.hideUpAudio = true;
-        this.hideUpText = false;
-      }
-      if (type === "down") {
-        this.hideDownVideo = true;
-        this.hideDownAudio = true;
-        this.hideDownText = false;
-      }
-      if (type === "mobile") {
-        this.hideMobileVideo = true;
-        this.hideMobileAudio = true;
-        this.hideMobileText = false;
-      }
-      return true;
-    } else if (
-      textValue != null &&
-      textValue.length > 1 &&
-      textValue.trim().length > 0
-    ) {
-      return true;
-    } else {
-      return false;
-    }
   }
 }

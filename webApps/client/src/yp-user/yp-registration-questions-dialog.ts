@@ -114,10 +114,10 @@ export class YpRegistrationQuestionsDialog extends YpBaseElement {
     ) as YpRegistrationQuestions;
     if (registrationQuestions.validate()) {
       window.appGlobals.activity("submit", "registrationAnswers");
-      //TODO: Check all serverApi for catch errors and how to handle that
-      await window.appGlobals.serverApi.sendRegistrationQuestions(
+      const saved = await window.appGlobals.serverApi.sendRegistrationQuestions(
         registrationQuestions.getAnswers()
-      );
+      ).catch(() => null);
+      if (saved !== true) return false;
       window.appUser.setHasRegistrationAnswers();
       this.fireGlobal("yp-registration-questions-done");
       this.close();

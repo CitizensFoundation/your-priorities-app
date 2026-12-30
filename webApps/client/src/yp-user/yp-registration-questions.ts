@@ -1,8 +1,8 @@
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
-import * as linkify from "linkifyjs";
 
 import "@material/web/progress/circular-progress.js";
 import "@material/web/iconbutton/icon-button.js";
@@ -12,7 +12,7 @@ import "@material/web/radio/radio.js";
 import "../yp-survey/yp-structured-question-edit.js";
 
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
-import { YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
+import { QuestionTranslations, YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 @customElement("yp-registration-questions")
 export class YpRegistrationQuestions extends YpBaseElement {
@@ -21,6 +21,28 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
   @property({ type: Array })
   structuredAnswers: Array<Record<string, string>> | undefined;
+
+  private savedAnswers?: YpStructuredAnswer[];
+
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    if (changes.has("group") || changes.has("structuredAnswers") || changes.has("selectedSegment")) {
+      // Registration records use labels, so each occurrence can fill only one field.
+      const byLabel = new Map<string, string[]>();
+      for (const entry of this.structuredAnswers ?? []) {
+        for (const [label, value] of Object.entries(entry)) {
+          const values = byLabel.get(label);
+          if (values) values.push(value);
+          else byLabel.set(label, [value]);
+        }
+      }
+      this.savedAnswers = this.filteredQuestions?.flatMap(question => {
+        if (!question.uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return [];
+        const value = byLabel.get(question.originalText ?? question.text)?.shift();
+        return value === undefined ? [] : [{ uniqueId: question.uniqueId, value }];
+      });
+    }
+  }
 
   @property({ type: Array })
   translatedQuestions: Array<YpStructuredQuestionData> | undefined;
@@ -42,6 +64,11 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
   liveUniqueIdsAll: Array<{ uniqueId: string; atIndex: number }> = [];
 
+  constructor() {
+    super();
+    new QuestionTranslations(this, "registration");
+  }
+
   override connectedCallback() {
     super.connectedCallback();
     this.addGlobalListener(
@@ -50,12 +77,6 @@ export class YpRegistrationQuestions extends YpBaseElement {
     );
     this.addListener("yp-skip-to-unique-id", this._skipToId);
     this.addListener("yp-goto-next-index", this._goToNextIndex);
-
-    if (window.autoTranslate) {
-      this.autoTranslate = true;
-    }
-
-    this._getTranslationsIfNeeded();
   }
 
   override disconnectedCallback() {
@@ -72,9 +93,6 @@ export class YpRegistrationQuestions extends YpBaseElement {
     return [
       super.styles,
       css`
-        :host {
-        }
-
         @media (max-width: 800px) {
           yp-structured-question-edit {
             padding-left: 0;
@@ -84,9 +102,6 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
         [hidden] {
           display: none !important;
-        }
-
-        yp-structured-question-edit {
         }
 
         .segmentQuestionIntro {
@@ -186,14 +201,15 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
                 ${this.segments.map((radioButton, buttonIndex) => {
                   return html`
-                    <label .label="${radioButton.text}">
+                    <label>
                       <md-radio
                         @change="${this._radioChanged}"
-                        .value="${radioButton.text}"
+                        .value=${radioButton.segmentName ?? radioButton.originalText ?? radioButton.text}
                         id="segmentRadio_${buttonIndex}"
-                        .name="${radioButton.segmentName!}"
+                        name="registration-segment"
                       >
                       </md-radio>
+                      ${radioButton.text}
                     </label>
                   `;
                 })}
@@ -202,7 +218,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
         }
         ${
           this.filteredQuestions
-            ? html`<div id="surveyContainer" class="layout vertical center-center">
+            ? keyed(this.selectedSegment, html`<div id="surveyContainer" class="layout vertical center-center">
                 ${this.filteredQuestions.map((question, index) => {
                   return html`
                     <yp-structured-question-edit
@@ -210,13 +226,13 @@ export class YpRegistrationQuestions extends YpBaseElement {
                       use-small-font
                       is-from-new-post
                       id="structuredQuestionContainer_${index}"
-                      .structured-answers="${this.structuredAnswers}"
+                      .structuredAnswers=${this.savedAnswers}
                       .question="${question}"
                     >
                     </yp-structured-question-edit>
                   `;
                 })}
-              </div>`
+              </div>`)
             : nothing
         }</div>`
       : nothing;
@@ -241,7 +257,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
         if (
           !this.segments ||
           (this.selectedSegment &&
-            question.type !== "segment" &&
+            YpSurveyHelpers.questionType(question) !== "segment" &&
             question.segmentName === this.selectedSegment)
         ) {
           filteredQuestions.push(question);
@@ -255,7 +271,6 @@ export class YpRegistrationQuestions extends YpBaseElement {
 
   _autoTranslateEvent(event: CustomEvent) {
     this.autoTranslate = event.detail;
-    this._getTranslationsIfNeeded();
   }
 
   async focusFirstQuestion(): Promise<boolean> {
@@ -309,120 +324,14 @@ export class YpRegistrationQuestions extends YpBaseElement {
     return false;
   }
 
-  async _getTranslationsIfNeeded() {
-    this.translatedQuestions = undefined;
-    if (
-      this.autoTranslate &&
-      this.language &&
-      this.group &&
-      this.language !== this.group.language
-    ) {
-      const translatedTexts =
-        await window.serverApi.getTranslatedRegistrationQuestions(
-          this.group.id,
-          this.language
-        );
-
-      if (this.autoTranslate && this.language !== this.group.language) {
-        const currentQuestions = JSON.parse(
-          JSON.stringify(this.group.configuration.registrationQuestionsJson)
-        ) as Array<YpStructuredQuestionData>;
-
-        if (
-          translatedTexts.length ===
-          YpSurveyHelpers.getQuestionLengthWithSubOptions(currentQuestions)
-        ) {
-          let translatedItemCount = 0;
-          for (
-            let questionCount = 0;
-            questionCount < currentQuestions.length;
-            questionCount++
-          ) {
-            const question = currentQuestions[questionCount];
-            question.originalText = question.text;
-            question.text = translatedTexts[translatedItemCount++];
-
-            if (
-              question.type === "radios" &&
-              question.radioButtons &&
-              question.radioButtons.length > 0
-            ) {
-              for (
-                let subOptionCount = 0;
-                subOptionCount < question.radioButtons.length;
-                subOptionCount++
-              ) {
-                question.radioButtons[subOptionCount].originalText =
-                  question.radioButtons[subOptionCount].text;
-                question.radioButtons[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "checkboxes" &&
-              question.checkboxes &&
-              question.checkboxes.length > 0
-            ) {
-              for (
-                let subOptionCount = 0;
-                subOptionCount < question.checkboxes.length;
-                subOptionCount++
-              ) {
-                question.checkboxes[subOptionCount].originalText =
-                  question.checkboxes[subOptionCount].text;
-                question.checkboxes[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "dropdown" &&
-              question.dropdownOptions &&
-              question.dropdownOptions.length > 0
-            ) {
-              for (
-                let subOptionCount = 0;
-                subOptionCount < question.dropdownOptions.length;
-                subOptionCount++
-              ) {
-                question.dropdownOptions[subOptionCount].originalText =
-                  question.dropdownOptions[subOptionCount].text;
-                question.dropdownOptions[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            }
-          }
-
-          this.translatedQuestions = currentQuestions;
-        } else {
-          console.error("Questions and Translated texts length does not match");
-          console.error(
-            `Questions: ${currentQuestions.length} Texts ${translatedTexts.length}`
-          );
-        }
-      } else {
-        this.translatedQuestions = undefined;
-      }
-    }
-  }
-
   _setupQuestions() {
     if (this.filteredQuestions) {
-      if (window.autoTranslate) {
-        this.autoTranslate = window.autoTranslate;
-      }
       const liveQuestionIds: Array<number> = [];
       const liveUniqueIds: Array<string> = [];
       const liveUniqueIdsAll: Array<any> = [];
       const uniqueIdsToElementIndexes: Record<string, number> = {};
       this.filteredQuestions.forEach((question, index) => {
-        if (
-          (question && question.type!.toLowerCase() === "textfield") ||
-          question.type!.toLowerCase() === "textfieldlong" ||
-          question.type!.toLowerCase() === "textarea" ||
-          question.type!.toLowerCase() === "textarealong" ||
-          question.type!.toLowerCase() === "numberfield" ||
-          question.type!.toLowerCase() === "checkboxes" ||
-          question.type!.toLowerCase() === "radios" ||
-          question.type!.toLowerCase() === "dropdown"
-        ) {
+        if (YpSurveyHelpers.isAnswerQuestion(question)) {
           if (
             !this.segments ||
             (this.selectedSegment &&
@@ -449,14 +358,12 @@ export class YpRegistrationQuestions extends YpBaseElement {
     if (this.structuredQuestions) {
       const segments: Array<YpStructuredQuestionData> = [];
       this.structuredQuestions.forEach((question, index) => {
-        if (question.type!.toLowerCase() === "segment") {
+        if (YpSurveyHelpers.questionType(question) === "segment") {
           segments.push(question);
         }
       });
 
-      if (segments.length > 0) {
-        this.segments = segments;
-      }
+      this.segments = segments.length ? segments : undefined;
     } else {
       this.segments = undefined;
     }
@@ -469,22 +376,19 @@ export class YpRegistrationQuestions extends YpBaseElement {
         "#structuredQuestionContainer_" + liveIndex
       ) as YpStructuredQuestionEdit;
       if (questionElement) {
-        const returnAnswer: Record<string, string> = {};
-        const text = questionElement.question.originalText
-          ? questionElement.question.originalText
-          : questionElement.question.text;
+        const text = questionElement.question.originalText ?? questionElement.question.text;
 
         const answer = questionElement.getAnswer();
 
         if (answer) {
-          returnAnswer[text] = questionElement.getAnswer()!.value as string;
-          answers.push(returnAnswer);
+          answers.push({ [text]: String(answer.value) });
         } else {
           console.warn("No answer for question: " + text);
         }
       }
     });
-    this.structuredAnswers = answers;
+    // The wire format omits unanswered questions. Feeding it back into the
+    // editors could move a later answer to an earlier field with the same label.
     return answers;
   }
 
@@ -526,7 +430,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
   }
 
   _radioChanged(event: CustomEvent) {
-    this.selectedSegment = event.detail.value;
+    this.selectedSegment = (event.currentTarget as HTMLInputElement).value;
     this._setupQuestions();
     setTimeout(() => {
       this.fire("questions-changed");

@@ -12,7 +12,6 @@ class ApiError extends Error {
 
 function serialize(obj: any) {
   var str = [];
-  /* eslint-disable-next-line no-prototype-builtins */
   for (var p in obj)
     if (obj.hasOwnProperty(p)) {
       str.push(encodeURIComponent(p) + '=' + encodeURIComponent(obj[p]));

@@ -619,10 +619,9 @@ export class YpAdminApp extends YpBaseElement {
           return html`
             ${this.collection
               ? html`<yp-organization-grid
-                  .domain="${this.collection}"
-                  .domainId="${this.collectionId}"
+                  .domainId=${this.collection.id}
                 >
-                </yp-organizations-grid>`
+                </yp-organization-grid>`
               : nothing}
           `;
         case "reports":
@@ -633,14 +632,14 @@ export class YpAdminApp extends YpBaseElement {
                   .collection="${this.collection}"
                   .collectionId="${this.collectionId}"
                 >
-                </yp-yp-admin-reports>`
+                </yp-admin-reports>`
               : nothing}
           `;
         case "communities":
           return html`
             ${this.collection
               ? html`<yp-admin-communities
-                  .domain="${this.collection}"
+                  .domain=${this.collection as YpDomainData}
                 >
                 </yp-admin-communities>`
               : nothing}
@@ -657,7 +656,7 @@ export class YpAdminApp extends YpBaseElement {
         case "groups":
           return html`
             ${this.collection
-              ? html`<yp-admin-groups .community="${this.collection}">
+              ? html`<yp-admin-groups .community=${this.collection as YpCommunityData}>
                 </yp-admin-groups>`
               : nothing}
           `;
@@ -1252,7 +1251,6 @@ export class YpAdminApp extends YpBaseElement {
         (this.collection as YpGroupData).configuration.groupType ==
           YpAdminConfigGroup.GroupType.allOurIdeas
       );
-      console.error("TURE");
     } else {
       return false;
     }
@@ -1279,7 +1277,7 @@ export class YpAdminApp extends YpBaseElement {
               <yp-image
                 class="collectionLogoImage"
                 sizing="contain"
-                .title="${this.collection?.name}"
+                .title=${this.collection?.name ?? ""}
                 .alt="${this.collection?.name}"
                 .src="${this.collection
                   ? YpCollectionHelpers.logoImagePath(

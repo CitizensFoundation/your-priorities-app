@@ -1,19 +1,12 @@
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
-import { ifDefined } from "lit/directives/if-defined.js";
-import { unsafeHTML } from "lit/directives/unsafe-html.js";
 
 import { YpBaseElement } from "../common/yp-base-element.js";
-import { YpAccessHelpers } from "../common/YpAccessHelpers.js";
-import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
-import { ShadowStyles } from "../common/ShadowStyles.js";
-import { MdMenu } from "@material/web/menu/menu.js";
 import { YpCollectionHelpers } from "../common/YpCollectionHelpers.js";
 
 import "../common/yp-image.js";
 import "../yp-magic-text/yp-magic-text.js";
 import "./yp-collection-stats.js";
-import { YpGroup } from "./yp-group.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpGroupType } from "./ypGroupType.js";
 
@@ -47,293 +40,107 @@ export class YpCollectionItemCard extends YpBaseElement {
   static override get styles() {
     return [
       super.styles,
-      ShadowStyles,
       css`
-        .description {
-          line-height: 25px;
-          font-size: 17px;
-          width: 618px;
-          min-width: 100%;
-        }
-
-        .groupType {
-          font-size: 14px;
-          font-weight: 500;
-          color: var(--md-sys-color-tertiary);
-          text-transform: uppercase;
-        }
-
-        @media (max-width: 960px) {
-          .groupType {
-            margin-top: 8px;
-          }
-        }
-
-        .groupType[is-folder] {
-          color: var(--md-sys-color-tertiary);
-        }
-
-        .stats {
+        :host {
+          display: block;
+          box-sizing: border-box;
           width: 100%;
-          text-align: right;
-          justify-content: flex-end;
-        }
-
-        .collectionCard {
-          padding-right: 32px;
-          padding-top: 16px;
-          padding-bottom: 16px;
-          margin-bottom: 48px;
+          min-width: 0;
+          color: var(--md-sys-color-on-surface);
+          overflow-wrap: anywhere;
         }
 
         a {
-          color: var(--md-sys-color-on-surface);
+          display: block;
+          text-decoration: none;
+          color: inherit;
+          padding-block: 1.25rem;
+          border-bottom: 1px solid var(--md-sys-color-outline-variant);
+          scroll-margin-block-start: 72px;
         }
 
-        .collectionCard[featured] {
+        a:focus-visible {
+          outline: 3px solid var(--md-sys-color-primary);
+          outline-offset: -3px;
+          border-radius: 0.75rem;
         }
+        a:is(:hover, :focus-visible) .collection-name { text-decoration: underline; }
 
-        yp-image {
-          width: 292px;
-          height: 164px;
+        .collectionCardContent {
+          display: flex;
+          align-items: flex-start;
+          gap: clamp(1rem, 3vw, 2rem);
         }
-
-        yp-image[featured] {
-        }
-
-        .card-content {
-        }
-
-        yp-image {
-          padding: 0;
-          margin: 0;
-          margin-right: 42px;
-        }
-
-        yp-image[is-odd] {
-          margin-right: 0;
-          margin-left: 42px;
-        }
-
-        .collectionCard {
-          vertical-align: text-top;
-        }
-
-        .informationText {
-          vertical-align: text-top;
-        }
-
-        .collection-name,
-        .collectionItemCount {
-          cursor: pointer;
-          font-size: 22px;
-          font-weight: 700;
-          margin-bottom: 16px;
-          font-family: var(--md-ref-typeface-brand);
+        .informationText { min-width: 0; flex: 1; }
+        .groupType {
+          color: var(--md-sys-color-on-surface-variant);
+          font-size: 0.75rem;
+          font-weight: 600;
+          letter-spacing: 0.07em;
+          text-transform: uppercase;
+          margin-bottom: 0.375rem;
         }
 
         .collectionNameHeading {
-          margin: 0;
-          padding: 0;
-          font: inherit;
-          font-size: inherit;
-          font-weight: inherit;
-          line-height: inherit;
           display: flex;
-        }
-
-        @media (max-width: 960px) {
-          .collectionNameHeading {
-            margin-top: 24px;
-          }
-        }
-
-        .collectionItemCount {
-          padding-left: 12px;
-          font-size: 18px;
-          padding-top: 4px;
-        }
-
-        @media (max-width: 960px) {
-          .collectionItemCount {
-            padding-top: 1px;
-          }
-        }
-
-        yp-image[archived] {
-          filter: grayscale(100%);
-          opacity: 0.8;
-        }
-
-        :host([archived]) {
-          opacity: 0.8;
-        }
-
-        yp-membership-button {
-          position: absolute;
-          top: 159px;
-          right: 24px;
-          width: 30px;
-          height: 30px;
-        }
-
-        .edit {
-          position: absolute;
-          bottom: 0;
-          right: 0;
-          padding-right: 0;
-          margin-right: 0;
-          text-align: right;
-        }
-
-        yp-membership-button[archived] {
-          display: none;
-        }
-
-        @media (max-width: 960px) {
-          :host {
-            max-width: 100%;
-            width: 100%;
-            padding-top: 0 !important;
-            max-width: 430px;
-          }
-
-          yp-membership-button {
-            top: 205px;
-          }
-
-          .collectionCard {
-            margin-left: 0;
-            margin-right: 0;
-            padding-left: 0;
-            padding-right: 0;
-            width: 90%;
-            height: 100%;
-            padding-bottom: 8px;
-            max-width: 90%;
-          }
-
-          .collectionCardContent {
-            width: 100%;
-            align-items: stretch;
-          }
-
-          .informationText {
-            width: 100%;
-            flex: 0 0 100%;
-          }
-
-          yp-image {
-            display: block;
-            box-sizing: border-box;
-            flex: 0 0 100%;
-            width: 100%;
-            height: calc(90vw * 9 / 16);
-            aspect-ratio: 16 / 9;
-            max-width: 100%;
-            max-height: 242px;
-            margin-right: 0;
-          }
-
-          yp-image[is-odd] {
-            margin-left: 0;
-          }
-
-          yp-image[featured] {
-          }
-
-          .description {
-            margin-bottom: 32px;
-            width: 100%;
-          }
-        }
-
-        /* Grid tile variant: same stacked layout as the max-width 960px
-           media block above but forced at any viewport with a fixed tile width */
-        :host([grid]) {
-          width: 420px;
-          max-width: 420px;
-          height: 100%;
-          overflow: hidden;
-          padding-top: 0 !important;
-        }
-
-        :host([grid]) .collectionCard {
+          gap: 0.5rem;
           margin: 0;
-          padding: 0 0 8px 0;
-          width: 100%;
-          max-width: 100%;
-          height: 100%;
+          font-family: var(--md-ref-typeface-brand);
+          font-size: 1.375rem;
+          line-height: 1.4;
+          font-weight: 700;
         }
+        .collection-name { min-width: 0; }
+        .collectionItemCount { color: var(--md-sys-color-on-surface-variant); font-weight: 500; }
+        .description { margin-block-start: 0.5rem; font-size: 1.0625rem; line-height: 1.5; }
+        .stats { --yp-stats-align: flex-start; margin-block-start: 0.875rem; }
 
-        :host([grid]) .collectionCardContent {
-          width: 100%;
-          align-items: stretch;
-        }
-
-        :host([grid]) .informationText {
-          width: 100%;
-          flex: 0 0 100%;
-        }
-
-        :host([grid]) yp-image {
+        .post-image {
           display: block;
-          box-sizing: border-box;
-          flex: 0 0 100%;
-          width: 100%;
-          height: auto;
+          width: 32%;
+          flex: none;
           aspect-ratio: 16 / 9;
-          max-width: 100%;
-          max-height: 236px;
-          margin-right: 0;
-          margin-left: 0;
+          overflow: hidden;
+          border-radius: var(--yp-corner, 1rem);
         }
-
-        :host([grid]) .description {
-          width: 100%;
-          margin-bottom: 16px;
+        .placeholder {
+          display: grid;
+          place-items: center;
+          width: 48px;
+          aspect-ratio: 1;
+          border-radius: 50%;
+          color: var(--md-sys-color-on-surface-variant);
+          background: var(--md-sys-color-surface-container);
+          --md-icon-size: 26px;
         }
+        :host([archived]) .post-image { filter: grayscale(100%); }
+        :host([archived]) .collection-name { color: var(--md-sys-color-on-surface-variant); }
 
-        :host([grid]) .collectionNameHeading {
-          margin-top: 16px;
+        :host([grid]) .collectionCardContent { flex-direction: column; }
+        :host([grid]) .post-image { width: 100%; aspect-ratio: 16 / 9; border-radius: 1rem; }
+        :host([grid]) .placeholder { --md-icon-size: 3.5rem; }
+        :host([grid]) .informationText { width: 100%; }
+        :host([grid]) .collection-name, :host([grid]) .description {
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 2;
+          overflow: hidden;
         }
+        :host([grid]) .description { -webkit-line-clamp: 3; }
 
-        @media (max-width: 420px) {
-          .description {
-            width: 100%;
-          }
-
-          yp-membership-button {
-            top: 205px;
-          }
-        }
-
-        @media (max-width: 375px) {
-          yp-membership-button {
-            top: 185px;
-          }
+        @media (max-width: 960px) {
+          .collectionCardContent:has(yp-image) { flex-direction: column; }
+          yp-image.post-image { width: 100%; order: -1; }
+          .informationText { width: 100%; }
+          .description { font-size: 1rem; }
+          .collectionNameHeading { font-size: 1.25rem; }
         }
 
         @media (max-width: 360px) {
+          .placeholder { width: 36px; --md-icon-size: 22px; }
         }
 
-        @media (max-width: 320px) {
-          yp-membership-button {
-            top: 155px;
-          }
-        }
-
-        .withPointer {
-          cursor: pointer;
-        }
-
-        [hidden] {
-          display: none !important;
-        }
-
-        a {
-          text-decoration: none;
-        }
+        [hidden] { display: none !important; }
       `,
     ];
   }
@@ -345,8 +152,10 @@ export class YpCollectionItemCard extends YpBaseElement {
     return this.item?.status === "featured";
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    if (!changes.has("item")) return;
+    this.archived = this.item?.status === "archived";
     if (this.item && (this.item as YpGroupData).Community) {
       this.collection = (this.item as YpGroupData);
       const group = this.collection as YpGroupData;
@@ -398,18 +207,12 @@ export class YpCollectionItemCard extends YpBaseElement {
     );
   }
 
-  goToItem(event: CustomEvent) {
+  goToItem(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (event.currentTarget && event.currentTarget) {
-      const href = (event.currentTarget as HTMLElement).getAttribute("href");
-      if (href) {
-        YpNavHelpers.redirectTo(href);
-      }
-    }
+    YpNavHelpers.redirectTo(this.contentHref);
   }
-
-  // Deprecated
-  _setupFontNameFontSize() {}
 
   get isGroupFolder() {
     return (
@@ -432,19 +235,6 @@ export class YpCollectionItemCard extends YpBaseElement {
     }
   }
 
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    super.updated(changedProperties);
-
-    if (changedProperties.has("item")) {
-      this.archived = this.item?.status === "archived";
-    }
-
-    if (changedProperties.has("collection") && this.collection) {
-      //TODO: Check if we need to setTimeout here
-      this._setupFontNameFontSize();
-    }
-  }
-
   renderLogoImage() {
     return html`
       ${YpCollectionHelpers.logoImagePath(this.itemType, this.item!)
@@ -453,8 +243,7 @@ export class YpCollectionItemCard extends YpBaseElement {
              ?is-odd="${this.useEvenOddItemLayout && !this.isEvenIndex}"
               sizing="cover"
               ?archived="${this.archived}"
-              alt="${this.collection!.name}"
-              .title="${this.collection!.name}"
+              alt=""
               ?featured="${this.featured}"
               preload
               .src="${YpCollectionHelpers.logoImagePath(
@@ -464,26 +253,10 @@ export class YpCollectionItemCard extends YpBaseElement {
               class="post-image withPointer"
             ></yp-image>
           `
-        : html`
-            <yp-image
-              ?archived="${this.archived}"
-              sizing="cover"
-              .alt="${this.collection!.name}"
-              .title="${this.collection!.name}"
-              class="main-image withPointer"
-              src="https://i.imgur.com/sdsFAoT.png"
-            ></yp-image>
-          `}
-    `;
-  }
-
-  renderDataViz() {
-    return html`
-      <yp-data-visualization
-        small
-        .data="${(this.item as YpGroupData).configuration
-          .dataForVisualizationJson}"
-      ></yp-data-visualization>
+        : html`<div class="post-image placeholder" aria-hidden="true">
+            <md-icon>${this.isGroupFolder || (this.item as YpCommunityData).is_community_folder
+              ? "folder" : this.statsCollectionType === "group" ? "lightbulb" : "groups"}</md-icon>
+          </div>`}
     `;
   }
 
@@ -503,14 +276,13 @@ export class YpCollectionItemCard extends YpBaseElement {
 
   renderCollectionName() {
     return html`
-      <h2 class="layout horizontal collectionNameHeading" aria-label="${this.contentName}">
+      <h2 class="layout horizontal collectionNameHeading">
         <yp-magic-text
           id="collectionName"
           class="collection-name"
           ?archived="${this.archived}"
           ?featured="${this.featured}"
           ?largefont="${this.largeFont}"
-          @click="${this.goToItem}"
           .textType="${YpCollectionHelpers.nameTextType(this.itemType)}"
           .contentLanguage="${this.contentLanguage}"
           ?disableTranslation="${this.collection!.configuration
@@ -530,13 +302,13 @@ export class YpCollectionItemCard extends YpBaseElement {
   }
 
   renderCollectionDescription() {
+    if (!this.contentDescription) return nothing;
     return html`
       <yp-magic-text
         id="description"
         class="description layout vertical withPointer"
         ?featured="${this.featured}"
         ?largefont="${this.largeFont}"
-        textType="collectionContent"
         .textType="${YpCollectionHelpers.descriptionTextType(this.itemType)}"
         .contentLanguage="${this.contentLanguage}"
         textOnly
@@ -549,25 +321,8 @@ export class YpCollectionItemCard extends YpBaseElement {
     `;
   }
 
-  renderMembershipButton() {
-    if (false) {
-      return html`${!this.collection
-        ? html`
-            <yp-membership-button
-              hidden
-              .archived="${this.archived}"
-              .featured="${this.featured}"
-              .collection="${this.collection}"
-            ></yp-membership-button>
-          `
-        : html``} `;
-    } else {
-      return nothing;
-    }
-  }
-
   renderCollectionStats() {
-    return html`<div class="stats layout horizontal" ?hidden="${this.itemType == "groupCommunityLink"}">
+    return html`<div class="stats" ?hidden="${this.itemType == "groupCommunityLink"}">
       <yp-collection-stats
         .collectionType="${this.statsCollectionType}"
         .collection="${this.statsCollection}"
@@ -576,29 +331,19 @@ export class YpCollectionItemCard extends YpBaseElement {
   }
 
   renderCardInfo() {
-    if (this.useEvenOddItemLayout && !this.isEvenIndex) {
-      return html`
-        <div class="layout horizontal wrap collectionCardContent">
-          <div class="informationText layout vertical flex">
-            ${this.renderCollectionType()} ${this.renderCollectionName()}
-            ${this.renderCollectionDescription()}
-            ${this.renderCollectionStats()}
-          </div>
-          ${this.renderLogoImage()}
+    const imageAtEnd = this.useEvenOddItemLayout && !this.isEvenIndex &&
+      !!YpCollectionHelpers.logoImagePath(this.itemType, this.item!);
+    return html`
+      <div class="collectionCardContent">
+        ${imageAtEnd ? nothing : this.renderLogoImage()}
+        <div class="informationText">
+          ${this.renderCollectionType()} ${this.renderCollectionName()}
+          ${this.renderCollectionDescription()}
+          ${this.renderCollectionStats()}
         </div>
-      `;
-    } else {
-      return html`
-        <div class="layout horizontal wrap collectionCardContent">
-          ${this.renderLogoImage()}
-          <div class="informationText layout vertical flex">
-            ${this.renderCollectionType()} ${this.renderCollectionName()}
-            ${this.renderCollectionDescription()}
-            ${this.renderCollectionStats()}
-          </div>
-        </div>
-      `;
-    }
+        ${imageAtEnd ? this.renderLogoImage() : nothing}
+      </div>
+    `;
   }
 
   get statsCollection() {
@@ -611,7 +356,7 @@ export class YpCollectionItemCard extends YpBaseElement {
 
   get statsCollectionType() {
     if (this.itemType === "groupCommunityLink") {
-      return "communtiy";
+      return "community";
     } else if (this.itemType === "groupDataViz") {
       return "group";
     } else {
@@ -683,11 +428,10 @@ export class YpCollectionItemCard extends YpBaseElement {
           <a
             href="${this.contentHref}"
             @click="${this.goToItem}"
-            class="layout vertical center-center"
           >
             <div
               ?featured="${this.featured}"
-              class="collectionCard layout horizontal"
+              class="collectionCard"
             >
               ${this.renderCardInfo()}
             </div>

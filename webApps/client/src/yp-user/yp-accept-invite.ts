@@ -71,16 +71,8 @@ export class YpAcceptInvite extends YpBaseElement {
         </div>
 
         <div class="buttons" slot="actions">
-          <md-text-button
-            @click="${this._cancel}"
-            slot="secondaryAction"
-
-            .label="${this.t('cancel')}"></md-text-button>
-          <md-text-button
-          slot="primaryAction"
-
-            @click="${this._acceptInvite}"
-            .label="${this.t('user.acceptInvite')}"></md-text-button>
+          <md-text-button @click=${this._cancel}>${this.t('cancel')}</md-text-button>
+          <md-text-button @click=${this._acceptInvite}>${this.t('user.acceptInvite')}</md-text-button>
         </div>
       </md-dialog>
     `;
@@ -97,9 +89,12 @@ export class YpAcceptInvite extends YpBaseElement {
   }
 
   _inviteError(event: CustomEvent) {
-    if (event.detail.errorId && event.detail.errorId == 'acceptInvite') {
+    if (event.detail.errorId !== 'acceptInvite') return;
+    if (event.detail.response?.status === 404) {
       this.fire('yp-error', this.t('inviteNotFoundOrAlreadyUsed'));
       this.close();
+    } else {
+      this.reportWriteFailure();
     }
   }
 
@@ -109,6 +104,7 @@ export class YpAcceptInvite extends YpBaseElement {
         this.token
       )) as YpInviteSenderInfoResponse;
 
+      if (!response?.inviteName) return;
       this.inviteName = response.inviteName;
       this.targetName = response.targetName;
       this.targetEmail = response.targetEmail;
@@ -142,10 +138,15 @@ export class YpAcceptInvite extends YpBaseElement {
 
   async _reallyAcceptInvite() {
     if (this.token) {
-      const response = (await window.serverApi.acceptInvite(
+      const response: YpAcceptInviteResponse | null = await window.serverApi.acceptInvite(
         this.token
-      )) as YpAcceptInviteResponse;
+      ).catch(() => {
+        // Offline requests never reach the global network-error handler.
+        if (!navigator.onLine) this.reportWriteFailure();
+        return null;
+      });
 
+      if (!response?.redirectTo) return;
       window.appGlobals.notifyUserViaToast(
         this.t('notification.invite_accepted_for') + ' ' + response.name
       );

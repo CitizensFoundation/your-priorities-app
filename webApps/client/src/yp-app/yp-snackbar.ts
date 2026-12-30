@@ -1,6 +1,6 @@
-import { LitElement, html, css, CSSResult, TemplateResult } from "lit";
+import { html, css, type PropertyValues } from "lit";
 import { customElement, property } from "lit/decorators.js";
-import { YpBaseElement } from "../common/yp-base-element";
+import { YpBaseElement } from "../common/yp-base-element.js";
 
 @customElement("yp-snackbar")
 export class YpSnackbar extends YpBaseElement {
@@ -23,7 +23,7 @@ export class YpSnackbar extends YpBaseElement {
             #323232
           );
           --snackbar-text-color: var(--md-sys-color-on-inverse-surface, white);
-          --snackbar-action-color: var(--md-sys-color-primary, #bb86fc);
+          --snackbar-action-color: var(--md-sys-color-inverse-primary, #bb86fc);
           --snackbar-elevation: var(--md-sys-elevation-level3, 6px);
           --snackbar-border-radius: var(--md-sys-shape-corner-extra-small, 4px);
           --snackbar-padding: 16px;
@@ -31,88 +31,90 @@ export class YpSnackbar extends YpBaseElement {
         }
 
         .snackbar {
-          z-index: 1000;
           display: flex;
           align-items: center;
-          justify-content: space-between;
-          min-width: 288px;
-          max-width: 568px;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+          gap: 0.5rem;
+          box-sizing: border-box;
+          width: max-content;
+          max-width: min(35.5rem, calc(100vw - 2 * var(--snackbar-margin)));
+          max-height: calc(100dvh - 2rem);
+          overflow: auto;
+          overflow-wrap: anywhere;
           padding: var(--snackbar-padding);
           background-color: var(--snackbar-background-color);
           color: var(--snackbar-text-color);
           box-shadow: var(--snackbar-elevation);
           border-radius: var(--snackbar-border-radius);
-          margin: var(--snackbar-margin);
-          transform: translateY(100%);
-          transition: transform 0.3s ease-in-out;
           position: fixed;
-          bottom: 0;
+          bottom: calc(var(--snackbar-margin) + env(safe-area-inset-bottom));
           left: 50%;
-          transform: translate(-50%, 100%);
+          z-index: 1000;
+          transform: translate(-50%, calc(100% + 1rem));
           visibility: hidden;
         }
-
+        @media (prefers-reduced-motion: no-preference) {
+          .snackbar { transition: transform 180ms ease-out; }
+        }
         :host([open]) .snackbar {
-          transform: translate(-50%, -10px);
+          transform: translateX(-50%);
           visibility: visible;
         }
-
-        .message {
-          text-align: center;
-          width: 100%;
-        }
-
-        .action {
-          color: var(--snackbar-action-color);
-          cursor: pointer;
-          text-transform: uppercase;
-          font-weight: bold;
-        }
-
-        .close-icon {
-          cursor: pointer;
-          visibility: hidden;
-        }
-
-        :host([dismissible]) .close-icon {
-          visibility: visible;
+        .message { flex: 1 1 14rem; min-width: 0; line-height: 1.5; }
+        ::slotted(*) {
+          --md-text-button-label-text-color: var(--snackbar-text-color);
+          --md-text-button-hover-label-text-color: var(--snackbar-text-color);
+          --md-text-button-focus-label-text-color: var(--snackbar-text-color);
+          --md-icon-button-icon-color: var(--snackbar-text-color);
+          --md-icon-button-hover-icon-color: var(--snackbar-text-color);
+          max-width: 100%;
         }
       `,
     ];
   }
 
-  // Close the snackbar after a specified time
+  private timer?: number;
+
   showSnackbar() {
-    if (this.timeoutMs > 0) {
-      setTimeout(() => {
-        this.open = false;
-        this.dispatchEvent(new CustomEvent("closed"));
-      }, this.timeoutMs);
+    window.clearTimeout(this.timer);
+    if (this.isConnected && this.open && this.timeoutMs > 0) {
+      this.timer = window.setTimeout(() => this.closeSnackbar(), this.timeoutMs);
     }
   }
 
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    if (changedProperties.has("open") && this.open) {
+  override connectedCallback() {
+    super.connectedCallback();
+    if (this.open) this.showSnackbar();
+  }
+
+  override disconnectedCallback() {
+    window.clearTimeout(this.timer);
+    super.disconnectedCallback();
+  }
+
+  override updated(changes: PropertyValues<this>) {
+    super.updated(changes);
+    if (changes.has("open") || changes.has("labelText") || changes.has("timeoutMs")) {
       this.showSnackbar();
     }
   }
 
   closeSnackbar() {
+    if (!this.open) return;
+    window.clearTimeout(this.timer);
     this.open = false;
     this.dispatchEvent(new CustomEvent("closed"));
   }
 
+  protected renderMessage() {
+    return html`<span class="message">${this.labelText}</span>`;
+  }
+
   override render() {
-    const ariaHidden = this.open ? "false" : "true";
     return html`
-      <div
-        class="snackbar"
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        aria-hidden="${ariaHidden}"
-      >
-        <span class="message">${this.labelText}</span>
+      <div class="snackbar" role="status" aria-atomic="true" ?inert=${!this.open} aria-hidden=${!this.open}>
+        ${this.renderMessage()}
         <slot name="dismiss" @click="${this.closeSnackbar}"></slot>
         <slot name="action"></slot>
       </div>

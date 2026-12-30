@@ -1,4 +1,3 @@
-import { stylesFromModule } from '@polymer/polymer/lib/utils/style-gather';
 import { html, css } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 

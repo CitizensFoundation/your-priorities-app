@@ -3,12 +3,25 @@ import { YpMediaHelpers } from "../common/YpMediaHelpers.js";
 
 import { YpCollection, CollectionTabTypes } from "./yp-collection.js";
 import { YpCollectionItemsList } from "./yp-collection-items-list.js";
-import { customElement } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 import { AcActivities } from "../ac-activities/ac-activities.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 
 @customElement("yp-community")
 export class YpCommunity extends YpCollection {
+  @property({ type: Boolean }) folder = false;
+
+  private get isFolder() {
+    return this.folder || !!(this.collection as YpCommunityData | undefined)?.is_community_folder;
+  }
+
+  protected override async fetchCollection(type: string, id: number) {
+    // Retain the old in-app route, but publish the server's /community URL.
+    if (this.folder) return window.serverApi.getCommunityFolder(id);
+    const community = await super.fetchCollection(type, id);
+    return community?.is_community_folder ? window.serverApi.getCommunityFolder(id) : community;
+  }
+
   constructor() {
     super("community", "group", "edit", "group.new");
   }
@@ -37,29 +50,25 @@ export class YpCommunity extends YpCollection {
   override refresh() {
     if (!this.collection) return;
 
-    super.refresh();
-    const isAdmin = YpAccessHelpers.checkCommunityAccess(
-      this.collection as YpCommunityData
-    );
     const community = this.collection as YpCommunityData;
-    if (
-      this.collection &&
-      this.collection.configuration &&
-      (this.collection.configuration as YpCommunityConfiguration)
-        .redirectToGroupId &&
-      !isAdmin
-    ) {
-      YpNavHelpers.redirectTo(
-        "/group/" +
-          (this.collection.configuration as YpCommunityConfiguration)
-            .redirectToGroupId
-      );
-    } else if (community) {
-      this.collectionItems = community.Groups;
-      this.setFabIconIfAccess(
-        community.only_admins_can_create_groups,
-        YpAccessHelpers.checkCommunityAccess(community)
-      );
+    super.refresh();
+    const isAdmin = YpAccessHelpers.checkCommunityAccess(community);
+    const redirect = community.configuration?.redirectToGroupId;
+    if (!this.isFolder && redirect && !isAdmin) {
+      YpNavHelpers.redirectTo("/group/" + redirect);
+    } else {
+      this.collectionItemType = this.isFolder ? "community" : "group";
+      if (this.isFolder) {
+        // Member-only children can omit the parent domain in this response.
+        this.collectionItems = community.Communities?.map(child =>
+          child.Domain ? child : { ...child, Domain: community.Domain }
+        ) ?? [];
+        this.createFabIcon = undefined;
+        this.createFabLabel = undefined;
+      } else {
+        this.collectionItems = community.Groups;
+        this.setFabIconIfAccess(community.only_admins_can_create_groups, isAdmin);
+      }
       if (
         community.CommunityHeaderImages &&
         community.CommunityHeaderImages.length > 0
@@ -78,16 +87,11 @@ export class YpCommunity extends YpCollection {
         community.configuration.facebookPixelId
       );
 
-      if (this.collectionItems && this.collectionItems.length > 0) {
-        window.appGlobals.setAnonymousGroupStatus(
-          this.collectionItems[0] as YpGroupData
-        );
-        window.appGlobals.setRegistrationQuestionGroup(
-          this.collectionItems[0] as YpGroupData
-        );
-      }
-
-      this._hideMapIfNotUsedByGroups();
+      const firstGroup = this.isFolder ? undefined : community.Groups?.[0];
+      window.appGlobals.setAnonymousGroupStatus(firstGroup);
+      window.appGlobals.setRegistrationQuestionGroup(firstGroup);
+      if (this.isFolder) this.locationHidden = true;
+      else this._hideMapIfNotUsedByGroups();
       this._openHelpPageIfNeededOnce();
 
       this._setupCommunityBackPath(community);
@@ -156,7 +160,7 @@ export class YpCommunity extends YpCollection {
 
   scrollToGroupItem() {
     if (
-      this.selectedTab === CollectionTabTypes.News &&
+      this.selectedTab === CollectionTabTypes.Newsfeed &&
       window.appGlobals.cache.cachedActivityItem
     ) {
       const list = this.$$("#collectionActivities") as AcActivities;
@@ -166,20 +170,8 @@ export class YpCommunity extends YpCollection {
       } else {
         console.warn("No community activities for scroll to item");
       }
-    } else if (
-      this.selectedTab === CollectionTabTypes.Collection &&
-      this.collection
-    ) {
-      if (
-        window.appGlobals.cache.backToCommunityGroupItems &&
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-      ) {
-        (this.$$("#collectionItems") as YpCollectionItemsList).scrollToItem(
-          window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-        );
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id] =
-          undefined;
-      }
+    } else if (this.selectedTab === CollectionTabTypes.Collection) {
+      this.scrollToCollectionItemSubClass();
     }
   }
 
@@ -187,7 +179,7 @@ export class YpCommunity extends YpCollection {
     if (community && window.location.href.indexOf("/community") > -1) {
       let backPath, headerTitle, headerDescription;
       if (community.CommunityFolder) {
-        backPath = "/community_folder/" + community.CommunityFolder.id;
+        backPath = "/community/" + community.CommunityFolder.id;
         headerTitle = community.CommunityFolder.name;
         headerDescription = community.CommunityFolder.description;
       } else {
@@ -220,16 +212,14 @@ export class YpCommunity extends YpCollection {
   }
 
   scrollToCollectionItemSubClass() {
-    if (
-      this.collection &&
-      window.appGlobals.cache.backToCommunityGroupItems &&
-      window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-    ) {
-      (this.$$("#collectionItems") as YpCollectionItemsList).scrollToItem(
-        window.appGlobals.cache.backToCommunityGroupItems[this.collection.id]
-      );
-      window.appGlobals.cache.backToCommunityGroupItems[this.collection.id] =
-        undefined;
+    if (!this.collection) return;
+    const cache = window.appGlobals.cache;
+    const back = this.isFolder ? cache.backToFolderCommunityItems : cache.backToCommunityGroupItems;
+    const item = back?.[this.collection.id];
+    const list = this.$$("#collectionItems") as YpCollectionItemsList | null;
+    if (item && list) {
+      list.scrollToItem(item);
+      delete back[this.collection.id];
     }
   }
 
@@ -240,6 +230,14 @@ export class YpCommunity extends YpCollection {
       window.appGlobals.setCurrentDomain(
         (this.collection as YpCommunityData).Domain!
       );
+    }
+    // Folders and children share one route. The list is rebuilt on Back,
+    // so wait for its virtualizer before restoring the selected child.
+    const folder = this.collection;
+    if (folder && this.isFolder && window.appGlobals.cache.backToFolderCommunityItems[folder.id]) {
+      requestAnimationFrame(() => {
+        if (folder === this.collection && this._isCurrentCollection(folder.id)) this.scrollToGroupItem();
+      });
     }
   }
 

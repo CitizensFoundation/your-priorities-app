@@ -43,9 +43,10 @@ export class YpPostUserImages extends YpBaseElement {
   }
 
   override render() {
+    const post = this.post;
     return html`
       <div class="layout vertical center-center">
-        ${this.post
+        ${post
           ? html`
               <md-outlined-button raised @click="${this._newImage}"
                 >${this.t("posts.newUserImage")}</md-outlined-button
@@ -56,7 +57,7 @@ export class YpPostUserImages extends YpBaseElement {
                     ${this.images.map(
                       (image) => html`
                         <yp-post-user-image-card
-                          .post="${this.post}"
+                          .post=${post}
                           .image="${image}"
                           @refresh="${this._refresh}"
                         ></yp-post-user-image-card>

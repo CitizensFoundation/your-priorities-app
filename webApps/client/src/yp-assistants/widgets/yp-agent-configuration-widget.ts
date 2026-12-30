@@ -219,7 +219,6 @@ export class YpAgentConfigurationWidget extends YpBaseElement {
     window.appDialogs.getDialogAsync("masterToast", (toast: YpSnackbar) => {
       toast.labelText = message;
       toast.open = true;
-      debugger;
     });
   }
 

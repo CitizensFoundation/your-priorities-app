@@ -1,9 +1,12 @@
+import "@material/web/button/filled-button.js";
 import { html, css, nothing, TemplateResult } from "lit";
-import { property, customElement, query } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
+import { property, customElement, eventOptions, query, state } from "lit/decorators.js";
 
 import { DateTime } from "luxon";
 
 import "@material/web/radio/radio.js";
+import "@material/web/button/outlined-button.js";
 
 import "@material/web/tabs/secondary-tab.js";
 import "@material/web/tabs/tabs.js";
@@ -13,25 +16,32 @@ import { MdOutlinedSelect } from "@material/web/select/outlined-select.js";
 
 import "../common/yp-generate-ai-image.js";
 import "../common/yp-image.js";
-import "./yp-post-location.js";
+import { LazyViews } from "../common/LazyViews.js";
+import "../common/yp-emoji-selector.js";
 
+import { claimVote, type PendingVoteChange, registerAuthorEndorsement, votePending } from "./endorsement.js";
+import { checkIdeaSubmission, withOnlineGroupVote } from "../yp-app/YpOffline.js";
+import { pendingIdeaSummary } from "./idea-preview.js";
 import { YpEditBase } from "../common/yp-edit-base.js";
 import { YpNavHelpers } from "../common/YpNavHelpers.js";
 import { YpMagicText } from "../yp-magic-text/yp-magic-text.js";
-import { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
+import type { YpFileUpload } from "../yp-file-upload/yp-file-upload.js";
+import "../yp-file-upload/yp-file-upload.js";
 import { YpEditDialog } from "../yp-edit-dialog/yp-edit-dialog.js";
 import { YpEmojiSelector } from "../common/yp-emoji-selector.js";
 import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
 
 import "../yp-survey/yp-structured-question-edit.js";
-import { YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
+import { QuestionTranslations, YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 import "../yp-edit-dialog/yp-edit-dialog.js";
 
 import "@material/web/iconbutton/filled-icon-button.js";
-import { YpForm } from "../common/yp-form.js";
+import "@material/web/iconbutton/filled-tonal-icon-button.js";
+import "@material/web/progress/circular-progress.js";
+import "../common/yp-form.js";
+import type { YpForm } from "../common/yp-form.js";
 import { TextField } from "@material/web/textfield/internal/text-field.js";
-import { Radio } from "@material/web/radio/internal/radio.js";
 import { MdTabs } from "@material/web/tabs/tabs.js";
 import { cache } from "lit/directives/cache.js";
 import { YpGenerateAiImage } from "../common/yp-generate-ai-image.js";
@@ -50,6 +60,13 @@ export const EditPostTabs: Record<string, number> = {
 
 @customElement("yp-post-edit")
 export class YpPostEdit extends YpEditBase {
+  private views = new LazyViews(this);
+
+  constructor() {
+    super();
+    new QuestionTranslations(this, "idea");
+  }
+  @state() private locationEditorOpen = false;
   @property({ type: String })
   action = "/posts";
 
@@ -86,8 +103,12 @@ export class YpPostEdit extends YpEditBase {
   @property({ type: Object })
   location: YpLocationData | undefined;
 
-  @property({ type: String })
-  encodedLocation: string | undefined;
+  get encodedLocation() {
+    return this.location && JSON.stringify(this.location);
+  }
+
+  // The same editor can stay mounted for consecutive moderated ideas.
+  private draftVersion = 0;
 
   @property({ type: Number })
   selectedCategoryId: number | undefined;
@@ -137,6 +158,36 @@ export class YpPostEdit extends YpEditBase {
   @property({ type: Boolean })
   submitDisabled = false;
 
+  // An uploader can have several requests in flight. Each file emits one
+  // completion on success, failure, cancellation or disconnection.
+  @state() private activeUploads = 0;
+
+  private uploadStarted() {
+    this.activeUploads++;
+  }
+
+  private uploadFinished() {
+    if (this.activeUploads > 0) this.activeUploads--;
+  }
+
+  private get needsAuthorVote() {
+    // Creation always credits the author. The group may have gained a
+    // limit since this editor was opened, even if its cached limit is zero.
+    return this.new && navigator.onLine;
+  }
+
+  private get saveDisabled() {
+    const ownerId = window.appUser?.user?.id;
+    return this.submitDisabled || this.activeUploads > 0 ||
+      (this.needsAuthorVote && !!ownerId && votePending(ownerId, undefined, this.group?.id));
+  }
+
+  private votePendingChanged = ({ detail }: CustomEvent<PendingVoteChange>) => {
+    if (this.needsAuthorVote && detail.groupId === this.group?.id && detail.userId === window.appUser?.user?.id) {
+      this.requestUpdate();
+    }
+  };
+
   @property({ type: String })
   validationErrorMessage: string | undefined;
 
@@ -177,6 +228,7 @@ export class YpPostEdit extends YpEditBase {
     changedProperties: Map<string | number | symbol, unknown>
   ): void {
     super.updated(changedProperties);
+    this.bindEmojiTargets();
 
     if (changedProperties.has("post")) {
       this._postChanged();
@@ -197,9 +249,6 @@ export class YpPostEdit extends YpEditBase {
     if (changedProperties.has("selectedCoverMediaType")) {
       this._uploadedHeaderImageIdChanged();
     }
-    if (changedProperties.has("group")) {
-      this._groupChanged();
-    }
 
     if (changedProperties.has("selected")) {
       this._selectedChanged();
@@ -209,35 +258,6 @@ export class YpPostEdit extends YpEditBase {
     if (!changedProperties.has("structuredQuestions")) {
       this._setupStructuredQuestions();
     }
-  }
-
-  _getQuestionLengthWithSubOptions(questions: string | any[]) {
-    let length = 0;
-    for (let i = 0; i < questions.length; i++) {
-      length += 1;
-      var question = questions[i];
-      if (
-        question.type === "radios" &&
-        question.radioButtons &&
-        question.radioButtons.length > 0
-      ) {
-        length += question.radioButtons.length;
-      } else if (
-        question.type === "checkboxes" &&
-        question.checkboxes &&
-        question.checkboxes.length > 0
-      ) {
-        length += question.checkboxes.length;
-      } else if (
-        question.type === "dropdown" &&
-        question.dropdownOptions &&
-        question.dropdownOptions.length > 0
-      ) {
-        length += question.dropdownOptions.length;
-      }
-    }
-
-    return length;
   }
 
   customValidation() {
@@ -277,116 +297,6 @@ export class YpPostEdit extends YpEditBase {
     return valid;
   }
 
-  async _getTranslationsIfNeeded() {
-    this.translatedQuestions = undefined;
-    if (
-      this.autoTranslate &&
-      this.language &&
-      this.group &&
-      this.language !== this.group.language
-    ) {
-      const translatedTexts =
-        await window.serverApi.getSurveyQuestionsTranslations(
-          this.group,
-          this.language
-        );
-
-      if (this.autoTranslate && this.language !== this.group.language) {
-        var currentQuestions = JSON.parse(
-          JSON.stringify(this.group.configuration.structuredQuestionsJson)
-        );
-
-        if (
-          translatedTexts.length ===
-          this._getQuestionLengthWithSubOptions(currentQuestions)
-        ) {
-          var translatedItemCount = 0;
-          for (
-            var questionCount = 0;
-            questionCount < currentQuestions.length;
-            questionCount++
-          ) {
-            var question = currentQuestions[questionCount];
-            question.originalText = question.text;
-            question.text = translatedTexts[translatedItemCount++];
-
-            if (
-              question.type === "radios" &&
-              question.radioButtons &&
-              question.radioButtons.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.radioButtons.length;
-                subOptionCount++
-              ) {
-                question.radioButtons[subOptionCount].originalText =
-                  question.radioButtons[subOptionCount].text;
-                question.radioButtons[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "checkboxes" &&
-              question.checkboxes &&
-              question.checkboxes.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.checkboxes.length;
-                subOptionCount++
-              ) {
-                question.checkboxes[subOptionCount].originalText =
-                  question.checkboxes[subOptionCount].text;
-                question.checkboxes[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            } else if (
-              question.type === "dropdown" &&
-              question.dropdownOptions &&
-              question.dropdownOptions.length > 0
-            ) {
-              for (
-                var subOptionCount = 0;
-                subOptionCount < question.dropdownOptions.length;
-                subOptionCount++
-              ) {
-                question.dropdownOptions[subOptionCount].originalText =
-                  question.dropdownOptions[subOptionCount].text;
-                question.dropdownOptions[subOptionCount].text =
-                  translatedTexts[translatedItemCount++];
-              }
-            }
-          }
-
-          this.translatedQuestions = currentQuestions;
-        } else {
-          console.error("Questions and Translated texts length does not match");
-          console.error(
-            `Questions: ${this._getQuestionLengthWithSubOptions(
-              currentQuestions
-            )} Translated: ${translatedTexts.length}`
-          );
-        }
-      } else {
-        this.translatedQuestions = undefined;
-      }
-    }
-  }
-
-  _groupChanged() {
-    if (
-      this.group &&
-      this.group.configuration &&
-      this.group.configuration.structuredQuestionsJson &&
-      this.group.configuration.structuredQuestionsJson.length > 0
-    ) {
-      if (window.autoTranslate) {
-        this.autoTranslate = window.autoTranslate;
-      }
-      this._getTranslationsIfNeeded();
-    }
-  }
-
   _generateLogo(event: CustomEvent) {
     event.preventDefault();
     event.stopPropagation();
@@ -415,23 +325,26 @@ export class YpPostEdit extends YpEditBase {
 
         @media (max-width: 960px) {
           .topHeader {
-            margin-left: 8px;
-            margin-right: 8px;
+            margin: 1rem 0 1.5rem;
+            font-size: 1.625rem;
+            line-height: 1.3;
+            overflow-wrap: anywhere;
           }
         }
 
         .outerFrameContainer {
+          box-sizing: border-box;
           max-width: 1034px;
-          width: 1034px;
+          width: 100%;
           background-color: var(--md-sys-color-surface);
           margin: 0 auto;
           padding: 32px;
         }
 
         .frameContainer {
+          box-sizing: border-box;
           max-width: 970px;
-          width: 970px;
-          min-height: 1000px;
+          width: 100%;
           margin-top: 0;
           padding: 32px;
           border-radius: 4px;
@@ -441,6 +354,9 @@ export class YpPostEdit extends YpEditBase {
         }
 
         .mediaAndLocation {
+          min-width: 0;
+          box-sizing: border-box;
+          padding-inline-start: 1.5rem;
           width: 50%;
         }
 
@@ -543,6 +459,7 @@ export class YpPostEdit extends YpEditBase {
           }
 
           .mediaAndLocation {
+            padding: 0;
             width: 100%;
           }
 
@@ -553,8 +470,8 @@ export class YpPostEdit extends YpEditBase {
           .outerFrameContainer {
             max-width: 100%;
             width: 100%;
-            padding: 0;
-            margin-top: 48px;
+            padding: 0 var(--yp-page-inset, 1rem);
+            margin-top: 1.5rem;
           }
 
           .frameContainer {
@@ -667,8 +584,9 @@ export class YpPostEdit extends YpEditBase {
             max-width: 100%;
           }
           .image {
-            width: 300px;
-            height: 169px;
+            width: min(100%, 300px);
+            height: auto;
+            aspect-ratio: 16 / 9;
           }
 
           .videoCam {
@@ -829,8 +747,8 @@ export class YpPostEdit extends YpEditBase {
             class="image"
             sizing="cover"
             .skipCloudFlare="${true}"
-            .alt="${ifDefined(this.post?.name)}"
-            .title="${ifDefined(this.post?.name)}"
+            .alt=${this.post?.name ?? ""}
+            .title=${this.post?.name ?? ""}
             src="${this.imagePreviewUrl}"
           ></yp-image>
         </div>
@@ -842,8 +760,8 @@ export class YpPostEdit extends YpEditBase {
           <yp-image
             class="image"
             sizing="cover"
-            .alt="${ifDefined(this.post?.name)}"
-            .title="${ifDefined(this.post?.name)}"
+            .alt=${this.post?.name ?? ""}
+            .title=${this.post?.name ?? ""}
             src="${YpMediaHelpers.getImageFormatUrl(
               this.post?.PostHeaderImages
             )}"
@@ -855,8 +773,8 @@ export class YpPostEdit extends YpEditBase {
         <yp-image
           class="image"
           sizing="contain"
-          .alt="${ifDefined(this.post?.name)}"
-          .title="${ifDefined(this.post?.name)}"
+          .alt=${this.post?.name ?? ""}
+          .title=${this.post?.name ?? ""}
           src="https://yrpri-eu-direct-assets.s3.eu-west-1.amazonaws.com/ypPlaceHolder2.jpg"
         ></yp-image>
       `;
@@ -930,7 +848,7 @@ export class YpPostEdit extends YpEditBase {
                   ${this.group.Categories.map(
                     (category) => html`
                       <md-select-option
-                        value="${category.id}"
+                        value=${String(category.id)}
                         data-category-id="${category.id}"
                         >${category.name}</md-select-option
                       >
@@ -981,10 +899,10 @@ export class YpPostEdit extends YpEditBase {
                     class="horizontal end-justified layout postEmoji"
                     ?hidden="${this.group.configuration.hideEmoji}"
                   >
-                    <emoji-selector
+                    <yp-emoji-selector
                       id="emojiSelectorDescription"
                       ?hidden="${this.structuredQuestions != undefined}"
-                    ></emoji-selector>
+                    ></yp-emoji-selector>
                   </div>
                 `
               : nothing}
@@ -1025,7 +943,11 @@ export class YpPostEdit extends YpEditBase {
                     accept="application/msword,application/vnd.ms-excel,application/vnd.ms-powerpoint,text/plain,application/pdf,image/*"
                     .target="/api/groups/${this.group.id}/upload_document"
                     method="POST"
+                    .inert=${this.submitDisabled}
+                    @file-upload-starting=${this.uploadStarted}
+                    @file-upload-complete=${this.uploadFinished}
                     @success="${this._documentUploaded}"
+                    @attachment-cleared=${this._clearDocument}
                   >
                   </yp-file-upload>
                   <small class="attachmentInfo"
@@ -1073,7 +995,7 @@ export class YpPostEdit extends YpEditBase {
               class="horizontal end-justified layout pointEmoji"
               ?hidden="${this.group!.configuration.hideEmoji}"
             >
-              <emoji-selector id="emojiSelectorPointFor"></emoji-selector>
+              <yp-emoji-selector id="emojiSelectorPointFor"></yp-emoji-selector>
             </div>
           </div>
         `
@@ -1081,20 +1003,24 @@ export class YpPostEdit extends YpEditBase {
   }
 
   renderLocationTab() {
-    return !this.locationHidden
-      ? html`
-          ${this.group
-            ? html`<div class="layout horizontal center-center">
-                <yp-post-location
-                  .encodedLocation="${this.encodedLocation}"
-                  .location="${this.location}"
-                  .group="${this.group}"
-                  .post="${this.post}"
-                ></yp-post-location>
-              </div> `
-            : nothing}
-        `
-      : nothing;
+    if (this.locationHidden || !this.group || !window.appGlobals.googleMapsApiKey) return nothing;
+    if (!this.locationEditorOpen && !this.location) {
+      return html`<md-outlined-button type="button" id="addLocation"
+        @click=${() => this.locationEditorOpen = true}>
+        <md-icon slot="icon">location_on</md-icon>${this.t("location.set")}
+      </md-outlined-button>`;
+    }
+    return this.views.render("yp-post-location", () => import("./yp-post-location.js"), html`
+      <yp-post-location
+        .location=${this.location} .group=${this.group} .post=${this.post}
+        @yp-location-changed=${(event: CustomEvent<YpLocationData | null>) => {
+          this.location = event.detail ?? undefined;
+          if (!this.location && ["map", "streetView"].includes(this.selectedCoverMediaType)) {
+            this.selectedCoverMediaType = "none";
+          }
+        }}
+      ></yp-post-location>
+    `);
   }
 
   renderCoverMediaSelection() {
@@ -1202,6 +1128,9 @@ export class YpPostEdit extends YpEditBase {
                 method="POST"
                 buttonIcon="photo_camera"
                 .buttonText="${this.t("upload")}"
+                .inert=${this.submitDisabled}
+                @file-upload-starting=${this.uploadStarted}
+                @file-upload-complete=${this.uploadFinished}
                 @success="${this._imageUploaded}"
               >
               </yp-file-upload>
@@ -1238,6 +1167,9 @@ export class YpPostEdit extends YpEditBase {
                       buttonIcon="videocam"
                       .buttonText="${this.t("uploadVideo")}"
                       method="POST"
+                      .inert=${this.submitDisabled}
+                      @file-upload-starting=${this.uploadStarted}
+                      @file-upload-complete=${this.uploadFinished}
                       @success="${this._videoUploaded}"
                     >
                     </yp-file-upload>
@@ -1268,6 +1200,9 @@ export class YpPostEdit extends YpEditBase {
                       method="POST"
                       buttonIcon="keyboard_voice"
                       .buttonText="${this.t("uploadAudio")}"
+                      .inert=${this.submitDisabled}
+                      @file-upload-starting=${this.uploadStarted}
+                      @file-upload-complete=${this.uploadFinished}
                       @success="${this._audioUploaded}"
                     >
                     </yp-file-upload>
@@ -1388,66 +1323,95 @@ export class YpPostEdit extends YpEditBase {
     </md-filled-tonal-icon-button>`;
   }
 
+  // Handle Enter before yp-form can submit without the editor's checks.
+  @eventOptions({ capture: true })
+  private submitFromForm(event: SubmitEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    void this.customSubmit();
+  }
+
+  // The author automatically votes for a new idea. Hold the reservation through
+  // the form response, which indexes that vote before another send can start.
+  private async submitWithAuthorVote(form: YpForm, ownerId: number, groupId: number) {
+    const release = claimVote(ownerId, undefined, groupId);
+    if (!release) return false;
+    const current = () => this.isConnected && this.new && this.group?.id === groupId &&
+      this.activeUploads === 0 && this.formElement === form;
+    try {
+      return await withOnlineGroupVote({
+        ownerId, groupId, signal: this.connectionSignal, current,
+      }, async ({ settings, active }) => {
+        const reason = checkIdeaSubmission(groupId, settings);
+        if (reason) {
+          this._showErrorDialog(this.t(reason === "limit" ? "pendingIdeaLimit" :
+            reason === "closed" ? "pendingRestricted" : "submissionFailed"));
+          return false;
+        }
+        // The lock and permission checks can outlast the answer debounce.
+        // Read and validate the live editors again before serializing the form.
+        if (!await this.prepareStructuredAnswers() || !active()) return false;
+        return this.submitPostForm(form, ownerId);
+      });
+    } finally {
+      release();
+    }
+  }
+
   async submit(validate = true) {
-    this.submitDisabled = true;
-    if (this.params && this.params.communityId) {
-      this.action = this.action + "/" + this.params.communityId;
-    } else if (this.params && this.params.groupId) {
-      this.action = this.action + "/" + this.params.groupId;
-    } else if (this.params && this.params.organizationId) {
-      this.action = this.action + "/" + this.params.organizationId;
-    } else if (this.params && this.params.userImages && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId + "/user_images";
-    } else if (this.params && this.params.statusChange && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId + "/status_change";
-    } else if (this.params && this.params.postId && this.params.imageId) {
-      this.action =
-        this.action +
-        "/" +
-        this.params.postId +
-        "/" +
-        this.params.imageId +
-        "/user_images";
-      // eslint-disable-next-line no-dupe-else-if
-    } else if (
-      this.params &&
-      this.params.statusChange &&
-      this.params.disableStatusEmails === true &&
-      this.params.postId
-    ) {
-      this.action =
-        this.action + "/" + this.params.postId + "/status_change_no_emails";
-    } else if (this.params && this.params.postId) {
-      this.action = this.action + "/" + this.params.postId;
-    } else if (this.params && this.params.userId) {
-      this.action = this.action + "/" + this.params.userId;
-    } else if (this.params && this.params.domainId) {
-      this.action = this.action + "/" + this.params.domainId;
-    } else if (this.params && this.params.categoryId) {
-      this.action = this.action + "/" + this.params.categoryId;
-    }
-
-    this.requestUpdate();
-
-    const form = this.$$("#form") as YpForm;
-    await this._populateFraudDetectionInputs();
-
-    let validated = false;
-
-    if (validate) {
-      validated = form.validate();
-    } else {
-      validated = true;
-    }
-
-    if (validated) {
-      form.submit();
-      (this.$$("#spinner") as Progress).hidden = false;
-    } else {
+    if (this.activeUploads > 0) {
       this.submitDisabled = false;
-      this.fire("yp-form-invalid");
-      //const error = this.t("form.invalid");
-      //this._showErrorDialog(error);
+      return;
+    }
+    const creating = this.new;
+    const id = creating ? this.group?.id : this.post?.id;
+    if (!id) {
+      this._showErrorDialog(this.t("submissionFailed"));
+      this.submitDisabled = false;
+      return;
+    }
+    this.submitDisabled = true;
+    this.action = `/posts/${id}`;
+    this.method = this.new ? "POST" : "PUT";
+    this.validationErrorMessage = undefined;
+    const ownerId = window.appUser.user?.id;
+    let spinner: Progress | undefined;
+    try {
+      await this._populateFraudDetectionInputs();
+      await this.updateComplete;
+      const form = this.$$("#form") as YpForm;
+      const current = () => this.activeUploads === 0 && this.isConnected && this.formElement === form &&
+        window.appUser.user?.id === ownerId && this.new === creating &&
+        id === (creating ? this.group?.id : this.post?.id);
+      if (!ownerId || !current()) return;
+      const canSaveOffline = () => !navigator.onLine && creating && !this.uploadedAudioId &&
+        !this.uploadedVideoId && !this.hasPasswordQuestions;
+      const saveOffline = canSaveOffline();
+      // A draft can change during fingerprint lookup. Rebuild the encoded
+      // answers from the live editors and recheck ownership before storage.
+      if (saveOffline && (!await this.prepareStructuredAnswers() || !current() || !canSaveOffline())) return;
+      if ((validate || saveOffline) && !form.validate()) {
+        this.fire("yp-form-invalid");
+        return;
+      }
+      if (saveOffline) {
+        this.saveOfflineIdea(form, ownerId);
+        return;
+      }
+      spinner = this.$$("#spinner") as Progress;
+      spinner.hidden = false;
+      if (this.needsAuthorVote) await this.submitWithAuthorVote(form, ownerId, id);
+      else await this.submitPostForm(form, ownerId);
+      // While attached, keep Save disabled through the recording request
+      // without holding the group's vote reservation during the upload.
+      if (this.recordingCompletion) await this.recordingCompletion;
+    } catch {
+      this._formError();
+    } finally {
+      // A cached editor can outlive its navigation and response listeners.
+      this.recordingCompletion = undefined;
+      this.submitDisabled = false;
+      if (spinner) spinner.hidden = true;
     }
   }
 
@@ -1458,7 +1422,7 @@ export class YpPostEdit extends YpEditBase {
       <md-filled-button
         type="button"
         @click="${this.customSubmit}"
-        .disabled="${this.submitDisabled}"
+        .disabled="${this.saveDisabled}"
         tabindex="${ifDefined(tabIndexValue)}"
         aria-hidden="${ifDefined(ariaHidden)}"
         >${this.saveText || this.t("save")}</md-filled-button
@@ -1481,9 +1445,65 @@ export class YpPostEdit extends YpEditBase {
     `;
   }
 
+  // The form owns the response even if its editor leaves the page. Capture
+  // the recording at serialization, after the allowance and validation checks.
+  private async submitPostForm(form: YpForm, ownerId: number) {
+    const { uploadedVideoId: videoId, uploadedAudioId: audioId, language: appLanguage } = this;
+    const recording = videoId ? { type: "videos", body: { videoId, appLanguage } }
+      : audioId && this.newPost ? { type: "audios", body: { audioId, appLanguage } } : undefined;
+    const creating = this.new;
+    const draft = this.post;
+    const groupId = this.group?.id;
+    const signal = this.connectionSignal;
+    const confirmed = (event: Event) => {
+      if (event.target !== form) return;
+      const post = (event as CustomEvent<YpPostData>).detail;
+      const current = !signal.aborted && form === this.formElement && this.post === draft &&
+        this.group?.id === groupId && window.appUser.user?.id === ownerId;
+      // A cached editor may already be connected again with a different draft.
+      if (!current) event.stopPropagation();
+      if (!post?.id) return;
+      if (post.newEndorsement) registerAuthorEndorsement(post, groupId);
+      if (!current && creating && groupId && window.appUser.user?.id === ownerId &&
+          (post.user_id == null || Number(post.user_id) === ownerId) &&
+          (post.group_id == null || Number(post.group_id) === groupId)) {
+        // The list may already have loaded without this idea. The group
+        // defers the refresh if a replacement editor is open.
+        window.appGlobals.groupNeedsRefresh = true;
+        if (window.appGlobals.currentGroup?.id === groupId) this.fireGlobal("yp-refresh-group");
+      }
+      if (recording) {
+        const completion = this.attachRecording(post.id, recording.type, recording.body, ownerId);
+        if (current) this.recordingCompletion = completion;
+      }
+    };
+    form.addEventListener("yp-form-response", confirmed);
+    try {
+      return await form.submit(undefined, creating ? ownerId : undefined);
+    } finally {
+      form.removeEventListener("yp-form-response", confirmed);
+    }
+  }
+
+  private recordingCompletion?: Promise<boolean>;
+
+  private async attachRecording(postId: number, type: string, body: Record<string, unknown>, ownerId: number) {
+    try {
+      const response = await window.serverApi.completeMediaPost(type, "PUT", postId, body);
+      if (type === "audios" ? response === true : Number(response?.videoId) === body.videoId) return true;
+    } catch {
+      // The idea itself is saved. Never turn an attachment failure into a
+      // retry of the original POST.
+    }
+    if (window.appUser.user?.id === ownerId) {
+      this.fireGlobal("yp-open-toast", { text: this.t("recordingAttachmentFailed") });
+    }
+    return false;
+  }
+
   override render() {
     return html`
-        <yp-form id="form" method="POST" .params="${this.params}">
+        <yp-form id="form" method="POST" .params="${this.params}" @submit=${this.submitFromForm}>
           <form
             name="ypForm"
             .method="${this.method}"
@@ -1500,7 +1520,7 @@ export class YpPostEdit extends YpEditBase {
                           ?no-title="${this.group.configuration
                             .hideNameInputAndReplaceWith}"
                         >
-                          ${this.renderDescriptionInputs()}
+                          ${keyed(this.draftVersion, this.renderDescriptionInputs())}
                           ${this.renderMediaAndLocation()}
                         </div>
                         <div
@@ -1605,7 +1625,7 @@ export class YpPostEdit extends YpEditBase {
         >
         </yp-generate-ai-image>
       </yp-edit-dialog>
-      <md-circular-progress id="spinner" hidden></md-circular-progress>
+      <md-circular-progress aria-label=${this.t("Loading")} id="spinner" hidden></md-circular-progress>
     `;
   }
 
@@ -1638,6 +1658,7 @@ export class YpPostEdit extends YpEditBase {
   //TODO: Investigate if any are missing .html version of listeners
   override connectedCallback() {
     super.connectedCallback();
+    this.addGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.addListener("yp-form-invalid", this._formInvalid);
     this.addListener(
       "yp-answer-content-changed-debounced",
@@ -1661,14 +1682,12 @@ export class YpPostEdit extends YpEditBase {
       this.setup(this.post, this.new, undefined, this.group!);
     }
 
-    this.addListener("yp-form-submit", this._formSubmitted);
-    this.addListener("yp-form-response", this._formResponse);
     this.addListener("yp-form-error", this._formError);
-    this.addListener("yp-form-invalid", this._formInvalid);
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this.removeGlobalListener("yp-vote-pending-changed", this.votePendingChanged);
     this.removeListener("yp-form-invalid", this._formInvalid);
     this.removeListener(
       "yp-answer-content-changed-debounced",
@@ -1687,38 +1706,41 @@ export class YpPostEdit extends YpEditBase {
       this.setupTranslation.bind(this)
     );
 
-    this.removeListener("yp-form-submit", this._formSubmitted);
-    this.removeListener("yp-form-response", this._formResponse);
     this.removeListener("yp-form-error", this._formError);
-    this.removeListener("yp-form-invalid", this._formInvalid);
   }
 
-  _formSubmitted() {}
+  private get hasPasswordQuestions() {
+    return this.group?.configuration.structuredQuestionsJson?.some(YpSurveyHelpers.hasPasswordField) ||
+      this.structuredQuestions?.some(YpSurveyHelpers.hasPasswordField);
+  }
 
-  _formError(event: CustomEvent) {
-    if (
-      !navigator.onLine &&
-      this.method === "POST" &&
-      window.fetch !== undefined
-    ) {
-      const serialized = (this.$$("#form") as YpForm).serializeForm();
-      window.appGlobals.offline.sendWhenOnlineNext({
-        body: serialized,
-        method: this.method,
-        params: this.params,
-        url: this.action!,
-      });
-      this.response = { offlineSendLater: true };
-      this.close();
-    } else if (!navigator.onLine) {
-      this._showErrorDialog(this.t("youAreOfflineCantSend"));
-    } else {
-      this.submitDisabled = false;
-      console.log("Form error: ", event.detail.error);
-      this._showErrorDialog(this.t("form.invalid"));
-      (this.$$("#spinner") as Progress).hidden = false;
+  private saveOfflineIdea(form: YpForm, ownerId: number) {
+    this.submitDisabled = false;
+    const group = this.group!;
+    const body = form.encodeFormBody();
+    const saved = window.appGlobals.offline.save({
+      kind: "post", targetId: group.id, method: "POST", body,
+      groupName: group.name,
+      summary: pendingIdeaSummary(body, this.structuredQuestions, key => this.t(key)),
+    }, ownerId);
+    if (!saved) {
+      this._showErrorDialog(this.t("pendingSaveFailed"));
+      return;
     }
+    this.fireGlobal("yp-open-toast", { text: this.t("pendingSaved") });
+    YpNavHelpers.redirectTo(`/group/${group.id}`);
   }
+
+  _formError(event?: CustomEvent) {
+    this.submitDisabled = false;
+    const spinner = this.$$("#spinner");
+    if (spinner) spinner.hidden = true;
+    const code = event?.detail?.response?.code;
+    this._showErrorDialog(this.t(code === "GROUP_VOTE_LIMIT" ? "pendingIdeaLimit" :
+      code === "GROUP_POSTS_CLOSED" ? "pendingRestricted" :
+      event?.detail?.offline ? "youAreOfflineCantSend" : "submissionFailed"));
+  }
+
   _showErrorDialog(errorText: string) {
     this.validationErrorMessage = errorText;
   }
@@ -1728,7 +1750,6 @@ export class YpPostEdit extends YpEditBase {
 
   _autoTranslateEvent(event: CustomEvent) {
     this.autoTranslate = event.detail;
-    this._getTranslationsIfNeeded();
   }
 
   _isLastRating(index: number) {
@@ -1922,79 +1943,50 @@ export class YpPostEdit extends YpEditBase {
     ) {
       return;
     }
+    const draft = this.draftVersion;
     const answers = await this._collectStructuredAnswers(true);
-    this.structuredAnswersJson = JSON.stringify(answers);
+    if (draft === this.draftVersion) this.structuredAnswersJson = JSON.stringify(answers);
   }
 
-  async _submitWithStructuredQuestionsJson() {
-    const answers = await this._collectStructuredAnswers();
-    this.structuredAnswersJson = JSON.stringify(answers);
-    await this.updateComplete;
-    this.submit();
-  }
-
-  async _submitWithStructuredQuestionsString() {
-    let description = "";
-    let answers = "";
-
-    for (let i = 0; i < this.structuredQuestions!.length; i += 1) {
-      description += this.structuredQuestions![i].text;
-      if (
-        this.structuredQuestions![i].text &&
-        this.structuredQuestions![i].text[
-          this.structuredQuestions![i].text.length - 1
-        ] !== "?"
-      )
-        description += ":";
-      description += "\n";
-      description += this.structuredQuestions![i].value;
-      answers += this.structuredQuestions![i].value;
-      if (i !== this.structuredQuestions!.length - 1) {
-        answers += "%!#x";
-        description += "\n\n";
-      }
+  private updateLegacyAnswers(questions: YpStructuredQuestionData[]) {
+    const answers = questions.map((question, index) => {
+      const editor = this.$$("#structuredQuestionContainer_" + index) as YpStructuredQuestionEdit | null;
+      return editor?.value ?? question.value ?? "";
+    });
+    if (this.post) {
+      this.post.description = questions.map(({ text }, index) => {
+        const label = text && !text.endsWith("?") ? text + ":" : text;
+        return label + "\n" + answers[index];
+      }).join("\n\n");
     }
-    if (this.post) this.post.description = description;
-    this.structuredAnswersString = answers;
+    this.structuredAnswersString = answers.join("%!#x");
+    this.requestUpdate();
+  }
+
+  private async prepareStructuredAnswers() {
+    const json = this.group?.configuration?.structuredQuestionsJson;
+    if (!json && !this.structuredQuestions?.length) return true;
+    const answers = json ? await this._collectStructuredAnswers() : undefined;
+    if (!this.customValidation()) {
+      this.fire("yp-form-invalid");
+      return false;
+    }
+    if (answers) this.structuredAnswersJson = JSON.stringify(answers);
+    else if (this.structuredQuestions) this.updateLegacyAnswers(this.structuredQuestions);
+    // Let Lit update both the hidden fields and the legacy description.
     await this.updateComplete;
-    this.submit();
+    return true;
   }
 
   async customSubmit() {
-    if (this.submitDisabled) {
-      return;
-    }
+    if (this.saveDisabled) return;
     this.submitDisabled = true;
-
-    const hasStructuredQuestions =
-      (this.group &&
-        this.group.configuration &&
-        this.group.configuration.structuredQuestionsJson &&
-        this.group.configuration.structuredQuestionsJson.length > 0) ||
-      (this.structuredQuestions && this.structuredQuestions.length > 0);
-
-    if (hasStructuredQuestions && !this.customValidation()) {
+    if (!await this.prepareStructuredAnswers()) {
       this.submitDisabled = false;
-      this.fire("yp-form-invalid");
       return;
     }
-
-    if (
-      this.group &&
-      this.group.configuration &&
-      this.group.configuration.structuredQuestionsJson
-    ) {
-      await this._submitWithStructuredQuestionsJson();
-      return;
-    }
-
-    if (this.structuredQuestions && this.structuredQuestions.length > 0) {
-      await this._submitWithStructuredQuestionsString();
-      return;
-    }
-
     this.validationErrorMessage = undefined;
-    this.submit();
+    await this.submit();
   }
 
   _resizeScrollerIfNeeded() {
@@ -2061,20 +2053,27 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _videoUploaded(event: CustomEvent) {
-    this.uploadedVideoId = event.detail.videoId;
-    this.uploadedVideoUrl = event.detail.videoUrl;
-    (this.$$("#mediaVideo") as Radio).checked = true;
+    this.uploadedVideoId = event.detail.videoId ?? undefined;
+    this.uploadedVideoUrl = event.detail.videoUrl ?? event.detail.detail?.videoUrl;
+    if (this.uploadedVideoId) this.selectedCoverMediaType = "video";
+    else if (this.selectedCoverMediaType === "video" && !this.currentVideoId) this.selectedCoverMediaType = "none";
     setTimeout(() => {
       this.fire("iron-resize");
     }, 50);
   }
 
   _audioUploaded(event: CustomEvent) {
-    this.uploadedAudioId = event.detail.audioId;
-    this.selectedCoverMediaType = "audio";
+    this.uploadedAudioId = event.detail.audioId ?? undefined;
+    if (this.uploadedAudioId) this.selectedCoverMediaType = "audio";
+    else if (this.selectedCoverMediaType === "audio" && !this.currentAudioId) this.selectedCoverMediaType = "none";
     setTimeout(() => {
       this.fire("iron-resize");
     });
+  }
+
+  private _clearDocument() {
+    this.uploadedDocumentUrl = undefined;
+    this.uploadedDocumentFilename = undefined;
   }
 
   _documentUploaded(event: CustomEvent) {
@@ -2088,7 +2087,8 @@ export class YpPostEdit extends YpEditBase {
 
     const postForCache = this._buildPostForCache(event?.detail);
     if (postForCache) {
-      this.post = postForCache;
+      // The base response handler has already started the next new draft.
+      if (!this.newPost) this.post = postForCache;
       this._updateCachesWithPost(postForCache);
     }
   }
@@ -2121,35 +2121,14 @@ export class YpPostEdit extends YpEditBase {
 
     cache.cachedPostItem = post;
     cache.updatePostInCache(post);
-
-    const groupPosts = cache.currentPostListForGroup[post.group_id];
-    if (groupPosts) {
-      const index = groupPosts.findIndex((item) => item.id === post.id);
-      if (index !== -1) {
-        groupPosts[index] = post;
-      }
-    }
   }
 
-  _updateEmojiBindings() {
-    setTimeout(() => {
-      const description = this.$$("#description") as HTMLInputElement;
-      const emojiSelector = this.$$(
-        "#emojiSelectorDescription"
-      ) as YpEmojiSelector;
-      if (description && emojiSelector) {
-        emojiSelector.inputTarget = description;
-      } else {
-        console.warn("Post edit: Can't bind emojis :(");
-      }
-      const emojiSelectorPointFor = this.$$(
-        "#emojiSelectorPointFor"
-      ) as YpEmojiSelector;
-      const pointFor = this.$$("#pointFor") as HTMLInputElement;
-      if (emojiSelectorPointFor && pointFor) {
-        emojiSelectorPointFor.inputTarget = pointFor;
-      }
-    }, 500);
+  private bindEmojiTargets() {
+    for (const [field, trigger] of [["#description", "#emojiSelectorDescription"], ["#pointFor", "#emojiSelectorPointFor"]]) {
+      const selector = this.$$(trigger) as YpEmojiSelector | null;
+      const input = this.$$(field) as HTMLInputElement | null;
+      if (selector && input && selector.inputTarget !== input) selector.inputTarget = input;
+    }
   }
 
   _locationHiddenChanged() {
@@ -2169,6 +2148,9 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _formInvalid() {
+    this.submitDisabled = false;
+    const spinner = this.$$("#spinner");
+    if (spinner) spinner.hidden = true;
     if (
       this.newPointShown &&
       !(this.$$("#pointFor") as TextField).checkValidity()
@@ -2308,19 +2290,17 @@ export class YpPostEdit extends YpEditBase {
   }
 
   _postChanged() {
+    this.locationEditorOpen = false;
     if (this.post?.location) {
       this.location = this.post.location;
-      this.encodedLocation = JSON.stringify(this.location);
     } else if (!this.newPost) {
       this.location = undefined;
-      this.encodedLocation = undefined;
     }
 
     if (this.post?.cover_media_type) {
       this.selectedCoverMediaType = this.post.cover_media_type;
     }
 
-    this._updateEmojiBindings();
   }
 
   _updateInitialCategory(group: YpGroupData) {
@@ -2371,17 +2351,20 @@ export class YpPostEdit extends YpEditBase {
       return;
     }
 
+    const postId = this.post.id;
     this.deletingHeaderImage = true;
     try {
-      await window.serverApi.apiAction(
-        `/api/images/${this.post.id}/${headerImageId}/deleteImageFromPost`,
+      const result = await window.serverApi.apiAction(
+        `/api/images/${postId}/${headerImageId}/deleteImageFromPost`,
         "DELETE",
         {}
-      );
+      ).catch(() => null);
+      if (this.post?.id !== postId || this._currentHeaderImageId !== headerImageId) return;
+      if (!result || result.error || result.isError) {
+        this.reportWriteFailure();
+        return;
+      }
       this._clearPersistedHeaderImage();
-    } catch (error) {
-      console.error("Failed to delete header image", error);
-      window.appGlobals.showToast(this.t("error"));
     } finally {
       this.deletingHeaderImage = false;
     }
@@ -2426,36 +2409,6 @@ export class YpPostEdit extends YpEditBase {
     }
   }
 
-  async _redirectAfterVideo(post: YpPostData) {
-    this.post = post;
-
-    await window.serverApi.completeMediaPost("videos", "PUT", this.post.id, {
-      videoId: this.uploadedVideoId,
-      appLanguage: this.language,
-    });
-
-    this._finishRedirect(post);
-
-    setTimeout(() => {
-      window.appGlobals.showSpeechToTextInfoIfNeeded();
-    }, 20);
-  }
-
-  async _redirectAfterAudio(post: YpPostData) {
-    this.post = post;
-
-    await window.serverApi.completeMediaPost("audios", "PUT", this.post.id, {
-      audioId: this.uploadedAudioId,
-      appLanguage: this.language,
-    });
-
-    this._finishRedirect(post);
-
-    setTimeout(() => {
-      window.appGlobals.showSpeechToTextInfoIfNeeded();
-    }, 20);
-  }
-
   get surveyAnswerLocalstorageKey() {
     return `yp-survey-response-v2-for-${this.group!.id}-${
       window.appUser.user!.id
@@ -2463,6 +2416,7 @@ export class YpPostEdit extends YpEditBase {
   }
 
   saveSurveyAnswersToLocalStorage() {
+    if (this.hasPasswordQuestions) return;
     localStorage.setItem(
       this.surveyAnswerLocalstorageKey,
       JSON.stringify(this.structuredAnswersJson)
@@ -2471,6 +2425,7 @@ export class YpPostEdit extends YpEditBase {
 
   async checkSurveyAnswers() {
     setTimeout(() => {
+      if (this.hasPasswordQuestions) return;
       const answersText = localStorage.getItem(
         this.surveyAnswerLocalstorageKey
       );
@@ -2490,30 +2445,20 @@ export class YpPostEdit extends YpEditBase {
     }, 10);
   }
 
-  override customRedirect(post: YpPostData) {
-    if (post) {
-      if (
-        post.newEndorsement &&
-        window.appUser &&
-        window.appUser.endorsementPostsIndex
-      ) {
-        window.appUser.endorsementPostsIndex[post.id] = post.newEndorsement;
-      }
+  override async customRedirect(post: YpPostData) {
+    if (!post) return;
+    if (this.saveSurveyAnswers && this.structuredAnswersJson) this.saveSurveyAnswersToLocalStorage();
 
-      if (this.saveSurveyAnswers && this.structuredAnswersJson) {
-        this.saveSurveyAnswersToLocalStorage();
-      }
-
-      if (this.uploadedVideoId) {
-        this._redirectAfterVideo(post);
-      } else if (this.uploadedAudioId && this.newPost) {
-        this._redirectAfterAudio(post);
-      } else {
-        this._finishRedirect(post);
-      }
-    } else {
-      console.warn("No post found on custom redirect");
+    // The form listener started the attachment before this event bubbled.
+    // Only navigation and the informational prompt depend on this connection.
+    if (this.recordingCompletion) {
+      const signal = this.connectionSignal;
+      const owner = window.appUser.user;
+      const attached = await this.recordingCompletion;
+      if (signal.aborted || window.appUser.user !== owner) return;
+      if (attached) window.appGlobals.showSpeechToTextInfoIfNeeded();
     }
+    this._finishRedirect(post);
   }
 
   _finishRedirect(post: YpPostData) {
@@ -2557,17 +2502,23 @@ export class YpPostEdit extends YpEditBase {
 
   clear() {
     if (this.newPost) {
+      this.draftVersion++;
+      this.initialStructuredAnswersJson = undefined;
       this.post = {
         name: "",
         description: "",
         pointFor: "",
         categoryId: undefined,
       } as YpPostData;
+      this.structuredAnswersJson = "";
+      this.structuredAnswersString = "";
       this.location = undefined;
       this.selectedCategoryArrayId = undefined;
       this.selectedCategoryId = undefined;
       this.selected = 0;
-      this.uploadedHeaderImageId = undefined;
+      this._clearDocument();
+      (this.$$("#attachmentFileUpload") as YpFileUpload | null)?.clear(true);
+      this._clearNewHeaderImageUpload();
       this.uploadedVideoId = undefined;
       this.uploadedVideoUrl = undefined;
       this.uploadedAudioId = undefined;
@@ -2575,9 +2526,6 @@ export class YpPostEdit extends YpEditBase {
       this.currentAudioId = undefined;
       this.selectedCoverMediaType = "none";
       this.requestUpdate();
-      if (this.$$("#imageFileUpload")) {
-        //(this.$$('#imageFileUpload') as YpFileUpload).clear();
-      }
     }
   }
 
@@ -2649,16 +2597,7 @@ export class YpPostEdit extends YpEditBase {
 
             group.configuration.structuredQuestionsJson!.forEach(
               (question, index) => {
-                if (
-                  question.type.toLowerCase() === "textfield" ||
-                  question.type.toLowerCase() === "textfieldlong" ||
-                  question.type.toLowerCase() === "textarea" ||
-                  question.type.toLowerCase() === "textarealong" ||
-                  question.type.toLowerCase() === "numberfield" ||
-                  question.type.toLowerCase() === "checkboxes" ||
-                  question.type.toLowerCase() === "radios" ||
-                  question.type.toLowerCase() === "dropdown"
-                ) {
+                if (YpSurveyHelpers.isAnswerQuestion(question)) {
                   this.liveQuestionIds.push(index);
                   this.uniqueIdsToElementIndexes[question.uniqueId!] = index;
                   this.liveUniqueIds.push(question.uniqueId!);

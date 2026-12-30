@@ -101,9 +101,7 @@ export class YpPointCommentEdit extends YpBaseElementWithLogin {
               <div class="layout horizontal">
                 <md-filled-button
                   id="submitButton"
-                  raised
                   @click="${this._sendComment}"
-                  .label="${this.t("point.postComment")}"
                   >${this.t("point.postComment")}</md-filled-button
                 >
               </div>

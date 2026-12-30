@@ -1,3 +1,4 @@
+import "../yp-user/yp-user-image.js";
 import { html, css, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 
@@ -159,7 +160,6 @@ export class AcNotificationListGenaralItem extends YpBaseElement {
               class="notificationRow pointerCursor"
               href="${targetUrl}"
               @click="${this._goTo}"
-              aria-label="${this.nameTruncated}"
             >
               ${this.renderContent()}
             </a>

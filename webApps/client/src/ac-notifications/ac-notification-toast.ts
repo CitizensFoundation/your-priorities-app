@@ -1,10 +1,8 @@
 import { css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
-import { classMap } from 'lit/directives/class-map.js';
 
 import '../yp-user/yp-user-with-organization.js';
 import { YpSnackbar } from '../yp-app/yp-snackbar.js';
-import { YpBaseElement } from '../common/yp-base-element.js';
 
 @customElement('ac-notification-toast')
 export class AcNotificationToast extends YpSnackbar {
@@ -28,43 +26,22 @@ export class AcNotificationToast extends YpSnackbar {
           min-height: 32px;
         }
 
-        .text[large-font] {
-          margin: 8px;
-          font-size: 16px;
-          margin-left: 12px;
-        }
+        .message-content { display: flex; align-items: center; gap: 0.5rem; }
+        .larger-font { font-size: 1.125rem; }
       `,
     ];
   }
 
-  override render() {
-    const classes = {
-      'larger-font': this.largerFont, // Adjust class to control font size
-    };
-
+  protected override renderMessage() {
     return html`
-      <div class="${classMap(classes)}">
-        ${this.user
-          ? html`
-              <yp-user-with-organization
-                class="user-info"
-                .user="${this.user}"
-              ></yp-user-with-organization>
-            `
-          : nothing}
-        <div class="message-content">
-          ${this.icon ? html`<md-icon class="icon" .icon="${this.icon}"></md-icon>` : nothing}
-          <span class="message">${this.labelText}</span>
-        </div>
-        <div class="actions">
-          <slot name="action"></slot>
-          <slot name="dismiss"></slot>
-        </div>
+      ${this.user ? html`<yp-user-with-organization class="user-info" .user=${this.user}></yp-user-with-organization>` : nothing}
+      <div class="message-content message ${this.largerFont ? "larger-font" : ""}">
+        ${this.icon ? html`<md-icon class="icon" aria-hidden="true">${this.icon}</md-icon>` : nothing}
+        <span>${this.labelText}</span>
       </div>
     `;
   }
 
-  // You might need to adjust this method depending on how you want to handle the user data and icon logic
   openDialog(
     user: YpUserData | undefined,
     notificationText: string,
@@ -73,14 +50,11 @@ export class AcNotificationToast extends YpSnackbar {
     timeoutMs: number | undefined = undefined,
     largerFont: boolean | undefined = undefined
   ) {
-    this.labelText = notificationText; // Use labelText instead of notificationText
-    if (!systemNotification) {
-      this.user = user;
-    }
-
+    this.labelText = notificationText;
+    this.user = systemNotification ? undefined : user;
     this.icon = icon;
-    this.largerFont = !!largerFont; // Use boolean coercion for simplicity
-    this.timeoutMs = timeoutMs || 5000; // Use the provided timeoutMs or default to 5000
+    this.largerFont = !!largerFont;
+    this.timeoutMs = timeoutMs ?? 5000;
     this.open = true;
   }
 }

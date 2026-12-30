@@ -13,8 +13,13 @@ export class PlausibleBaseElement extends LitElement {
   @property({ type: Boolean })
   wide = false;
 
- override connectedCallback() {
+  private connection?: AbortController;
+
+  protected get connectionSignal() { return this.connection?.signal; }
+
+  override connectedCallback() {
     super.connectedCallback();
+    this.connection = new AbortController();
     this.addGlobalListener('language-loaded', this._languageEvent.bind(this));
 
     if (
@@ -35,17 +40,14 @@ export class PlausibleBaseElement extends LitElement {
 
 
   installMediaQueryWatcher = (mediaQuery: string, layoutChangedCallback: (mediaQueryMatches: boolean) => void) => {
-    let mql = window.matchMedia(mediaQuery);
-    mql.addListener((e) => layoutChangedCallback(e.matches));
+    const mql = window.matchMedia(mediaQuery);
+    mql.addEventListener("change", e => layoutChangedCallback(e.matches), { signal: this.connection?.signal });
     layoutChangedCallback(mql.matches);
   };
 
   override disconnectedCallback() {
+    this.connection?.abort();
     super.disconnectedCallback();
-    this.removeGlobalListener(
-      'language-loaded',
-      this._languageEvent.bind(this)
-    );
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>): void {
@@ -114,7 +116,7 @@ export class PlausibleBaseElement extends LitElement {
     callback: Function,
     target: LitElement | Document = this
   ) {
-    target.addEventListener(name, callback as EventListener, false);
+    target.addEventListener(name, callback as EventListener, { signal: this.connection?.signal });
   }
 
   addGlobalListener(name: string, callback: Function) {

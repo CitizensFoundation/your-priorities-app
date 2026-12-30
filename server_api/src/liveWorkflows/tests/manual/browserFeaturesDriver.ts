@@ -171,7 +171,7 @@ export async function driveBrowserFeatures(
   }[] = [];
   const download = async (asset: YpWorkflowAsset) => {
     const pending = page.waitForEvent("download");
-    await page.getByRole("link", { name: asset.name, exact: true }).click();
+    await page.getByRole("link", { name: `Download ${asset.name}`, exact: true }).click();
     const file = await pending;
     assert.equal(await file.failure(), null);
     const filename = path.join(output, "browser-downloads", asset.name);
@@ -268,7 +268,7 @@ export async function driveBrowserFeatures(
       .setInputFiles(browserFixture);
     await expect(
       page.getByRole("link", {
-        name: path.basename(browserFixture),
+        name: `Download ${path.basename(browserFixture)}`,
         exact: true,
       }),
     ).toBeVisible();
@@ -278,7 +278,7 @@ export async function driveBrowserFeatures(
     await page
       .getByRole("row")
       .filter({
-        has: page.getByRole("link", { name: upload.name, exact: true }),
+        has: page.getByRole("link", { name: `Download ${upload.name}`, exact: true }),
       })
       .getByRole("button", { name: "Preview", exact: true })
       .click();

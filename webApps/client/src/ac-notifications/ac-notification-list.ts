@@ -5,7 +5,7 @@ import {
   LitVirtualizer,
   RangeChangedEvent,
 } from "@lit-labs/virtualizer";
-import { FlowLayout } from "@lit-labs/virtualizer/layouts/flow";
+import { virtualList } from "../common/virtualizer.js";
 
 import "@material/web/button/text-button.js";
 import "@material/web/icon/icon.js";
@@ -48,7 +48,6 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   @property({ type: Boolean })
   firstReponse = false;
 
-  @property({ type: Number })
   timer: ReturnType<typeof setTimeout> | undefined;
 
   @property({ type: Number })
@@ -275,7 +274,7 @@ export class AcNotificationList extends YpBaseElementWithLogin {
           ></ac-notification-list-general-item>
         `;
       default:
-        return nothing;
+        return html``;
     }
   }
 
@@ -311,10 +310,9 @@ export class AcNotificationList extends YpBaseElementWithLogin {
                 ? html`
                     <lit-virtualizer
                       scroller
-                      .items=${this.notifications}
+                      ${virtualList(this.notifications, this.renderNotification.bind(this))}
                       id="activitiesList"
                       scrollOffset="300"
-                      .renderItem=${this.renderNotification}
                       @rangeChanged=${this.scrollEvent}
                     ></lit-virtualizer>
                   `
@@ -385,7 +383,13 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   }
 
   async _reallyMarkAllAsViewed() {
-    await window.serverApi.setNotificationsAllAsViewed();
+    const userId = window.appUser?.user?.id;
+    const saved = await window.serverApi.setNotificationsAllAsViewed().catch(() => null);
+    if (window.appUser?.user?.id !== userId) return;
+    if (saved !== true) {
+      this.reportWriteFailure();
+      return;
+    }
     this._handleUnViewedCount(0);
     this._setAllLocalCurrentAsViewed();
   }
@@ -416,11 +420,14 @@ export class AcNotificationList extends YpBaseElementWithLogin {
   }
 
   async _setAsViewed(body: { viewedIds: Array<number> }) {
-    const setAsViewResponse = (await window.serverApi.setNotificationsAsViewed(
-      body
-    )) as AcNotificationsSetAsViewedResponse;
-    this._handleUnViewedCount(setAsViewResponse.unViewedCount);
-    const viewedIds = setAsViewResponse.viewedIds;
+    const userId = window.appUser?.user?.id;
+    const result: AcNotificationsSetAsViewedResponse | null =
+      await window.serverApi.setNotificationsAsViewed(body).catch(() => null);
+    // This runs automatically as items become visible. Keep unread state on failure.
+    if (window.appUser?.user?.id !== userId || !Array.isArray(result?.viewedIds) ||
+        !Number.isInteger(result.unViewedCount)) return;
+    this._handleUnViewedCount(result.unViewedCount);
+    const viewedIds = result.viewedIds;
     if (this.notifications) {
       this.notifications.forEach((notification, index, theArray) => {
         if (viewedIds.indexOf(notification.id) > -1) {

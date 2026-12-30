@@ -1,5 +1,8 @@
 import { html, css, nothing } from "lit";
-import { property, customElement, query } from "lit/decorators.js";
+import { surveyAnswer } from "./survey/survey-answer.js";
+import "@material/web/progress/circular-progress.js";
+import "@material/web/button/text-button.js";
+import { property, customElement, query, state } from "lit/decorators.js";
 
 import "@material/web/labs/navigationbar/navigation-bar.js";
 import "@material/web/labs/navigationtab/navigation-tab.js";
@@ -73,7 +76,7 @@ export class AoiSurvey extends YpBaseElement {
   currentError: string | undefined;
 
   @property({ type: Object })
-  earl!: AoiEarlData;
+  earl?: AoiEarlData;
 
   @property({ type: Object })
   question!: AoiQuestionData;
@@ -109,60 +112,53 @@ export class AoiSurvey extends YpBaseElement {
     window.aoiAppGlobals.activity("pageview");
   }
 
+  private surveyRequest = 0;
+  @state() private surveyFailed = false;
+  @state() private votePending = false;
+  @state() private voteFailed = false;
+  @state() private showVoteSpinner = false;
+
   override connectedCallback() {
     super.connectedCallback();
     this.setupBootListener();
     this._setupEventListeners();
-    if (this.collection.configuration.allOurIdeas) {
-      console.error("Connecting to old configuration");
-      this.getEarl();
-    } else {
-      this.fire("yp-network-error", { showUserError: true });
-    }
+    if (this.hasUpdated) void this.getEarl();
   }
 
   async getEarl() {
+    const request = ++this.surveyRequest;
+    const id = this.collectionId;
+    this.earl = undefined;
+    this.votePending = this.voteFailed = this.showVoteSpinner = false;
+    this.surveyFailed = false;
     window.aoiAppGlobals.activity("Survey - fetch start");
     try {
-      const earlData = await window.aoiServerApi.getEarlData(this.collectionId!);
-      this.earl = (
-        this.collection!.configuration as YpGroupConfiguration
-      ).allOurIdeas!.earl!;
-      this.question = earlData.question;
-      this.prompt = earlData.prompt;
-      this.appearanceLookup = this.question.appearance_id;
-
-      try {
-        this.currentLeftAnswer = JSON.parse(this.prompt.left_choice_text);
-        this.currentRightAnswer = JSON.parse(this.prompt.right_choice_text);
-      } catch (error) {
-        console.warn("Error parsing prompt answers", error);
-        this.currentLeftAnswer = this.prompt.left_choice_text as any;
-        this.currentRightAnswer = this.prompt.right_choice_text as any;
-      }
-      this.currentPromptId = this.prompt.id;
-
-      document.title = this.question.name;
-
-      if (this.earl.active) {
-        this.surveyClosed = false;
-      } else {
-        this.surveyClosed = true;
-      }
-
-      this.fireGlobal("set-ids", {
-        questionId: this.question.id,
-        promptId: this.prompt.id,
-      });
-
+      const configuration = this.collection?.configuration?.allOurIdeas?.earl;
+      if (!configuration || !id) throw new Error("Survey is not configured");
+      const result = await window.aoiServerApi.getEarlData(id);
+      if (!this.isConnected || request !== this.surveyRequest || id !== this.collectionId) return;
+      if (!result?.question || !result.prompt) throw new Error("Survey data is missing");
+      const { prompt, question } = result;
+      this.currentLeftAnswer = surveyAnswer(prompt.left_choice_text, prompt.left_choice_id);
+      this.currentRightAnswer = surveyAnswer(prompt.right_choice_text, prompt.right_choice_id);
+      this.earl = configuration;
+      this.question = question;
+      this.prompt = prompt;
+      this.appearanceLookup = question.appearance_id;
+      this.currentPromptId = prompt.id;
+      document.title = question.name;
+      this.surveyClosed = !configuration.active;
+      this.fireGlobal("set-ids", { questionId: question.id, promptId: prompt.id });
       window.aoiAppGlobals.activity("Survey - fetch end");
-    } catch (error) {
-      console.error("Error fetching earl", error);
+    } catch {
+      if (!this.isConnected || request !== this.surveyRequest || id !== this.collectionId) return;
+      this.surveyFailed = true;
       window.aoiAppGlobals.activity("Survey - fetch error");
     }
   }
 
   override disconnectedCallback() {
+    this.surveyRequest++;
     super.disconnectedCallback();
 
     this._removeEventListeners();
@@ -257,6 +253,11 @@ export class AoiSurvey extends YpBaseElement {
     changedProperties: Map<string | number | symbol, unknown>
   ): void {
     super.updated(changedProperties);
+    if (changedProperties.has("collectionId") && this.collectionId) {
+      this.pageIndex = PagesTypes.Introduction;
+      this.totalNumberOfVotes = 0;
+      void this.getEarl();
+    }
   }
 
   _appError(event: CustomEvent) {
@@ -451,16 +452,57 @@ export class AoiSurvey extends YpBaseElement {
     }
   }
 
-  updateappearanceLookup(event: CustomEvent) {
-    this.appearanceLookup = event.detail.appearanceLookup;
-    this.currentPromptId = event.detail.promptId;
-    this.currentLeftAnswer = event.detail.leftAnswer;
-    this.currentRightAnswer = event.detail.rightAnswer;
+  private async submitVote(event: CustomEvent<AoiVoteData>) {
+    const { direction, prompt_id, appearance_lookup, time_viewed } = event.detail;
+    if (!this.isConnected || this.pageIndex !== PagesTypes.Voting || this.surveyClosed ||
+        this.votePending || prompt_id == null || prompt_id !== this.currentPromptId ||
+        appearance_lookup !== this.appearanceLookup || !direction) return;
 
-    this.totalNumberOfVotes++;
-    this.question.votes_count++;
-
-    this.sendVoteAnalytics();
+    // The Voting tab can be removed and recreated while this write is pending.
+    // Only a different survey or prompt can make the confirmation obsolete.
+    const { surveyRequest, collectionId, question } = this;
+    const current = () => this.isConnected && surveyRequest === this.surveyRequest &&
+      this.collectionId === collectionId && this.question === question &&
+      this.currentPromptId === prompt_id && this.appearanceLookup === appearance_lookup;
+    this.votePending = true;
+    this.voteFailed = false;
+    const spinner = setTimeout(() => {
+      if (current()) this.showVoteSpinner = true;
+    }, 1000);
+    try {
+      const result = await window.aoiServerApi.postVote(
+        collectionId, question.id, prompt_id, this.language,
+        { direction, prompt_id, appearance_lookup, time_viewed }, direction
+      );
+      if (!current()) return;
+      if (result?.prompt_id == null || typeof result.newleft !== "string" ||
+          typeof result.newright !== "string" ||
+          (result.question_id != null && Number(result.question_id) !== question.id)) {
+        this.voteFailed = true;
+        return;
+      }
+      this.currentLeftAnswer = surveyAnswer(result.newleft, result.left_choice_id);
+      this.currentRightAnswer = surveyAnswer(result.newright, result.right_choice_id);
+      this.appearanceLookup = result.appearance_lookup;
+      this.currentPromptId = result.prompt_id;
+      if (direction !== "skip") {
+        this.question = {
+          ...question,
+          visitor_votes: (question.visitor_votes || 0) + 1,
+          votes_count: (question.votes_count || 0) + 1,
+        };
+        this.totalNumberOfVotes++;
+        this.sendVoteAnalytics();
+      }
+    } catch {
+      if (current()) this.voteFailed = true;
+    } finally {
+      clearTimeout(spinner);
+      if (surveyRequest === this.surveyRequest) {
+        this.votePending = false;
+        this.showVoteSpinner = false;
+      }
+    }
   }
 
   renderIntroduction() {
@@ -487,7 +529,6 @@ export class AoiSurvey extends YpBaseElement {
   }
 
   openResults() {
-    debugger;
     this.pageIndex = 3;
     if (this.$$("#navBar") as NavigationBar) {
       (this.$$("#navBar") as NavigationBar).activeIndex = 2;
@@ -507,6 +548,10 @@ export class AoiSurvey extends YpBaseElement {
   }
 
   _renderPage() {
+    if (this.surveyFailed) return html`<div role="alert">
+      ${this.t("featureLoadError")}
+      <md-text-button @click=${this.getEarl}>${this.t("retryAction")}</md-text-button>
+    </div>`;
     if (this.earl) {
       switch (this.pageIndex) {
         case PagesTypes.Introduction:
@@ -519,6 +564,7 @@ export class AoiSurvey extends YpBaseElement {
             .themeDarkMode="${this.themeDarkMode}"
           ></aoi-survey-intro>`;
         case PagesTypes.Voting:
+          if (this.currentPromptId == null || this.surveyClosed) return nothing;
           return cache(html`<aoi-survey-voting
             .earl="${this.earl}"
             .groupId="${this.collectionId!}"
@@ -528,7 +574,10 @@ export class AoiSurvey extends YpBaseElement {
             .rightAnswer="${this.currentRightAnswer}"
             .promptId="${this.currentPromptId}"
             .appearanceLookup="${this.appearanceLookup}"
-            @update-appearance-lookup="${this.updateappearanceLookup}"
+            .votePending=${this.votePending}
+            .voteFailed=${this.voteFailed}
+            .spinnersActive=${this.showVoteSpinner}
+            @survey-vote=${this.submitVote}
           ></aoi-survey-voting>`);
         case PagesTypes.Results:
           return html`<aoi-survey-results
@@ -553,7 +602,7 @@ export class AoiSurvey extends YpBaseElement {
       }
     } else {
       return html` <div class="loading">
-        <md-circular-progress indeterminate></md-circular-progress>
+        <md-circular-progress aria-label=${this.t("Loading")} indeterminate></md-circular-progress>
       </div>`;
     }
   }
@@ -594,7 +643,7 @@ export class AoiSurvey extends YpBaseElement {
 
             <md-primary-tab
               id="resultsTab"
-              ?hidden="${this.earl?.configuration!.hide_results}"
+              ?hidden="${this.earl?.configuration?.hide_results}"
               class="${this.pageIndex == PagesTypes.Results &&
               "selectedContainer"}"
               @click="${() => this.changeTabTo(2)}"
@@ -606,7 +655,7 @@ export class AoiSurvey extends YpBaseElement {
 
             <md-primary-tab
               ?hidden="${!this.hasLlm ||
-              this.earl?.configuration!.hide_analysis}"
+              this.earl?.configuration?.hide_analysis}"
               class="${this.pageIndex == PagesTypes.Analysis &&
               "selectedContainer"}"
               @click="${() => this.changeTabTo(3)}"
@@ -639,14 +688,14 @@ export class AoiSurvey extends YpBaseElement {
             </md-navigation-tab>
             <md-navigation-tab
               .label="${this.t("Results")}"
-              ?hidden="${this.earl?.configuration!.hide_results}"
+              ?hidden="${this.earl?.configuration?.hide_results}"
             >
               <md-icon slot="active-icon">grading</md-icon>
               <md-icon slot="inactive-icon">grading</md-icon>
             </md-navigation-tab>
             <md-navigation-tab
               .label="${this.t("Analysis")}"
-              ?hidden="${this.earl?.configuration!.hide_results}"
+              ?hidden="${this.earl?.configuration?.hide_results}"
             >
               <md-icon slot="active-icon">insights</md-icon>
               <md-icon slot="inactive-icon">insights</md-icon>
@@ -665,8 +714,6 @@ export class AoiSurvey extends YpBaseElement {
           <div class="mainPageContainer">${this._renderPage()}</div>
         </main>
       </div>
-    </div>
-
     </div>
       ${
         this.lastSnackbarText

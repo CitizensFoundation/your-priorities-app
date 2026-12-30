@@ -1,30 +1,17 @@
-import { LitElement, css, html, nothing } from "lit";
-import {
-  property,
-  customElement,
-  queryAll,
-  queryAsync,
-} from "lit/decorators.js";
-import { YpBaseElementWithLogin } from "../../common/yp-base-element-with-login";
-
-import "@material/web/fab/fab.js";
-import "@material/web/radio/radio.js";
+import "@material/web/dialog/dialog.js";
+import "@material/web/button/filled-tonal-button.js";
+import { css, html, nothing } from "lit";
+import { property, customElement, state } from "lit/decorators.js";
+import { YpBaseElementWithLogin } from "../../common/yp-base-element-with-login.js";
+import type { YpCampaignApi } from "./YpCampaignApi.js";
+import type { MdDialog } from "@material/web/dialog/dialog.js";
+import type { MdCheckbox } from "@material/web/checkbox/checkbox.js";
 import "@material/web/button/elevated-button.js";
 import "@material/web/button/text-button.js";
-import "@material/web/button/outlined-button.js";
 import "@material/web/button/filled-button.js";
-
 import "@material/web/checkbox/checkbox.js";
-
 import "@material/web/iconbutton/icon-button.js";
-
-import { YpCollectionHelpers } from "../../common/YpCollectionHelpers";
-
 import "../../common/yp-image.js";
-import { YpFormattingHelpers } from "../../common/YpFormattingHelpers";
-import { YpCampaignApi } from "./YpCampaignApi";
-import { Dialog } from "@material/web/dialog/internal/dialog";
-import { Checkbox } from "@material/web/checkbox/internal/checkbox";
 
 @customElement("yp-campaign")
 export class YpCampaign extends YpBaseElementWithLogin {
@@ -54,6 +41,8 @@ export class YpCampaign extends YpBaseElementWithLogin {
 
   @property({ type: Boolean })
   haveCopied = false;
+
+  @state() private copyFailed = false;
 
   async deleteCampaign() {
     this.fire("deleteCampaign", this.campaign.id);
@@ -201,15 +190,16 @@ export class YpCampaign extends YpBaseElementWithLogin {
   async activate(medium: YpCampaignMediumData) {
     this.mediumToActivate = medium;
     this.confirmedActive = false;
-    this.haveCopied = false;
+    this.haveCopied = this.copyFailed = false;
     await this.updateComplete;
-    (this.$$("#activateDialog") as Dialog).show();
+    (this.$$("#activateDialog") as MdDialog).show();
   }
 
   async showMedium(medium: YpCampaignMediumData) {
     this.mediumToShow = medium;
+    this.copyFailed = false;
     await this.updateComplete;
-    (this.$$("#showMediumDialog") as Dialog).show();
+    (this.$$("#showMediumDialog") as MdDialog).show();
   }
 
   cancelActivation() {
@@ -217,11 +207,17 @@ export class YpCampaign extends YpBaseElementWithLogin {
   }
 
   reallyActivate() {
-    if (this.mediumToActivate) {
-      this.mediumToActivate.active = true;
+    const selected = this.mediumToActivate;
+    if (selected && this.haveCopied && this.confirmedActive) {
+      if (!this.configuration.mediums.includes(selected)) return this.cancelActivation();
       this.fire("configurationUpdated", {
         campaignId: this.campaign.id,
-        configuration: this.configuration,
+        medium: selected.utm_medium,
+        configuration: {
+          ...this.configuration,
+          mediums: this.configuration.mediums.map(medium =>
+            medium === selected ? { ...medium, active: true } : medium),
+        },
       });
       this.mediumToActivate = undefined;
     } else {
@@ -230,38 +226,31 @@ export class YpCampaign extends YpBaseElementWithLogin {
   }
 
   activeCheckboxChanged(event: CustomEvent) {
-    this.confirmedActive = (event.currentTarget as Checkbox)!.checked;
+    this.confirmedActive = (event.currentTarget as MdCheckbox)!.checked;
+  }
+
+  private async copy(text: string, message: string, medium: YpCampaignMediumData) {
+    this.copyFailed = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      if (this.mediumToActivate !== medium && this.mediumToShow !== medium) return;
+      this.haveCopied = true;
+      this.fireGlobal("yp-open-toast", { text: this.t(message) + " " + this.t(medium.utm_medium) });
+    } catch {
+      this.copyFailed = true;
+    }
   }
 
   copyCurrentTextWithLink(medium: YpCampaignMediumData) {
-    const textWithLink = `${this.configuration.promotionText} ${medium.finaUrl}`;
-    navigator.clipboard.writeText(textWithLink);
-    this.haveCopied = true;
-    let mediumName = this.t(medium.utm_medium);
-    this.fire(
-      "display-snackbar",
-      this.t("promotionWithLinksCopiedToClipboard") + ` ${mediumName}`
-    );
+    return this.copy(`${this.configuration.promotionText} ${medium.finaUrl}`, "promotionWithLinksCopiedToClipboard", medium);
   }
 
   copyCurrentText(medium: YpCampaignMediumData) {
-    navigator.clipboard.writeText(this.configuration.promotionText);
-    this.haveCopied = true;
-    let mediumName = this.t(medium.utm_medium);
-    this.fire(
-      "display-snackbar",
-      this.t("promotionTextCopiedToClipboard") + ` ${mediumName}`
-    );
+    return this.copy(this.configuration.promotionText, "promotionTextCopiedToClipboard", medium);
   }
 
   copyCurrentLink(medium: YpCampaignMediumData) {
-    navigator.clipboard.writeText(medium.finaUrl!);
-    this.haveCopied = true;
-    let mediumName = this.t(medium.utm_medium);
-    this.fire(
-      "display-snackbar",
-      this.t("promotionLinkCopiedToClipboard") + ` ${mediumName}`
-    );
+    return this.copy(medium.finaUrl!, "promotionLinkCopiedToClipboard", medium);
   }
 
   closeShowMedium() {
@@ -282,14 +271,12 @@ export class YpCampaign extends YpBaseElementWithLogin {
           <md-filled-button
             class="copyButton"
             @click="${() => this.copyCurrentTextWithLink(medium)}"
-            .label="${this.t("copyTextAndLinkTo") +
-            ` ${mediumName.toUpperCase()}`}"
-          ></md-filled-button>
+          >${this.t("copyTextAndLinkTo") +
+            ` ${mediumName.toUpperCase()}`}</md-filled-button>
           <md-filled-button
             class="copyButton"
             @click="${() => this.copyCurrentLink(medium)}"
-            .label="${this.t("copyLinkTo") + ` ${mediumName.toUpperCase()}`}"
-          ></md-filled-button>
+          >${this.t("copyLinkTo") + ` ${mediumName.toUpperCase()}`}</md-filled-button>
         </div>
       `;
     } else {
@@ -301,8 +288,7 @@ export class YpCampaign extends YpBaseElementWithLogin {
           <md-filled-button
             class="copyButton"
             @click="${() => this.copyCurrentText(medium)}"
-            .label="${this.t("copyTextTo") + ` ${mediumName.toUpperCase()}`}"
-          ></md-filled-button>
+          >${this.t("copyTextTo") + ` ${mediumName.toUpperCase()}`}</md-filled-button>
         </div>
         <div class="textWithLink layout vertical">
           <div>
@@ -313,8 +299,7 @@ export class YpCampaign extends YpBaseElementWithLogin {
           <md-filled-button
             class="copyButton"
             @click="${() => this.copyCurrentLink(medium)}"
-            .label="${this.t("copyLinkTo") + ` ${mediumName.toUpperCase()}`}"
-          ></md-filled-button>
+          >${this.t("copyLinkTo") + ` ${mediumName.toUpperCase()}`}</md-filled-button>
         </div>
       `;
     }
@@ -326,11 +311,9 @@ export class YpCampaign extends YpBaseElementWithLogin {
     return html`
       <md-dialog
         id="activateDialog"
-        scrimClickAction=""
-        escapeKeyAction=""
-        modal
+        @cancel=${this.cancelActivation}
       >
-        <div slot="heading">${this.t("activateMedium")}</div>
+        <div slot="headline">${this.t("activateMedium")}</div>
         <div class="layout vertical" slot="content">
           <div class="layout horizontal center-center">
             <yp-image
@@ -348,38 +331,34 @@ export class YpCampaign extends YpBaseElementWithLogin {
             ${this.t("activationInformation_2")}
           </div>
           ${this.renderTextWithLink(this.mediumToActivate!)}
+          ${this.copyFailed ? html`<p role="alert">${this.t("clipboardFailed")}</p>` : nothing}
           <label
             >${this.t("confirmYouHavePastedTheTextAndLink") + ` ${mediumName}`}
             <md-checkbox
-              ?disabled="${!this.haveCopied}"
-              name="activeConfirmed"
+              .disabled="${!this.haveCopied}"
               @change="${this.activeCheckboxChanged}"
             ></md-checkbox>
           </label>
         </div>
         <md-text-button
-          .label="${this.t("cancel")}"
           class="button"
           @click="${this.cancelActivation}"
           slot="actions"
-        >
-        </md-text-button>
-        <md-tonal-button
-          ?disabled="${!this.confirmedActive}"
+        >${this.t("cancel")}</md-text-button>
+        <md-filled-tonal-button
+          .disabled="${!this.confirmedActive}"
           class="button okButton"
-          .label="${this.t("activate")}"
           @click="${this.reallyActivate}"
           slot="actions"
-        >
-        </md-tonal-button>
+        >${this.t("activate")}</md-filled-tonal-button>
       </md-dialog>
     `;
   }
 
   renderShowDialog() {
     return html`
-      <md-dialog id="showMediumDialog">
-        <div slot="heading">${this.t("textAndLinkDetails")}</div>
+      <md-dialog id="showMediumDialog" @cancel=${this.closeShowMedium}>
+        <div slot="headline">${this.t("textAndLinkDetails")}</div>
         <div class="layout vertical" slot="content">
           <div class="layout horizontal center-center">
             <yp-image
@@ -391,14 +370,13 @@ export class YpCampaign extends YpBaseElementWithLogin {
             </yp-image>
           </div>
           ${this.renderTextWithLink(this.mediumToShow!)}
+          ${this.copyFailed ? html`<p role="alert">${this.t("clipboardFailed")}</p>` : nothing}
         </div>
         <md-text-button
-          .label="${this.t("close")}"
           class="button"
           @click="${this.closeShowMedium}"
           slot="actions"
-        >
-        </md-text-button>
+        >${this.t("close")}</md-text-button>
       </md-dialog>
     `;
   }
@@ -424,16 +402,14 @@ export class YpCampaign extends YpBaseElementWithLogin {
             ? html`
                 <md-text-button
                   class="mediumButtons"
-                  .label="${this.t("show")}"
                   @click="${() => this.showMedium(medium)}"
-                ></md-text-button>
+                >${this.t("show")}</md-text-button>
               `
             : html`
                 <md-elevated-button
-                  .label="${this.t("activate")}"
                   class="mediumButtons"
                   @click="${() => this.activate(medium)}"
-                ></md-elevated-button>
+                >${this.t("activate")}</md-elevated-button>
               `}
         </div>
       </div>
@@ -443,7 +419,7 @@ export class YpCampaign extends YpBaseElementWithLogin {
   override render() {
     return html`
       <div class="layout vertical mainContainer">
-        <md-icon-button @click="${this.deleteCampaign}"
+        <md-icon-button aria-label=${this.t("delete")} @click="${this.deleteCampaign}"
           ><md-icon>delete</md-icon></md-icon-button
         >
         <div class="layout horizontal">

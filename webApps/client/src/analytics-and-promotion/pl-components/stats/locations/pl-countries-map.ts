@@ -1,3 +1,4 @@
+import "../../pl-fade-in.js";
 import { customElement, property } from 'lit/decorators.js';
 import { html, nothing } from 'lit';
 
@@ -61,7 +62,7 @@ export class PlausableCountriesMap extends PlausibleBaseElementWithState {
 
  override connectedCallback(): void {
     super.connectedCallback();
-    if (this.timer) this.timer.onTick(this.updateCountries.bind(this));
+    this.timer?.onTick(this.updateCountries.bind(this), this.connectionSignal);
   }
 
   override updated(changedProperties: Map<string | number | symbol, unknown>): void {
@@ -92,7 +93,6 @@ export class PlausableCountriesMap extends PlausibleBaseElementWithState {
       });
       var maxValue = Math.max.apply(null, onlyValues);
 
-      // eslint-disable-next-line no-undef @ts-ignore
       //@ts-ignore
       const paletteScale = d3.scaleLinear()
       .domain([0, maxValue])

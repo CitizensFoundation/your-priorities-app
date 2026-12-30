@@ -8,65 +8,27 @@
       content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=5, user-scalable=yes"
     />
 
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-
-    <link
-      href="https://fonts.googleapis.com/icon?family=Material+Symbols+Outlined"
-      rel="stylesheet"
-    />
-<!----
-    <link href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,100;0,300;0,400;0,700;0,900;1,100;1,300;1,400;1,700;1,900&family=Open+Sans:ital,wght@0,300..800;1,300..800&display=swap" rel="stylesheet">
-  -->
-  <link href="https://fonts.googleapis.com/css2?family=Prompt:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap" rel="stylesheet">
-
-  <style>
-      body {
-        font-family: "Poppins", sans-serif;
-        background-color: var(--md-sys-color-surface);
-        color: var(--md-sys-color-on-surface);
-      }
+    <link rel="stylesheet" href="/client-fonts.css" />
+    <style>
       :root {
-        --md-ref-typeface-brand: "Prompt";
-        --md-ref-typeface-plain: "Poppins";
-        --md-sys-typescale-headline-font: "Prompt";
-        --md-sys-typescale-title-font: "Poppins";
+        --yp-page-inset: 4rem;
+        --yp-corner: 1rem;
+        --yp-control-gap: 0.75rem;
+        --md-ref-typeface-brand: "Prompt", system-ui, sans-serif;
+        --md-ref-typeface-plain: "Poppins", system-ui, sans-serif;
+        --md-sys-typescale-headline-font: var(--md-ref-typeface-brand);
+        --md-sys-typescale-title-font: var(--md-ref-typeface-plain);
+      }
+      @media (max-width: 960px) {
+        :root { --yp-page-inset: 1rem; }
+      }
+      body {
+        margin: 0;
+        font-family: var(--md-ref-typeface-plain);
+        background-color: var(--md-sys-color-surface-container-low);
+        color: var(--md-sys-color-on-surface);
       }
     </style>
-
-    <!-- <link
-      href="https://fonts.googleapis.com/css2?family=Lato:ital,wght@0,100;0,300;0,400;0,700;0,900;1,100;1,300;1,400;1,700;1,900&display=swap"
-      rel="stylesheet"
-    />
-
-    <link
-      href="https://fonts.googleapis.com/css2?family=Merriweather:ital,wght@0,300;0,400;0,700;0,900;1,300;1,400;1,700;1,900&display=swap"
-      rel="stylesheet"
-    />
-
-    <link
-      href="https://fonts.googleapis.com/css2?family=Roboto+Slab:wght@100..900&family=Spectral:ital,wght@0,200;0,300;0,400;0,500;0,600;0,700;0,800;1,200;1,300;1,400;1,500;1,600;1,700;1,800&display=swap"
-      rel="stylesheet"
-    />
-    -->
-
-    <!--<style>
-      body {
-        font-family: "Lato", sans-serif;
-        background-color: var(--md-sys-color-surface);
-        color: var(--md-sys-color-on-surface);
-      }
-
-      :root {
-        --md-ref-typeface-brand: "Roboto Slab";
-        --md-ref-typeface-plain: "Lato";
-
-        --md-sys-typescale-headline-font: "Roboto Slab";
-        --md-sys-typescale-title-font: "Lato";
-    }
-
-    </style>-->
 
     <meta name="XplcX" content="XplcX" />
     <meta name="Xga4X" content="Xga4X" />
@@ -152,24 +114,6 @@
 
     <script type="module" src="/ts-out/yp-app/yp-app.js"></script>
 
-    <style>
-      body {
-        font-family: "Poppins", sans-serif;
-        background-color: var(--md-sys-color-surface-container-low);
-        color: var(--md-sys-color-on-surface);
-      }
-    </style>
-    <script>
-      if (false && !window.BroadcastChannel) {
-        var script = document.createElement("script");
-        script.src = "node_modules/broadcastchannel-polyfill/index.js";
-        script.async = true;
-        script.onerror = function () {
-          console.error("Failed to load the broadcastchannel-polyfill script.");
-        };
-        document.head.appendChild(script);
-      }
-    </script>
   </head>
   <body>
     <yp-app id="main"></yp-app>

@@ -42,9 +42,8 @@ export class YpRecommendations extends YpCodeBase {
   _preCacheMediaForPost(post: YpPostData) {
     setTimeout(() => {
       let imagePath=null;
-      if ((!post.cover_media_type || post.cover_media_type==='none') && !post.Category) {
-        imagePath = "https://i.imgur.com/sdsFAoT.png";
-      } else  if ((!post.cover_media_type || post.cover_media_type==='none') && post.Category) {
+      if (post.Group?.configuration?.hidePostCover) return;
+      if ((!post.cover_media_type || post.cover_media_type==='none') && post.Category) {
         imagePath = this._getCategoryImagePath(post);
       } else if (post.cover_media_type==='image') {
         imagePath = this._getImageFormatUrl(post.PostHeaderImages, 0);

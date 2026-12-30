@@ -103,7 +103,7 @@ export class YpPostUserImageCard extends YpBaseElement {
         class="material layout vertical shadow-elevation-2dp shadow-transition">
         <yp-image
           .alt="${this.image.description}"
-          .title="${this.image.description}"
+          .title=${this.image.description ?? ""}
           sizing="cover"
           src="${this.imageUrl}"></yp-image>
         <div class="description">
@@ -117,15 +117,11 @@ export class YpPostUserImageCard extends YpBaseElement {
             class="editMenu layout horizontal flex end-justified"
             ?hidden="${!YpAccessHelpers.hasImageAccess(this.image, this.post)}">
             <md-outlined-icon-button
-              .label="${this.t('edit')}"
               aria-label="${this.t('edit')}"
-              icon="create"
-              @click="${this._openEdit}"></md-outlined-icon-button>
+              @click="${this._openEdit}"><md-icon>create</md-icon></md-outlined-icon-button>
             <md-outlined-icon-button
-              .label="${this.t('delete')}"
               aria-label="${this.t('delete')}"
-              icon="clear"
-              @click="${this._openDelete}"></md-outlined-icon-button>
+              @click="${this._openDelete}"><md-icon>clear</md-icon></md-outlined-icon-button>
           </div>
         </div>
         <yp-point-comment-list

@@ -9,6 +9,7 @@ import "@material/web/icon/icon.js";
 import "@material/web/iconbutton/icon-button.js";
 import "@material/web/progress/circular-progress.js";
 import "@material/web/textfield/outlined-text-field.js";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { MdDialog } from "@material/web/dialog/dialog.js";
 import { YpBaseElement } from "../common/yp-base-element";
 import { YpFormattingHelpers } from "../common/YpFormattingHelpers";
@@ -26,8 +27,8 @@ export class YpOrganizationGrid extends YpBaseElement {
   @property({ type: String })
   headerText: string | undefined;
 
-  @property({ type: String })
-  domainId: string | undefined;
+  @property({ type: Number })
+  domainId?: number;
 
   @property({ type: Object })
   selected: any | undefined;
@@ -107,6 +108,7 @@ export class YpOrganizationGrid extends YpBaseElement {
   }
 
   async refresh() {
+    if (!this.domainId) return;
     this.organizations = (await window.adminServerApi.adminMethod(
       `/api/organizations/${this.domainId}/domainOrganizations`,
       "GET"
@@ -122,7 +124,7 @@ export class YpOrganizationGrid extends YpBaseElement {
             <md-list-item class="layout horizontal">
               <div class="pageItem">
                 <img
-                  src="${this._organizationImageUrl(organization)}"
+                  src=${ifDefined(this._organizationImageUrl(organization) ?? undefined)}
                   alt="${organization.name}"
                   class="orgLogo"
                 />
@@ -141,7 +143,7 @@ export class YpOrganizationGrid extends YpBaseElement {
                 </md-text-button>
                 <md-icon-button
                   @click="${() => this._deleteOrganization(organization)}"
-                  .label="${this.t("delete")}"
+                  aria-label="${this.t("delete")}"
                   ><md-icon>delete</md-icon></md-icon-button
                 >
               </div>

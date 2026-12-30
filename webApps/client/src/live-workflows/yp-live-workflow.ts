@@ -1,6 +1,12 @@
-import { LitElement, html, css, nothing, type PropertyValues } from "lit";
+import { html, css, nothing, type PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { keyed } from "lit/directives/keyed.js";
+import { repeat } from "lit/directives/repeat.js";
+import { WorkflowElement } from "./workflow-controls.js";
+import type { Approval, ApprovalDecision } from "./yp-live-workflow-approval.js";
+import type { RunCommand, YpLiveWorkflowRuns } from "./yp-live-workflow-runs.js";
+import "./yp-live-workflow-approval.js";
+import "./yp-live-workflow-runs.js";
 import { LiveWorkflowApi, LiveWorkflowApiError, dollars } from "./api.js";
 import {
   agentModelRoles,
@@ -16,6 +22,8 @@ import "./yp-live-workflow-message.js";
 import { assistantSettingsLabel } from "./yp-live-workflow-assistant-settings.js";
 import { summarizeFirecrawlUsage } from "./firecrawlUsage.js";
 
+type PendingApproval = Approval & { sessionId?: string; seq: number };
+
 type ChatItem = {
   id: string;
   role: "user" | "assistant" | "activity";
@@ -24,11 +32,6 @@ type ChatItem = {
   userId?: number;
   at?: string;
   modelDetails?: string;
-};
-type Approval = {
-  requestId: string | number;
-  method: string;
-  params: Record<string, YpWorkflowJson>;
 };
 type LaunchAttempt = {
   runId?: string;
@@ -46,7 +49,7 @@ function resumeReplyTimeoutMs(run: YpWorkflowRun) {
 }
 
 @customElement("yp-live-workflow")
-export class YpLiveWorkflow extends LitElement {
+export class YpLiveWorkflow extends WorkflowElement {
   @property({ type: Number }) groupId!: number;
   @state() private snapshot?: YpWorkflowSnapshot;
   @state() private error = "";
@@ -75,7 +78,7 @@ export class YpLiveWorkflow extends LitElement {
   @state() private readingHistory = false;
   @state() private steeringTurnId?: string;
   @state() private loggedInUser?: YpUserData;
-  @state() private approvals: Approval[] = [];
+  @state() private approvals: PendingApproval[] = [];
   @state() private auth?: { verificationUrl: string; userCode: string };
   @state() private uploadProgress = 0;
   @state() private draft?: YpWorkflowRun;
@@ -89,10 +92,10 @@ export class YpLiveWorkflow extends LitElement {
     YpWorkflowFirecrawlBalance
   > = {};
   @state() private quota = "";
-  @state() private sampleCount = 5;
-  @state() private targetNodeId = "";
-  @state() private reuseRunId = "";
-  @state() private restartNodeId = "";
+  @state() private connectionLost = false;
+  @state() private pendingOperatorChange?: number;
+  private activeLiveRefresh?: Promise<void>;
+  private queuedLiveRefresh?: Promise<void>;
   @state() private preview?: {
     assetId: string;
     name: string;
@@ -125,8 +128,10 @@ export class YpLiveWorkflow extends LitElement {
   private latestRefreshOutcome = 0;
   private refreshTimer?: ReturnType<typeof setTimeout>;
   private userChanged = (event: Event) => {
-    this.loggedInUser =
-      (event as CustomEvent<YpUserData | null>).detail ?? undefined;
+    const user = (event as CustomEvent<YpUserData | null>).detail ?? undefined;
+    const previous = this.loggedInUser?.id;
+    this.loggedInUser = user;
+    if (previous !== user?.id) this.resetWorkspace();
   };
   private get api() {
     return new LiveWorkflowApi(this.groupId, this.groupRequests.signal);
@@ -142,8 +147,12 @@ export class YpLiveWorkflow extends LitElement {
   }
   private get operator() {
     return (
-      this.workspace?.operator?.userId === this.snapshot?.permissions.userId
+      this.pendingOperatorChange === undefined && !!this.snapshot?.permissions.operate &&
+      this.workspace?.operator?.userId === this.snapshot.permissions.userId
     );
+  }
+  private get currentApprovals(): Approval[] {
+    return this.approvals.filter(a => !a.sessionId || a.sessionId === this.workspace?.sessionId);
   }
   private get run() {
     return this.snapshot?.runs.find(
@@ -617,11 +626,6 @@ export class YpLiveWorkflow extends LitElement {
     a {
       color: var(--md-sys-color-primary, #65558f);
     }
-    .run {
-      margin-top: 14px;
-      border-top: 1px solid var(--workflow-line);
-      padding-top: 14px;
-    }
     .run-bar {
       display: flex;
       gap: 6px 12px;
@@ -669,16 +673,6 @@ export class YpLiveWorkflow extends LitElement {
       color: var(--md-sys-color-error, #a22);
       border-color: transparent;
     }
-    .allowance {
-      display: grid;
-      margin-top: 14px;
-      gap: 0 12px;
-      grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
-      align-items: end;
-    }
-    .allowance > :is(button, label:first-child) {
-      grid-column: 1 / -1;
-    }
     .graph-controls {
       justify-content: space-between;
       margin-bottom: 12px;
@@ -692,13 +686,6 @@ export class YpLiveWorkflow extends LitElement {
     }
     .graph-controls select {
       flex: 1;
-    }
-    .estimate {
-      padding: 14px;
-      overflow-wrap: anywhere;
-      background: var(--md-sys-color-secondary-container, #e8e7f4);
-      border-radius: 12px;
-      margin-top: 12px;
     }
     .inspector {
       margin-top: 16px;
@@ -734,12 +721,6 @@ export class YpLiveWorkflow extends LitElement {
     .empty {
       padding: 30px 10px;
       opacity: 0.7;
-    }
-    .approval {
-      border: 1px solid #b68929;
-      border-radius: 8px;
-      padding: 12px;
-      margin: 10px 0;
     }
     @container (max-width: 935px) {
       .layout {
@@ -854,59 +835,69 @@ export class YpLiveWorkflow extends LitElement {
       }
     }
   `;
+  protected override willUpdate(changed: PropertyValues) {
+    if (changed.has("groupId")) this.resetWorkspace();
+    if (changed.has("selectedAssets")) this.draft = undefined;
+  }
+
+  private stopWorkspace() {
+    this.groupRequests.abort();
+    this.activeLiveRefresh = undefined;
+    this.queuedLiveRefresh = undefined;
+    this.stream?.close();
+    this.stream = undefined;
+    clearTimeout(this.refreshTimer);
+    this.refreshTimer = undefined;
+  }
+
+  private resetWorkspace() {
+    this.stopWorkspace();
+    this.groupRequests = new AbortController();
+    this.connectionLost = false;
+    this.pendingOperatorChange = undefined;
+    this.pendingLaunch = undefined;
+    this.working = false;
+    this.stopping = false;
+    this.agentSaving = false;
+    this.uploadProgress = 0;
+    this.appliedRefresh = ++this.refreshSequence;
+    this.latestRefreshOutcome = this.appliedRefresh;
+    this.refreshError = undefined;
+    this.cursor = 0;
+    this.chat = [];
+    this.tab = "graph";
+    this.error = "";
+    this.missing = false;
+    this.mayCreate = false;
+    this.chatExpanded = false;
+    this.readingHistory = false;
+    this.steeringTurnId = undefined;
+    this.assistantSettingsPending = false;
+    this.approvals = [];
+    this.snapshot = undefined;
+    this.usage = [];
+    this.usageLoading = undefined;
+    this.usageRefreshQueued = false;
+    this.usageError = "";
+    this.firecrawlBalances = {};
+    this.selectedAssets = [];
+    this.viewedRunId = "";
+    this.draft = undefined;
+    this.auth = undefined;
+    this.quota = "";
+    this.preview = undefined;
+    this.history = undefined;
+    this.comparedRevision = undefined;
+    this.storageInfo = undefined;
+    this.selectedNode = undefined;
+    this.agentEditor = undefined;
+    this.agentError = "";
+    this.connectionGroups = [];
+    this.connectionMessage = "";
+    if (this.groupId && this.isConnected) void this.refresh();
+  }
+
   override updated(changed: PropertyValues) {
-    if (changed.has("groupId")) {
-      // One lifetime per visit, even when switching back to the same group.
-      this.groupRequests.abort();
-      this.groupRequests = new AbortController();
-      this.pendingLaunch = undefined;
-      this.working = false;
-      this.stopping = false;
-      this.agentSaving = false;
-      this.uploadProgress = 0;
-      this.appliedRefresh = ++this.refreshSequence;
-      this.latestRefreshOutcome = this.appliedRefresh;
-      this.refreshError = undefined;
-      this.stream?.close();
-      this.stream = undefined;
-      this.cursor = 0;
-      this.chat = [];
-      this.tab = "graph";
-      this.error = "";
-      this.missing = false;
-      this.mayCreate = false;
-      this.chatExpanded = false;
-      this.readingHistory = false;
-      this.steeringTurnId = undefined;
-      this.assistantSettingsPending = false;
-      this.approvals = [];
-      this.snapshot = undefined;
-      this.usage = [];
-      this.usageLoading = undefined;
-      this.usageRefreshQueued = false;
-      this.usageError = "";
-      this.firecrawlBalances = {};
-      this.selectedAssets = [];
-      this.viewedRunId = "";
-      this.draft = undefined;
-      this.auth = undefined;
-      this.quota = "";
-      this.preview = undefined;
-      this.history = undefined;
-      this.comparedRevision = undefined;
-      this.storageInfo = undefined;
-      this.targetNodeId = "";
-      this.reuseRunId = "";
-      this.restartNodeId = "";
-      this.selectedNode = undefined;
-      this.agentEditor = undefined;
-      this.agentError = "";
-      this.connectionGroups = [];
-      this.connectionMessage = "";
-      clearTimeout(this.refreshTimer);
-      this.refreshTimer = undefined;
-      if (this.groupId) void this.refresh();
-    }
     if (
       (changed.has("chat") || changed.has("chatExpanded")) &&
       !this.readingHistory
@@ -926,26 +917,47 @@ export class YpLiveWorkflow extends LitElement {
     super.connectedCallback();
     this.loggedInUser = window.appUser?.user ?? undefined;
     document.addEventListener("yp-logged-in", this.userChanged);
+    if (this.hasUpdated) this.resetWorkspace();
   }
+
   override disconnectedCallback() {
-    super.disconnectedCallback();
     document.removeEventListener("yp-logged-in", this.userChanged);
-    this.stream?.close();
-    this.stream = undefined;
-    clearTimeout(this.refreshTimer);
-    this.refreshTimer = undefined;
+    this.stopWorkspace();
+    super.disconnectedCallback();
   }
+
+  private refreshLive(): Promise<void> {
+    const { signal } = this.groupRequests;
+    if (signal.aborted) return Promise.resolve();
+    // Coalesce stream and settings events. Explicit refreshes after commands
+    // must still be able to overtake a slow read, especially after a stop.
+    if (this.queuedLiveRefresh) return this.queuedLiveRefresh;
+    if (this.activeLiveRefresh) {
+      this.queuedLiveRefresh = this.activeLiveRefresh.then(() => {
+        if (signal.aborted) return;
+        this.queuedLiveRefresh = undefined;
+        return this.refreshLive();
+      });
+      return this.queuedLiveRefresh;
+    }
+    this.activeLiveRefresh = this.refresh().finally(() => {
+      if (!signal.aborted) this.activeLiveRefresh = undefined;
+    });
+    return this.activeLiveRefresh;
+  }
+
   private async refresh() {
     const groupId = this.groupId;
     const { signal } = this.groupRequests;
     const throughEvent = this.cursor;
     const sequence = ++this.refreshSequence;
-    const currentGroup = () => !signal.aborted && this.groupId === groupId;
+    const currentGroup = () => !signal.aborted && this.isConnected && this.groupId === groupId &&
+      throughEvent >= (this.pendingOperatorChange ?? 0);
     try {
       const snapshot = await this.api.request<YpWorkflowSnapshot>();
       // A request issued first can finish reading the newer workspace state.
       // Only use request order to break ties or compare different workspaces.
-      const advance = this.workspace?.id === snapshot.workspace.id
+      const advance = this.workspace && this.workspace.id === snapshot.workspace.id
         ? snapshot.workspace.nextEvent - this.workspace.nextEvent : 0;
       if (!currentGroup() || advance < 0 || (advance === 0 && sequence < this.appliedRefresh)) return;
       this.appliedRefresh = sequence;
@@ -968,15 +980,24 @@ export class YpLiveWorkflow extends LitElement {
         this.workspace?.id !== snapshot.workspace.id
       )
         this.steeringTurnId = undefined;
+      const previous = this.workspace?.operator;
+      const operator = snapshot.workspace.operator;
+      const operatorChanged = previous?.generation !== operator?.generation || previous?.userId !== operator?.userId;
+      // Approvals arrive only on the stream. Keep requests newer than this
+      // snapshot until it confirms which session owns them.
+      this.approvals = this.approvals.filter(a => a.sessionId
+        ? a.sessionId === snapshot.workspace.sessionId || a.seq > snapshot.workspace.nextEvent
+        : !operatorChanged || this.pendingOperatorChange !== undefined);
+      if (this.pendingOperatorChange !== undefined && snapshot.workspace.nextEvent >= this.pendingOperatorChange)
+        this.pendingOperatorChange = undefined;
       this.releaseStoppedLaunch(snapshot);
       this.snapshot = snapshot;
-      if (
-        this.draft &&
-        (this.draft.revision !== snapshot.workspace.revision ||
-          snapshot.workspace.activeRunId ||
-          !this.operator)
-      )
-        this.draft = undefined;
+      if (this.draft) {
+        const saved = snapshot.runs.find(run => run.id === this.draft?.id);
+        if (operatorChanged || !this.operator || snapshot.workspace.activeRunId ||
+            this.draft.revision !== snapshot.workspace.revision ||
+            (saved && saved.status !== "awaiting_approval")) this.draft = undefined;
+      }
       if (this.tab === "usage") void this.loadUsage("live");
       this.missing = false;
       if (!this.stream && this.isConnected) this.connect();
@@ -985,11 +1006,25 @@ export class YpLiveWorkflow extends LitElement {
       if (!currentGroup() || sequence < this.latestRefreshOutcome) return;
       this.latestRefreshOutcome = sequence;
       this.refreshError = {
-        message: error instanceof Error ? error.message : "Cannot load workflow",
+        message: error instanceof Error ? error.message : this.label("loadFailed"),
         throughEvent,
       };
       this.missing = error instanceof LiveWorkflowApiError && error.status === 404;
+      if (error instanceof LiveWorkflowApiError && [401, 403, 404].includes(error.status)) {
+        this.appliedRefresh = sequence;
+        this.stream?.close();
+        this.stream = undefined;
+        this.snapshot = undefined;
+        this.approvals = [];
+        this.chat = [];
+        this.cursor = 0;
+        this.pendingOperatorChange = undefined;
+        this.draft = undefined;
+        this.auth = undefined;
+        this.connectionLost = false;
+      }
       if (this.missing) {
+        this.mayCreate = false;
         const stillMissing = () => currentGroup() && this.missing && sequence === this.latestRefreshOutcome;
         try {
           const { admin } = await this.api.request<{ admin: boolean }>("/access");
@@ -1016,30 +1051,24 @@ export class YpLiveWorkflow extends LitElement {
     this.pendingLaunch = undefined;
   }
   private connect() {
-    const { signal } = this.groupRequests;
-    this.stream = new EventSource(
-      `${this.api.base}/stream?after=${this.cursor}`,
-    );
-    this.stream.onmessage = (message) => {
-      if (signal.aborted) return;
+    const stream = new EventSource(`${this.api.base}/stream?after=${this.cursor}`);
+    this.stream = stream;
+    stream.onmessage = (message) => {
+      if (stream !== this.stream) return;
       try {
         const event = JSON.parse(message.data) as YpWorkflowEvent;
-        if (event.seq <= this.cursor) return;
-        this.cursor = event.seq;
+        if (!Number.isSafeInteger(event.seq) || event.seq <= this.cursor) return;
         this.event(event);
+        this.cursor = event.seq;
       } catch {
-        this.error =
-          "A workflow event could not be displayed. Refresh to replay the history.";
+        this.error = "A workflow event could not be displayed. Refresh to replay the history.";
       }
     };
-    this.stream.onerror = () => {
-      if (signal.aborted) return;
-      this.error =
-        "Live connection interrupted. Reconnecting and replaying saved events…";
+    stream.onerror = () => {
+      if (stream === this.stream) this.connectionLost = true;
     };
-    this.stream.onopen = () => {
-      if (signal.aborted) return;
-      if (this.error.startsWith("Live connection interrupted")) this.error = "";
+    stream.onopen = () => {
+      if (stream === this.stream) this.connectionLost = false;
     };
   }
   private record(
@@ -1069,8 +1098,13 @@ export class YpLiveWorkflow extends LitElement {
       ["operator.changed", "host.restarted", "session.closed"].includes(
         event.type,
       )
-    )
+    ) {
+      if (event.type === "operator.changed") {
+        this.pendingOperatorChange = event.seq;
+      }
       this.approvals = [];
+      this.draft = undefined;
+    }
     if (event.type === "chat.user") {
       const settings = this.record(event.data.assistantSettings);
       this.chat = [
@@ -1095,6 +1129,7 @@ export class YpLiveWorkflow extends LitElement {
       const type = String(event.data.eventType),
         payload = this.record(event.data.payload),
         item = this.record(payload.item);
+      const sessionId = typeof event.data.sessionId === "string" ? event.data.sessionId : undefined;
       const id = `${event.data.sessionId}:${event.data.itemId ?? payload.itemId ?? event.data.turnId}`;
       if (type === "message.delta" || type === "message.completed") {
         const text = String(
@@ -1132,12 +1167,14 @@ export class YpLiveWorkflow extends LitElement {
       else if (type === "approval.requested") {
         const requestId = payload.requestId as string | number;
         if (
-          requestId !== undefined &&
-          !this.approvals.some((a) => a.requestId === requestId)
+          (typeof requestId === "string" || typeof requestId === "number") &&
+          !this.approvals.some(a => a.sessionId === sessionId && a.requestId === requestId)
         )
           this.approvals = [
             ...this.approvals,
             {
+              sessionId,
+              seq: event.seq,
               requestId,
               method: String(payload.method ?? "approval"),
               params: this.record(payload.params ?? payload),
@@ -1145,7 +1182,7 @@ export class YpLiveWorkflow extends LitElement {
           ];
       } else if (type === "approval.resolved")
         this.approvals = this.approvals.filter(
-          (a) => a.requestId !== payload.requestId,
+          a => a.sessionId !== sessionId || a.requestId !== payload.requestId,
         );
       else if (
         [
@@ -1170,7 +1207,7 @@ export class YpLiveWorkflow extends LitElement {
     if (!this.refreshTimer)
       this.refreshTimer = setTimeout(() => {
         this.refreshTimer = undefined;
-        void this.refresh();
+        void this.refreshLive();
       }, 750);
   }
   private async action(
@@ -1178,6 +1215,7 @@ export class YpLiveWorkflow extends LitElement {
     activity: "working" | "stopping" | LaunchAttempt = "working",
   ) {
     const { signal } = this.groupRequests;
+    if (!this.isConnected || signal.aborted || (activity !== "stopping" && this.busy)) return;
     // Resumes can target the same run. Only the owning attempt may release it.
     if (typeof activity === "string") {
       if (this[activity]) return;
@@ -1196,7 +1234,7 @@ export class YpLiveWorkflow extends LitElement {
       // A launch declined because of a later stop must not replace its outcome.
       if (typeof activity !== "string" && (activity.superseded || this.pendingLaunch !== activity)) return;
       this.error =
-        error instanceof Error ? error.message : "Workflow operation failed";
+        error instanceof Error ? error.message : this.label("failed");
     } finally {
       if (!signal.aborted) {
         if (typeof activity === "string") this[activity] = false;
@@ -1274,41 +1312,74 @@ export class YpLiveWorkflow extends LitElement {
       }
     });
   }
-  private async draftRun(mode: "trial" | "bulk") {
-    const attempt = this.launchAttempt();
+  private async decide(event: CustomEvent<ApprovalDecision>) {
+    const { approval, response } = event.detail;
+    if (!this.operator || !this.currentApprovals.includes(approval)) return;
     await this.action(async () => {
-      const run = await this.api.request<YpWorkflowRun>("/runs", "POST", {
-        mode,
-        assetIds: this.selectedAssets,
-        sampleCount: this.sampleCount,
-        ...(this.targetNodeId ? { targetNodeId: this.targetNodeId } : {}),
-        ...(this.reuseRunId
-          ? {
-              reuse: { runId: this.reuseRunId, fromNodeId: this.restartNodeId },
-            }
-          : {}),
+      await this.api.request("/session/approval", "POST", {
+        requestId: approval.requestId,
+        ...response,
       });
-      if (mode === "trial") {
-        this.viewedRunId = run.id;
-        attempt.runId = run.id;
-        await this.api.request(`/runs/${run.id}/start`, "POST", {});
-      } else this.draft = run;
-    }, mode === "trial" ? attempt : "working");
+      this.approvals = this.approvals.filter(item => item !== approval);
+    });
   }
-  private async approve(event: Event) {
-    event.preventDefault();
-    const draft = this.draft;
-    if (!draft || this.busy || !this.operator || this.workspace?.activeRunId) return;
-    const budgetMicros = Math.round(
-      Number(new FormData(event.target as HTMLFormElement).get("cap")) * 1e6,
-    );
-    await this.action(async () => {
-      this.viewedRunId = draft.id;
-      await this.api.request(`/runs/${draft.id}/start`, "POST", {
-        budgetMicros,
-      });
-      if (this.draft === draft) this.draft = undefined;
-    }, this.launchAttempt(draft.id));
+
+  private async runCommand(event: CustomEvent<RunCommand>) {
+    const command = event.detail;
+    // A live graph update can invalidate the estimate during another action.
+    if (command.type === "close") {
+      this.draft = undefined;
+      return;
+    }
+    if (this.busy || !this.operator) return;
+    if (command.type === "select") {
+      this.selectedAssets = command.assetIds;
+      this.draft = undefined;
+      return;
+    }
+    if (command.type === "draft") {
+      if (this.workspace?.activeRunId || !this.selectedAssets.length) return;
+      const attempt = this.launchAttempt();
+      const assetIds = this.selectedAssets;
+      const operator = this.workspace?.operator?.generation;
+      await this.action(async () => {
+        const run = await this.api.request<YpWorkflowRun>("/runs", "POST", {
+          ...command.options, assetIds,
+        });
+        if (!this.operator || this.workspace?.operator?.generation !== operator ||
+            this.workspace?.activeRunId || this.selectedAssets !== assetIds ||
+            this.workspace?.revision !== run.revision) return;
+        if (command.options.mode === "trial") {
+          this.viewedRunId = run.id;
+          attempt.runId = run.id;
+          await this.api.request(`/runs/${run.id}/start`, "POST", {});
+        } else {
+          this.draft = run;
+        }
+      }, command.options.mode === "trial" ? attempt : "working");
+      return;
+    }
+    if (command.type === "start") {
+      const { run, budgetMicros } = command;
+      if (this.draft !== run || this.workspace?.activeRunId ||
+          !run.estimate || run.status !== "awaiting_approval") return;
+      await this.action(async () => {
+        this.viewedRunId = run.id;
+        await this.api.request(`/runs/${run.id}/start`, "POST", { budgetMicros });
+        if (this.draft === run) this.draft = undefined;
+      }, this.launchAttempt(run.id));
+      return;
+    }
+    const { run, type } = command;
+    if (run !== this.run || run.id !== this.workspace?.activeRunId ||
+        ["completed", "failed", "cancelled"].includes(run.status)) return;
+    if (command.type === "resume" && (run.status !== "paused" || run.completionPendingStop)) return;
+    const body: Record<string, YpWorkflowJson> = command.type === "resume" ? {
+      budgetMicros: command.budgetMicros,
+      nodeBudgets: command.nodeBudgets,
+      nodeRecordBudgets: command.nodeRecordBudgets,
+    } : {};
+    await this.controlRun(run, type, body);
   }
   private async openAgentSettings(id: string, run = this.run) {
     const graph = run?.graph ?? this.workspace?.graph;
@@ -1528,87 +1599,6 @@ export class YpLiveWorkflow extends LitElement {
       });
     });
   }
-  private async respond(approval: Approval, allow: boolean) {
-    await this.action(async () => {
-      await this.api.request("/session/approval", "POST", {
-        requestId: approval.requestId,
-        ...(allow
-          ? { result: { decision: "accept" } }
-          : {
-              error: { code: -32000, message: "Declined by the operator" },
-            }),
-      });
-      this.approvals = this.approvals.filter((a) => a !== approval);
-    });
-  }
-  private async answer(event: Event, approval: Approval) {
-    event.preventDefault();
-    const form = new FormData(event.target as HTMLFormElement);
-    const questions = Array.isArray(approval.params.questions)
-      ? approval.params.questions.map((q) => this.record(q))
-      : [];
-    await this.action(async () => {
-      const answers = Object.fromEntries(
-        questions.map((q) => [
-          String(q.id),
-          { answers: [String(form.get(String(q.id)) ?? "")] },
-        ]),
-      );
-      await this.api.request("/session/approval", "POST", {
-        requestId: approval.requestId,
-        result: { answers },
-      });
-      this.approvals = this.approvals.filter((a) => a !== approval);
-    });
-  }
-  private renderApproval(approval: Approval) {
-    if (
-      approval.method === "item/tool/requestUserInput" &&
-      Array.isArray(approval.params.questions)
-    )
-      return html`<form
-        class="approval"
-        @submit=${(event: Event) => this.answer(event, approval)}
-      >
-        <strong>${this.assistantName} needs your input</strong
-        >${approval.params.questions.map((value) => {
-          const question = this.record(value);
-          return html`<label
-            >${String(question.question ?? question.header ?? "")}<input
-              name=${String(question.id)}
-              required
-              list=${`choices-${question.id}`}
-            /><datalist id=${`choices-${question.id}`}>
-              ${(Array.isArray(question.options) ? question.options : []).map(
-                (option) =>
-                  html`<option value=${String(this.record(option).label ?? "")}>
-                    ${String(this.record(option).description ?? "")}
-                  </option>`,
-              )}
-            </datalist></label
-          >`;
-        })}<button ?disabled=${!this.operator || this.busy}>
-          Send answers
-        </button>
-      </form>`;
-    return html`<div class="approval">
-      <strong>${this.assistantName} requests approval</strong>
-      <pre>${JSON.stringify(approval.params, null, 2)}</pre>
-      <div class="toolbar">
-        <button
-          ?disabled=${!this.operator || this.busy}
-          @click=${() => this.respond(approval, true)}
-        >
-          Approve</button
-        ><button
-          ?disabled=${!this.operator || this.busy}
-          @click=${() => this.respond(approval, false)}
-        >
-          Decline
-        </button>
-      </div>
-    </div>`;
-  }
   private async controlRun(
     run: YpWorkflowRun,
     operation: "pause" | "cancel" | "resume",
@@ -1644,52 +1634,28 @@ export class YpLiveWorkflow extends LitElement {
       }
     }, attempt ?? "stopping").finally(() => clearTimeout(replyTimer));
   }
-  private async resume(event: Event, run: YpWorkflowRun) {
-    event.preventDefault();
-    const fields = new FormData(event.target as HTMLFormElement);
-    const budgetMicros = Math.round(Number(fields.get("cap")) * 1e6);
-    const nodeBudgets = Object.fromEntries(
-      run.nodeIds.flatMap((id) => {
-        const value = fields.get(`node:${id}`);
-        return value ? [[id, Math.round(Number(value) * 1e6)]] : [];
-      }),
-    );
-    const nodeRecordBudgets = Object.fromEntries(
-      run.nodeIds.flatMap((id) => {
-        const value = fields.get(`record:${id}`);
-        return value ? [[id, Math.round(Number(value) * 1e6)]] : [];
-      }),
-    );
-    await this.controlRun(run, "resume", {
-      budgetMicros,
-      nodeBudgets,
-      nodeRecordBudgets,
-    });
-  }
   override render() {
     if (this.missing)
       return html`<section class="panel">
-        <h2>Live workflow setup</h2>
-        ${
-          this.mayCreate
-            ? html`<yp-live-workflow-admin
-                .groupId=${this.groupId}
-                @workflow-updated=${() => {
-                  this.error = "";
-                  void this.refresh();
-                }}
-              ></yp-live-workflow-admin>`
-            : html`<p>A group administrator needs to set up this workflow.</p>`
-        }
+        <h2>${this.label("setup")}</h2>
+        ${this.mayCreate
+          ? html`<yp-live-workflow-admin
+              .groupId=${this.groupId}
+              @workflow-updated=${() => {
+                this.error = "";
+                void this.refresh();
+              }}
+            ></yp-live-workflow-admin>`
+          : html`<p>${this.label("needsAdmin")}</p>`}
       </section>`;
     const errors = html`
       ${this.error ? html`<p class="error" role="alert">${this.error}</p>` : nothing}
       ${this.refreshError ? html`<p class="error" role="alert">
         ${this.refreshError.message}
-        <button @click=${() => this.refresh()}>${this.snapshot ? "Retry refresh" : "Retry"}</button>
+        <button @click=${() => this.refresh()}>${this.snapshot ? "Retry refresh" : this.label("retry")}</button>
       </p>` : nothing}`;
     if (!this.snapshot)
-      return this.error || this.refreshError ? errors : html`<p>Loading live workflow…</p>`;
+      return this.error || this.refreshError ? errors : html`<p role="status">${this.label("loading")}</p>`;
     const state = this.workspace!,
       permissions = this.snapshot.permissions;
     const views = new Map(Object.entries(this.snapshot.packageViewsBySource ?? {}));
@@ -1728,17 +1694,17 @@ export class YpLiveWorkflow extends LitElement {
         </div>
         <div class="cost">
           <span
-            >${budgetRun ? "Selected run cap" : "Workflow cap"}
+            >${this.label(budgetRun ? "selectedCap" : "workflowCap")}
             <strong
               >${dollars(budgetRun?.budgetMicros ?? state.config.budgetMicros)}</strong
             ></span
           >
-          <span><strong>${dollars(spending.spentMicros)}</strong> spent</span>
-          <span><strong>${dollars(spending.reservedMicros)}</strong> reserved</span>
+          <span>${this.label("spent", { amount: dollars(spending.spentMicros) })}</span>
+          <span>${this.label("reserved", { amount: dollars(spending.reservedMicros) })}</span>
         </div>
         ${analyzer ? this.renderRunStatus(true) : nothing}
         ${
-          permissions.operate && !this.operator
+          permissions.operate && !this.operator && this.pendingOperatorChange === undefined
             ? html`<button
                 ?disabled=${this.busy}
                 @click=${() =>
@@ -1750,14 +1716,15 @@ export class YpLiveWorkflow extends LitElement {
               >
                 ${
                   state.operator
-                    ? `Take over and stop the current ${this.assistantName} session`
-                    : "Take operator control"
+                    ? this.label("takeOver", { name: this.assistantName })
+                    : this.label("takeControl")
                 }
               </button>`
             : nothing
         }
       </div>
       ${errors}
+      ${this.connectionLost ? html`<p role="status">${this.label("offline")}</p>` : nothing}
       <div class="layout ${analyzer ? "analyzer" : ""}">
         ${this.renderChat()}
         <section class="panel">
@@ -1767,7 +1734,7 @@ export class YpLiveWorkflow extends LitElement {
               .map(
                 (tab) =>
                   html`<button
-                    aria-current=${this.tab === tab ? "page" : nothing}
+                    aria-current=${this.tab === tab ? "page" : "false"}
                     @click=${() => {
                       this.tab = tab;
                       if (tab === "usage") void this.loadUsage();
@@ -1811,7 +1778,28 @@ export class YpLiveWorkflow extends LitElement {
                         @workflow-updated=${() => this.refresh()}
                       ></yp-live-workflow-admin
                       >${this.renderStorage()}`}
-          ${this.renderRuns()}
+          <yp-live-workflow-runs
+            .workspace=${state}
+            .run=${this.run}
+            .runs=${this.snapshot.runs}
+            .assets=${this.snapshot.assets}
+            .draft=${this.draft}
+            .operator=${this.operator}
+            .busy=${this.busy}
+            .showStatus=${false}
+            .showOptions=${this.tab === "graph" || this.tab === "data"}
+            .selectedAssets=${this.selectedAssets}
+            @workflow-run=${this.runCommand}
+          >
+            <h3 slot="heading">Run the workflow</h3>
+            ${!this.selectedAssets.length && this.tab === "graph"
+              ? html`<button slot="files" @click=${async () => {
+                  this.tab = "data";
+                  await this.updateComplete;
+                  this.renderRoot.querySelector<HTMLInputElement>("input[type=file]")?.focus();
+                }}>Choose files in Data</button>`
+              : nothing}
+          </yp-live-workflow-runs>
         </section>
       </div>
       ${this.renderAgentDialog()}`;
@@ -1875,15 +1863,13 @@ export class YpLiveWorkflow extends LitElement {
                       type="button"
                       ?disabled=${this.busy}
                       @click=${() => this.action(() => this.api.request("/session/terminate", "POST", {}))}
-                    >Restart ${this.assistantName} session</button>`
+                    >${this.label("restart", { name: this.assistantName })}</button>`
                   : nothing}
               </div>
                 <details class="auth">
                   <summary>Use an OpenAI API key</summary>
                   <p>
-                    Assistant usage is billed to your OpenAI API account.
-                    Processing agents use the workflow's configured provider
-                    credentials.
+                    ${this.label("accountCost")}
                   </p>
                   <form @submit=${this.loginApiKey}>
                     <label
@@ -1946,7 +1932,7 @@ export class YpLiveWorkflow extends LitElement {
                         this.auth = undefined;
                       })}
                   >
-                    Cancel login
+                    ${this.label("cancelLogin")}
                   </button>
                 </div>
               </div>`
@@ -1983,7 +1969,13 @@ export class YpLiveWorkflow extends LitElement {
               ? html`<button class="jump-latest" @click=${this.scrollToLatest}>Jump to latest ↓</button>`
               : nothing}
           </div>
-          ${this.approvals.map((approval) => this.renderApproval(approval))}
+          ${repeat(this.currentApprovals, approval => approval, approval => html`
+            <yp-live-workflow-approval
+              .approval=${approval}
+              .assistantName=${this.assistantName}
+              .disabled=${this.busy || !this.operator}
+              @workflow-decision=${this.decide}
+            ></yp-live-workflow-approval>`)}
           <yp-live-workflow-assistant-settings
             .groupId=${this.groupId}
             .settings=${{
@@ -2008,7 +2000,7 @@ export class YpLiveWorkflow extends LitElement {
                   codexServiceTier: event.detail.serviceTier,
                 };
               }
-              void this.refresh();
+              void this.refreshLive();
             }}
           ></yp-live-workflow-assistant-settings>
           ${this.operator ? nothing : html`<p class="muted">
@@ -2091,7 +2083,7 @@ export class YpLiveWorkflow extends LitElement {
                   this.api.request("/session/interrupt", "POST", {}),
                 )}
             >
-              Interrupt
+              ${this.label("interrupt")}
             </button>`
           : nothing}
       </div>
@@ -2750,7 +2742,7 @@ export class YpLiveWorkflow extends LitElement {
                     <input
                       aria-label=${`Select ${asset.name}`}
                       type="checkbox"
-                      ?disabled=${this.busy}
+                      ?disabled=${this.busy || !this.operator}
                       .checked=${this.selectedAssets.includes(asset.id)}
                       @change=${(e: Event) => {
                         this.draft = undefined;
@@ -2762,7 +2754,7 @@ export class YpLiveWorkflow extends LitElement {
                     />
                   </td>
                   <td>
-                    <a href=${`${this.api.base}/assets/${asset.id}`} download
+                    <a href=${`${this.api.base}/assets/${encodeURIComponent(asset.id)}`} download aria-label=${this.label("download", { name: asset.name })}
                       >${asset.name}</a
                     >
                     <div class="muted">${asset.source}</div>
@@ -2804,7 +2796,7 @@ export class YpLiveWorkflow extends LitElement {
         ${this.snapshot!.assets.filter((asset) => asset.stagePart).map(
           (asset) =>
             html`<div class="row">
-              <a href=${`${this.api.base}/assets/${asset.id}`} download
+              <a href=${`${this.api.base}/assets/${encodeURIComponent(asset.id)}`} download aria-label=${this.label("download", { name: asset.name })}
                 >${asset.stagePart!.nodeId} ·
                 ${asset.stagePart!.runId.slice(0, 8)} · part
                 ${asset.stagePart!.part + 1}/${asset.stagePart!.parts}</a
@@ -3218,7 +3210,7 @@ export class YpLiveWorkflow extends LitElement {
             <p class="muted">${this.run.forecast.basis}</p>
             ${this.run.forecast.exceedsAllowance
               ? html`<p role="alert">
-                  The current forecast exceeds this run’s approved allowance.
+                  ${this.label("forecastExceeded")}
                 </p>`
               : nothing}`
         : nothing}
@@ -3227,9 +3219,8 @@ export class YpLiveWorkflow extends LitElement {
         ${dollars(this.workspace!.reservedMicros)} reserved
       </p>
       <p class="muted">
-        Trial allowance: ${dollars(this.workspace!.trialSpentMicros)} used /
-        ${dollars(this.workspace!.config.trialBudgetMicros)}. Infrastructure
-        charges are separate.
+        ${this.label("trialAllowance")} · ${this.label("spent", { amount: dollars(this.workspace!.trialSpentMicros) })} /
+        ${dollars(this.workspace!.config.trialBudgetMicros)}. ${this.label("infrastructure")}
       </p>
       ${this.usageLoading === "manual" ? html`<p role="status">Loading usage…</p>` : nothing}
       ${this.usageError ? html`
@@ -3354,11 +3345,7 @@ export class YpLiveWorkflow extends LitElement {
                   paused && !run.completionPendingStop
                     ? html`<button
                         @click=${() => {
-                          const cap = this.renderRoot.querySelector<HTMLInputElement>(
-                            '.allowance input[name="cap"]',
-                          );
-                          cap?.scrollIntoView({ block: "center" });
-                          cap?.focus({ preventScroll: true });
+                          this.renderRoot.querySelector<YpLiveWorkflowRuns>("yp-live-workflow-runs")?.focusAllowance();
                         }}
                       >
                         Review allowance
@@ -3391,293 +3378,5 @@ export class YpLiveWorkflow extends LitElement {
         ? html`<p role="status">Waiting for the VM to confirm cancellation before another run can start.</p>`
         : nothing}
       ${run?.error ? html`<p class="error">${run.error}</p>` : nothing}`;
-  }
-  private renderRuns() {
-    const run = this.run;
-    const reuseSource = this.snapshot!.runs.find((r) => r.id === this.reuseRunId);
-    return html`<section class="run" ?hidden=${this.tab !== "graph" && this.tab !== "data"}>
-      <h3>Run the workflow</h3>
-      <div class="row">
-        <label
-          >Trial records<input
-            ?disabled=${this.busy}
-            type="number"
-            min="1"
-            max="20"
-            .value=${String(this.sampleCount)}
-            @change=${(event: Event) => {
-              this.draft = undefined;
-              this.sampleCount = Math.max(
-                1,
-                Math.min(20, Number((event.target as HTMLInputElement).value) || 5),
-              );
-            }}
-        /></label>
-        <label
-          >Experiment scope<select
-            ?disabled=${this.busy}
-            .value=${this.targetNodeId}
-            @change=${(event: Event) => {
-              this.targetNodeId = (event.target as HTMLSelectElement).value;
-              this.draft = undefined;
-            }}
-          >
-            <option value="">Whole workflow</option>
-            ${this.workspace!.graph.nodes.filter(
-              (n) => n.kind === "agent" && n.enabled,
-            ).map(
-              (n) =>
-                html`<option value=${n.id}>
-                  Through ${n.label} (including dependencies)
-                </option>`,
-            )}
-          </select></label
-        >
-      </div>
-      <details class="reuse-settings">
-        <summary>Reuse completed analysis</summary>
-        <p>
-          Keep the same inputs and records. Saved stages before the restart
-          agent must have matching code, dependencies and models. Reused work is
-          not charged again. Bulk reruns need a fresh complete trial for the
-          remaining-work estimate and a new explicit spending approval. Trials
-          reuse the same sampled parents.
-        </p>
-        <label
-          >Completed run<select
-            ?disabled=${this.busy}
-            .value=${this.reuseRunId}
-            @change=${(event: Event) => {
-              this.draft = undefined;
-              this.reuseRunId = (event.target as HTMLSelectElement).value;
-              const previous = this.snapshot!.runs.find(
-                (r) => r.id === this.reuseRunId,
-              );
-              if (previous) {
-                this.sampleCount = Math.min(20, previous.inputCount);
-                this.selectedAssets = [...previous.assetIds];
-              }
-              this.restartNodeId = "";
-            }}
-          >
-            <option value="">Start fresh</option>
-            ${this.snapshot!.runs.filter(
-              (r) => r.status === "completed" && r.stageOutputs && !r.reservedMicros,
-            ).map(
-              (r) =>
-                html`<option value=${r.id}>
-                  ${r.mode} · ${r.id.slice(0, 8)} · ${r.inputCount} records
-                </option>`,
-            )}
-          </select></label
-        >
-        <label
-          >Restart from agent<select
-            ?disabled=${this.busy}
-            .value=${this.restartNodeId}
-            @change=${(event: Event) => {
-              this.draft = undefined;
-              this.restartNodeId = (event.target as HTMLSelectElement).value;
-            }}
-          >
-            <option value="">Select agent</option>
-            ${this.workspace!.graph.nodes.filter(
-              (n) => n.kind === "agent" && n.enabled,
-            ).map((n) => html`<option value=${n.id}>${n.label}</option>`)}
-          </select></label
-        >
-      </details>
-      ${
-        run?.reuse
-          ? html`<p class="muted">
-            Reused ${run.reuse.nodeIds.join(", ")} from run
-            ${run.reuse.runId.slice(0, 8)}. Historical processing cost
-            ${dollars(run.reuse.historicalMicros)}; new usage is recorded
-            separately.
-          </p>`
-          : nothing
-      }
-      <div class="toolbar">
-        <button
-          ?disabled=${
-            !this.operator ||
-            this.busy ||
-            !this.selectedAssets.length ||
-            Boolean(this.reuseRunId && !this.restartNodeId) ||
-            reuseSource?.mode === "bulk" ||
-            Boolean(this.workspace!.activeRunId)
-          }
-          @click=${() => this.draftRun("trial")}
-        >
-          Run ${this.sampleCount}-record trial</button
-        ><button
-          ?disabled=${
-            !this.operator ||
-            this.busy ||
-            !this.selectedAssets.length ||
-            Boolean(
-              this.reuseRunId &&
-              (!this.restartNodeId || reuseSource?.mode !== "bulk"),
-            ) ||
-            Boolean(this.workspace!.activeRunId)
-          }
-          @click=${() => this.draftRun("bulk")}
-        >
-          Estimate full run</button>
-        ${
-          !this.selectedAssets.length && this.tab === "graph"
-            ? html`<button @click=${async () => {
-                this.tab = "data";
-                await this.updateComplete;
-                this.renderRoot
-                  .querySelector<HTMLInputElement>("input[type=file]")
-                  ?.focus();
-              }}>Choose files in Data</button>`
-            : html`<span class="muted">${this.selectedAssets.length} input ${this.selectedAssets.length === 1 ? "file" : "files"} selected</span>`
-        }
-      </div>
-      ${
-        this.draft
-          ? html`<form class="estimate" @submit=${this.approve}>
-            <h3>Approve bulk processing</h3>
-            <p>Revision ${this.draft.revision} · ${this.draft.assetIds
-              .map((id) => {
-                const asset = this.snapshot!.assets.find((item) => item.id === id);
-                return asset ? `${asset.name} (version ${asset.version})` : id;
-              })
-              .join(", ")}</p>
-            <p>
-              ${this.draft.inputCount} records · expected
-              ${dollars(this.draft.estimate!.expectedMicros)} · upper projection
-              ${dollars(this.draft.estimate!.upperMicros)}
-            </p>
-            <p class="muted">${this.draft.estimate!.notes.join(" ")}</p>
-            ${
-              this.draft.estimate!.evidence
-                ? html`<p>
-                  Sample coverage:
-                  ${(this.draft.estimate!.evidence.coverage * 100).toFixed(2)}%
-                  · per-parent cost range
-                  ${dollars(
-                    this.draft.estimate!.evidence.minRecordMicros,
-                  )}–${dollars(this.draft.estimate!.evidence.maxRecordMicros)}
-                  · cost attributed to records:
-                  ${(
-                    this.draft.estimate!.evidence.attributedCostFraction * 100
-                  ).toFixed(0)}%.
-                </p>`
-                : nothing
-            }
-            ${
-              this.draft.estimate?.agents
-                ? html`<div class="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Agent</th>
-                        <th>Sample cost</th>
-                        <th>Expected</th>
-                        <th>Upper projection</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      ${this.draft.estimate.agents.map(
-                        (agent) =>
-                          html`<tr>
-                            <td>
-                              ${
-                                this.draft!.graph.nodes.find(
-                                  (n) => n.id === agent.nodeId,
-                                )?.label ?? agent.nodeId
-                              }
-                            </td>
-                            <td>${dollars(agent.sampleMicros)}</td>
-                            <td>${dollars(agent.expectedMicros)}</td>
-                            <td>${dollars(agent.upperMicros)}</td>
-                          </tr>`,
-                      )}
-                    </tbody>
-                  </table>
-                </div>`
-                : nothing
-            }
-            <label
-              >Maximum approved spend (USD)<input
-                name="cap"
-                type="number"
-                min="0.01"
-                step="0.01"
-                required
-                .value=${String(
-                  Math.ceil(this.draft.estimate!.upperMicros / 10000) / 100,
-                )} /></label
-            ><button class="primary" ?disabled=${this.busy || !this.operator || Boolean(this.workspace?.activeRunId)}>
-              Approve and start this revision</button
-            ><button
-              type="button"
-              ?disabled=${this.busy}
-              @click=${() => {
-                this.draft = undefined;
-              }}
-            >
-              Close
-            </button>
-          </form>`
-          : nothing
-      }
-    </section>
-      ${
-        run?.status === "paused" &&
-        !run.completionPendingStop &&
-        run.id === this.workspace!.activeRunId &&
-        this.operator
-          ? keyed(
-              run.id,
-              html`<form class="allowance" @submit=${(event: Event) => this.resume(event, run)}>
-                  <label
-                    >Approved total run cap (USD)<input
-                      name="cap"
-                      type="number"
-                      min=${String((run.spentMicros + run.reservedMicros) / 1e6)}
-                      step="0.000001"
-                      required
-                      .value=${String(run.budgetMicros / 1e6)}
-                  /></label>
-                  ${run.nodeIds.map((id) => {
-                    const node = run.graph.nodes.find((n) => n.id === id)!;
-                    const cap = run.nodeBudgets?.[id] ?? node.budgetMicros;
-                    return html`<label
-                        >${node.label} total cap (USD, optional)
-                        <input
-                          name=${`node:${id}`}
-                          type="number"
-                          step="0.000001"
-                          min="0.000001"
-                          .value=${cap === undefined ? "" : String(cap / 1e6)}
-                          placeholder="Run cap applies" /></label
-                      ><label
-                        >${node.label} per-parent cap (USD, optional)<input
-                          name=${`record:${id}`}
-                          type="number"
-                          min="0.000001"
-                          step="0.000001"
-                          .value=${
-                            (run.nodeRecordBudgets?.[id] ??
-                              node.recordBudgetMicros) === undefined
-                              ? ""
-                              : String(
-                                  (run.nodeRecordBudgets?.[id] ??
-                                    node.recordBudgetMicros)! / 1e6,
-                                )
-                          }
-                      /></label>`;
-                  })}
-                  <button ?disabled=${!this.operator || this.busy}>
-                    Approve allowance and resume
-                  </button>
-                </form>`,
-            )
-          : nothing
-      }`;
   }
 }

@@ -8,6 +8,7 @@ import "@material/web/icon/icon.js";
 import "@material/web/checkbox/checkbox.js";
 import "@material/web/progress/circular-progress.js";
 
+import { columnRenderer, gridRows, textColumn } from "./grid-bindings.js";
 import "@vaadin/vaadin-grid/vaadin-grid.js";
 import type {
   GridElement,
@@ -107,7 +108,7 @@ export class YpContentModeration extends YpBaseElement {
     "moderate_all_content";
 
   @property({ type: Object })
-  activeItem: YpDatabaseItem | undefined;
+  activeItem?: YpModerationItem;
 
   allowGridEventsAfterMenuOpen = false;
 
@@ -133,10 +134,9 @@ export class YpContentModeration extends YpBaseElement {
   }
 
   private _onActiveItemChanged(
-    e: CustomEvent<GridItemModel<YpModerationItem>>
+    e: CustomEvent<{ value: YpModerationItem | null }>
   ) {
-    //@ts-ignore - investigate why the right type is not working
-    this.activeItem = e.detail.value;
+    this.activeItem = e.detail.value ?? undefined;
   }
 
   private _selectedItemsChanged(event?: CustomEvent) {
@@ -685,10 +685,9 @@ export class YpContentModeration extends YpBaseElement {
           <md-icon-button
             .ariaLabel="${this.t("close")}"
             id="dismissBtn"
-            icon="close"
             class="closeButton"
             dialogDismiss
-          ></md-icon-button>
+          ><md-icon>close</md-icon></md-icon-button>
         </div>
 
         <div class="headerText layout vertical">
@@ -717,7 +716,6 @@ export class YpContentModeration extends YpBaseElement {
         <div ?hidden="${!this.showReload}">
           <md-icon-button
             .ariaLabel="${this.t("reload")}"
-            icon="autorenew"
             class="closeButton"
             @click="${this._reload.bind(this)}"
             ><md-icon>autorenew</md-icon></md-icon-button
@@ -730,12 +728,9 @@ export class YpContentModeration extends YpBaseElement {
         theme="row-dividers"
         column-reordering-allowed
         .multiSort="${this.multiSortEnabled}"
-        .activeItem="${this.activeItem}"
-        .ariaLabel="${this.headerText}"
+        ${gridRows(this.items, this.selectedItems, this.activeItem, this.renderItemDetail.bind(this))}
+        .ariaLabel=${this.headerText ?? null}
         @active-item-changed="${this._onActiveItemChanged.bind(this)}"
-        .rowDetailsRenderer="${this.renderItemDetail.bind(this)}"
-        .items="${this.items}"
-        .selectedItems="${this.selectedItems as Array<unknown>}"
         @selected-items-changed="${this._selectedItemsChanged.bind(this)}"
       >
         <vaadin-grid-selection-column> </vaadin-grid-selection-column>
@@ -763,13 +758,7 @@ export class YpContentModeration extends YpBaseElement {
           textAlign="start"
           flexGrow="0"
           path="type"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = this._getType(rowData.item.type);
-          }}"
+          ${textColumn<YpModerationItem>(item => this._getType(item.type))}
           .header="${this.t("type")}"
         >
         </vaadin-grid-sort-column>
@@ -778,13 +767,7 @@ export class YpContentModeration extends YpBaseElement {
           width="80px"
           textAlign="start"
           flexGrow="0"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = rowData.item.status || "unknown";
-          }}"
+          ${textColumn<YpModerationItem>(item => item.status || "unknown")}
           path="status"
           header="Status"
         >
@@ -795,13 +778,7 @@ export class YpContentModeration extends YpBaseElement {
           textAlign="center"
           flexGrow="0"
           path="counter_flags"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = `${rowData.item.counter_flags}`;
-          }}"
+          ${textColumn<YpModerationItem>(item => item.counter_flags)}
           .header="${this.t("flags")}"
           ?hidden="${this.userId != undefined}"
         >
@@ -812,13 +789,7 @@ export class YpContentModeration extends YpBaseElement {
           textAlign="start"
           flexGrow="0"
           path="source"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = rowData.item.source || "n/a";
-          }}"
+          ${textColumn<YpModerationItem>(item => item.source || "n/a")}
           .header="${this.t("source")}"
           ?hidden="${!this.onlyFlaggedItems}"
         >
@@ -829,13 +800,7 @@ export class YpContentModeration extends YpBaseElement {
           textAlign="center"
           flexGrow="0"
           path="toxicityScoreRaw"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = `${rowData.item.toxicityScore || "n/a"}`;
-          }}"
+          ${textColumn<YpModerationItem>(item => item.toxicityScore ?? "n/a")}
           .header="${this.t("toxic")}?"
           ?hidden="${this.userId != undefined}"
         >
@@ -846,13 +811,7 @@ export class YpContentModeration extends YpBaseElement {
           textAlign="start"
           flexGrow="0"
           path="groupName"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = `${rowData.item.groupName}`;
-          }}"
+          ${textColumn<YpModerationItem>(item => item.groupName)}
           .header="${this.t("groupName")}"
           ?hidden="${!this.userId}"
         >
@@ -862,7 +821,7 @@ export class YpContentModeration extends YpBaseElement {
           width="150px"
           flexGrow="1"
           path="content"
-          .renderer="${this.renderContent.bind(this)}"
+          ${columnRenderer<YpModerationItem>(this.renderContent.bind(this))}
           .header="${this.t("content")}"
         >
         </vaadin-grid-filter-column>
@@ -871,13 +830,7 @@ export class YpContentModeration extends YpBaseElement {
           flexGrow="0"
           path="user_email"
           width="120px"
-          .renderer="${(
-            root: HTMLElement,
-            _column: unknown,
-            rowData: { item: YpModerationItem }
-          ) => {
-            root.textContent = `${rowData.item.user_email || "n/a"}`;
-          }}"
+          ${textColumn<YpModerationItem>(item => item.user_email || "n/a")}
           .header="${this.t("creator")}"
           ?hidden="${this.userId != undefined}"
         >
@@ -896,7 +849,7 @@ export class YpContentModeration extends YpBaseElement {
           width="48px"
           flexGrow="0"
           .headerRenderer="${this.renderActionHeader.bind(this)}"
-          .renderer="${this.renderAction.bind(this)}"
+          ${columnRenderer<YpModerationItem>(this.renderAction.bind(this))}
         >
         </vaadin-grid-column>
       </vaadin-grid>
@@ -1134,7 +1087,7 @@ export class YpContentModeration extends YpBaseElement {
 
   override connectedCallback() {
     super.connectedCallback();
-    window.addEventListener("resize", this._resizeThrottler.bind(this), false);
+    window.addEventListener("resize", this._resizeThrottler.bind(this), { signal: this.connectionSignal });
   }
 
   protected override firstUpdated(
@@ -1150,6 +1103,12 @@ export class YpContentModeration extends YpBaseElement {
     } else {
       return null;
     }
+  }
+
+  override disconnectedCallback() {
+    clearTimeout(this.resizeTimeout);
+    this.resizeTimeout = undefined;
+    super.disconnectedCallback();
   }
 
   _resizeThrottler() {

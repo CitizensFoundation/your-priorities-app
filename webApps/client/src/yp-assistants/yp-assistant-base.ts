@@ -3,6 +3,7 @@ import { property, customElement, state, query } from "lit/decorators.js";
 import { YpChatbotBase } from "../yp-chatbots/yp-chatbot-base.js";
 import "./yp-assistant-item-base.js";
 import { literal } from "lit/static-html.js";
+import { WavPacker } from "../tools/wavTools/wav_packer.js";
 import { WavRecorder } from "../tools/wavTools/wav_recorder.js";
 import { WavStreamPlayer } from "../tools/wavTools/wav_stream_player.js";
 import { YpAssistantServerApi } from "./AssistantServerApi.js";
@@ -170,9 +171,8 @@ export abstract class YpAssistantBase extends YpChatbotBase {
 
   override disconnectedCallback() {
     super.disconnectedCallback();
-    this.stopCanvasRendering();
-
     this.stopRecording();
+    this.voiceEnabled = false;
     this.removeGlobalListener("yp-logged-in", this.userLoggedIn.bind(this));
     this.removeGlobalListener(
       "agent-configuration-submitted",
@@ -205,7 +205,6 @@ export abstract class YpAssistantBase extends YpChatbotBase {
       window.appDialogs.getDialogAsync("masterToast", (toast: YpSnackbar) => {
         toast.labelText = this.t("haveSentInvites");
         toast.open = true;
-        debugger;
       });
     } catch (error) {
       console.error("Error sending email invites for anons:", error);
@@ -348,25 +347,12 @@ export abstract class YpAssistantBase extends YpChatbotBase {
         );
 
         // Get frequencies based on who is speaking
-        let frequencies = new Float32Array([0]);
-        let color = "#ffdc2f"; // default color
-
         try {
-          if (this.userIsSpeaking) {
-            frequencies = this.mediaRecorder?.getFrequencies("voice")?.values!;
-            // GO throught the frequencies and lower them all by 30%
-            for (let i = 0; i < frequencies.length; i++) {
-              frequencies[i] = frequencies[i] * 0.15;
-            }
-            color = "#ffdc2f";
-          } else if (this.aiIsSpeaking) {
-            frequencies =
-              this.wavStreamPlayer?.getFrequencies("voice")?.values!;
-            color = "#2ecc71";
-            for (let i = 0; i < frequencies.length; i++) {
-              frequencies[i] = frequencies[i] * 0.15;
-            }
-          }
+          const source = this.userIsSpeaking ? this.mediaRecorder :
+            this.aiIsSpeaking ? this.wavStreamPlayer : undefined;
+          const values = source?.getFrequencies("voice").values;
+          const frequencies = values?.map(value => value * 0.15) ?? new Float32Array([0]);
+          const color = this.aiIsSpeaking && !this.userIsSpeaking ? "#2ecc71" : "#ffdc2f";
 
           WavRenderer.drawBars(
             this.waveformCanvas,
@@ -587,14 +573,6 @@ export abstract class YpAssistantBase extends YpChatbotBase {
           <div class="voice-input">${this.renderVoiceInput()}</div>
         </div>
         <div class="hybrid-chat-messages" id="chat-messages">
-          <yp-assistant-item-base
-            ?hidden="${true || !this.defaultInfoMessage}"
-            class="chatElement assistant-chat-element"
-            .detectedLanguage="${this.language}"
-            .message="${this.defaultInfoMessage}"
-            type="info"
-            sender="assistant"
-          ></yp-assistant-item-base>
           ${this.chatLogWithDeduplicatedWidgets
             .filter(
               (chatElement) =>
@@ -639,60 +617,48 @@ export abstract class YpAssistantBase extends YpChatbotBase {
   }
 
   async startRecording() {
-    await this.serverApi.startVoiceSession(
-      this.domainId,
-      this.wsClientId,
-      this.currentMode
-    );
-    this.mediaRecorder = new WavRecorder({ sampleRate: 24000 }) as WavRecorder;
+    if (this.isRecording || !this.isConnected) return;
+    const recorder = new WavRecorder({ sampleRate: 24000, retainAudio: false });
+    this.mediaRecorder = recorder;
     this.isRecording = true;
-
-    await this.mediaRecorder.begin();
-
-    await this.mediaRecorder.record((data: any) => this.handleVoiceInput(data));
-
-    this.wavStreamPlayer = new WavStreamPlayer({ sampleRate: 24000 });
-
-    await this.wavStreamPlayer?.connect();
+    const current = () => this.mediaRecorder === recorder && this.isConnected;
+    try {
+      await this.serverApi.startVoiceSession(this.domainId, this.wsClientId, this.currentMode);
+      if (!current()) return;
+      await recorder.begin();
+      if (!current()) return;
+      await recorder.record(data => {
+        if (current()) void this.handleVoiceInput(data);
+      });
+      if (!current()) return;
+      this.wavStreamPlayer = new WavStreamPlayer({ sampleRate: 24000 });
+      await this.wavStreamPlayer.connect();
+    } catch {
+      if (!current()) return;
+      this.stopRecording();
+      this.voiceEnabled = this.isExpanded = false;
+      this.fireGlobal("yp-hide-collection-header-status", false);
+      this.fireGlobal("yp-error", this.t("voiceInputUnavailable"));
+    }
   }
 
   stopRecording() {
-    this.mediaRecorder?.end();
-    this.mediaRecorder = null;
-
-    this.wavStreamPlayer?.interrupt();
-    this.wavStreamPlayer = null;
-    this.isRecording = false;
+    void this.mediaRecorder?.quit();
+    void this.wavStreamPlayer?.close();
+    this.mediaRecorder = this.wavStreamPlayer = null;
+    this.isRecording = this.aiIsSpeaking = this.userIsSpeaking = false;
+    this.stopCanvasRendering();
   }
 
   static floatTo16BitPCM(float32Array: Float32Array) {
-    const buffer = new ArrayBuffer(float32Array.length * 2);
-    const view = new DataView(buffer);
-    let offset = 0;
-    for (let i = 0; i < float32Array.length; i++, offset += 2) {
-      let s = Math.max(-1, Math.min(1, float32Array[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    }
-    return buffer;
+    return WavPacker.floatTo16BitPCM(float32Array);
   }
 
-  static arrayBufferToBase64(arrayBuffer: ArrayBuffer | Iterable<number>) {
-    if (arrayBuffer instanceof Float32Array) {
-      arrayBuffer = this.floatTo16BitPCM(arrayBuffer);
-    } else if (arrayBuffer instanceof Int16Array) {
-      arrayBuffer = arrayBuffer.buffer;
-    }
-    let binary = "";
-    let bytes = new Uint8Array(arrayBuffer as any);
-    const chunkSize = 0x8000; // 32KB chunk size
-    for (let i = 0; i < bytes.length; i += chunkSize) {
-      let chunk = bytes.subarray(i, i + chunkSize);
-      binary += String.fromCharCode.apply(null, chunk as any);
-    }
-    return btoa(binary);
+  static arrayBufferToBase64(input: ArrayBuffer | Iterable<number>) {
+    return WavPacker.arrayBufferToBase64(input);
   }
 
-  async handleVoiceInput(data: { mono: ArrayBuffer; raw: ArrayBuffer }) {
+  async handleVoiceInput(data: { mono: ArrayBuffer | Int16Array; raw: ArrayBuffer | Int16Array }) {
     // Convert ArrayBuffer to base64 using browser APIs
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(
@@ -725,10 +691,7 @@ export abstract class YpAssistantBase extends YpChatbotBase {
   }
 
   async resetWaveformPlayer() {
-    await this.wavStreamPlayer?.interrupt();
-    this.wavStreamPlayer = new WavStreamPlayer({ sampleRate: 24000 });
-
-    await this.wavStreamPlayer?.connect();
+    this.wavStreamPlayer?.reset();
   }
 
   override async onMessage(event: MessageEvent) {
@@ -764,44 +727,6 @@ export abstract class YpAssistantBase extends YpChatbotBase {
           this.fireGlobal("assistant-requested-logout-button-click");
         } else if (type === "submit-agent-configuration") {
           this.fireGlobal("assistant-requested-submit-agent-configuration");
-        } else {
-          console.error("No mode received in current_mode message");
-        }
-        break;
-      case "current_mode":
-        if (data.mode) {
-          this.currentMode = data.mode;
-        } else {
-          console.error("No mode received in current_mode message");
-        }
-        break;
-      case "audio":
-        if (data.base64Audio) {
-          const audioData = this.base64ToArrayBuffer(data.base64Audio);
-          this.wavStreamPlayer?.add16BitPCM(audioData);
-
-          this.aiIsSpeaking = true;
-
-          clearTimeout(this.aiSpeakingTimeout);
-
-          this.aiSpeakingTimeout = setTimeout(() => {
-            //this.aiIsSpeaking = false;
-          }, 2500);
-        }
-        break;
-      case "updated_workflow":
-        if (data.updatedWorkflow) {
-          try {
-            this.agentRunChanged();
-            this.fireGlobal("yp-updated-agent-workflow", data.updatedWorkflow);
-          } catch (e) {
-            console.error("Error parsing updated workflow", e);
-          }
-        }
-        break;
-      case "current_mode":
-        if (data.mode) {
-          this.currentMode = data.mode;
         } else {
           console.error("No mode received in current_mode message");
         }
@@ -874,6 +799,7 @@ export abstract class YpAssistantBase extends YpChatbotBase {
       this.stopRecording();
     } else if (this.voiceEnabled && !this.isRecording) {
       await this.startRecording();
+      if (!this.isConnected || !this.voiceEnabled) return;
     }
 
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -1494,9 +1420,6 @@ export abstract class YpAssistantBase extends YpChatbotBase {
       <md-icon-button
         class="voice-mode-toggle ${this.voiceEnabled ? "pulsing" : ""}"
         @click="${this.startVoiceButtonClick}"
-        .label="${this.voiceEnabled
-          ? this.t("closeAssistant")
-          : this.t("voiceAssistant")}"
         aria-pressed="${this.voiceEnabled}"
         aria-label="${this.voiceEnabled
           ? this.t("closeAssistant")
@@ -1513,9 +1436,6 @@ export abstract class YpAssistantBase extends YpChatbotBase {
               hidden
               class="voice-mode-toggle"
               @click="${this.stopVoiceButtonClick}"
-              .label="${!this.voiceEnabled
-                ? this.t("voiceAssistant")
-                : this.t("closeAssistant")}"
               aria-label="${!this.voiceEnabled
                 ? this.t("voiceAssistant")
                 : this.t("closeAssistant")}"

@@ -1,10 +1,3 @@
-/*
-import './yp-app-nav-drawer.js';
-import '../yp-dialog-container/yp-dialog-container.js';
-import '../yp-user/yp-user-image.js';
-import '../yp-app-globals/yp-sw-update-toast.js';
-*/
-
 import "../ac-notifications/ac-notification-list.js";
 
 import { html, LitElement, nothing } from "lit";
@@ -12,26 +5,18 @@ import { customElement, property, state } from "lit/decorators.js";
 
 import { cache } from "lit/directives/cache.js";
 
-//TODO: Fix moment
-//import moment from 'moment';
-
 import "./yp-snackbar.js";
+import "./yp-pending-submissions.js";
 import "./yp-drawer.js";
-
-//import { Drawer } from '@material/yp-drawer';
-//import '@material/yp-drawer';
 
 import "@material/web/button/text-button.js";
 import "@material/web/labs/badge/badge.js";
-import "@material/web/iconbutton/icon-button.js";
-
 import "@material/web/iconbutton/icon-button.js";
 
 import "@material/web/progress/circular-progress.js";
 import "@material/web/menu/menu.js";
 import "@material/web/fab/fab.js";
 import "@material/web/menu/menu-item.js";
-import "@material/web/button/text-button.js";
 
 import "./yp-top-app-bar.js";
 
@@ -55,7 +40,7 @@ import "./yp-agent-bundle-top-bar.js";
 import { YpDomain } from "../yp-collection/yp-domain.js";
 import { YpCommunity } from "../yp-collection/yp-community.js";
 import { YpGroup } from "../yp-collection/yp-group.js";
-import "../yp-post/yp-post.js";
+import { LazyViews } from "../common/LazyViews.js";
 import { YpCollection } from "../yp-collection/yp-collection.js";
 import { YpPageDialog } from "../yp-page/yp-page-dialog.js";
 import { YpAppNavDrawer } from "./yp-app-nav-drawer.js";
@@ -71,8 +56,7 @@ import { YpTopAppBar } from "./yp-top-app-bar.js";
 import { YpGroupType } from "../yp-collection/ypGroupType.js";
 import { YpUserEdit } from "../yp-user/yp-user-edit.js";
 
-import "../yp-assistants/yp-agent-bundle.js";
-import { YpAssistant } from "../yp-assistants/yp-assistant.js";
+import type { YpAssistant } from "../yp-assistants/yp-assistant.js";
 
 declare global {
   interface Window {
@@ -121,8 +105,7 @@ export class YpApp extends YpBaseElement {
   @property({ type: Boolean })
   showBack = false;
 
-  @property({ type: Boolean })
-  loadingAppSpinner = false;
+  private views = new LazyViews(this);
 
   @property({ type: String })
   forwardToPostId: string | undefined;
@@ -199,6 +182,9 @@ export class YpApp extends YpBaseElement {
   @state()
   private helpMenuOpen = false;
 
+  @state()
+  private updateAvailable = false;
+
   @property({ type: Object })
   currentTheme?: YpThemeConfiguration;
 
@@ -242,8 +228,6 @@ export class YpApp extends YpBaseElement {
 
   userDrawerOpenedDelayed = false;
   navDrawOpenedDelayed = false;
-  haveLoadedAdminApp = false;
-  haveLoadedPromotionApp = false;
 
   private _boundHandleKeyDown = this._handleKeyDown.bind(this);
   private _boundHandleScroll = this._handleScroll.bind(this);
@@ -285,6 +269,16 @@ export class YpApp extends YpBaseElement {
     this._setupEventListeners();
     this._setupSamlCallback();
     this.updateLocation();
+    // A worker claims the page on first install, too. Prompt only on replacement.
+    const workers = navigator.serviceWorker;
+    if (workers) {
+      let previous = workers.controller;
+      workers.addEventListener("controllerchange", () => {
+        const next = workers.controller;
+        if (previous && next && previous !== next) this.updateAvailable = true;
+        previous = next;
+      }, { signal: this.connectionSignal });
+    }
     document.addEventListener("keydown", this._boundHandleKeyDown);
     window.addEventListener("scroll", this._boundHandleScroll);
   }
@@ -299,34 +293,6 @@ export class YpApp extends YpBaseElement {
   _handleScroll() {
     this.scrollPosition = window.pageYOffset;
     this.requestUpdate("scrollPosition");
-  }
-
-  override async updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ): Promise<void> {
-    super.updated(changedProperties);
-
-    if (changedProperties.has("appMode")) {
-      if (!this.haveLoadedAdminApp && this.appMode == "admin") {
-        this.loadingAppSpinner = true;
-        await this.updateComplete;
-        await import("../admin/yp-admin-app.js");
-        this.haveLoadedAdminApp = true;
-        this.loadingAppSpinner = false;
-      }
-
-      if (
-        !this.haveLoadedPromotionApp &&
-        (this.appMode == "analytics" || this.appMode == "promotion")
-      ) {
-        console.log("Loading promotion app");
-        this.loadingAppSpinner = true;
-        await this.updateComplete;
-        await import("../analytics-and-promotion/yp-promotion-app.js");
-        this.haveLoadedPromotionApp = true;
-        this.loadingAppSpinner = false;
-      }
-    }
   }
 
   _navDrawOpened(event: CustomEvent) {
@@ -809,7 +775,7 @@ export class YpApp extends YpBaseElement {
                 id="notificationBadge"
                 class="activeBadge"
                 ?has-static-theme="${this.hasStaticBadgeTheme}"
-                .value="${this.numberOfUnViewedNotifications}"
+                .value=${this.numberOfUnViewedNotifications ?? ""}
                 ?hidden="${!this.numberOfUnViewedNotifications}"
               >
               </md-badge>
@@ -873,8 +839,7 @@ export class YpApp extends YpBaseElement {
         .titleString="${this.currentTitle || titleString}"
         ?hideTitle="${this.page === "agent_bundle"}"
         aria-label="top navigation"
-        ?fixed="${true ||
-        window.appGlobals.domain?.configuration?.useFixedTopAppBar}"
+        fixed
         ?disableArrowBasedNavigation="${window.appGlobals.domain?.configuration
           ?.disableArrowBasedTopNavigation}"
         ?hideBreadcrumbs="${!titleString || titleString == ""}"
@@ -897,6 +862,17 @@ export class YpApp extends YpBaseElement {
         window.appGlobals.originalQueryParameters.forAgentBundle}"
         ?hidden="${this.appMode !== "main"}"
       >
+        ${this.updateAvailable ? html`
+          <div class="updateNotice">
+            <span role="status">${this.t("newVersionAvailable")}</span>
+            <md-text-button id="reloadApp" @click=${() => location.reload()}>
+              ${this.t("reload")}
+            </md-text-button>
+            <md-icon-button id="dismissUpdate" aria-label=${this.t("close")}
+              @click=${() => { this.updateAvailable = false; }}>
+              <md-icon>close</md-icon>
+            </md-icon-button>
+          </div>` : nothing}
         ${this.renderPage()}
       </div>
     `;
@@ -919,12 +895,14 @@ export class YpApp extends YpBaseElement {
           `);
           break;
         case "agent_bundle":
-          pageHtml = cache(html`
-            <yp-agent-bundle
+          pageHtml = cache(this.views.render(
+            "yp-agent-bundle",
+            () => import("../yp-assistants/yp-agent-bundle.js"),
+            html`<yp-agent-bundle
               id="agentBundlePage"
               .subRoute="${this.subRoute}"
-            ></yp-agent-bundle>
-          `);
+            ></yp-agent-bundle>`
+          ));
           break;
         case "community":
           pageHtml = cache(html`
@@ -934,43 +912,57 @@ export class YpApp extends YpBaseElement {
           break;
         case "community_folder":
           pageHtml = cache(html`
-            <yp-community-folder
-              id="communityFolderPage"
-              .subRoute="${this.subRoute}"
-            >
-            </yp-community-folder>
+            <yp-community folder id="communityFolderPage" .subRoute="${this.subRoute}">
+            </yp-community>
           `);
           break;
         case "group":
           pageHtml = cache(this.renderGroupPage());
           break;
+        case "survey": {
+          const groupId = Number(this.subRoute?.match(/^\/([1-9]\d*)\/?$/)?.[1]);
+          if (Number.isSafeInteger(groupId)) {
+            pageHtml = this.views.render(
+              "yp-survey-group",
+              () => import("../yp-survey/yp-survey-group.js"),
+              html`<main><yp-survey-group .surveyGroupId=${groupId}></yp-survey-group></main>`
+            );
+          }
+          break;
+        }
         case "group_data_viz":
-          pageHtml = cache(html`
-            <yp-group-data-viz
+          pageHtml = cache(this.views.render(
+            "yp-group-data-viz",
+            () => import("../yp-dialog-container/yp-dialog-container-data-viz.js"),
+            html`<yp-group-data-viz
               id="dataVizGroupPage"
               name="group_data_viz"
               .subRoute="${this.subRoute}"
-            ></yp-group-data-viz>
-          `);
+            ></yp-group-data-viz>`
+          ));
           break;
         case "post":
-          pageHtml = cache(html`
-            <yp-post
+          pageHtml = cache(this.views.render(
+            "yp-post",
+            () => import("../yp-post/yp-post.js"),
+            html`<yp-post
               id="postPage"
               .currentPage="${this.page}"
               .subRoute="${this.subRoute}"
-            ></yp-post>
-          `);
-          break;
-        default:
-          pageHtml = cache(html` <yp-view-404 name="view-404"></yp-view-404> `);
+            ></yp-post>`
+          ));
           break;
       }
     } else {
       pageHtml = nothing;
     }
 
-    return pageHtml;
+    return pageHtml ?? html`
+      <main id="missingPage">
+        <h1>${this.t("pageNotFound")}</h1>
+        <a href="/">${this.t("returnHome")}</a>
+      </main>
+    `;
   }
 
   renderDrawers() {
@@ -1044,11 +1036,7 @@ export class YpApp extends YpBaseElement {
 
   renderFooter() {
     return html`
-      <yp-sw-update-toast
-        .buttonLabel="${this.t("reload")}"
-        .message="${this.t("newVersionAvailable")}"
-      >
-      </yp-sw-update-toast>
+      <yp-pending-submissions></yp-pending-submissions>
 
       <md-dialog id="dialog">
         ${this.notifyDialogHeading
@@ -1069,53 +1057,29 @@ export class YpApp extends YpBaseElement {
 
       <yp-snackbar id="toast">
         <md-icon-button
-          icon="close"
           slot="dismiss"
           aria-label="${this.t("close")}"
-        ></md-icon-button>
+        ><md-icon>close</md-icon></md-icon-button>
       </yp-snackbar>
     `;
   }
 
   renderAdminApp() {
-    if (this.appMode == "main") {
-      return nothing;
-    } else {
-      const isActive = this.appMode === "admin";
-      const showSpinner = this.loadingAppSpinner;
-
-      return html`
-        <div class="loadingAppSpinnerPage ${showSpinner ? "" : "hidden"}">
-          <md-circular-progress indeterminate></md-circular-progress>
-        </div>
-        <yp-admin-app
-          ?active="${isActive}"
-          class="${isActive ? "active" : ""}"
-          ?hidden="${showSpinner}"
-        ></yp-admin-app>
-      `;
-    }
+    if (this.appMode !== "admin") return nothing;
+    return this.views.render(
+      "yp-admin-app",
+      () => import("../admin/yp-admin-app.js"),
+      html`<yp-admin-app active class="active"></yp-admin-app>`
+    );
   }
 
   renderPromotionApp() {
-    if (this.appMode == "main") {
-      return nothing;
-    } else {
-      const isActive =
-        this.appMode === "analytics" || this.appMode === "promotion";
-      const showSpinner = this.loadingAppSpinner;
-
-      return html`
-        <div class="loadingAppSpinnerPage ${showSpinner ? "" : "hidden"}">
-          <md-circular-progress indeterminate></md-circular-progress>
-        </div>
-        <yp-promotion-app
-          ?active="${isActive}"
-          class="${isActive ? "active" : ""}"
-          ?hidden="${showSpinner}"
-        ></yp-promotion-app>
-      `;
-    }
+    if (this.appMode !== "analytics" && this.appMode !== "promotion") return nothing;
+    return this.views.render(
+      "yp-promotion-app",
+      () => import("../analytics-and-promotion/yp-promotion-app.js"),
+      html`<yp-promotion-app active class="active"></yp-promotion-app>`
+    );
   }
 
   override render() {
@@ -1328,7 +1292,7 @@ export class YpApp extends YpBaseElement {
           window.appUser.loginFromSaml();
         }
       },
-      false
+      { signal: this.connectionSignal }
     );
   }
 
@@ -1384,6 +1348,11 @@ export class YpApp extends YpBaseElement {
 
   async _refreshByName(id: string) {
     const el = this.$$(id) as YpCollection;
+    // Reloading an uncached group unmounts its inline idea editor.
+    if (id === "#groupPage") {
+      window.appGlobals.groupNeedsRefresh = !el || el.hasActivePostEditor;
+      if (window.appGlobals.groupNeedsRefresh) return;
+    }
     if (el) {
       await el.getCollection();
       el.refresh();
@@ -1625,7 +1594,7 @@ export class YpApp extends YpBaseElement {
     }
 
     if (this.page === "assistant") {
-      (this.$$("#assistant") as YpAssistant).scrollDown();
+      (this.$$("#assistant") as YpAssistant | null)?.scrollDown();
       document.body.style.backgroundColor =
         "var(--md-sys-color-surface-container-lowest)";
     } else {
@@ -1633,31 +1602,8 @@ export class YpApp extends YpBaseElement {
     }
   }
 
-  loadDataViz() {
-    window.appDialogs.loadDataViz();
-  }
-
   _pageChanged() {
     const page = this.page;
-
-    if (page && page === "group_data_viz") {
-      this.loadDataViz();
-    }
-
-    //TODO: Get bundling working
-    /*if (page) {
-      let resolvedPageUrl;
-      if (page=="view-404") {
-        resolvedPageUrl = this.resolveUrl("yp-view-404.html");
-      } else if (page==='community_folder') {
-        resolvedPageUrl = this.resolveUrl('../yp-community/yp-community-folder.js?v=@version@');
-      } else {
-        resolvedPageUrl = this.resolveUrl('/src/yp-' + page + '/' + 'yp-' + page + ".js?v=@version@");
-      }
-      console.log("Trying to load "+resolvedPageUrl);
-      import(resolvedPageUrl).then(null, this._showPage404.bind(this));
-    }*/
-
     if (page) {
       window.appGlobals.analytics.sendToAnalyticsTrackers(
         "send",
@@ -1871,9 +1817,9 @@ export class YpApp extends YpBaseElement {
     this._restoreFocusToTrigger("leftDrawer");
   }
 
-  async getDialogAsync(idName: string, callback: Function) {
+  async getDialogAsync<T>(idName: string, callback: (dialog: T) => unknown) {
     await this.updateComplete;
-    (this.$$("#dialogContainer") as YpAppDialogs).getDialogAsync(
+    await (this.$$("#dialogContainer") as YpAppDialogs).getDialogAsync(
       idName,
       callback
     );

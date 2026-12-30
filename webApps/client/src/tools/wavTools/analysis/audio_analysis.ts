@@ -48,8 +48,9 @@ export class AudioAnalysis {
     maxDecibels: number = -30,
   ): AudioAnalysisOutputType {
     if (!fftResult) {
-      fftResult = new Float32Array(analyser.frequencyBinCount);
-      analyser.getFloatFrequencyData(fftResult);
+      const bins = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(bins);
+      fftResult = bins;
     }
     const nyquistFrequency = sampleRate / 2;
     const frequencyStep = (1 / fftResult.length) * nyquistFrequency;

@@ -1,7 +1,9 @@
+import "@material/web/textfield/outlined-text-field.js";
 import { html, css, nothing, TemplateResult } from "lit";
 import { property, customElement } from "lit/decorators.js";
 
-import * as linkify from "linkifyjs";
+import { keyed } from "lit/directives/keyed.js";
+import { sanitizeContent } from "../common/sanitizeContent.js";
 import linkifyHtml from "linkify-html";
 
 import "@material/web/select/outlined-select.js";
@@ -16,12 +18,23 @@ import { unsafeHTML } from "lit/directives/unsafe-html.js";
 
 import "./yp-simple-html-editor.js";
 
+import { YpSurveyHelpers } from "./YpSurveyHelpers.js";
 import { YpSimpleHtmlEditor } from "./yp-simple-html-editor.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
 
 import { TextField } from "@material/web/textfield/internal/text-field.js";
 import { Checkbox } from "@material/web/checkbox/internal/checkbox.js";
 import { Radio } from "@material/web/radio/internal/radio.js";
+
+type Choice = Pick<YpRadioButtonData, "text" | "originalText" | "isSpecify">;
+
+// Drafts can retain choice boundaries that the submission format cannot express.
+export interface StructuredDraftAnswer {
+  uniqueId: string;
+  value: YpStructuredAnswer["value"] | string[];
+  // Only needed when a survey reuses an ID for more than one question.
+  questionIndex?: number;
+}
 
 @customElement("yp-structured-question-edit")
 export class YpStructuredQuestionEdit extends YpBaseElement {
@@ -40,7 +53,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   @property({ type: Boolean })
   dontFocusFirstQuestion = false;
 
-  @property({ type: Boolean })
+  @property({ type: Boolean, attribute: "use-small-font" })
   useSmallFont = false;
 
   @property({ type: Boolean })
@@ -52,11 +65,11 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   @property({ type: Boolean })
   isFirstRating = false;
 
-  @property({ type: Boolean })
+  @property({ type: Boolean, attribute: "is-from-new-post" })
   isFromNewPost = false;
 
   @property({ type: Array })
-  structuredAnswers: Array<YpStructuredAnswer> | undefined;
+  structuredAnswers: StructuredDraftAnswer[] | undefined;
 
   @property({ type: Number })
   debounceTimeMs = 2000;
@@ -69,14 +82,27 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
 
   debunceChangeEventTimer: ReturnType<typeof setTimeout> | undefined;
 
-  override updated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ): void {
-    super.updated(changedProperties);
+  private draft?: StructuredDraftAnswer["value"];
 
-    if (changedProperties.has("structuredAnswers")) {
-      this._structuredAnsweredChanged();
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    const previous = changes.get("question") as YpStructuredQuestionData | undefined;
+    if (changes.has("structuredAnswers") ||
+        (changes.has("question") && (!previous || previous.uniqueId !== this.question.uniqueId ||
+          YpSurveyHelpers.questionType(previous) !== this.questionType))) {
+      clearTimeout(this.debunceChangeEventTimer);
+      this.draft = this.structuredAnswers?.find(answer =>
+        answer?.uniqueId === this.question.uniqueId &&
+        (answer.questionIndex === undefined || answer.questionIndex === this.index))?.value ?? this.question.value;
     }
+  }
+
+  override updated(changes: Map<PropertyKey, unknown>) {
+    super.updated(changes);
+    if ((changes.has("question") || changes.has("structuredAnswers")) && this.draft != null) {
+      this.setAnswer(this.draft);
+    }
+    if (this.questionType === "checkboxes" && changes.has("disabled")) this.adjustCheckboxLimit();
   }
 
   static override get styles() {
@@ -92,9 +118,6 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           --md-filled-field-container-color: var(
             --md-sys-color-surface
           ) !important;
-        }
-
-        a {
         }
 
         .question {
@@ -150,7 +173,6 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           width: 100%;
         }
 
-        md-outlined-text-field[use-small-font],
         md-outlined-text-field[use-small-font] {
           --md-outlined-text-field-container-label: {
             font-size: 16px;
@@ -253,9 +275,6 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         .general[extra-top-margin] {
         }
 
-        .lessBottomMargin {
-        }
-
         [hidden] {
           display: none !important;
         }
@@ -284,9 +303,6 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           }
         }
 
-        md-radio {
-        }
-
         .specifyInput {
           max-width: 220px;
           margin-left: 48px;
@@ -299,7 +315,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           margin-bottom: 12px;
         }
 
-        .error {
+        :host(.error) > div {
           border: 2px solid var(--md-sys-color-error);
           padding: 6px;
           margin: 6px;
@@ -319,12 +335,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   get value() {
-    const answer = this.getAnswer(true);
-    if (answer) {
-      return answer.value;
-    } else {
-      return null;
-    }
+    // Legacy idea forms collect text by position, without a question ID.
+    return this.readValue(true) ?? null;
   }
 
   set value(value: any) {
@@ -347,7 +359,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return html`
       <md-outlined-text-field
         id="structuredQuestion_${this.index}"
-        .value="${(this.question.value as string) || ""}"
+        .value=${String(this.draft ?? this.question.value ?? "")}
+        ?disabled=${this.disabled}
         .label="${!skipLabel ? this.textWithIndex : ""}"
         name="${this.formName || ""}"
         ?use-small-font="${this.useSmallFont}"
@@ -355,13 +368,10 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         @keypress="${this._keyPressed}"
         .pattern="${this.question.pattern || ""}"
         type="text"
-        .allowedPattern="${this.isNumberSubType ? "[0-9.]" : ""}"
+        inputmode=${ifDefined(this.isNumberSubType ? "decimal" : undefined)}
         ?half-width-desktop="${this.question.halfWidthDesktop}"
         @input="${this._onInput}"
-        @change="${(e: any) => {
-          e.detail = { value: e.currentTarget.value };
-          this._debounceChangeEvent(e);
-        }}"
+        @change=${this._onInput}
         ?required="${this.question.required}"
         maxlength="${ifDefined(this.question.maxLength || undefined)}"
         aria-labelledby="${ifDefined(questionIntroId)}"
@@ -389,7 +399,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         ?has-focus="${this.longFocus}"
         id="structuredQuestionIntro_${this.index}"
       >
-        ${unsafeHTML(this.textWithIndex)}
+        ${unsafeHTML(sanitizeContent(this.textWithIndex))}
       </div>
       ${this.renderTextField(true)}
     `;
@@ -400,6 +410,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       return html` <yp-simple-html-editor
         id="structuredQuestion_${this.index}"
         .question="${this.question}"
+        @change=${this._onInput}
         @focus="${this.setLongFocus}"
         @blur="${this.setLongUnFocus}"
       >
@@ -415,24 +426,17 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           data-type="text"
           type="textarea"
           .label="${!skipLabel ? this.textWithIndex : ""}"
-          .value="${(this.question.value as string) || ""}"
+          .value=${String(this.draft ?? this.question.value ?? "")}
+          ?disabled=${this.disabled}
           minlength="2"
-          ?charCounter="${this.question.charCounter != undefined
-            ? this.question.charCounter
-            : true}"
           .pattern="${this.question.pattern || ""}"
           @focus="${this.setLongFocus}"
           @blur="${this.setLongUnFocus}"
           @input="${this._onInput}"
           ?use-small-font="${this.useSmallFont}"
-          @change="${(e: any) => {
-            e.detail = { value: e.currentTarget.value };
-            this._debounceChangeEvent(e);
-          }}"
+          @change=${this._onInput}
           name="${this.formName || ""}"
           rows="${ifDefined(this.question.rows || 5)}"
-          max-rows="7"
-          maxrows="7"
           ?required="${this.question.required}"
           maxlength="${ifDefined(this.question.maxLength || undefined)}"
           aria-labelledby="${ifDefined(questionIntroId)}"
@@ -449,7 +453,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
         class="question general longQuestion"
         ?is-from-new-post="${this.isFromNewPost}"
         ?has-focus="${this.longFocus}"
-        ?has-content="${this.question.value}"
+        ?has-content=${this.draft != null && this.draft !== ""}
         ?use-small-font="${this.useSmallFont}"
         id="structuredQuestionIntro_${this.index}"
       >
@@ -497,7 +501,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           ?use-small-font="${this.useSmallFont}"
           @keydown="${this.setRadioEventType}"
           @change="${this._radioChanged}"
-          .value="${radioButton.text}"
+          .value=${this.choiceValue(radioButton)}
+          ?disabled=${this.disabled}
           id="structuredQuestionRadioGroup_${this.index}_${buttonIndex}"
           .name="radioButtons${this.index}"
         >
@@ -522,7 +527,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           <div
             ?required="${this.question.required}"
             id="structuredQuestion_${this.index}"
-            .name="structuredQuestionRadioGroup_${this.index}"
+            role="radiogroup"
+            aria-labelledby="structuredQuestionIntro_${this.index}"
             class="${this._getRadioClass()} radioGroup"
           >
             ${this.question.radioButtons.map(
@@ -534,8 +540,11 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
                       <md-outlined-text-field
                         class="specifyInput"
                         hidden
+                        @input="${this._debounceChangeEvent}"
                         @change="${this._debounceChangeEvent}"
-                        .maxlength="${this.question.maxLength || 5000}"
+                        .label=${radioButton.text}
+                        ?disabled=${this.disabled}
+                        .maxLength=${this.question.maxLength || 5000}
                         .pattern="${radioButton.subType === "number"
                           ? "[0-9]"
                           : ""}"
@@ -561,7 +570,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           id="${id}"
           .name="${this.formName || ""}"
           ?disabled="${this.disabled}"
-          ?checked="${(this.question.value as boolean) || false}"
+          ?checked=${useTopLevelId && (this.draft === true || this.draft === "true")}
           @change="${this._checkboxChanged}"
         >
         </md-checkbox>
@@ -584,6 +593,8 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
           <div
             id="structuredQuestion_${this.index}"
             data-type="checkboxes"
+            role="group"
+            aria-labelledby="structuredQuestionIntro_${this.index}"
             class="layout vertical"
           >
             ${this.question.checkboxes.map(
@@ -595,7 +606,10 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
                       <md-outlined-text-field
                         class="specifyInput specifyCheckBox"
                         hidden
+                        @input="${this._debounceChangeEvent}"
                         @change="${this._debounceChangeEvent}"
+                        .label=${checkbox.text}
+                        ?disabled=${this.disabled}
                         .type="${checkbox.subType || "text"}"
                         id="structuredQuestion_${this
                           .index}_${buttonIndex}_checkboxOther"
@@ -612,37 +626,34 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   renderDropdown() {
     return html`
       <md-outlined-select
-        .label="${this.textWithIndex}"
-        @change="${this._dropDownChanged}"
+        id="structuredQuestion_${this.index}"
+        .label=${this.textWithIndex}
+        ?disabled=${this.disabled}
+        ?required=${this.question.required}
+        @change=${this._onInput}
       >
-        ${this.question.dropdownOptions?.map(
-          (dropDownOptions) => html`
-            <md-select-option name="${dropDownOptions.text}"
-              >${dropDownOptions.text}</md-select-option
-            >
-          `
-        )}
+        ${this.question.dropdownOptions?.map(option => html`
+          <md-select-option .value=${this.choiceValue(option)}
+            ?selected=${this.draft === this.choiceValue(option)}>
+            <div slot="headline">${option.text}</div>
+          </md-select-option>
+        `)}
       </md-outlined-select>
     `;
   }
 
-  _dropDownChanged() {}
-
   override render(): TemplateResult | undefined | {} {
     let question: TemplateResult | undefined | {};
 
-    let questionType = this.question.type;
-    if (!questionType) questionType = "textarea";
-
-    questionType = questionType.toLowerCase() as YpStructuredQuestionType;
-
-    switch (questionType) {
+    switch (this.questionType) {
+      case "textareajson":
       case "textarea":
         question = this.renderTextArea();
         break;
       case "textarealong":
         question = this.renderTextAreaLong();
         break;
+      case "numberfield":
       case "textfield":
         question = this.renderTextField();
         break;
@@ -667,13 +678,13 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
       case "seperator":
         question = this.renderSeperator();
         break;
-      /*case 'dropdown':
-        page = this.renderSeperator()
-        break*/
+      case "dropdown":
+        question = this.renderDropdown();
+        break;
     }
 
-    return html`<div class="${this.classList.contains("error") ? "error" : ""}">
-      ${question}
+    return html`<div>
+      ${keyed(this.question.uniqueId ?? this.index, question)}
     </div>`;
   }
 
@@ -685,8 +696,12 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     this.longFocus = true;
   }
 
+  get questionType() {
+    return YpSurveyHelpers.questionType(this.question);
+  }
+
   get isNumberSubType() {
-    return this.question && this.question.subType === "number";
+    return this.question.subType === "number" || this.questionType === "numberfield";
   }
 
   _keyPressed(event: KeyboardEvent) {
@@ -726,42 +741,33 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     this.radioKeypress = false;
   }
 
-  _sendDebouncedChange(event: CustomEvent) {
-    if (event?.detail && this.question) {
-      this.question.value = event.detail.value;
-    }
-    this.fire("yp-answer-content-changed", event.detail);
-    if (this.debunceChangeEventTimer) {
-      clearTimeout(this.debunceChangeEventTimer);
-    }
+  private answerChanged(value: YpStructuredAnswer["value"] = this.getAnswer(true)?.value ?? "") {
+    this.draft = this.questionType === "checkboxes" ? this.checkedChoices() : value;
+    const detail = YpSurveyHelpers.hasPasswordField(this.question) ? {} : { value };
+    this.fire("yp-answer-content-changed", detail);
+    clearTimeout(this.debunceChangeEventTimer);
     this.debunceChangeEventTimer = setTimeout(() => {
       this.debunceChangeEventTimer = undefined;
-      this.fire("yp-answer-content-changed-debounced", event.detail);
+      this.fire("yp-answer-content-changed-debounced", detail);
       this._resizeScrollerIfNeeded();
     }, this.debounceTimeMs);
   }
 
-  _debounceChangeEvent(event: any) {
+  _debounceChangeEvent(event: Event) {
     event.stopPropagation();
-    this._sendDebouncedChange(event);
+    const value = this.getAnswer(true)?.value ?? "";
+    const previous = Array.isArray(this.draft) ? this.draft.join(",") : this.draft;
+    if (value !== previous) this.answerChanged(value);
   }
 
   _onInput(event: Event) {
     event.stopPropagation();
     const value = (event.currentTarget as HTMLInputElement).value;
-    this._sendDebouncedChange({
-      detail: { value },
-    } as CustomEvent);
+    if (this.draft !== value) this.answerChanged(value);
   }
 
   get textWithIndex() {
     return this.question.text;
-    //TODO: Think about if we need that
-    /*if (question.questionIndex && !this.hideQuestionIndex) {
-      return question.questionIndex + ". " + question.text
-    } else {
-      return question.text
-    }*/
   }
 
   get questionAriaLabel() {
@@ -792,9 +798,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   get textWithLinks() {
-    let text = linkifyHtml(this.question.text);
-    text = text.replace(/\n/g, "<br>");
-    return text;
+    return sanitizeContent(linkifyHtml(this.question.text || "").replace(/\n/g, "<br>"));
   }
 
   _resizeScrollerIfNeeded() {
@@ -814,7 +818,7 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     const value = answer.value;
 
     if (typeof value === "string") {
-      return value.trim().length > 0;
+      return value.trim().length > 0 && (!this.isNumberSubType || Number.isFinite(Number(value)));
     }
 
     if (typeof value === "number") {
@@ -833,25 +837,12 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
   }
 
   get isInputField() {
-    return (
-      this.question.type &&
-      (this.question.type.toLowerCase() === "textfield" ||
-        this.question.type.toLowerCase() === "textfieldlong" ||
-        this.question.type.toLowerCase() === "textarea" ||
-        this.question.type.toLowerCase() === "textarealong" ||
-        this.question.type.toLowerCase() === "numberfield")
-    );
+    return YpSurveyHelpers.isInputField(this.question);
   }
 
   override focus() {
-    if (this.isInputField) {
-      const item = this.$$("#structuredQuestion_" + this.index);
-      if (item) {
-        setTimeout(() => {
-          item.focus();
-        }, 250);
-      }
-    }
+    const field = this.$$("#structuredQuestion_" + this.index);
+    (field?.querySelector<HTMLElement>("md-radio, md-checkbox") ?? field)?.focus();
   }
 
   cleanValue(value: string) {
@@ -883,222 +874,163 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     return valid;
   }
 
-  getAnswer(suppressNotFoundError = false): YpStructuredAnswer | undefined {
-    const item = this.$$("#structuredQuestion_" + this.index);
+  private choiceValue(choice: Choice) {
+    return choice.originalText ?? choice.text;
+  }
 
-    if (item) {
-      let value;
-
-      if (this.isInputField) {
-        value = (item as HTMLInputElement).value;
-      } else if (this.question.type!.toLowerCase() === "radios") {
-        let selectedRadio;
-        this.question.radioButtons?.forEach((button, buttonIndex) => {
-          const radioButtonElement = this.$$(
-            "#structuredQuestionRadioGroup_" + this.index + "_" + buttonIndex
-          ) as Radio;
-          if (
-            radioButtonElement &&
-            button.text === radioButtonElement.value &&
-            radioButtonElement.checked
-          ) {
-            selectedRadio = radioButtonElement;
-            if (button.isSpecify) {
-              const radioInput = this.$$(
-                "#structuredQuestion_" +
-                  this.index +
-                  "_" +
-                  buttonIndex +
-                  "__radioOther"
-              ) as TextField;
-              if (radioInput) {
-                value =
-                  selectedRadio.value + ":" + this.cleanValue(radioInput.value);
-              } else {
-                value = selectedRadio.value;
-              }
-            } else {
-              value = selectedRadio.value;
-            }
-          }
-        });
-      } else if (this.question.type!.toLowerCase() === "checkboxes") {
-        let selectedCheckboxes = "";
-        for (let i = 0; i < item.children.length; i++) {
-          const checkbox = item.children[i].children[0] as Checkbox;
-          if (checkbox && checkbox.checked) {
-            const checkboxSubId: string = checkbox.id.split("_")[2];
-            const selectedCheckbox =
-              this.question.checkboxes![parseInt(checkboxSubId)];
-            if (selectedCheckbox.isSpecify) {
-              const checkboxInput = this.$$(
-                "#structuredQuestion_" +
-                  this.index +
-                  "_" +
-                  checkboxSubId +
-                  "_checkboxOther"
-              );
-              if (checkboxInput && (checkboxInput as TextField).value !== "") {
-                selectedCheckboxes +=
-                  selectedCheckbox.text +
-                  ":" +
-                  this.cleanValue((checkboxInput as TextField).value) +
-                  ",";
-              } else {
-                selectedCheckboxes += selectedCheckbox.text + ",";
-              }
-            } else {
-              selectedCheckboxes += selectedCheckbox.text + ",";
-            }
-          }
-        }
-
-        if (selectedCheckboxes !== "") {
-          value = selectedCheckboxes.substring(
-            0,
-            selectedCheckboxes.length - 1
-          );
-        }
-      } else if (this.question.type!.toLowerCase() === "checkbox") {
-        value = (item as Checkbox).checked;
-      }
-
-      if (value != undefined && this.question.uniqueId && this.question.subType === "number") {
-        let numValue;
-
-        try {
-          // First, try parsing as a float
-          numValue = parseFloat(value as string);
-
-          // If it's an integer, convert it to an integer
-          if (Number.isInteger(numValue)) {
-            numValue = parseInt(value as string, 10);
-          }
-        } catch (error: any) {
-          console.error(`Can't parse value as number: ${error}`);
-        }
-
-        if (numValue !== undefined && !isNaN(numValue)) {
-          return { uniqueId: this.question.uniqueId, value: numValue };
-        } else {
-          return { uniqueId: this.question.uniqueId, value: value };
-        }
-      } else if (value != undefined && this.question.uniqueId) {
-        return { uniqueId: this.question.uniqueId, value: value };
-      } else {
-        console.error(`Can't find answer for question: ${this.question.text}`);
-        return undefined;
-      }
-    } else if (!suppressNotFoundError) {
-      console.error("Can't find question item for " + this.question.text);
+  private resolveChoice(options: Choice[], entry: string) {
+    // Search all original labels first. A translation can be the original
+    // label of a different option, and one entry must select only one choice.
+    for (const translated of [false, true]) {
+      const label = (option: Choice) => translated ? option.text : this.choiceValue(option);
+      const option = options.find(o => entry === label(o)) ??
+        options.find(o => o.isSpecify && entry.startsWith(label(o) + ":"));
+      if (option) return { option, detail: entry.slice(label(option).length + 1) };
     }
-
     return undefined;
   }
 
-  setAnswer(value: string) {
-    if (value != null) {
-      const item = this.$$("#structuredQuestion_" + this.index);
+  private checkedChoices() {
+    const selected: string[] = [];
+    this.question.checkboxes?.forEach((option, index) => {
+      if (this.checkbox(index)?.checked) selected.push(this.withDetail(this.choiceValue(option), index, false));
+    });
+    return selected;
+  }
 
-      if (item && this.question.type) {
-        if (this.isInputField) {
-          if (this.question.richTextAllowed) {
-            (item as YpSimpleHtmlEditor).setRichValue(value);
-          } else {
-            (item as HTMLInputElement).value = value;
-          }
-        } else if (
-          this.question.type &&
-          this.question.type.toLowerCase() === "radios"
-        ) {
-          let specifyInput: string;
-          if (value.indexOf(":") > -1) {
-            const splitText = value.split(":");
-            value = splitText[0];
-            specifyInput = splitText[1];
-          }
-
-          this.question.radioButtons?.forEach((button, buttonIndex) => {
-            if (button.text === value) {
-              const radioButtonElement = this.$$(
-                "#structuredQuestionRadioGroup_" +
-                  this.index +
-                  "_" +
-                  buttonIndex
-              ) as Radio;
-              if (radioButtonElement) {
-                radioButtonElement.checked = true;
-                if (specifyInput) {
-                  const input = this.$$(
-                    "#structuredQuestion_" +
-                      this.index +
-                      "_" +
-                      buttonIndex +
-                      "__radioOther"
-                  );
-                  if (input) {
-                    input.hidden = false;
-                    (input as HTMLInputElement).value = specifyInput;
-                  } else {
-                    console.error("Can't find checkbox specify value");
-                  }
-                }
-              }
-            }
-          });
-        } else if (
-          this.question.type.toLowerCase() === "checkboxes" &&
-          this.question.checkboxes
-        ) {
-          const checkboxValues = value.split(",");
-          const specifyInputs: Record<string, string> = {};
-          let hasSpecifyInputs = false;
-          for (let i = 0; i < checkboxValues.length; i++) {
-            if (checkboxValues[i].indexOf(":") > -1) {
-              const splitText = checkboxValues[i].split(":");
-              checkboxValues[i] = splitText[0];
-              specifyInputs[splitText[0]] = splitText[1];
-              hasSpecifyInputs = true;
-            }
-          }
-          for (let i = 0; i < item.children.length; i++) {
-            if (item.children[i]) {
-              const checkboxSubId = item.children[i].id.split("_")[2];
-              const selectedCheckbox =
-                this.question.checkboxes[parseInt(checkboxSubId)];
-              if (selectedCheckbox) {
-                if (checkboxValues.indexOf(selectedCheckbox.text) > -1) {
-                  (item.children[i] as Checkbox).checked = true;
-                  if (hasSpecifyInputs) {
-                    const input = this.$$(
-                      "#structuredQuestion_" +
-                        this.index +
-                        "_" +
-                        checkboxSubId +
-                        "_checkboxOther"
-                    ) as TextField;
-                    if (input && specifyInputs[selectedCheckbox.text]) {
-                      input.hidden = false;
-                      input.value = specifyInputs[selectedCheckbox.text];
-                    } else {
-                      console.error("Can't find checkbox specify value");
-                    }
-                  }
-                }
-              } else {
-                console.debug("No selectedCheckbox");
-              }
-            }
-          }
-        } else if (this.question.type.toLowerCase() === "checkbox") {
-          if (value) {
-            (item as Checkbox).checked = true;
-          }
-        }
-      } else {
-        console.error("cant find answer for item index " + this.index);
-      }
+  private storedCheckboxChoices(text: string, options: Choice[]) {
+    // Older answers have no escaping. Prefer the longest known label at
+    // each boundary, then consume its optional explanation up to the comma.
+    const labels = options.flatMap(option => [this.choiceValue(option), option.text])
+      .filter(label => label.includes(",")).sort((a, b) => b.length - a.length);
+    if (!labels.length) return text.split(",");
+    const entries: string[] = [];
+    let start = 0;
+    while (start < text.length) {
+      const label = labels.find(label => text.startsWith(label, start) &&
+        [undefined, ",", ":"].includes(text[start + label.length]));
+      const comma = text.indexOf(",", start + (label?.length ?? 0));
+      entries.push(text.slice(start, comma < 0 ? text.length : comma));
+      if (comma < 0) break;
+      start = comma + 1;
     }
+    return entries;
+  }
+
+  private detailField(index: number, radio: boolean): TextField | null {
+    const suffix = radio ? "__radioOther" : "_checkboxOther";
+    return this.$$(`#structuredQuestion_${this.index}_${index}${suffix}`) as TextField | null;
+  }
+
+  private checkbox(index: number) {
+    return this.$$(`#structuredQuestionCheckbox_${this.index}_${index}`) as Checkbox | null;
+  }
+
+  private radio(index: number) {
+    return this.$$(`#structuredQuestionRadioGroup_${this.index}_${index}`) as Radio | null;
+  }
+
+  private withDetail(value: string, index: number, radio: boolean) {
+    const detail = this.detailField(index, radio)?.value;
+    return detail ? value + ":" + this.cleanValue(detail) : value;
+  }
+
+  get selectedSkipTarget() {
+    return this.question.radioButtons?.find((_, i) => this.radio(i)?.checked)?.skipTo;
+  }
+
+  getDraftAnswer(): StructuredDraftAnswer | undefined {
+    const { uniqueId } = this.question;
+    if (uniqueId && this.questionType === "checkboxes") {
+      return { uniqueId, value: this.checkedChoices() };
+    }
+    return this.getAnswer(true);
+  }
+
+  getAnswer(suppressNotFoundError = false): YpStructuredAnswer | undefined {
+    const { uniqueId } = this.question;
+    if (!uniqueId) return;
+    const value = this.readValue(suppressNotFoundError);
+    return value == null ? undefined : { uniqueId, value };
+  }
+
+  private readValue(suppressNotFoundError: boolean) {
+    const type = this.questionType;
+    const item = this.$$("#structuredQuestion_" + this.index);
+    if (!item) {
+      if (!suppressNotFoundError) console.warn("Missing question input", this.index);
+      return;
+    }
+
+    let value: YpStructuredAnswer["value"] | undefined;
+    if (this.isInputField || type === "dropdown") {
+      value = (item as HTMLInputElement).value;
+      if (this.isNumberSubType && value?.trim() && Number.isFinite(Number(value))) value = Number(value);
+    } else if (type === "radios") {
+      this.question.radioButtons?.forEach((option, index) => {
+        if (this.radio(index)?.checked) value = this.withDetail(this.choiceValue(option), index, true);
+      });
+    } else if (type === "checkboxes") {
+      const selected = this.checkedChoices();
+      if (selected.length) value = selected.join(",");
+    } else if (type === "checkbox") {
+      value = (item as Checkbox).checked;
+    }
+    return value;
+  }
+
+  setAnswer(value: StructuredDraftAnswer["value"]) {
+    const item = this.$$("#structuredQuestion_" + this.index);
+    if (!item || value == null) return;
+    this.draft = value;
+    const text = String(value);
+    const type = this.questionType;
+    if (this.isInputField) {
+      if (this.question.richTextAllowed) (item as YpSimpleHtmlEditor).setRichValue(text);
+      else (item as HTMLInputElement).value = text;
+    } else if (type === "dropdown") {
+      const match = this.resolveChoice(this.question.dropdownOptions ?? [], text);
+      if (match) this.draft = this.choiceValue(match.option);
+      (item as HTMLSelectElement).value = match ? this.choiceValue(match.option) : "";
+    } else if (type === "checkbox") {
+      (item as Checkbox).checked = value === true || text === "true" || text === "1";
+    } else if (type === "radios" || type === "checkboxes") {
+      const radio = type === "radios";
+      const options = (radio ? this.question.radioButtons : this.question.checkboxes) ?? [];
+      const selected = radio ? [text] : Array.isArray(value) ? value : this.storedCheckboxChoices(text, options);
+      const matches = new Map<Choice, string>();
+      // Keep each unresolved entry until its translation arrives. Re-reading
+      // the visible controls here would lose part of a mixed-language draft.
+      const canonical = selected.map(entry => {
+        const match = this.resolveChoice(options, entry);
+        if (!match) return entry;
+        matches.set(match.option, match.detail);
+        const label = this.choiceValue(match.option);
+        return match.detail ? label + ":" + match.detail : label;
+      });
+      this.draft = radio ? canonical[0] : canonical;
+      options.forEach((option, index) => {
+        const control = radio ? this.radio(index) : this.checkbox(index);
+        if (!control) return;
+        const restored = matches.get(option);
+        control.checked = restored !== undefined;
+        const detail = this.detailField(index, radio);
+        if (detail) {
+          detail.hidden = !control.checked;
+          // The stored answer strips separators. Keep the raw text and caret
+          // when a label change restores the same selection and explanation.
+          if (!detail.value || this.cleanValue(detail.value) !== restored) detail.value = restored ?? "";
+        }
+      });
+      if (!radio) this.adjustCheckboxLimit();
+    }
+  }
+
+  private adjustCheckboxLimit() {
+    const boxes = Array.from(this.renderRoot.querySelectorAll<Checkbox>("md-checkbox"));
+    const max = this.question.maxLength;
+    const full = !!max && boxes.filter(box => box.checked).length >= max;
+    for (const box of boxes) box.disabled = this.disabled || (full && !box.checked);
   }
 
   hide() {
@@ -1128,164 +1060,57 @@ export class YpStructuredQuestionEdit extends YpBaseElement {
     }
   }
 
-  _checkboxChanged(event: CustomEvent) {
-    if (this.question.checkboxes && (event.target as Checkbox).checked) {
-      const checkboxSubId: string = (event.target as Checkbox).id.split("_")[2];
-
-      const selectedCheckbox =
-        this.question.checkboxes[parseInt(checkboxSubId)];
-      if (selectedCheckbox.isSpecify) {
-        const checkboxInput = this.$$(
-          "#structuredQuestion_" +
-            this.index +
-            "_" +
-            checkboxSubId +
-            "_checkboxOther"
-        ) as HTMLInputElement;
-        if (checkboxInput) {
-          checkboxInput.hidden = false;
-          if (!checkboxInput.value) {
-            checkboxInput.value = "";
-          }
-          checkboxInput.focus();
-        } else {
-          console.error("Can't find checkbox input");
-        }
-      }
-    }
-
-    if (this.question.maxLength) {
-      let checkedCount = 0;
-      const item = this.$$(
-        "#structuredQuestion_" + this.index
-      ) as HTMLInputElement;
-      for (let i = 0; i < item.children.length; i++) {
-        if (
-          item.children[i].tagName.toLowerCase() === "md-checkbox" &&
-          (item.children[i] as Checkbox).checked
-        ) {
-          checkedCount += 1;
-        }
-      }
-
-      if (checkedCount >= this.question.maxLength) {
-        for (let x = 0; x < item.children.length; x++) {
-          if (
-            item.children[x].tagName.toLowerCase() === "md-checkbox" &&
-            !(item.children[x] as Checkbox).checked
-          ) {
-            (item.children[x] as HTMLInputElement).disabled = true;
-          }
-        }
-      } else {
-        for (let n = 0; n < item.children.length; n++) {
-          if (
-            item.children[n].tagName.toLowerCase() === "md-checkbox" &&
-            (item.children[n] as HTMLInputElement).disabled
-          ) {
-            (item.children[n] as HTMLInputElement).disabled = false;
-          }
-        }
-      }
-    }
-
+  _checkboxChanged(event: Event) {
     event.stopPropagation();
-    this._sendDebouncedChange({
-      detail: { value: (event.target as Checkbox).checked },
-    } as CustomEvent);
+    if (this.questionType === "checkboxes") {
+      const box = event.currentTarget as Checkbox;
+      const detail = this.detailField(Number(box.id.split("_")[2]), false);
+      if (detail) {
+        detail.hidden = !box.checked;
+        if (box.checked) detail.focus();
+      }
+      this.adjustCheckboxLimit();
+    }
+    this.answerChanged();
   }
 
-  _radioChanged(event: CustomEvent) {
+  _radioChanged(event: Event) {
     event.stopPropagation();
     const triggeredFromKeyboard = this.radioKeypress;
-    if (this.question.radioButtons) {
-      let selectedRadio;
-
-      this.question.radioButtons.forEach((button, buttonIndex) => {
-        if (button.text === (event.target as Radio).value) {
-          selectedRadio = button;
-          this._sendDebouncedChange({
-            detail: { value: button.text },
-          } as CustomEvent);
-          if (selectedRadio.skipTo) {
-            this.fire("yp-skip-to-unique-id", {
-              fromId: this.question.uniqueId,
-              toId: selectedRadio.skipTo,
-            });
-          } else if (selectedRadio.isSpecify) {
-            const input = this.$$(
-              "#structuredQuestion_" +
-                this.index +
-                "_" +
-                buttonIndex +
-                "__radioOther"
-            );
-            if (input) {
-              input.hidden = false;
-              input.focus();
-            } else {
-              console.error("Can't find radio specify value");
-            }
-          } else {
-            setTimeout(() => {
-              if (!triggeredFromKeyboard) {
-                this.fire("yp-goto-next-index", { currentIndex: this.index });
-              }
-            });
-
-            let hasSkipToId;
-
-            this.question.radioButtons?.forEach((button) => {
-              if (button.skipTo) {
-                hasSkipToId = button.skipTo;
-              }
-            });
-
-            if (hasSkipToId) {
-              this.fire("yp-open-to-unique-id", {
-                fromId: this.question.uniqueId,
-                toId: hasSkipToId,
-              });
-            }
-          }
+    this._clearRadioKeyboardIntent();
+    const control = event.currentTarget as Radio;
+    const index = Number(control.id.split("_")[2]);
+    const button = this.question.radioButtons?.[index];
+    if (!button || !control.checked) return;
+    this.answerChanged();
+    this.question.radioButtons?.forEach((_, i) => {
+      const detail = this.detailField(i, true);
+      if (detail) detail.hidden = i !== index;
+    });
+    if (button.skipTo) {
+      this.fire("yp-skip-to-unique-id", { fromId: this.question.uniqueId, toId: button.skipTo });
+    } else if (button.isSpecify) {
+      this.detailField(index, true)?.focus();
+    } else {
+      const question = this.question;
+      if (!triggeredFromKeyboard) window.setTimeout(() => {
+        if (this.isConnected && this.question === question) {
+          this.fire("yp-goto-next-index", { currentIndex: this.index });
         }
       });
+      const toId = question.radioButtons?.slice().reverse().find(option => option.skipTo)?.skipTo;
+      if (toId) this.fire("yp-open-to-unique-id", { fromId: question.uniqueId, toId });
     }
+  }
+
+  override disconnectedCallback() {
     this._clearRadioKeyboardIntent();
+    clearTimeout(this.debunceChangeEventTimer);
+    super.disconnectedCallback();
   }
 
-  _structuredAnsweredChanged() {
-    if (this.structuredAnswers && this.question.uniqueId) {
-      const BreakException = {};
-      try {
-        this.structuredAnswers.forEach((answer) => {
-          if (this.question.uniqueId === answer.uniqueId && answer.value) {
-            setTimeout(() => {
-              this.setAnswer(answer.value as string);
-            }, 100);
-            throw BreakException;
-          }
-        });
-      } catch (e) {
-        if (e !== BreakException) throw e;
-      }
-    }
-  }
-
-  override connectedCallback() {
-    super.connectedCallback();
-
-    if (this.question) {
-      if (this.question.type === "numberField") {
-        this.question.type = "textField";
-        this.question.subType = "number";
-      }
-    }
-
-    setTimeout(() => {
-      if (this.question.questionIndex === 1 && !this.dontFocusFirstQuestion) {
-        this.focus();
-      }
-    }, 500);
+  override firstUpdated(changes: Map<PropertyKey, unknown>) {
+    super.firstUpdated(changes);
+    if (this.question.questionIndex === 1 && !this.dontFocusFirstQuestion) this.focus();
   }
 }

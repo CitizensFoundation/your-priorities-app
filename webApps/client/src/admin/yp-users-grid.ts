@@ -509,7 +509,7 @@ export class YpUsersGrid extends YpBaseElement {
 
           <md-menu-item
             data-args="${rowData.item.id}"
-            ?hidden="${this._userOrganizationName(rowData.item)}"
+            ?hidden=${!!this._userOrganizationName(rowData.item)}
             @click="${this._addToOrganization.bind(this)}"
           >
             ${this.t("users.addToOrganization")}
@@ -517,7 +517,7 @@ export class YpUsersGrid extends YpBaseElement {
           <md-menu-item
             data-args="${rowData.item.id}"
             ?hidden="${!this._userOrganizationName(rowData.item)}"
-            data-args-org="${this._userOrganizationId(rowData.item)}"
+            data-args-org=${this._userOrganizationId(rowData.item) ?? ""}
             @click="${this._removeFromOrganization.bind(this)}"
           >
             ${this.t("users.removeFromOrganization")}
@@ -617,7 +617,7 @@ export class YpUsersGrid extends YpBaseElement {
 
       <vaadin-grid
         id="grid"
-        aria-label="${this.headerText}"
+        aria-label=${this.headerText ?? this.t("Users")}
         .items="${this.users}"
         .selectedItems="${this.selectedUsers as Array<unknown>}"
         @selected-items-changed="${this._selectedUsersChanged.bind(this)}"
@@ -644,18 +644,10 @@ export class YpUsersGrid extends YpBaseElement {
           flex-grow="1"
           width="150px"
           header="${this.t("organization")}"
-          .renderer="${(root: HTMLElement, column: any, rowData: RowData) => {
-            root.innerHTML = `
-              <div
-                class="organization"
-                ?hidden="${!this._userOrganizationName(rowData.item)}"
-              >
-                <div class="organizationName">
-                  ${this._userOrganizationName(rowData.item) || ""}
-                </div>
-              </div>
-            `;
-          }}"
+          .renderer=${(root: HTMLElement, _column: unknown, rowData: { item: unknown }) => {
+            const name = this._userOrganizationName(rowData.item as YpUserData);
+            render(name ? html`<div class="organization"><div class="organizationName">${name}</div></div>` : nothing, root);
+          }}
         ></vaadin-grid-column>
         <vaadin-grid-column
           width="70px"

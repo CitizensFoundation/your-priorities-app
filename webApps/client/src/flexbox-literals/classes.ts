@@ -1,4 +1,5 @@
-import {css} from 'lit';
+// Composed from complete declaration blocks that the editor's CSS parser cannot expand.
+import { css as composeStyles } from 'lit';
 
 import {
   displayFlex,
@@ -54,9 +55,9 @@ import {
   aroundAlignedContent,
   beteweenAlignedContent,
   endAlignedContent,
-} from './literals';
+} from './literals.js';
 
-export const Layouts = css`
+export const Layouts = composeStyles`
   .layout.horizontal,
   .layout.vertical {
     ${displayFlex}
@@ -98,7 +99,7 @@ export const Layouts = css`
   }
 `;
 
-export const Factors = css`
+export const Factors = composeStyles`
   .flex,
   .flex-1 {
     ${flexFactorAuto}
@@ -149,7 +150,7 @@ export const Factors = css`
   }
 `;
 
-export const ReverseLayouts = css`
+export const ReverseLayouts = composeStyles`
   .layout.horizontal-reverse,
   .layout.vertical-reverse {
     ${displayFlex}
@@ -168,7 +169,7 @@ export const ReverseLayouts = css`
   }
 `;
 
-export const Positioning = css`
+export const Positioning = composeStyles`
   .block {
     ${displayBlock}
   }
@@ -223,7 +224,7 @@ export const Positioning = css`
   }
 `;
 
-export const Alignment = css`
+export const Alignment = composeStyles`
   .layout.start {
     ${startAligned}
   }

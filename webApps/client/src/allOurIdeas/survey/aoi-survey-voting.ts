@@ -1,4 +1,5 @@
 import { css, html, nothing, PropertyValueMap } from "lit";
+import "../../yp-magic-text/yp-magic-text.js";
 import { property, customElement } from "lit/decorators.js";
 
 import { YpBaseElement } from "../../common/yp-base-element.js";
@@ -46,6 +47,12 @@ export class AoiSurveyVoting extends YpBaseElement {
   voteCount = 0;
 
   @property({ type: Boolean })
+  votePending = false;
+
+  @property({ type: Boolean })
+  voteFailed = false;
+
+  @property({ type: Boolean })
   spinnersActive = false;
 
   @property({ type: Object })
@@ -66,12 +73,6 @@ export class AoiSurveyVoting extends YpBaseElement {
   @property({ type: Boolean })
   llmExplainOpen = false;
 
-  @property({ type: Number })
-  level = 1;
-
-  @property({ type: Number })
-  currentLevelTargetVotes: number | undefined;
-
   timer: number | undefined;
 
   constructor() {
@@ -82,8 +83,9 @@ export class AoiSurveyVoting extends YpBaseElement {
   override async connectedCallback() {
     super.connectedCallback();
     this.setupBootListener();
-    this.spinnersActive = false;
-    this.fire("needs-new-earl");
+    if (this.hasUpdated) {
+      this.fireGlobal("set-ids", { questionId: this.question?.id, promptId: this.promptId });
+    }
     window.appGlobals.activity("Voting - open");
     this.resetTimer();
     this.installMediaQueryWatcher(`(max-width: 800px)`, (matches) => {
@@ -99,7 +101,7 @@ export class AoiSurveyVoting extends YpBaseElement {
     super.disconnectedCallback();
     window.appGlobals.activity("Voting - close");
     this.fireGlobal("set-ids", {
-      questionId: this.question.id,
+      questionId: this.question?.id,
       promptId: undefined,
     });
   }
@@ -142,103 +144,24 @@ export class AoiSurveyVoting extends YpBaseElement {
     );
   }
 
-  async voteForAnswer(direction: "left" | "right" | "skip") {
+  voteForAnswer(direction: "left" | "right" | "skip") {
+    if (this.votePending || !this.isConnected || this.promptId == null) return;
     window.appGlobals.activity(`Voting - ${direction}`);
+    void this.animateButtons(direction);
+    this.fire("survey-vote", {
+      time_viewed: Date.now() - (this.timer || 0),
+      prompt_id: this.promptId, direction, appearance_lookup: this.appearanceLookup,
+    } satisfies AoiVoteData);
+  }
 
-    //this.resetAnimation({target: this.$$("#leftAnswerButton")});
-    //this.resetAnimation({target: this.$$("#rightAnswerButton")});
-
-    const voteData: AoiVoteData = {
-      time_viewed: new Date().getTime() - (this.timer || 0),
-      prompt_id: this.promptId,
-      direction,
-      appearance_lookup: this.appearanceLookup,
-    };
-
-    const postVotePromise = window.aoiServerApi.postVote(
-      this.groupId,
-      this.question.id,
-      this.promptId,
-      this.language,
-      voteData,
-      direction
-    );
-
-    let animationPromise = this.animateButtons(direction);
-
-    const spinnerTimeout = setTimeout(() => {
-      this.spinnersActive = true;
-    }, 1000);
-
-    const [postVoteResponse] = await Promise.all([
-      postVotePromise,
-      animationPromise,
-    ]);
-
-    clearTimeout(spinnerTimeout);
-
-    this.spinnersActive = false;
-
-    if (!postVoteResponse) {
-      this.fire("display-snackbar", this.t("Network error, please try again."));
-      this.removeAndInsertFromLeft();
-      return;
-    } else {
-      try {
-        this.leftAnswer = JSON.parse(
-          postVoteResponse.newleft
-        ) as AoiAnswerToVoteOnData;
-      } catch (error) {
-        console.warn(
-          "Error parsing answers JSON",
-          error,
-          postVoteResponse.newleft,
-        );
-        this.leftAnswer = postVoteResponse.newleft as any;
-      }
-
-      try {
-        this.rightAnswer = JSON.parse(
-          postVoteResponse.newright
-        ) as AoiAnswerToVoteOnData;
-      } catch (error) {
-        console.warn(
-          "Error parsing answers JSON",
-          error,
-          postVoteResponse.newright
-        );
-        this.rightAnswer = postVoteResponse.newright as any;
-      }
-
-      this.promptId = postVoteResponse.prompt_id;
-      this.appearanceLookup = postVoteResponse.appearance_lookup;
-
-      this.fire("update-appearance-lookup", {
-        appearanceLookup: this.appearanceLookup,
-        promptId: this.promptId,
-        leftAnswer: this.leftAnswer,
-        rightAnswer: this.rightAnswer,
-      });
-
-      this.fireGlobal("set-ids", {
-        questionId: this.question.id,
-        promptId: this.promptId,
-      });
-
-      this.removeAndInsertFromLeft();
-
-      const buttons = this.shadowRoot?.querySelectorAll("md-elevated-button");
-      buttons?.forEach((button) => {
-        button.blur();
-      });
-
-      if (direction !== "skip") {
-        this.question.visitor_votes += 1;
-      }
-      this.requestUpdate();
-
+  override updated(changed: Map<PropertyKey, unknown>) {
+    super.updated(changed);
+    if (!this.isConnected) return;
+    if (changed.has("promptId") || changed.has("appearanceLookup")) {
+      this.fireGlobal("set-ids", { questionId: this.question.id, promptId: this.promptId });
       this.resetTimer();
     }
+    if (changed.get("votePending") && !this.votePending) this.removeAndInsertFromLeft();
   }
 
   async setLabelOnMdButton() {
@@ -539,6 +462,10 @@ export class AoiSurveyVoting extends YpBaseElement {
           }
         }
 
+        @media (prefers-reduced-motion: reduce) {
+          .answerButton { animation: none !important; transition: none !important; }
+        }
+
         @media (max-width: 360px) {
           .buttonContainer md-elevated-button {
             width: 92vw;
@@ -554,38 +481,20 @@ export class AoiSurveyVoting extends YpBaseElement {
 
   renderProgressBar() {
     if (this.earl.configuration) {
-      let initialTargetVotes = this.earl.configuration.target_votes || 30;
-
-      if (
-        !this.currentLevelTargetVotes ||
-        this.question.visitor_votes >= this.currentLevelTargetVotes
-      ) {
-        this.currentLevelTargetVotes = initialTargetVotes;
-        let levelMultiplier = 1;
-
-        while (this.question.visitor_votes >= this.currentLevelTargetVotes) {
-          this.currentLevelTargetVotes *= 2;
-          levelMultiplier *= 2;
-        }
-
-        let level = Math.log(levelMultiplier) / Math.log(2) + 1; // +1 because level starts at 1
-        this.level = level;
-      }
-
-      let targetVotes = this.currentLevelTargetVotes;
-
-      const progressPercentage = Math.min(
-        (this.question.visitor_votes / targetVotes) * 100,
-        100
-      );
+      const target = Number(this.earl.configuration.target_votes);
+      const initial = Number.isSafeInteger(target) && target > 0 ? target : 30;
+      const votes = Math.max(0, Number(this.question.visitor_votes) || 0);
+      const level = votes < initial ? 1 : Math.floor(Math.log2(votes / initial)) + 2;
+      const targetVotes = initial * 2 ** (level - 1);
+      const progressPercentage = Math.min((votes / targetVotes) * 100, 100);
 
       return html`
         <div class="progressBarContainer">
           <div class="progressBar" style="width: ${progressPercentage}%;"></div>
         </div>
         <div class="progressBarText">
-          ${this.question.visitor_votes} ${this.t("votes of")} ${targetVotes}
-          ${this.t("target")} (${this.t("Level")} ${this.level})
+          ${votes} ${this.t("votes of")} ${targetVotes}
+          ${this.t("target")} (${this.t("Level")} ${level})
         </div>
       `;
     } else {
@@ -594,9 +503,10 @@ export class AoiSurveyVoting extends YpBaseElement {
   }
 
   override render() {
-    if (this.question) {
+    if (this.question && this.earl && this.leftAnswer && this.rightAnswer) {
       return html`
         <div
+          aria-busy=${this.votePending ? "true" : "false"}
           class="topContainer layout vertical wrap center-center"
           tabindex="-1"
         >
@@ -620,7 +530,7 @@ export class AoiSurveyVoting extends YpBaseElement {
             ${this.spinnersActive
               ? html`
                   <div class="spinnerContainer">
-                    <md-circular-progress
+                    <md-circular-progress aria-label=${this.t("Loading")}
                       class="leftSpinner"
                       indeterminate
                     ></md-circular-progress>
@@ -631,7 +541,8 @@ export class AoiSurveyVoting extends YpBaseElement {
               id="leftAnswerButton"
               class="leftAnswer answerButton"
               ?trailing-icon="${!this.rtl}"
-              ?hidden="${this.spinnersActive}"
+              ?disabled=${this.votePending}
+              ?hidden=${this.spinnersActive}
               @click=${() => this.voteForAnswer("left")}
             >
               ${this.leftAnswer?.imageUrl
@@ -639,8 +550,8 @@ export class AoiSurveyVoting extends YpBaseElement {
                     <yp-image
                       slot="icon"
                       .src="${this.leftAnswer?.imageUrl}"
-                      .alt="${this.leftAnswer?.content || this.leftAnswer}"
-                      .title="${this.leftAnswer?.content || this.leftAnswer}"
+                      .alt="${this.leftAnswer?.content ?? ""}"
+                      .title="${this.leftAnswer?.content ?? ""}"
                       ?rtl="${this.rtl}"
                       class="iconImage"
                     ></yp-image>
@@ -654,7 +565,7 @@ export class AoiSurveyVoting extends YpBaseElement {
                 .additionalId="${this.question.id}"
                 textOnly
                 truncate="140"
-                .content="${this.leftAnswer?.content || this.leftAnswer}"
+                .content="${this.leftAnswer?.content ?? ""}"
                 .contentLanguage="${this.group.language}"
                 textType="aoiChoiceContent"
               ></yp-magic-text>
@@ -665,7 +576,7 @@ export class AoiSurveyVoting extends YpBaseElement {
             ${this.spinnersActive
               ? html`
                   <div class="spinnerContainer">
-                    <md-circular-progress
+                    <md-circular-progress aria-label=${this.t("Loading")}
                       class="leftSpinner"
                       indeterminate
                     ></md-circular-progress>
@@ -676,7 +587,8 @@ export class AoiSurveyVoting extends YpBaseElement {
               id="rightAnswerButton"
               class="rightAnswer answerButton"
               ?trailing-icon="${!this.rtl}"
-              ?hidden="${this.spinnersActive}"
+              ?disabled=${this.votePending}
+              ?hidden=${this.spinnersActive}
               @click=${() => this.voteForAnswer("right")}
             >
               ${this.rightAnswer?.imageUrl
@@ -685,8 +597,8 @@ export class AoiSurveyVoting extends YpBaseElement {
                       slot="icon"
                       ?rtl="${this.rtl}"
                       src="${this.rightAnswer?.imageUrl}"
-                      .alt="${this.rightAnswer?.content || this.rightAnswer}"
-                      .title="${this.rightAnswer?.content || this.rightAnswer}"
+                      .alt="${this.rightAnswer?.content ?? ""}"
+                      .title="${this.rightAnswer?.content ?? ""}"
                       class="iconImageRight"
                     ></yp-image>
                   `
@@ -699,7 +611,7 @@ export class AoiSurveyVoting extends YpBaseElement {
                 .additionalId="${this.question.id}"
                 textOnly
                 truncate="140"
-                .content="${this.rightAnswer?.content || this.rightAnswer}"
+                .content="${this.rightAnswer?.content ?? ""}"
                 .contentLanguage="${this.group.language}"
                 textType="aoiChoiceContent"
               ></yp-magic-text>
@@ -721,6 +633,7 @@ export class AoiSurveyVoting extends YpBaseElement {
             <md-text-button
               ?hidden="${this.earl.configuration?.hide_skip}"
               class="skipButton"
+              ?disabled=${this.votePending}
               @click=${() => this.voteForAnswer("skip")}
             >
               ${this.t("Skip")}
@@ -733,6 +646,7 @@ export class AoiSurveyVoting extends YpBaseElement {
               ${this.t("Add your own answer")}
             </md-text-button>
           </div>
+          ${this.voteFailed ? html`<div role="alert">${this.t("voteFailed")}</div>` : nothing}
           ${this.renderProgressBar()}
           <div class="layout horizontal wrap center-center"></div>
         </div>

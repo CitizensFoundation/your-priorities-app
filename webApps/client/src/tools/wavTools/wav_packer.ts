@@ -11,7 +11,7 @@ export interface WavPackerAudioType {
 interface AudioData {
   bitsPerSample: number;
   channels: Float32Array[];
-  data: Int16Array;
+  data: Int16Array | ArrayBuffer;
 }
 
 /**
@@ -44,67 +44,62 @@ export class WavPacker {
     return tmpArray.buffer;
   }
 
-  /**
-   * Packs data into an Int16 format
-   * @private
-   * @param size - 0 = 1x Int16, 1 = 2x Int16
-   * @param arg - value to pack
-   */
-  private _packData(size: 0 | 1, arg: number): Uint8Array {
-    return [
-      new Uint8Array([arg, arg >> 8]),
-      new Uint8Array([arg, arg >> 8, arg >> 16, arg >> 24]),
-    ][size];
+  /** Encode just the requested samples, even for a subarray of a larger buffer. */
+  static arrayBufferToBase64(input: ArrayBuffer | Iterable<number>): string {
+    let bytes: Uint8Array;
+    if (input instanceof Float32Array) {
+      bytes = new Uint8Array(this.floatTo16BitPCM(input));
+    } else if (input instanceof Int16Array) {
+      bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    } else if (input instanceof ArrayBuffer) {
+      bytes = new Uint8Array(input);
+    } else {
+      bytes = Uint8Array.from(input);
+    }
+    let binary = "";
+    const block = 0x8000;
+    for (let i = 0; i < bytes.length; i += block) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + block));
+    }
+    return btoa(binary);
   }
 
-  /**
-   * Packs audio into "audio/wav" Blob
-   */
+  /** Wave PCM16. Worklets send raw buffers and SDK callers may send a view. */
   pack(sampleRate: number, audio: AudioData): WavPackerAudioType {
-    if (!audio?.bitsPerSample) {
-      throw new Error('Missing "bitsPerSample"');
-    } else if (!audio?.channels) {
-      throw new Error('Missing "channels"');
-    } else if (!audio?.data) {
-      throw new Error('Missing "data"');
+    if (audio?.bitsPerSample !== 16 || !audio.channels?.length || !audio.data ||
+        !Number.isSafeInteger(sampleRate) || sampleRate <= 0) {
+      throw new Error("Expected PCM16 samples, channels and a positive sample rate");
     }
 
-    const { bitsPerSample, channels, data } = audio;
-    const output: (string | Uint8Array | Int16Array)[] = [
-      // Header
-      'RIFF',
-      this._packData(
-        1,
-        4 + (8 + 24) /* chunk 1 length */ + (8 + 8) /* chunk 2 length */
-      ), // Length
-      'WAVE',
-      // chunk 1
-      'fmt ', // Sub-chunk identifier
-      this._packData(1, 16), // Chunk length
-      this._packData(0, 1), // Audio format (1 is linear quantization)
-      this._packData(0, channels.length),
-      this._packData(1, sampleRate),
-      this._packData(1, (sampleRate * channels.length * bitsPerSample) / 8), // Byte rate
-      this._packData(0, (channels.length * bitsPerSample) / 8),
-      this._packData(0, bitsPerSample),
-      // chunk 2
-      'data', // Sub-chunk identifier
-      this._packData(
-        1,
-        (channels[0].length * channels.length * bitsPerSample) / 8
-      ), // Chunk length
-      data,
-    ];
+    const channelCount = audio.channels.length;
+    const blockAlign = channelCount * Int16Array.BYTES_PER_ELEMENT;
+    const pcm = audio.data instanceof Int16Array ? audio.data.slice().buffer : audio.data;
+    if (pcm.byteLength % blockAlign !== 0) throw new Error("Incomplete PCM frame");
 
-    const blob = new Blob(output, { type: 'audio/mpeg' });
-    const url = URL.createObjectURL(blob);
+    const header = new DataView(new ArrayBuffer(44));
+    const tag = (offset: number, text: string) => {
+      for (let i = 0; i < text.length; i++) header.setUint8(offset + i, text.charCodeAt(i));
+    };
+    tag(0, "RIFF");
+    header.setUint32(4, 36 + pcm.byteLength, true);
+    tag(8, "WAVEfmt ");
+    header.setUint32(16, 16, true);
+    header.setUint16(20, 1, true);
+    header.setUint16(22, channelCount, true);
+    header.setUint32(24, sampleRate, true);
+    header.setUint32(28, sampleRate * blockAlign, true);
+    header.setUint16(32, blockAlign, true);
+    header.setUint16(34, 16, true);
+    tag(36, "data");
+    header.setUint32(40, pcm.byteLength, true);
 
+    const blob = new Blob([header, pcm], { type: "audio/wav" });
     return {
       blob,
-      url,
-      channelCount: channels.length,
+      url: URL.createObjectURL(blob),
+      channelCount,
       sampleRate,
-      duration: data.byteLength / (channels.length * sampleRate * 2),
+      duration: pcm.byteLength / (blockAlign * sampleRate),
     };
   }
 }

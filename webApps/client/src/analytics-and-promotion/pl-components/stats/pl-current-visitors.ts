@@ -18,7 +18,7 @@ export class PlausibleCurrentVisitors extends PlausibleBaseElementWithState {
 
   override connectedCallback() {
     super.connectedCallback();
-    this.timer.onTick(this.updateCount.bind(this));
+    this.timer?.onTick(this.updateCount.bind(this), this.connectionSignal);
     this.updateCount();
   }
 

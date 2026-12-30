@@ -147,8 +147,7 @@ export class YpPostTranscript extends YpBaseElement {
                           class="editIcon"
                           .title="${this.t('edit')}"
                           aria-label="${this.t('edit')}"
-                          icon="create"
-                          @click="${this._editPostTranscript}"></md-outlined-icon-button>
+                          @click="${this._editPostTranscript}"><md-icon>create</md-icon></md-outlined-icon-button>
                       </div>
                     `
                   : nothing}

@@ -30,6 +30,7 @@ export class YpAutoTranslateDialog extends YpBaseElement {
           margin-bottom: 16px;
         }
 
+        .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; }
         .infoText {
           font-size: 18px;
           margin-bottom: 8px;
@@ -47,26 +48,24 @@ export class YpAutoTranslateDialog extends YpBaseElement {
           <div><md-icon>translate</md-icon></div>
           <div class="infoText">${this.t('shouldAutoTranslateInfo')}</div>
         </div>
-        <div class="buttons" slot="actions">
+        <div class="buttons" slot="actions" @click=${this.finishChoice}>
           <md-text-button
-            @click="${this._dontAskAgain}"
-            slot="secondaryAction"
-            .label="${this.t('never')}"></md-text-button>
+            @click="${this._dontAskAgain}">${this.t('never')}</md-text-button>
           <md-text-button
-            slot="secondaryAction"
-            @click="${this._no}"
-            .label="${this.t('no')}"></md-text-button>
+            @click="${this._no}">${this.t('no')}</md-text-button>
           <md-text-button
-            slot="primaryAction"
-            @click="${this._startAutoTranslate}"
-            .label="${this.t('yes')}"></md-text-button>
+            @click="${this._startAutoTranslate}">${this.t('yes')}</md-text-button>
           <md-text-button
-            slot="primaryAction"
-            @click="${this._startAutoTranslateAndDoSoAlways}"
-            .label="${this.t('always')}"></md-text-button>
+            @click="${this._startAutoTranslateAndDoSoAlways}">${this.t('always')}</md-text-button>
         </div>
       </md-dialog>
     `;
+  }
+
+  private finishChoice(event: Event) {
+    if ((event.target as Element).closest("md-text-button")) {
+      (this.$$("#dialog") as Dialog).close();
+    }
   }
 
   _no() {
@@ -88,7 +87,9 @@ export class YpAutoTranslateDialog extends YpBaseElement {
 
   openLaterIfAutoTranslationEnabled() {
     setTimeout(() => {
-      if ((this.$$('#dialog') as Dialog).open === false) {
+      if (this.isConnected && !(this.$$("#dialog") as Dialog).open &&
+          !localStorage.getItem("dontPromptForAutoTranslation") &&
+          !sessionStorage.getItem("dontPromptForAutoTranslation")) {
         if (
           (this.$$('#languageSelector') as YpLanguageSelector)
             .canUseAutoTranslate === true &&

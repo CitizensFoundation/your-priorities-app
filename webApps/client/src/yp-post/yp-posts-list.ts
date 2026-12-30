@@ -1,10 +1,14 @@
 import { html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpBaseElement } from "../common/yp-base-element.js";
-import { YpIronListHelpers } from "../common/YpIronListHelpers.js";
-import { LitVirtualizer } from "@lit-labs/virtualizer";
-import { flow, FlowLayout } from "@lit-labs/virtualizer/layouts/flow.js";
-import { grid, GridLayout } from "@lit-labs/virtualizer/layouts/grid.js";
+import { loadPostsPage, mergePosts } from "./post-list-request.js";
+import type { YpCurrentPostListRequest } from "../yp-app/YpCache.js";
+import "@material/web/button/text-button.js";
+import { virtualList } from "../common/virtualizer.js";
+import "./yp-post-card.js";
+import type { LitVirtualizer } from "@lit-labs/virtualizer";
+import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
+import { grid } from "@lit-labs/virtualizer/layouts/grid.js";
 
 import "@material/web/iconbutton/icon-button.js";
 import "@material/web/textfield/outlined-text-field.js";
@@ -62,15 +66,28 @@ export class YpPostsList extends YpBaseElement {
   @property({ type: Boolean })
   noPosts = false;
 
-  @property({ type: Boolean })
-  showSearchIcon = false;
+  @state() private searchDraft = "";
+  @state() private loading = false;
+  @state() private loadFailed = false;
+  private request?: AbortController;
+  private activeQuery?: string;
+  private readonly listLayout = flow();
+  private readonly gridLayout = grid({
+    itemSize: { width: "420px", height: "442px" },
+    gap: "64px 32px",
+    justify: "center",
+    padding: "0",
+  });
+  private readonly renderItem = (post: YpPostData, index: number) => this.renderPostItem(post, index);
+  private readonly postKey = (post: YpPostData) => post.id;
+  private nextOffset = 0;
 
   @property({ type: Boolean, reflect: true })
   grid = false;
 
   @state() randomSeed: number | undefined;
 
-  moreToLoad = false;
+  @state() moreToLoad = false;
 
   moreFromScrollTriggerActive = false;
 
@@ -78,292 +95,83 @@ export class YpPostsList extends YpBaseElement {
     this.scrollToPostForGroupId(event);
 
   // For YpIronListHelper
-  resetListSize: Function | undefined;
-  skipIronListWidth = false;
 
   static override get styles() {
-    return [
-      super.styles,
-      css`
-        .topMost {
-          width: 100%;
-        }
-
-        .cardContainer {
-          width: 100%;
-          margin: 8px;
-        }
-
-        .postsFilter {
-          padding-left: 16px;
-          height: 36px;
-        }
-
-        yp-post-list-item {
-          margin-bottom: 38px;
-          margin-top: 38px;
-        }
-
-        .objectives {
-          padding-bottom: 40px;
-          max-width: 432px;
-        }
-
-        .description {
-          padding: 12px;
-        }
-
-        yp-post-card {
-        }
-
-        #outerRegion {
-          position: relative;
-        }
-
-        #scrollableRegion {
-        }
-
-        lit-virtualizer {
-          //TODO: Check this !important usage
-          max-width: 1012px !important;
-          min-width: 1012px !important;
-          width: 100%;
-        }
-
-        :host([grid]) lit-virtualizer {
-          max-width: 1360px !important;
-          min-width: 0 !important;
-        }
-
-        yp-posts-filter {
-          margin-bottom: 8px;
-          margin-left: 8px;
-          margin-top: 16px;
-        }
-
-        #ironList {
-        }
-
-        .searchButton {
-          padding: 8px;
-          margin: 8px;
-        }
-
-        .searchContainer {
-          margin-top: 8px;
-          margin-left: 22px;
-        }
-
-        yp-posts-filter {
-        }
-
-        .half {
-          width: 50%;
-        }
-
-        .searchBox {
-          margin-bottom: 22px;
-        }
-
-        .card {
-          padding: 0;
-          width: 100%;
-        }
-
-        yp-post-card {
-          height: 435px !important;
-          width: 416px !important;
-        }
-
-        .card[mini] {
-          width: 210px;
-          height: 100%;
-        }
-
-        .card[wide-padding] {
-          padding: 16px !important;
-        }
-
-        .card[desktop-list] {
-          padding: 0 !important;
-          padding-top: 16px !important;
-        }
-
-        .card[is-last-item] {
-          padding-bottom: 128px;
-        }
-
-        @media (max-width: 800px) {
-          .searchContainer {
-            width: 100%;
-            margin-top: 0;
-            margin-left: 0;
-          }
-
-          .searchBoxContainer,
-          yp-posts-filter {
-            box-sizing: border-box;
-            display: block;
-            width: calc(100% - 32px);
-            max-width: 366px;
-            margin-left: auto;
-            margin-right: auto;
-          }
-
-          #searchInput {
-            box-sizing: border-box;
-            width: 100%;
-            margin-left: 0;
-            margin-right: 0;
-          }
-
-          .searchBox {
-            margin-bottom: 22px;
-          }
-
-          .searchBox {
-            margin-top: 8px;
-          }
-
-          .half {
-            width: 100%;
-          }
-
-          .postsFilter {
-            padding-left: 0;
-            width: 100% !important;
-          }
-
-          yp-posts-filter {
-            margin-top: 0;
-            margin-bottom: 0;
-          }
-        }
-
-        @media (max-width: 960px) {
-          lit-virtualizer {
-            margin-top: 16px;
-            margin-left: 0;
-            margin-right: 0;
-            padding-left: 0;
-            padding-right: 0;
-            width: 100% !important;
-            min-width: 100% !important;
-          }
-          .card {
-            margin-bottom: 16px;
-          }
-
-          yp-post-list-item {
-            margin-top: 0;
-            margin-bottom: 32px;
-          }
-
-          yp-post-list-item[is-last-item] {
-            margin-bottom: 96px;
-          }
-        }
-
-        .noIdeas {
-          background-color: var(--md-sys-color-secondary-container);
-          color: var(--md-sys-color-on-secondary-container);
-          max-width: 200px;
-          padding: 16px;
-          margin: 16px;
-          margin-top: 32px;
-        }
-
-        .noIdeasText {
-          font-weight: bold;
-        }
-
-        .card {
-          padding: 0;
-          padding-top: 8px;
-        }
-
-        yp-post-cover-media {
-          width: 100%;
-          height: 230px;
-        }
-
-        #searchInput {
-          margin-left: 8px;
-          margin-top: 14px;
-          margin-right: 12px;
-        }
-
-        @media (max-width: 800px) {
-          .searchContainer {
-            align-items: center;
-            flex-direction: column;
-          }
-
-          .searchContainer > .flex {
-            display: none;
-          }
-
-          .searchBoxContainer,
-          yp-posts-filter {
-            margin-left: auto;
-            margin-right: auto;
-            width: calc(100% - 32px);
-            max-width: 366px;
-          }
-
-          #searchInput {
-            margin-left: 0;
-            margin-right: 0;
-            width: 100%;
-          }
-        }
-
-        [hidden] {
-          display: none !important;
-        }
-
-        :focus {
-        }
-
-        .largeAjax {
-          position: absolute;
-          bottom: 32px;
-        }
-
-        a {
-          text-decoration: none;
-        }
-      `,
-    ];
+    return [super.styles, css`
+      :host, .topMost { display: block; min-width: 0; width: 100%; }
+      .resultsStatus {
+        padding: 0.75rem var(--yp-page-inset, 1rem);
+        text-align: center;
+        color: var(--md-sys-color-on-surface-variant);
+      }
+      .more { align-self: center; }
+      .searchContainer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: start;
+        gap: var(--yp-control-gap, 0.75rem);
+        box-sizing: border-box;
+        padding: 1.25rem var(--yp-page-inset, 1rem) 0.25rem;
+        width: 100%;
+      }
+      :host(.compact) { --yp-idea-bottom-space: 0.75rem; }
+      :host(.compact) .searchContainer { padding-block: 0.75rem 0; }
+      :host(.compact) lit-virtualizer { margin-block-start: 0.875rem; }
+      :host(.compact) yp-post-list-item:not([is-last-item]) { margin-block-end: 0.875rem; }
+      .searchBoxContainer, yp-posts-filter, #searchInput {
+        box-sizing: border-box;
+        min-width: 0;
+        margin: 0;
+      }
+      #searchInput {
+        width: 100%;
+        scroll-margin-block-start: calc(var(--top-app-bar-height, 60px) + 0.5rem);
+      }
+      .searchBoxContainer { flex: 1.5 1 18rem; }
+      yp-posts-filter { flex: 1 1 13rem; }
+      .searchContainer[has-categories] yp-posts-filter { flex-basis: 28rem; }
+      lit-virtualizer {
+        min-width: 0;
+        width: 100%;
+        margin-block-start: 1.25rem;
+      }
+      yp-post-card { height: 435px; width: 416px; }
+      yp-post-list-item {
+        width: 100%;
+        max-width: 100%;
+        box-sizing: border-box;
+        margin-block: 0 1.375rem;
+      }
+      yp-post-list-item[is-last-item] { margin-block-end: 5rem; }
+      @media (max-width: 960px) {
+        .searchBoxContainer { flex: 1.5 1 11rem; }
+        yp-posts-filter { flex: 1 1 8.5rem; }
+        .searchContainer[stacked] .searchBoxContainer { flex-basis: 100%; }
+        .searchContainer[has-categories] yp-posts-filter { flex-basis: 19rem; }
+      }
+    `];
   }
 
   _searchKey(event: KeyboardEvent) {
-    if (event.keyCode === 13) {
+    if (event.isComposing) return;
+    if (event.key === "Enter") {
+      event.preventDefault();
       this._search();
+    } else if (event.key === "Escape") {
+      this._clearSearch();
     }
-
-    this.showSearchIcon = true;
   }
 
   override render() {
+    if (!this.group) return nothing;
     return html`
       <div class="layout vertical topMost">
-        ${this.noPosts
-          ? html`
-              <div class="layout center-center">
-                <div
-                  class="noIdeas layout horizontal center-center shadow-elevation-6dp shadow-transition"
-                  ?hidden="${this.group.configuration.allPostsBlockedByDefault}"
-                >
-                  <div class="noIdeasText">${this.t("noIdeasHere")}</div>
-                </div>
-              </div>
-            `
-          : nothing}
         <div
-          class="searchContainer layout horizontal wrap"
-          ?hidden="${this.group.configuration.hidePostFilterAndSearch ||
-          this.noPosts}"
+          class="searchContainer"
+          ?has-categories=${!!this.group.Categories?.length}
+          ?stacked=${this.largeFont || this.t("searchFor").length > 12 ||
+            this.t("sortIdeas").length > 12 || this.t("post." + this.filter).length > 10}
+          ?hidden="${this.group.configuration.hidePostFilterAndSearch}"
         >
           <div class="layout horizontal center-center searchBoxContainer">
             <md-outlined-text-field
@@ -371,10 +179,13 @@ export class YpPostsList extends YpBaseElement {
               hasTrailingIcon
               @keydown="${this._searchKey}"
               .label="${this.t("searchFor")}"
-              .value="${this.searchingFor ? this.searchingFor : ""}"
+              .value="${this.searchDraft}"
+              @input=${(event: Event) => this.searchDraft = (event.target as TextField).value}
+              inputmode="search"
+              enterkeyhint="search"
               class="searchBox"
             >
-              ${this.searchingFor
+              ${this.searchingFor && this.searchDraft.trim() === this.searchingFor
                 ? html`
                     <md-icon-button
                       slot="trailing-icon"
@@ -387,23 +198,22 @@ export class YpPostsList extends YpBaseElement {
                 : html`
                     <md-icon-button
                       slot="trailing-icon"
-                      .label="${this.t("startSearch")}"
                       aria-label="${this.t("startSearch")}"
                       @click="${this._search}"
-                      ?hiddsen="${!this.showSearchIcon}"
                       ><md-icon>search</md-icon></md-icon-button
                     >
                   `}
             </md-outlined-text-field>
           </div>
           <yp-posts-filter
-            ?hidden="${this.hideCategories}"
+            ?hidden="${this.hideCategories || !!this.searchingFor}"
             @click="${this._tapOnFilter}"
             .subTitle="${this.subTitle ? this.subTitle : ""}"
             class="filter"
             id="postsFilter"
             .tabName="${this.statusFilter}"
             @refresh-group="${this.refreshGroupFromFilter}"
+            @yp-search-changed=${(event: CustomEvent<string>) => this.searchingFor = event.detail || undefined}
             .group="${this.group}"
             .filter="${this.filter}"
             .statusFilter="${this.statusFilter}"
@@ -412,43 +222,48 @@ export class YpPostsList extends YpBaseElement {
             .postsCount="${this.postsCount}"
           >
           </yp-posts-filter>
-          <div class="flex"></div>
         </div>
-        <div class="layout horizontal center-center">
-          ${this.posts
+        <div role="status" class="resultsStatus"
+          ?hidden=${this.loadFailed || (!this.noPosts && !this.searchingFor && (!this.loading || !!this.posts?.length))}>
+          ${this.loading && !this.posts?.length ? this.t("loadingIdeas")
+            : this.noPosts && !this.loadFailed
+              ? this.searchingFor || this.categoryId ? this.t("noMatchingIdeas")
+                : !this.group.configuration.allPostsBlockedByDefault ? this.t("noIdeasHere") : nothing
+              : this.searchingFor && this.postsCount !== undefined
+                ? html`${this.t("matchingIdeas")} · ${this.postsCount}` : nothing}
+        </div>
+        <div class="layout horizontal center-center" aria-busy=${this.loading}>
+          ${this.posts?.length
             ? html`
                 <lit-virtualizer
                   id="list"
-                  .items=${this.posts}
-                  .layout="${this.effectiveGrid
-                    ? grid({
-                        itemSize: { width: "420px", height: "442px" },
-                        gap: "64px 32px",
-                        justify: "center",
-                        padding: "0",
-                      })
-                    : flow()}"
-                  .scrollTarget="${window}"
-                  .renderItem=${this.renderPostItem.bind(this)}
+                  ${virtualList(this.posts, this.renderItem, this.postKey)}
+                  .layout=${this.effectiveGrid ? this.gridLayout : this.listLayout}
                   @rangeChanged=${this.scrollEvent}
                 ></lit-virtualizer>
               `
             : nothing}
         </div>
+        ${this.loadFailed
+          ? html`<div class="resultsStatus" role="alert">
+              ${this.t("loadIdeasFailed")}
+              <md-text-button @click=${this.retryPage}>${this.t("retryAction")}</md-text-button>
+            </div>`
+          : this.moreToLoad && !this.loading
+            ? html`<md-text-button class="more" @click=${this._loadMoreData}>
+                ${this.t("moreIdeas")}
+              </md-text-button>` : nothing}
       </div>
     `;
   }
 
   renderPostItem(post: YpPostData, index?: number | undefined): TemplateResult {
-    const tabindex = index !== undefined ? index + 1 : 0;
     if (this.effectiveGrid) {
       return html`
         <yp-post-card
           aria-label="${post.name}"
-          role="link"
-          @keydown="${this._postItemKeydown.bind(this)}"
-          @click="${this._selectedItemChanged.bind(this)}"
-          tabindex="0"
+          role="article"
+          @click=${this._selectedItemChanged}
           id="postCard${post.id}"
           class="card"
           .post="${post}"
@@ -461,10 +276,8 @@ export class YpPostsList extends YpBaseElement {
           <yp-post-list-gallery-item
             aria-label="${post.name}"
             ?is-last-item="${this._isLastItem(index!)}"
-            role="link"
-            @keydown="${this._postItemKeydown.bind(this)}"
-            @click="${this._selectedItemChanged.bind(this)}"
-            tabindex="0"
+            role="article"
+            @click=${this._selectedItemChanged}
             id="postCard${post.id}"
             class="card"
             .post="${post}"
@@ -475,12 +288,9 @@ export class YpPostsList extends YpBaseElement {
           <yp-post-list-item
             aria-label="${post.name}"
             ?is-last-item="${this._isLastItem(index!)}"
-            role="link"
-            @keydown="${this._postItemKeydown.bind(this)}"
-            @click="${this._selectedItemChanged.bind(this)}"
-            tabindex="0"
+            role="article"
+            @click=${this._selectedItemChanged}
             id="postCard${post.id}"
-            class="csard"
             .post="${post}"
           >
           </yp-post-list-item>
@@ -516,16 +326,6 @@ export class YpPostsList extends YpBaseElement {
     return this.posts && index >= this.posts.length - 1;
   }
 
-  _postItemKeydown(event: KeyboardEvent) {
-    if (
-      event.key === "Enter" &&
-      event.composedPath()[0] === event.currentTarget
-    ) {
-      event.preventDefault();
-      this._selectedItemChanged(event as unknown as CustomEvent);
-    }
-  }
-
   _categoryChanged(event: CustomEvent) {
     if (event.detail) {
       this.categoryId = event.detail;
@@ -538,22 +338,17 @@ export class YpPostsList extends YpBaseElement {
     this.filter = event.detail;
   }
 
-  override firstUpdated(
-    changedProperties: Map<string | number | symbol, unknown>
-  ) {
-    super.firstUpdated(changedProperties);
-  }
-
   _clearSearch() {
+    this.searchDraft = "";
     this.searchingFor = undefined;
-    this.filter = "newest";
-    (this.$$("#postsFilter") as YpPostsFilter)._updateAfterFiltering();
+    this.$$("#searchInput")?.focus();
   }
 
   scrollEvent(event: { last: number }) {
     //TODO: Check this logic
     if (
       this.posts &&
+      this.moreToLoad && !this.loading && !this.loadFailed &&
       !this.moreFromScrollTriggerActive &&
       event.last != -1 &&
       event.last < this.posts.length &&
@@ -599,7 +394,25 @@ export class YpPostsList extends YpBaseElement {
       this._boundScrollToPostForGroupId
     );
     this.addListener("refresh", this._refreshPost);
+    if (this.hasUpdated && !this.posts) {
+      // A viewport change can schedule a render without changing the query.
+      // Give willUpdate a chance to start a new query before retrying a cancelled page.
+      await this.updateComplete;
+      if (this.isConnected && !this.posts && this.moreToLoad && !this.request) void this._loadMoreData();
+      return;
+    }
     if (this.posts) {
+      const cache = window.appGlobals.cache;
+      const request = cache.getCurrentPostListRequestForGroup(this.group.id);
+      const cached = cache.currentPostListForGroup[this.group.id];
+      if (request && request.urlWithoutOffset === this.listRequest.urlWithoutOffset &&
+          request.randomSeed === this.listRequest.randomSeed && cached?.length >= this.posts.length) {
+        // Detail refreshes can replace one row without changing the page length.
+        this.posts = [...cached];
+        this.postsCount = cache.getPostCountsForGroup(this.group.id);
+        this.nextOffset = request.nextOffset ?? this.posts.length;
+        this.moreToLoad = this.nextOffset < this.postsCount;
+      }
       if (window.appGlobals.cache.cachedPostItem !== undefined) {
         this.scrollToPost(window.appGlobals.cache.cachedPostItem);
         window.appGlobals.cache.cachedPostItem = undefined;
@@ -613,6 +426,8 @@ export class YpPostsList extends YpBaseElement {
   }
 
   override disconnectedCallback() {
+    if (this.request) this.moreToLoad = true;
+    this.cancelLoading();
     super.disconnectedCallback();
     this.removeListener("yp-filter-category-change", this._categoryChanged);
     this.removeListener("yp-filter-changed", this._filterChanged);
@@ -623,34 +438,24 @@ export class YpPostsList extends YpBaseElement {
     );
   }
 
-  _selectedItemChanged(event: CustomEvent) {
-    const postCard = event.target as YpPostCard;
-
-    postCard.clickOnA();
+  _selectedItemChanged(event: MouseEvent) {
+    // The native link is the card's one keyboard target. Let interactive
+    // descendants handle their own clicks, including modified link clicks.
+    if (event.defaultPrevented || event.composedPath().some(node =>
+      node instanceof Element && node.matches("a, button, input, textarea, select, video, audio, [role=button]")
+    )) return;
+    (event.currentTarget as YpPostCard).clickOnA();
   }
 
   async _refreshPost(event: CustomEvent) {
-    const postId: number = event.detail.id as number;
-    if (postId) {
-      const post = (await window.serverApi.getPost(
-        postId
-      )) as YpPostData | void;
-      if (post && this.posts) {
-        for (let i = 0; i < this.posts.length; i++) {
-          if (this.posts[i].id == post.id) {
-            this.posts[i] = post;
-            window.appGlobals.cache.updatePostInCache(post);
-            this.requestUpdate;
-            await this.updateComplete;
-            setTimeout(() => {
-              //TODO: See if we still need to do something like this
-              //(this.$$('#ironList') as IronListInterface).fire('iron-resize');
-            });
-            break;
-          }
-        }
-      }
-    }
+    const postId: number = event.detail.id;
+    const current = this.posts?.find(item => item.id === postId);
+    if (!postId || !current) return;
+    const cache = window.appGlobals.cache;
+    // A sort or filter can replace the row while the request is in flight.
+    // The cache checks the account and read order, then merges only ratings.
+    await cache.refreshPostRatings(postId, () => window.serverApi.getPost(postId),
+      post => cache.updatePostRatings(current, post));
   }
 
   _getPostLink(post: YpPostData) {
@@ -718,7 +523,11 @@ export class YpPostsList extends YpBaseElement {
         params.categoryId = parsed;
       }
       if (categoryNameSegment) {
-        params.categoryName = decodeURIComponent(categoryNameSegment);
+        try {
+          params.categoryName = decodeURIComponent(categoryNameSegment);
+        } catch {
+          params.categoryName = categoryNameSegment;
+        }
       }
     }
 
@@ -776,10 +585,10 @@ export class YpPostsList extends YpBaseElement {
 
   _search() {
     window.appGlobals.activity("click", "search");
-    this.searchingFor = (this.$$("#searchInput") as TextField).value;
-    if (this.searchingFor && this.searchingFor != "") {
-      this.refreshGroupFromFilter();
-    }
+    const term = (this.$$("#searchInput") as TextField).value.trim();
+    this.searchDraft = term;
+    if (term && term === this.searchingFor) void this.refreshGroupFromFilter();
+    else this.searchingFor = term || undefined;
   }
 
   buildPostsUrlPath() {
@@ -790,8 +599,8 @@ export class YpPostsList extends YpBaseElement {
     if (post && this.posts) {
       console.info("Scrolling to post: " + post.id);
       for (let i = 0; i < this.posts.length; i++) {
-        if (this.posts[i] == post) {
-          (this.$$("#list") as LitVirtualizer).scrollToIndex(i, "center");
+        if (this.posts[i].id === post.id) {
+          (this.$$("#list") as LitVirtualizer | null)?.scrollToIndex(i, "center");
           break;
         }
       }
@@ -801,280 +610,143 @@ export class YpPostsList extends YpBaseElement {
     }
   }
 
-  override updated(changedProperties: Map<string | number | symbol, unknown>) {
-    super.updated(changedProperties);
-    if (
-      (changedProperties.has("statusFilter") ||
-        changedProperties.has("group")) &&
-      this.group &&
-      this.statusFilter
-    ) {
-      const allowedForceByValues = [
-        "oldest",
-        "newest",
-        "top",
-        "most_debated",
-        "random",
-        "alphabetical",
-      ];
-
-      this.randomSeed = Math.random();
-
-      this.posts = undefined;
-      this.noPosts = false;
-      if (this.group) {
-        this.moreToLoad = true;
-
-        const routeParams = this._getPostsRouteParams();
-
-        if (routeParams?.categoryId !== undefined) {
-          this.categoryId = routeParams.categoryId;
-          this.selectedCategoryName = routeParams.categoryName;
-          if (window.appGlobals.originalQueryParameters) {
-            window.appGlobals.originalQueryParameters["categoryId"] = undefined;
-          }
-        } else if (
-          window.appGlobals.originalQueryParameters &&
-          window.appGlobals.originalQueryParameters["categoryId"]
-        ) {
-          this.categoryId = window.appGlobals.originalQueryParameters[
-            "categoryId"
-          ] as number;
-          window.appGlobals.originalQueryParameters["categoryId"] = undefined;
-        } else {
-          this.categoryId = undefined;
-          this.selectedCategoryName = undefined;
-        }
-
-        if (
-          window.appGlobals.originalQueryParameters &&
-          window.appGlobals.originalQueryParameters["searchingFor"]
-        ) {
-          this.searchingFor = window.appGlobals.originalQueryParameters[
-            "searchingFor"
-          ] as string;
-          window.appGlobals.originalQueryParameters["searchingFor"] = undefined;
-        }
-
-        if (routeParams?.filter) {
-          this.filter = routeParams.filter;
-        } else if (
-          this.group.configuration &&
-          this.group.configuration.forcePostSortMethodAs &&
-          allowedForceByValues.indexOf(
-            this.group.configuration.forcePostSortMethodAs
-          ) > -1
-        ) {
-          this.filter = this.group.configuration.forcePostSortMethodAs;
-        } else {
-          if (
-            this.group.configuration &&
-            this.group.configuration.canAddNewPosts != undefined
-          ) {
-            if (this.group.configuration.canAddNewPosts === true) {
-              this.filter = "newest";
-            } else if (
-              this.group.configuration.canAddNewPosts === false &&
-              this.group.configuration.canVote === false
-            ) {
-              this.filter = "top";
-            } else {
-              this.filter = "random";
-            }
-          } else if (!this.filter) {
-            this.filter = "newest";
-          }
-        }
-        console.info("LOADMORE FOR CONTAINER");
-        this._loadMoreData();
-      }
-    } else if (this.group && changedProperties.has("filter") && this.filter) {
-      //this._loadMoreData();
-    } else if (
-      this.group &&
-      changedProperties.has("categoryId") &&
-      this.categoryId
-    ) {
-      this._loadMoreData();
+  private setGroupFilters(groupChanged: boolean) {
+    const allowed = ["oldest", "newest", "top", "most_debated", "random", "alphabetical"];
+    const route = this._getPostsRouteParams();
+    const params = window.appGlobals.originalQueryParameters;
+    this.randomSeed = Math.random();
+    const category = route?.categoryId ?? Number(params?.categoryId);
+    this.categoryId = Number.isSafeInteger(category) && category > 0 ? category : undefined;
+    this.selectedCategoryName = route?.categoryName;
+    if (params?.categoryId) params.categoryId = undefined;
+    if (params?.searchingFor) {
+      this.searchingFor = String(params.searchingFor).trim() || undefined;
+      params.searchingFor = undefined;
+    } else if (groupChanged) {
+      this.searchingFor = undefined;
     }
-
-    if (changedProperties.has("searchingFor")) {
-      if (this.searchingFor && this.searchingFor != "") {
-        this.moreToLoad = true;
-        this.showSearchIcon = true;
-      } else {
-        this.showSearchIcon = false;
-      }
+    const config = this.group.configuration;
+    const requested = route?.filter ?? config.forcePostSortMethodAs;
+    if (requested && allowed.includes(requested)) {
+      this.filter = requested;
+    } else if (config.canAddNewPosts === false) {
+      this.filter = config.canVote === false ? "top" : "random";
+    } else if (groupChanged || config.canAddNewPosts || !this.filter) {
+      this.filter = "newest";
     }
+  }
+
+  protected override willUpdate(changed: Map<string | number | symbol, unknown>) {
+    super.willUpdate(changed);
+    if (!this.group || !this.statusFilter) {
+      this.cancelLoading();
+      this.activeQuery = undefined;
+      return;
+    }
+    if (changed.has("group") || changed.has("statusFilter")) {
+      const previous = changed.get("group") as YpGroupData | undefined;
+      this.setGroupFilters(!!previous && previous.id !== this.group.id && !changed.has("searchingFor"));
+    }
+    if (changed.has("searchingFor") || changed.has("group")) {
+      this.searchDraft = this.searchingFor ?? "";
+    }
+    if (this.activeQuery !== this.queryKey) void this.refreshGroupFromFilter();
+  }
+
+  private get queryKey() {
+    return JSON.stringify([
+      this.group?.id, this.userId, this.filter, this.categoryId,
+      this.statusFilter, this.searchingFor, this.randomSeed,
+    ]);
+  }
+
+  private get listRequest(): YpCurrentPostListRequest {
+    const prefix = this.userId ? `/api/users/${this.userId}/posts` : `/api/groups/${this.group.id}`;
+    const urlWithoutOffset = this.searchingFor
+      ? `${prefix}/search/${encodeURIComponent(this.searchingFor)}`
+      : `${prefix}/posts/${encodeURIComponent(this.filter)}/${this.categoryId ?? "null"}/${encodeURIComponent(this.statusFilter)}`;
+    return {
+      urlWithoutOffset,
+      randomSeed: this.filter === "random" && !this.searchingFor ? this.randomSeed : undefined,
+    };
+  }
+
+  private cancelLoading() {
+    this.request?.abort();
+    this.request = undefined;
+    this.moreFromScrollTriggerActive = false;
+    this.loading = false;
   }
 
   refreshGroupFromFilter() {
+    this.cancelLoading();
+    this.activeQuery = this.queryKey;
     this.posts = undefined;
+    this.postsCount = undefined;
+    this.nextOffset = 0;
+    this.noPosts = false;
+    this.loadFailed = false;
     this.moreToLoad = true;
-    this._loadMoreData();
+    return this._loadMoreData();
+  }
+
+  private retryPage() {
+    this.loadFailed = false;
+    this.moreToLoad = true;
+    void this._loadMoreData();
   }
 
   async _loadMoreData() {
-    if (this.moreToLoad && this.group) {
-      this.moreToLoad = false;
-      this.noPosts = false;
-      let objectIdString: string;
-      let objectType: string;
-      let url: string;
-
-      if (this.userId) {
-        objectIdString = this.userId + "/posts";
-        objectType = "users";
-      } else {
-        objectIdString = `${this.group.id}`;
-        objectType = "groups";
+    if (!this.isConnected || !this.group || !this.statusFilter || !this.moreToLoad ||
+        this.request || this.loadFailed || this.activeQuery !== this.queryKey) return;
+    const controller = this.request = new AbortController();
+    const { signal } = controller;
+    const group = this.group;
+    const query = this.queryKey;
+    const request = this.listRequest;
+    const current = () => !signal.aborted && this.isConnected && this.request === controller &&
+      this.group === group && this.queryKey === query;
+    this.loading = true;
+    this.moreToLoad = false;
+    try {
+      const result = await loadPostsPage(request, this.nextOffset, group.id, signal);
+      if (!current()) return;
+      if (!result) {
+        this.loadFailed = true;
+        return;
       }
+      const posts = mergePosts(this.posts ?? [], result.posts);
+      this.nextOffset += result.posts.length;
+      this.posts = posts;
+      this.postsCount = result.totalPostsCount;
+      this.noPosts = posts.length === 0;
+      this.moreToLoad = result.posts.length > 0 && this.nextOffset < this.postsCount;
 
-      if (this.searchingFor) {
-        url =
-          "/api/" +
-          objectType +
-          "/" +
-          objectIdString +
-          "/search/" +
-          this.searchingFor;
-      } else {
-        url =
-          "/api/" + objectType + "/" + objectIdString + "/posts/" + this.filter;
-        if (this.categoryId) {
-          url += "/" + this.categoryId;
-        } else {
-          url += "/null";
-        }
-        url += "/" + this.statusFilter;
-      }
-
-      const urlWithoutOffset = url;
-      const currentPostListRequest = !this.userId
-        ? {
-            urlWithoutOffset,
-            randomSeed: this.filter == "random" ? this.randomSeed : undefined,
-          }
-        : undefined;
-
-      const offset = this.posts ? this.posts.length : 0;
-      url += "?offset=" + offset;
-
-      if (this.filter == "random" && this.randomSeed) {
-        url += "&randomSeed=" + this.randomSeed;
-      }
-
-      const postsInfo = (await window.serverApi.getGroupPosts(
-        url
-      )) as YpPostsInfoInterface | void;
-
-      if (postsInfo) {
-        this.postsCount = postsInfo.totalPostsCount;
-
-        window.appGlobals.cache.setPostCountsForGroup(
-          this.group.id,
-          this.postsCount
-        );
-
-        this.fire("yp-post-count", {
-          type: this.statusFilter,
-          count: this.searchingFor ? undefined : this.postsCount,
+      if (!this.userId) {
+        const cache = window.appGlobals.cache;
+        cache.setPostCountsForGroup(group.id, this.postsCount);
+        cache.setCurrentPostListForGroup(group.id, posts, {
+          ...request, nextOffset: this.moreToLoad ? this.nextOffset : this.postsCount,
         });
-
-        if (!this.posts) {
-          this.posts = postsInfo.posts;
-        } else {
-          const mergedPosts = [...this.posts];
-          for (let i = 0; i < postsInfo.posts.length; i++) {
-            const newPost = postsInfo.posts[i];
-            if (!mergedPosts.some((p) => p.id === newPost.id)) {
-              mergedPosts.push(newPost);
-            }
-          }
-          this.posts = mergedPosts;
-        }
-
-        if (postsInfo.posts.length == 0 && this.posts.length == 0) {
-          this.noPosts = true;
-        } else {
-          window.appGlobals.cache.setCurrentPostListForGroup(
-            this.group.id,
-            this.posts,
-            currentPostListRequest
-          );
-        }
-
-        if (postsInfo.posts.length > 0) {
-          this.noPosts = false;
-        } else {
-          if (this.searchingFor && this.searchingFor != "") {
-            this.noPosts = false;
-          }
-        }
-
-        setTimeout(() => {
-          const postFilter = this.$$("#postsFilter") as YpPostsFilter;
-          if (postFilter) {
-            postFilter._updateTitle();
-          }
-        }, 20);
-
-        const loadedPostsCount = this.posts ? this.posts.length : 0;
-
-        if (
-          postsInfo.posts.length > 0 &&
-          loadedPostsCount < postsInfo.totalPostsCount
-        ) {
-          this.moreToLoad = true;
-        }
-
-        this.fireGlobal("yp-refresh-activities-scroll-threshold");
-
-        this._processCategories();
-        this._checkForMultipleLanguages(postsInfo.posts);
-        window.appGlobals.cache.addPostsToCacheLater(postsInfo.posts);
-        this.requestUpdate();
+        cache.addPostsToCache(result.posts);
       }
-    }
-
-    this.moreFromScrollTriggerActive = false;
-  }
-
-  _checkForMultipleLanguages(posts: Array<YpPostData>) {
-    if (
-      !localStorage.getItem("dontPromptForAutoTranslation") &&
-      !sessionStorage.getItem("dontPromptForAutoTranslation")
-    ) {
-      let firstLanguage: string;
-      let firstContent: string;
-      let multipleLanguages = false;
-      posts.forEach(function (post) {
-        if (post.language && !multipleLanguages) {
-          if (!firstLanguage && post.language !== "??") {
-            firstLanguage = post.language;
-            firstContent = post.description;
-          } else if (
-            firstLanguage &&
-            firstLanguage !== post.language &&
-            post.language !== "??"
-          ) {
-            multipleLanguages = true;
-            console.info(
-              "Multiple post languages: " +
-                firstLanguage +
-                " and " +
-                post.language
-            );
-            //console.info("A: "+firstContent+" B: "+post.description);
-          }
-        }
+      this._processCategories();
+      this.fire("yp-post-count", {
+        type: this.statusFilter,
+        count: this.searchingFor ? undefined : this.postsCount,
       });
-
-      if (multipleLanguages) {
-        /* TODO: Fix explicit typedef
-        window.appDialogs.getDialogAsync('autoTranslateDialog', (dialog: { openLaterIfAutoTranslationEnabled: () => void }) => {
-          dialog.openLaterIfAutoTranslationEnabled();
-        }); */
+      this.fireGlobal("yp-refresh-activities-scroll-threshold");
+    } catch (error) {
+      if (current()) {
+        this.loadFailed = true;
+        console.warn("Unable to load ideas", error);
+      }
+    } finally {
+      // An aborted request can settle after its replacement has already started.
+      if (this.request === controller) {
+        this.request = undefined;
+        this.moreFromScrollTriggerActive = false;
+        this.loading = false;
       }
     }
   }

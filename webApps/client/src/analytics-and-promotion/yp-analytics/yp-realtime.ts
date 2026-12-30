@@ -1,3 +1,5 @@
+import "./yp-campaigns-analytics.js";
+import "@material/web/iconbutton/icon-button.js";
 import { LitElement, css, html, nothing } from 'lit';
 import { property, customElement } from 'lit/decorators.js';
 
@@ -57,10 +59,9 @@ export class YpRealtime extends PlausibleRealtime {
         ${!this.wide
           ? html`
               <md-icon-button
-                icon="close"
                 @click="${() => this.fire('exit-to-app')}"
                 aria-label="${this.t('close')}"
-              ></md-icon-button>
+              ><md-icon>close</md-icon></md-icon-button>
             `
           : nothing}
 

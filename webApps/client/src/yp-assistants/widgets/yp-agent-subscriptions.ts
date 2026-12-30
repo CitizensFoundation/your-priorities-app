@@ -1,4 +1,5 @@
 import { html, css, nothing } from "lit";
+import { ifDefined } from "lit/directives/if-defined.js";
 import { customElement, property, state } from "lit/decorators.js";
 import { YpBaseElement } from "../../common/yp-base-element.js";
 
@@ -330,7 +331,7 @@ export class YpSubscriptions extends YpBaseElement {
         <div class="agent-number">${index + 1}</div>
         <img
           class="agent-image"
-          src="${product.plans[0].configuration?.imageUrl}"
+          src=${ifDefined(product.plans[0]?.configuration?.imageUrl || undefined)}
           alt="${product.name || ''}"
         >
         <div class="agent-content">

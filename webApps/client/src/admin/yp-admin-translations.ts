@@ -177,7 +177,6 @@ export class YpAdminTranslations extends YpAdminPage {
     options: { saveDirectly: boolean } | undefined = undefined
   ) {
     if (item && !options) {
-      // eslint-disable-next-line no-param-reassign
       item.translatedText = (this.$$(
         `#editFor${item.indexKey}`
       ) as HTMLInputElement).value;
@@ -215,7 +214,6 @@ export class YpAdminTranslations extends YpAdminPage {
     }
   }
 
-  // eslint-disable-next-line class-methods-use-this
   getUrlFromTextType(item: YpTranslationTextData) {
     let url;
     switch (item.textType) {

@@ -75,7 +75,7 @@ export class YpCategoryEdit extends YpEditBase {
           ? html`<input
               type="hidden"
               name="uploadedIconImageId"
-              .value="${this.uploadedIconImageId}"
+              .value=${String(this.uploadedIconImageId ?? "")}
             />`
           : nothing}
 

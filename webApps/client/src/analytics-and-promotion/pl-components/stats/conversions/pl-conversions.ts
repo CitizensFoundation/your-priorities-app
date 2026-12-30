@@ -44,7 +44,7 @@ export class PlausibleConversions extends PlausibleBaseElementWithState {
     super.connectedCallback();
     window.addEventListener('resize', this.handleResize, false);
     this.handleResize();
-    if (this.timer) this.timer.onTick(this.fetchConversions.bind(this));
+    this.timer?.onTick(this.fetchConversions.bind(this), this.connectionSignal);
   }
 
   override disconnectedCallback() {
@@ -201,11 +201,7 @@ export class PlausibleConversions extends PlausibleBaseElementWithState {
     return html`
       <div
         class="w-full p-4 bg-white rounded shadow-xl dark:bg-gray-825 mainContainer"
-        .style="${{
-          minHeight: '132px',
-          height: this.prevHeight ?? 'auto',
-        }}"
-        .ref=${this}
+        style="min-height: 132px; height: ${this.prevHeight == null ? 'auto' : this.prevHeight + 'px'}"
       >
         ${this.renderInner()}
       </div>

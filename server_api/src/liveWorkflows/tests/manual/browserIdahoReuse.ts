@@ -192,7 +192,7 @@ export async function driveBrowserIdahoReuse(
       (a) => a.name.startsWith(`${run.id}-`) && !a.stagePart,
     )) {
       const pending = page.waitForEvent("download");
-      await page.getByRole("link", { name: asset.name, exact: true }).click();
+      await page.getByRole("link", { name: `Download ${asset.name}`, exact: true }).click();
       const download = await pending;
       assert.equal(await download.failure(), null);
       const file = path.join(output, asset.name);
@@ -277,7 +277,9 @@ export async function driveBrowserIdahoReuse(
       .getByRole("combobox", { name: "Display", exact: true })
       .selectOption(run.id);
     await button("Data").click();
-    await expect(page.getByText(/Historical processing cost/)).toBeVisible();
+    await expect(
+      page.getByText(`from run ${source.id.slice(0, 8)}. Previous cost was`),
+    ).toBeVisible();
     const after = await state();
     assert.equal(after.runs.filter((r) => r.mode === "trial").length, 2);
     assert.ok(

@@ -20,7 +20,7 @@ export class YpUserImage extends YpBaseElement {
   titleFromUser: string | undefined;
 
   @property({ type: Object })
-  user!: YpUserData;
+  user?: YpUserData;
 
   @property({ type: Boolean })
   noDefault = false;

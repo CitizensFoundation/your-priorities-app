@@ -185,12 +185,10 @@ export class PsEditNodeDialog extends YpBaseElement {
     `;
   }
 
-  _getInitialAnswers() {
-    return Object.entries(this.nodeToEditInfo.configuration).map(
-      ([key, value]) => ({
-        uniqueId: key,
-        value: value,
-      })
+  _getInitialAnswers(): YpStructuredAnswer[] {
+    return Object.entries(this.nodeToEditInfo.configuration).flatMap(([uniqueId, value]) =>
+      typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+        ? [{ uniqueId, value }] : []
     );
   }
 
@@ -234,7 +232,6 @@ export class PsEditNodeDialog extends YpBaseElement {
         // For multiModal picks:
         ...Object.entries(this.selectedAiModels).map(([size, modelId]) => {
           const chosenModel = this.activeAiModels.find(m => m.id === modelId);
-          debugger;
           return {
             size: size as PsAiModelSize,
             modelId: modelId ? Number(modelId) : null,
