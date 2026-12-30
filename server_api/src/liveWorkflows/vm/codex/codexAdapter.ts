@@ -238,6 +238,12 @@ type CodexAdapterSessionState = {
   transportAuthRestoreRequired?: boolean;
   transportClosedForRelaunch?: boolean;
   threadResumeRequired?: boolean;
+  /** Survives retry cancellation until the next authoritative thread/resume. */
+  closedPrimaryThread?: {
+    threadId: string;
+    activeTurnId?: string | null;
+    resume?: { startedTurnId?: string; usageTurnId?: string };
+  };
   coldThreadRestorePending: boolean;
   idleThreadRestorePending: boolean;
   usageRoutingUnavailablePublishedReasons: Set<UsageRoutingUnavailableReason>;
@@ -579,8 +585,7 @@ export class CodexAdapter {
         vmHostId: payload.vmHostId,
         codexThreadId,
         codexTurnId: startedCodexTurnId,
-        vmEventStreamId: sessionState.eventStreamId,
-        vmEventSeqBoundary: sessionState.nextEventSeq,
+        ...sessionEventBoundary(sessionState),
         pendingLogicalTurnRetry,
         pendingLogicalTurnRetries: pendingLogicalTurnRetrySnapshots,
         transport: "stdio",
@@ -1118,6 +1123,10 @@ export class CodexAdapter {
           : !activeTurnId || retry.currentTurnId === activeTurnId,
       );
       const retryPending = pendingRetries.length > 0;
+      // A resumed primary thread may be occupied by a different worker.
+      // Cancelling the saved retry does not stop that worker.
+      const remainingTurnId = () =>
+        state.activeTurnThreadId === payload.codexThreadId ? state.codexTurnId ?? null : null;
       const activeTurnThreadId =
         requested?.currentThreadId ??
         (state.codexTurnId === activeTurnId
@@ -1135,8 +1144,8 @@ export class CodexAdapter {
         for (const retry of pendingRetries) this.clearLogicalTurnRetry(state, retry);
         return sessionCommandAck(payload, {
           codexThreadId: payload.codexThreadId,
-          codexTurnId: null,
-          result: { interruptedRetry: true, interruptedTurnId },
+          codexTurnId: remainingTurnId(),
+          result: { interruptedRetry: true, interruptedTurnId, ...sessionEventBoundary(state) },
         });
       }
       if (!activeTurnId) {
@@ -1151,17 +1160,19 @@ export class CodexAdapter {
         activeTurnId,
       );
       for (const retry of pendingRetries) this.clearLogicalTurnRetry(state, retry);
-      if (isActiveTurn(state, activeTurnThreadId, activeTurnId)) {
+      // A retry cancellation also acknowledges the event sequence. Keep the
+      // physical worker reserved if its exit is still due after this boundary.
+      if (!retryPending && isActiveTurn(state, activeTurnThreadId, activeTurnId)) {
         state.codexTurnId = null;
         state.activeTurnThreadId = null;
       }
 
       return sessionCommandAck(payload, {
         codexThreadId: payload.codexThreadId,
-        codexTurnId: null,
+        codexTurnId: retryPending ? remainingTurnId() : null,
         result: {
           ...(jsonResponse(response) ?? {}),
-          ...(retryPending ? { interruptedRetry: true } : {}),
+          ...(retryPending ? { interruptedRetry: true, ...sessionEventBoundary(state) } : {}),
           interruptedTurnId: activeTurnId,
         },
       });
@@ -1904,20 +1915,33 @@ export class CodexAdapter {
     threadId: string,
     restoring = false,
   ): void {
-    // Idle and closed threads can omit turn/completed. Retire the physical
-    // attempt before rearming the retry, keeping its ID for cancellation.
-    const retry = logicalTurnRetries(state).find(
-      (turn) => turn.metadata && turn.currentThreadId === threadId,
-    );
-    if (retry?.currentTurnId) {
-      // A reloaded primary thread may still report this attempt in progress.
-      if (restoring) {
-        if (isActiveTurn(state, threadId, retry.currentTurnId)) {
-          state.codexTurnId = null;
-          state.activeTurnThreadId = null;
-        }
-      } else {
-        this.rememberCompletedTurn(state, threadId, retry.currentTurnId);
+    // A resume can encounter a different active turn on the same thread.
+    // Its closure must also let the pending retry reach thread/resume.
+    if (restoring) {
+      const active = state.activeTurnThreadId === threadId;
+      state.closedPrimaryThread ??= {
+        threadId,
+        activeTurnId: active ? state.codexTurnId : null,
+      };
+      if (active) {
+        state.codexTurnId = null;
+        state.activeTurnThreadId = null;
+      }
+    }
+    const retry = logicalTurnRetries(state).find((turn) => {
+      if (!turn.metadata) return false;
+      if (turn.currentThreadId) return turn.currentThreadId === threadId;
+      return turn === state.logicalTurnRetry && turn.params.threadId === threadId;
+    });
+    if (retry) {
+      // Closure alone does not establish completion. An idle resume does,
+      // even if the source ID is already in the retry's cancellation aliases.
+      if (!restoring) {
+        this.rememberCompletedTurn(
+          state,
+          threadId,
+          logicalTurnRetrySourceTurnId(retry),
+        );
       }
       retirePhysicalAttempt(retry);
     }
@@ -1937,8 +1961,15 @@ export class CodexAdapter {
       this.rememberCompletedTurn(state, threadId, id);
       const retry = state.logicalTurnRetry;
       if (retry?.metadata && matchesRetryAttempt(retry, threadId, id)) {
-        if (status === "completed") this.clearLogicalTurnRetry(state, retry);
-        else retirePhysicalAttempt(retry);
+        if (status === "completed") {
+          this.clearLogicalTurnRetry(state, retry);
+          // No replacement turn will start. Release the workflow reservation
+          // using the same completion the service would receive live.
+          this.publishSyntheticNotification(state, {
+            method: "turn/completed",
+            params: { threadId, turn: { id, status }, recoveredFromHistory: true },
+          });
+        } else retirePhysicalAttempt(retry);
       }
       this.resolvePauseInterrupt(state, threadId, id);
     }
@@ -1950,10 +1981,27 @@ export class CodexAdapter {
       state.codexTurnId = null;
       state.activeTurnThreadId = null;
     }
+    const status = threadStatusFromResponse(response);
+    const closed = state.closedPrimaryThread;
+    const observed = closed?.threadId === threadId
+      ? [closed.resume?.startedTurnId, closed.resume?.usageTurnId]
+      : [];
+    if (closed?.threadId === threadId) {
+      if (status === "idle") {
+        for (const id of [closed.activeTurnId, ...observed]) {
+          if (id) this.rememberCompletedTurn(state, threadId, id);
+        }
+      }
+      state.closedPrimaryThread = undefined;
+    }
     if (!warmResume && !state.coldThreadRestorePending) return;
 
-    const status = threadStatusFromResponse(response);
-    const activeTurnId = activeThreadTurnIdFromResponse(response);
+    // The response can omit the ID of an active worker announced during
+    // thread/resume. Explicit history wins over the buffered notifications.
+    let activeTurnId = activeThreadTurnIdFromResponse(response);
+    if (!activeTurnId && status === "active") {
+      activeTurnId = observed.find((id) => id && !hasCompletedTurn(state, threadId, id)) ?? null;
+    }
     if (status === "idle") {
       this.retireThreadAttempt(state, threadId);
       state.idleThreadRestorePending = true;
@@ -2177,10 +2225,16 @@ export class CodexAdapter {
         : event;
     }
 
+    if (event.eventType !== "turn.completed") return event;
     if (
-      event.eventType !== "turn.completed" ||
-      !failedTurnCompletion(event.payload)
+      retry.metadata &&
+      interruptedTurnCompletion(event.payload) &&
+      (retry.suspended || !retry.currentTurnId)
     ) {
+      // finishLogicalTurnForEvent retains this retry across an interruption.
+      return { ...event, payload: { ...event.payload, willRetry: true } };
+    }
+    if (!failedTurnCompletion(event.payload)) {
       return event;
     }
 
@@ -2598,6 +2652,28 @@ export class CodexAdapter {
         return;
       }
 
+      // A closed thread can still drain notifications. Only resume history
+      // or a real completion can resolve its attempt. Keep forwarding usage
+      // for billing without letting it or another late event claim the turn.
+      const closed = state.closedPrimaryThread;
+      const unloaded = closed && (!event.codexThreadId || event.codexThreadId === closed.threadId);
+      if (
+        closed?.resume &&
+        event.codexThreadId === closed.threadId &&
+        event.codexTurnId &&
+        !hasCompletedTurn(state, closed.threadId, event.codexTurnId)
+      ) {
+        if (event.eventType === "turn.started") closed.resume.startedTurnId = event.codexTurnId;
+        if (event.eventType === "metrics.updated") closed.resume.usageTurnId = event.codexTurnId;
+      }
+      if (
+        (event.eventType === "turn.started" || event.eventType === "session.error") &&
+        event.codexTurnId &&
+        (unloaded || hasCompletedTurn(state, event.codexThreadId, event.codexTurnId))
+      ) {
+        return;
+      }
+
       event = this.withLogicalTurnRetryHandling(state, event);
 
       if (event.eventType === "metrics.updated") {
@@ -2684,7 +2760,7 @@ export class CodexAdapter {
       // review RPC, enteredReviewMode, errors and completion use the outer ID.
       // Only control requests use the worker ID.
       if (eventLogicalTurnRetry?.method === "review/start") {
-        if (event.eventType === "review.entered" && event.codexTurnId) {
+        if (!unloaded && event.eventType === "review.entered" && event.codexTurnId) {
           eventLogicalTurnRetry.currentTurnId = event.codexTurnId;
           eventLogicalTurnRetry.currentThreadId = event.codexThreadId ?? null;
         }
@@ -2794,6 +2870,7 @@ export class CodexAdapter {
         }
       } else if (
         event.codexTurnId &&
+        !unloaded &&
         (primaryThread || detachedReviewEvent) &&
         !hasCompletedTurn(state, event.codexThreadId, event.codexTurnId) &&
         !(
@@ -3789,12 +3866,23 @@ export class CodexAdapter {
     lane: CodexUsageLane = state.activeLane,
   ): Promise<unknown> {
     const effectiveParams = effectiveRequestParamsForLane(params, lane);
-    const response = await this.requestWithChatGptAuthInvalidHandling(
-      state,
-      method,
-      effectiveParams,
-      lane,
-    );
+    const closed =
+      method === "thread/resume" && state.closedPrimaryThread?.threadId === params.threadId
+        ? state.closedPrimaryThread
+        : undefined;
+    if (closed) closed.resume = {};
+    let response: unknown;
+    try {
+      response = await this.requestWithChatGptAuthInvalidHandling(
+        state,
+        method,
+        effectiveParams,
+        lane,
+      );
+    } catch (error) {
+      if (closed) delete closed.resume;
+      throw error;
+    }
     const threadId =
       extractThreadId(response) ?? optionalString(effectiveParams.threadId);
 
@@ -5472,14 +5560,17 @@ function sessionCommandAck(
   };
 }
 
+function sessionEventBoundary(state: CodexAdapterSessionState) {
+  return { vmEventStreamId: state.eventStreamId, vmEventSeqBoundary: state.nextEventSeq };
+}
+
 function withUsageRouting(
   result: Record<string, Json> | undefined,
   state: CodexAdapterSessionState,
 ): Record<string, Json> {
   return {
     ...(result ?? {}),
-    vmEventStreamId: state.eventStreamId,
-    vmEventSeqBoundary: state.nextEventSeq,
+    ...sessionEventBoundary(state),
     usageRouting: {
       activeLane: state.activeLane,
     },

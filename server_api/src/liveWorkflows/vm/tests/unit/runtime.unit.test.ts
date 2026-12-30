@@ -1660,7 +1660,7 @@ for (const first of ["chat", "review"] as const) {
   });
 }
 
-for (const result of ["idle", "completed", "active", "original-active"] as const) {
+for (const result of ["idle", "completed", "active", "original-active", "closed-again"] as const) {
   test(`Codex adapter resumes a closed primary thread before retrying (${result})`, async (t) => {
     const transport = new FakeCodexTransport();
     const adapter = new CodexAdapter({
@@ -1668,10 +1668,13 @@ for (const result of ["idle", "completed", "active", "original-active"] as const
       transportFactory: () => transport,
     });
     t.after(() => adapter.closeAll());
-    const chat = await adapter.startSession(vmSessionStartPayload());
+    const forwarded: VmSessionEventPayload[] = [];
+    const chat = await adapter.startSession(vmSessionStartPayload(), {
+      onEvent: (event) => { forwarded.push(event); },
+    });
     const threadId = chat.codexThreadId;
     const activeId = result === "original-active" ? chat.codexTurnId : "still-running";
-    const active = result === "active" || result === "original-active";
+    const active = result === "active" || result === "original-active" || result === "closed-again";
     transport.threadResumeResponse = {
       thread: {
         id: threadId, status: { type: active ? "active" : "idle" },
@@ -1679,6 +1682,13 @@ for (const result of ["idle", "completed", "active", "original-active"] as const
           : active ? [{ id: activeId, status: "inProgress" }] : [],
       },
     };
+    if (result === "idle") {
+      transport.requestHook = (method) => {
+        if (method === "thread/resume") transport.emit({
+          method: "turn/started", params: { threadId, turn: { id: activeId, status: "inProgress" } },
+        });
+      };
+    }
     const offset = transport.requests.length;
     transport.emit({
       method: "error",
@@ -1698,14 +1708,177 @@ for (const result of ["idle", "completed", "active", "original-active"] as const
     if (result !== "idle") {
       await sleep(30);
       assert.deepEqual(calls(), [["thread/resume", threadId]]);
-      if (result === "completed") return;
-      transport.emit({
-        method: "turn/completed",
-        params: { threadId, turn: { id: activeId, status: result === "original-active" ? "failed" : "completed" } },
-      });
+      if (result === "completed") {
+        assert.deepEqual(
+          forwarded.filter((event) => event.eventType === "turn.completed")
+            .map((event) => [event.codexThreadId, event.codexTurnId, event.payload.turn]),
+          [[threadId, chat.codexTurnId, { id: chat.codexTurnId, status: "completed" }]],
+        );
+        return;
+      }
+      if (result === "closed-again") {
+        transport.threadResumeResponse = { thread: { id: threadId, status: { type: "idle" }, turns: [] } };
+        transport.emit({ method: "thread/closed", params: { threadId } });
+      } else {
+        transport.emit({
+          method: "turn/completed",
+          params: { threadId, turn: { id: activeId, status: result === "original-active" ? "failed" : "completed" } },
+        });
+      }
     }
-    await waitFor(() => calls().length === 2);
-    assert.deepEqual(calls(), [["thread/resume", threadId], ["turn/start", threadId]]);
+    await waitFor(() => calls().some(([method]) => method === "turn/start"));
+    assert.deepEqual(calls(), [
+      ["thread/resume", threadId],
+      ...(result === "closed-again" ? [["thread/resume", threadId]] : []),
+      ["turn/start", threadId],
+    ]);
+    if (result === "closed-again" || result === "idle") {
+      transport.emit({
+        method: "thread/tokenUsage/updated",
+        params: { threadId, turnId: activeId, tokenUsage: { total: { totalTokens: 9 } } },
+      });
+      const paused = await adapter.pauseSession({
+        commandId: "check-replacement", sessionId: chat.sessionId, interruptActiveTurn: false,
+      });
+      assert.equal(paused.codexTurnId, "turn-2");
+    }
+  });
+}
+
+for (const notification of ["turn/started", "thread/tokenUsage/updated", "usage after another worker exited"] as const) {
+  test(`Codex adapter resumes a closed primary thread with early ${notification}`, async (t) => {
+    const transport = new FakeCodexTransport();
+    const adapter = new CodexAdapter({
+      env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+      transportFactory: () => transport,
+    });
+    t.after(() => adapter.closeAll());
+    const chat = await adapter.startSession(vmSessionStartPayload());
+    const threadId = chat.codexThreadId;
+    const turnId = notification === "turn/started" ? "other-worker" : chat.codexTurnId!;
+    transport.threadResumeResponse = { thread: { id: threadId, status: { type: "active" } } };
+    transport.requestHook = (method) => {
+      if (method !== "thread/resume") return;
+      transport.emit({ method: "thread/status/changed", params: { threadId, status: { type: "active" } } });
+      if (notification === "usage after another worker exited") {
+        transport.emit({ method: "turn/started", params: { threadId, turn: { id: "finished", status: "inProgress" } } });
+        transport.emit({ method: "turn/completed", params: { threadId, turn: { id: "finished", status: "completed" } } });
+      }
+      transport.emit({
+        method: notification === "turn/started" ? notification : "thread/tokenUsage/updated",
+        params: notification === "turn/started"
+          ? { threadId, turn: { id: turnId, status: "inProgress" } }
+          : { threadId, turnId, tokenUsage: { total: { totalTokens: 12 } } },
+      });
+    };
+    transport.emit({
+      method: "error",
+      params: { threadId, turnId: chat.codexTurnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+    });
+    transport.emit({ method: "thread/closed", params: { threadId } });
+    const starts = () => transport.requests.filter(({ method }) => method === "turn/start").length;
+    await waitFor(() => transport.requests.some(({ method }) => method === "thread/resume"));
+    await sleep(30);
+    assert.equal(starts(), 1);
+    transport.emit({
+      method: "turn/completed",
+      params: { threadId, turn: { id: turnId, status: turnId === chat.codexTurnId ? "failed" : "completed" } },
+    });
+    await waitFor(() => starts() === 2);
+  });
+}
+
+test("Codex adapter resumes a closed primary thread and reports its surviving worker on retry cancellation", async (t) => {
+  const transport = new FakeCodexTransport();
+  const adapter = new CodexAdapter({
+    env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+    transportFactory: () => transport,
+  });
+  t.after(() => adapter.closeAll());
+  const chat = await adapter.startSession(vmSessionStartPayload());
+  const threadId = chat.codexThreadId;
+  const base = { sessionId: chat.sessionId, codexThreadId: threadId };
+  transport.threadResumeResponse = {
+    thread: { id: threadId, status: { type: "active" }, turns: [{ id: "other-worker", status: "inProgress" }] },
+  };
+  transport.emit({
+    method: "error",
+    params: { threadId, turnId: chat.codexTurnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+  });
+  transport.emit({ method: "thread/closed", params: { threadId } });
+  await waitFor(() => transport.requests.some(({ method }) => method === "thread/resume"));
+  const stopped = await adapter.interruptTurn({ ...base, commandId: "cancel", codexTurnId: chat.codexTurnId });
+  assert.equal(stopped.result?.interruptedRetry, true);
+  assert.equal(stopped.codexTurnId, "other-worker");
+  const paused = await adapter.pauseSession({ ...base, commandId: "check", interruptActiveTurn: false });
+  assert.equal(paused.codexTurnId, stopped.codexTurnId);
+  assert.ok(!transport.requests.some(({ method }) => method === "turn/interrupt"));
+});
+
+test("Codex adapter resumes a closed primary thread after the operator cancels its retry", async (t) => {
+  const transport = new FakeCodexTransport();
+  const adapter = new CodexAdapter({ transportFactory: () => transport });
+  t.after(() => adapter.closeAll());
+  const chat = await adapter.startSession(vmSessionStartPayload());
+  const threadId = chat.codexThreadId;
+  const base = { sessionId: chat.sessionId, codexThreadId: threadId };
+  transport.emit({
+    method: "error",
+    params: { threadId, turnId: chat.codexTurnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+  });
+  transport.emit({ method: "thread/closed", params: { threadId } });
+  const stopped = await adapter.interruptTurn({ ...base, commandId: "cancel", codexTurnId: chat.codexTurnId });
+  assert.equal(stopped.result?.interruptedRetry, true);
+  assert.equal(stopped.codexTurnId, null);
+  assert.equal(stopped.result?.vmEventStreamId, chat.vmEventStreamId);
+  assert.equal(stopped.result?.vmEventSeqBoundary, chat.events.at(-1)!.seq + 1);
+  transport.emit({
+    method: "turn/started", params: { threadId, turn: { id: chat.codexTurnId, status: "inProgress" } },
+  });
+  assert.equal(chat.events.filter((event) => event.eventType === "turn.started").length, 1);
+  transport.threadResumeResponse = { thread: { id: threadId, status: { type: "idle" } } };
+  const next = await adapter.startTurn({
+    ...base, commandId: "new-chat", input: [{ type: "text", text: "New message" }],
+  });
+  assert.equal(next.codexTurnId, "turn-2");
+});
+
+for (const late of ["turn/started", "error", "thread/tokenUsage/updated"] as const) {
+  test(`Codex adapter resumes a closed primary thread despite late ${late}`, async (t) => {
+    const transport = new FakeCodexTransport();
+    const adapter = new CodexAdapter({
+      env: { YP_LIVE_WORKFLOW_CODEX_RETRY_INITIAL_DELAY_MS: "5" },
+      transportFactory: () => transport,
+    });
+    t.after(() => adapter.closeAll());
+    const payload = vmSessionStartPayload();
+    const chat = await adapter.startSession(payload);
+    const threadId = chat.codexThreadId;
+    const turnId = chat.codexTurnId;
+    const failure = {
+      method: "error",
+      params: { threadId, turnId, willRetry: false, error: { message: "429 rate limit exceeded" } },
+    };
+    transport.threadResumeResponse = { thread: { id: threadId, status: { type: "idle" }, turns: [] } };
+    transport.emit(failure);
+    transport.emit({ method: "thread/closed", params: { threadId } });
+    if (late === "turn/started")
+      transport.emit({ method: late, params: { threadId, turn: { id: turnId, status: "inProgress" } } });
+    if (late === "error") transport.emit(failure);
+    const starts = () => transport.requests.filter(({ method }) => method === "turn/start").length;
+    await waitFor(() => starts() === 2);
+    assert.equal(transport.requests.filter(({ method }) => method === "thread/resume").length, 1);
+    if (late === "thread/tokenUsage/updated") {
+      transport.emit({ method: late, params: { threadId, turnId, tokenUsage: { total: { totalTokens: 42 } } } });
+      assert.ok(chat.events.some((event) => event.eventType === "metrics.updated" && event.codexTurnId === turnId));
+    }
+    assert.deepEqual(chat.events.filter((event) => event.eventType === "turn.started")
+      .map((event) => event.codexTurnId), [turnId, "turn-2"]);
+    transport.emit({ method: "turn/completed", params: { threadId, turn: { id: "turn-2", status: "completed" } } });
+    const paused = await adapter.pauseSession({
+      sessionId: payload.sessionId, codexThreadId: threadId, commandId: "check-idle", interruptActiveTurn: false,
+    });
+    assert.equal(paused.codexTurnId, null);
   });
 }
 
@@ -2307,6 +2480,7 @@ test("Codex adapter preserves a restored retry interrupted before thread/resume 
   const restored = await adapter.startSession(payload);
   transport.requestHook = undefined;
   assert.deepEqual(restored.pendingLogicalTurnRetry, saved);
+  assert.equal(restored.events.find((event) => event.eventType === "turn.completed")?.payload.willRetry, true);
   const starts = () => transport.requests.filter(({ method }) => method === "turn/start").length;
   assert.equal(starts(), 0);
   await adapter.resumeSession({
@@ -8791,7 +8965,7 @@ test("Codex adapter mounts durable Codex sessions into Docker ChatGPT auth homes
     },
   });
   const adapter = new CodexAdapter({
-    env: { OPENAI_API_KEY: "fallback-key" },
+    resolveAuth: routingFixtureAuth,
     dockerRuntime,
   });
 

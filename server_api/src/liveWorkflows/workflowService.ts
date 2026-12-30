@@ -79,6 +79,8 @@ interface Session {
   threadId?: string;
   turnId?: string;
   active: boolean;
+  /** The logical turn still owns the session, but has no steerable worker. */
+  retryPending?: boolean;
   status: "starting" | "ready" | "closed" | "error";
   streamId?: string;
   sourceSeq?: number;
@@ -123,6 +125,16 @@ const resumeResponse = z.object({
     operation: z.string().optional(),
     pauseConfirmed: z.boolean().optional(),
   }).optional(),
+});
+const cancelledRetry = z.object({
+  data: z.object({
+    codexTurnId: z.string().min(1).nullable(),
+    result: z.object({
+      interruptedRetry: z.literal(true),
+      vmEventStreamId: z.string().min(1),
+      vmEventSeqBoundary: z.number().int().nonnegative(),
+    }),
+  }),
 });
 const confirmedPause = z.object({
   data: z.object({
@@ -536,7 +548,9 @@ export class WorkflowService {
         assistantSession: session
           ? {
               active: session.active,
-              ...(session.active && session.turnId ? { turnId: session.turnId } : {}),
+              ...(session.active && !session.retryPending && session.turnId
+                ? { turnId: session.turnId }
+                : {}),
               turnSettings: session.turnSettings,
             }
           : undefined,
@@ -1156,6 +1170,10 @@ export class WorkflowService {
       if (tx.state.sessionId !== session.id)
         throw new ConflictError("Codex session changed");
       const activeSession = (await tx.get<Session>("session", session.id))!;
+      if (activeSession.retryPending)
+        throw new ConflictError(
+          "The assistant is recovering the previous turn. Wait for recovery or interrupt the retry.",
+        );
       if (
         expectedTurnId !== undefined &&
         (!steer || !activeSession.active || activeSession.turnId !== expectedTurnId)
@@ -1242,7 +1260,7 @@ export class WorkflowService {
         await tx.emit("session.closed", { userId: actor.userId });
         return { closed: true };
       }
-      return this.command(
+      const response = await this.command(
         tx.state.config.hostId,
         operation === "interrupt"
           ? "session.interrupt"
@@ -1258,6 +1276,25 @@ export class WorkflowService {
             : {}),
         },
       );
+      if (operation !== "interrupt" || !session) return response;
+      const ack = cancelledRetry.safeParse(response);
+      if (!ack.success) return response;
+
+      // The broker can beat the VM outbox. This snapshot already accounts
+      // for every event before the next sequence, including the retry
+      // announcement itself. Older events can still be saved for history.
+      const { codexTurnId, result } = ack.data.data;
+      const { vmEventStreamId, vmEventSeqBoundary } = result;
+      if (session.streamId !== vmEventStreamId || (session.sourceSeq ?? -1) < vmEventSeqBoundary) {
+        session.streamId = vmEventStreamId;
+        session.sourceSeq = vmEventSeqBoundary - 1;
+        session.retryPending = false;
+        session.active = codexTurnId !== null;
+        session.turnId = codexTurnId ?? undefined;
+        await tx.put("session", session.id, session);
+        await tx.emit("session.retry.cancelled", { sessionId: session.id, turnId: codexTurnId });
+      }
+      return response;
     });
   }
   async codexModels(groupId: number, actor: WorkflowActor) {
@@ -1313,13 +1350,21 @@ export class WorkflowService {
           session.threadId ??= event.codexThreadId;
         }
         if (event.eventType === "turn.started") {
+          session.retryPending = false;
           session.active = true;
           session.turnId = event.codexTurnId ?? undefined;
-        }
-        if (event.eventType === "turn.completed") session.active = false;
-        if (event.eventType === "thread.closed") {
-          session.active = false;
-          if (!codexSessionEventWillRetry(event.payload)) session.status = "closed";
+        } else if (
+          event.eventType === "turn.completed" ||
+          event.eventType === "thread.closed" ||
+          (event.eventType === "session.error" &&
+            event.rawPayload?.method === "yp-live-workflow/logicalTurnRetry/error")
+        ) {
+          session.retryPending = codexSessionEventWillRetry(event.payload);
+          session.active = session.retryPending;
+          if (!session.retryPending) {
+            if (event.eventType === "thread.closed") session.status = "closed";
+            if (event.eventType === "session.error") session.status = "error";
+          }
         }
       }
       await tx.put("session", session.id, session);
