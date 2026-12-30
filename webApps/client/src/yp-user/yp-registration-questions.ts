@@ -11,7 +11,7 @@ import "@material/web/radio/radio.js";
 
 import "../yp-survey/yp-structured-question-edit.js";
 
-import { YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
+import type { StructuredDraftAnswer, YpStructuredQuestionEdit } from "../yp-survey/yp-structured-question-edit.js";
 import { QuestionTranslations, YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 @customElement("yp-registration-questions")
@@ -22,7 +22,7 @@ export class YpRegistrationQuestions extends YpBaseElement {
   @property({ type: Array })
   structuredAnswers: Array<Record<string, string>> | undefined;
 
-  private savedAnswers?: YpStructuredAnswer[];
+  private savedAnswers?: StructuredDraftAnswer[];
 
   protected override willUpdate(changes: Map<PropertyKey, unknown>) {
     super.willUpdate(changes);
@@ -44,10 +44,12 @@ export class YpRegistrationQuestions extends YpBaseElement {
           else byLabel.set(label, [value]);
         }
       }
-      this.savedAnswers = this.filteredQuestions?.flatMap(question => {
+      // IDs may also repeat. Match the index assigned to each rendered editor,
+      // including non-answer rows and excluding other segments.
+      this.savedAnswers = this.filteredQuestions?.flatMap((question, questionIndex) => {
         if (!question.uniqueId || !YpSurveyHelpers.isAnswerQuestion(question)) return [];
         const value = byLabel.get(question.originalText ?? question.text)?.shift();
-        return value === undefined ? [] : [{ uniqueId: question.uniqueId, value }];
+        return value === undefined ? [] : [{ uniqueId: question.uniqueId, questionIndex, value }];
       });
     }
   }

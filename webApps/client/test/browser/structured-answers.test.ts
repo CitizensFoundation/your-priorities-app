@@ -354,6 +354,32 @@ describe("Structured idea responses", () => {
     expect(saved).to.eql([{ Street: "First" }, { District: "South" }, { Street: "Second" }]);
   });
 
+  it("restores shared registration IDs by position within the selected segment", async () => {
+    const group = YpTestHelpers.getGroup();
+    const segmentName = "North";
+    group.configuration.registrationQuestionsJson = [
+      { type: "segment", text: "South", segmentName: "South" },
+      { uniqueId: "address", type: "textField", text: "Street", segmentName: "South" },
+      { type: "segment", text: "North", segmentName },
+      { type: "html", text: "Address", segmentName },
+      { uniqueId: "address", type: "textField", text: "Street", segmentName },
+      { uniqueId: "address", type: "textField", text: "District", segmentName },
+      { uniqueId: "address", type: "textField", text: "Street", segmentName },
+      { uniqueId: "address", type: "textField", text: "City", segmentName, required: true },
+    ];
+    const saved = [{ Street: "First" }, { District: "North end" }, { Street: "Second" }];
+    const form = await fixture<YpRegistrationQuestions>(html`
+      <yp-registration-questions .group=${group} .structuredAnswers=${saved}></yp-registration-questions>`);
+    form.$$("#segmentRadio_1")!.dispatchEvent(new Event("change"));
+    await form.updateComplete;
+    const fields = [...form.renderRoot.querySelectorAll<YpStructuredQuestionEdit>("yp-structured-question-edit")];
+    await Promise.all(fields.map(field => field.updateComplete));
+    expect(fields.slice(1).map(field => field.getAnswer()?.value)).to.eql(["First", "North end", "Second", ""]);
+    expect(form.validate()).to.equal(false);
+    fields[4].setAnswer("Example City");
+    expect(form.getAnswers()).to.eql([...saved, { City: "Example City" }]);
+  });
+
   it("keeps the live answer for a refreshed group and isolates identical fields across groups", async () => {
     const group = YpTestHelpers.getGroup();
     group.configuration.registrationQuestionsJson = [
