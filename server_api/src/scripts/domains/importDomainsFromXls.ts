@@ -39,7 +39,7 @@ import log from "../../utils/loggerTs.js";
       process.exit(1);
     }
 
-    await models.sequelize.transaction(async (t: any) => {
+    await models.sequelize.transaction(async (t) => {
       const oidcKeys = oidcProvided
         ? {
             client_id: clientId,
@@ -64,16 +64,10 @@ import log from "../../utils/loggerTs.js";
         });
 
         if (existing) {
-          const updateFields: any = { description };
-          if (oidcKeys) {
-            const e: any = existing as any;
-            const secretKeys = e.secret_api_keys || {};
-            secretKeys.oidc = oidcKeys;
-            e.secret_api_keys = secretKeys;
-            e.changed('secret_api_keys', true);
-            updateFields.secret_api_keys = secretKeys;
-          }
-          await existing.update(updateFields, { transaction: t });
+          await existing.update({
+            description,
+            ...(oidcKeys && { secret_api_keys: {...existing.secret_api_keys, oidc:oidcKeys} }),
+          }, { transaction: t });
           log.info(`Updated domain ${existing.domain_name}`);
         } else {
           const randomPart = Math.random().toString(36).substring(2, 10);
@@ -84,13 +78,12 @@ import log from "../../utils/loggerTs.js";
               description,
               domain_name: domainName,
               access: 1,
-              user_id: 1,
               ip_address: '127.0.0.1',
               user_agent: 'import-script',
               default_locale: 'en',
               configuration: {},
               ...(oidcKeys ? { secret_api_keys: { oidc: oidcKeys } } : {})
-            } as any,
+            },
             { transaction: t }
           );
           log.info(`Created domain ${domainName}`);

@@ -1,4 +1,3 @@
-// utils/loggerCore.ts          (one single implementation)
 import winston from "winston";
 import { AirbrakeTransport } from "./loggerAirbrakeTransportTs.js";
 

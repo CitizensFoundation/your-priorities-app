@@ -1,50 +1,18 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath, pathToFileURL } from "url";
+import { registerModels } from "../models/registry.js";
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { Sequelize, DataTypes, Op, ModelCtor } from "sequelize";
+import { Sequelize } from "sequelize";
 import { sequelize as psSequelize } from "@policysynth/agents/dbModels/index.js";
 import log from "./loggerTs.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-// PolicySynth Models
-import { PsAiModel } from "@policysynth/agents/dbModels/aiModel.js";
-import { PsAgentClass } from "@policysynth/agents/dbModels/agentClass.js";
-import { PsExternalApiUsage } from "@policysynth/agents/dbModels/externalApiUsage.js";
-import { PsExternalApi } from "@policysynth/agents/dbModels/externalApis.js";
-import { PsModelUsage } from "@policysynth/agents/dbModels/modelUsage.js";
-import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
-import { PsAgentAuditLog } from "@policysynth/agents/dbModels/agentAuditLog.js";
-import { PsAgentConnector } from "@policysynth/agents/dbModels/agentConnector.js";
-import { PsAgentConnectorClass } from "@policysynth/agents/dbModels/agentConnectorClass.js";
-import { PsAgentRegistry } from "@policysynth/agents/dbModels/agentRegistry.js";
-
-const psModels: {
-  [key: string]: ModelCtor<any> & { associate?: (models: any) => void };
-} = {
-  PsAgentClass,
-  PsExternalApiUsage,
-  PsModelUsage,
-  PsAgentConnector,
-  PsAgent,
-  PsAgentAuditLog,
-  PsAgentConnectorClass,
-  PsAgentRegistry,
-  PsAiModel,
-  PsExternalApi,
-};
+import { associatePolicySynthModels } from "../agents/models/policySynth.js";
 
 const env = process.env.NODE_ENV || "development";
 let mainSequelize: Sequelize;
 
 if (env === "production") {
   if (!process.env.DATABASE_URL) {
-    log.error(
-      "DATABASE_URL environment variable is not set for production."
-    );
+    log.error("DATABASE_URL environment variable is not set for production.");
     process.exit(1);
   }
   if (process.env.DISABLE_PG_SSL) {
@@ -101,8 +69,6 @@ if (env === "production") {
     process.exit(1);
   }
 }
-
-const mainDb: { [key: string]: any } = {};
 
 // Compound index commands from server_api/models/index.cjs
 const mainCompoundIndexCommands: string[] = [
@@ -177,13 +143,10 @@ async function createMainCompoundIndexes(
       log.info(
         `Successfully created main index: ${command.substring(0, 100)}...`
       );
-    } catch (error: any) {
-      if (error.message && error.message.indexOf("already exists") > -1) {
-        // log.info(`Main index already exists: ${command.substring(0,100)}...`);
-      } else {
-        log.error(`Error creating main index with command: ${command}`);
-        log.error(error.message);
-      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("already exists"))
+        continue;
+      log.error("Error creating main index with command " + command, error);
     }
   }
 }
@@ -191,70 +154,7 @@ async function createMainCompoundIndexes(
 async function syncMainDatabase() {
   log.info("Starting main database synchronization...");
 
-  const modelsPath = path.join(__dirname, "../models");
-  const modelFiles = fs
-    .readdirSync(modelsPath)
-    .filter(
-      (file) =>
-        file.indexOf(".") !== 0 &&
-        file.endsWith(".cjs") &&
-        !file.endsWith(".d.cjs") &&
-        !file.endsWith(".d.cts") &&
-        file !== "index.cjs"
-    );
-
-  for (const file of modelFiles) {
-    const filePath = path.join(modelsPath, file);
-    const fileUrl = pathToFileURL(filePath).href;
-    try {
-      const module = await import(fileUrl);
-      const modelFactory = module.default; // Assuming the .cjs files use module.exports = ...
-      const model = modelFactory(mainSequelize, DataTypes);
-      mainDb[model.name] = model;
-    } catch (err) {
-      log.error(`Error importing model ${file}:`, err);
-      throw err; // Re-throw to stop the process if a model fails to load
-    }
-  }
-
-  const acModelsPath = path.join(__dirname, "../services/models");
-  if (fs.existsSync(acModelsPath)) {
-    const acModelFiles = fs
-      .readdirSync(acModelsPath)
-      .filter(
-        (file) =>
-          file.indexOf(".") !== 0 &&
-          file.endsWith(".cjs") &&
-          !file.endsWith(".d.cjs") &&
-          !file.endsWith(".d.cts")
-      );
-    for (const file of acModelFiles) {
-      const filePath = path.join(acModelsPath, file);
-      const fileUrl = pathToFileURL(filePath).href;
-      try {
-        const module = await import(fileUrl);
-        const modelFactory = module.default; // Assuming the .cjs files use module.exports = ...
-        const model = modelFactory(mainSequelize, DataTypes);
-        mainDb[model.name] = model;
-      } catch (err) {
-        log.error(`Error importing services model ${file}:`, err);
-        throw err; // Re-throw to stop the process if a model fails to load
-      }
-    }
-  } else {
-    log.warn(
-      `Directory not found, skipping services models: ${acModelsPath}`
-    );
-  }
-
-  Object.keys(mainDb).forEach((modelName) => {
-    if (
-      mainDb[modelName] &&
-      typeof mainDb[modelName].associate === "function"
-    ) {
-      mainDb[modelName].associate(mainDb);
-    }
-  });
+  const mainDb = registerModels(mainSequelize);
 
   // This script is intended for creating a new database, so always force sync.
   await mainSequelize.sync({ force: true });
@@ -272,6 +172,7 @@ async function syncMainDatabase() {
     );
   }
   log.info("Main database synchronization finished.");
+  return mainDb;
 }
 
 async function syncPolicySynthDatabase() {
@@ -284,12 +185,7 @@ async function syncPolicySynthDatabase() {
     );
 
     log.info("Associating PolicySynth models...");
-    for (const modelName of Object.keys(psModels)) {
-      const model = psModels[modelName];
-      if (model && typeof model.associate === "function") {
-        model.associate(psSequelize.models);
-      }
-    }
+    await associatePolicySynthModels();
     log.info("PolicySynth models associated successfully.");
   } catch (error) {
     log.error("Error during PolicySynth database synchronization:", error);
@@ -346,7 +242,7 @@ async function seedAllModels() {
   }
 
   try {
-    await syncMainDatabase();
+    const mainDb = await syncMainDatabase();
     await syncPolicySynthDatabase();
 
     log.info("--- Databases Synchronized ---");
@@ -367,13 +263,9 @@ async function seedAllModels() {
       email: userEmail,
       name: userName, // Or a dedicated name argument if preferred
       status: "active",
-      // Attempt to set default notifications, fallback if AcNotification not on mainDb
-      notifications_settings: mainDb.AcNotification
-        ? mainDb.AcNotification.defaultNotificationSettings
-        : { email: true },
+      notifications_settings: mainDb.AcNotification.defaultNotificationSettings,
     });
 
-    // createPasswordHash is an instance method on User model from user.cjs
     const salt = bcrypt.genSaltSync(10);
     newUser.encrypted_password = bcrypt.hashSync(userPassword, salt);
 
@@ -396,15 +288,12 @@ async function seedAllModels() {
       default_locale: "en",
       ip_address: "::1", // Using localhost IP
       user_agent: "seedModelsScript/1.0",
-      user_id: newUser.id, // Associate domain with the new user
       configuration: {},
       secret_api_keys: {},
       data: {},
       other_social_media_info: {},
       public_api_keys: {},
       info_texts: {},
-      // Fill other required non-nullable fields based on domain.cjs definition if any
-      // deleted: false, (already defaults to false)
     });
 
     await newDomain.save();
@@ -412,28 +301,12 @@ async function seedAllModels() {
       `Domain ${newDomain.name} created with ID: ${newDomain.id} and domain_name: ${newDomain.domain_name}`
     );
 
-    // Associate User with Domain
-    if (typeof newDomain.addDomainUsers === "function") {
-      await newDomain.addDomainUsers(newUser);
-      log.info(
-        `User ${newUser.email} added to domain ${newDomain.domain_name} as a user.`
-      );
-    } else {
-      log.warn(
-        `newDomain.addDomainUsers is not a function. Skipping adding user to domain users.`
-      );
-    }
-
-    if (typeof newDomain.addDomainAdmins === "function") {
-      await newDomain.addDomainAdmins(newUser);
-      log.info(
-        `User ${newUser.email} added to domain ${newDomain.domain_name} as an admin.`
-      );
-    } else {
-      log.warn(
-        `newDomain.addDomainAdmins is not a function. Skipping adding user to domain admins.`
-      );
-    }
+    // Membership lives in the join tables, not a user_id column on Domain.
+    await newDomain.addDomainUser(newUser);
+    await newDomain.addDomainAdmin(newUser);
+    log.info(
+      "Added the seed user to the domain as a member and administrator."
+    );
 
     log.info("--- User and Domain Creation Complete ---");
 

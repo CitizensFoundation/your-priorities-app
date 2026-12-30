@@ -1,104 +1,11 @@
-"use strict";
+import { Sequelize } from "sequelize";
+import { ensureBulkDispatchTable, migrateColumns } from "../migration.js";
+import log from "../utils/loggerTs.js";
+import { registerModels } from "./registry.js";
+import type { Database } from "./types.js";
 
-import type {
-  Sequelize as SequelizeBaseType,
-  BelongsToManyHasAssociationMixin,
-  Model,
-  ModelStatic,
-} from "sequelize";
+let sequelize: Sequelize;
 
-import log from "../utils/logger.cjs";
-
-const fs = require("fs");
-const path = require("path");
-const env = process.env.NODE_ENV || "development";
-const _ = require("lodash");
-const { Sequelize, DataTypes } = require("sequelize");
-
-let sequelize: SequelizeBaseType;
-
-// -----------------------------------------------------------------------------
-// Generic and model-specific instance helpers
-// -----------------------------------------------------------------------------
-type ModelInstance<T extends object> = Model<T, Partial<T>> & T;
-
-// (All the Yp…Data / Ac…Data interfaces are assumed to be globally available.)
-type AudioInstance                = ModelInstance<YpAudioData>;
-type CategoryInstance             = ModelInstance<YpCategoryData>;
-type CommunityInstance            = ModelInstance<YpCommunityData>;
-type DomainInstance               = ModelInstance<YpDomainData>;
-type EndorsementInstance          = ModelInstance<YpEndorsement & {
-  status: string;
-  data: Record<string, unknown> | null;
-  user_agent: string;
-  ip_address: string;
-}>;
-type GroupInstance                = ModelInstance<YpGroupData> & {
-  hasGroupAdmin: BelongsToManyHasAssociationMixin<UserInstance, number>;
-};
-type ImageInstance                = ModelInstance<YpImageData>;
-type PageInstance                 = ModelInstance<YpHelpPageData>;
-type PointInstance                = ModelInstance<YpPointData>;
-type PointQualityInstance         = ModelInstance<YpPointQuality>;
-type PointRevisionInstance        = ModelInstance<YpPointRevision>;
-type PostInstance                 = ModelInstance<YpPostData>;
-type PostStatusChangeInstance     = ModelInstance<YpPostStatusChange>;
-type OrganizationInstance         = ModelInstance<YpOrganizationData>;
-type RatingInstance               = ModelInstance<YpRatingData>;
-type UserInstance                 = ModelInstance<YpUserData>;
-type VideoInstance                = ModelInstance<YpVideoData>;
-type AcActivityInstance           = ModelInstance<AcActivityData>;
-type AcNotificationInstance       = ModelInstance<AcNotificationData>;
-
-
-// -----------------------------------------------------------------------------
-// Interface describing the exported DB object
-// -----------------------------------------------------------------------------
-/*export interface DomainModel extends ModelStatic<DomainInstance> {
-  // Static properties
-  ACCESS_PUBLIC: number;
-  ACCESS_CLOSED: number;
-  ACCESS_SECRET: number;
-  defaultAttributesPublic: string[];
-
-  // Static methods
-  setYpDomain(req: any, res: any, next: Function): void;
-  getLoginProviders(req: any, domain: DomainInstance, callback: Function): void;
-  getLoginHosts(domain: DomainInstance, callback: Function): void;
-  extractDomain(url: string): string;
-  extractHost(url: string): string | null;
-  isIpAddress(domain: string): boolean;
-}*/
-
-interface DeclaredYpModels {
-  sequelize: SequelizeBaseType;
-  Sequelize: typeof SequelizeBaseType;
-
-  Audio:               ModelStatic<AudioInstance>;
-  Category:            ModelStatic<CategoryInstance>;
-  Community:           ModelStatic<CommunityInstance>;
-  Domain:              ModelStatic<DomainInstance>;
-  Endorsement:         ModelStatic<EndorsementInstance>;
-  Group:               ModelStatic<GroupInstance>;
-  Image:               ModelStatic<ImageInstance>;
-  Page:                ModelStatic<PageInstance>;
-  Point:               ModelStatic<PointInstance>;
-  PointQuality:        ModelStatic<PointQualityInstance>;
-  PointRevision:       ModelStatic<PointRevisionInstance>;
-  Post:                ModelStatic<PostInstance>;
-  PostRevision:        ModelStatic<ModelInstance<YpPostRevision>>;
-  PostStatusChange:    ModelStatic<PostStatusChangeInstance>;
-  Organization:        ModelStatic<OrganizationInstance>;
-  Rating:              ModelStatic<RatingInstance>;
-  User:                ModelStatic<UserInstance>;
-  Video:               ModelStatic<VideoInstance>;
-  AcActivity:          ModelStatic<AcActivityInstance>;
-  AcNotification:      ModelStatic<AcNotificationInstance>;
-}
-
-// -----------------------------------------------------------------------------
-// DB bootstrap
-// -----------------------------------------------------------------------------
 // Pool configuration from environment variables
 const poolConfig = {
   max: parseInt(process.env.DB_POOL_MAX ?? "5", 10),
@@ -108,14 +15,16 @@ const poolConfig = {
 };
 
 if (poolConfig.min > poolConfig.max) {
-  log.error(`DB_POOL_MIN (${poolConfig.min}) cannot be greater than DB_POOL_MAX (${poolConfig.max})`);
+  log.error(
+    `DB_POOL_MIN (${poolConfig.min}) cannot be greater than DB_POOL_MAX (${poolConfig.max})`,
+  );
   process.exit(1);
 }
 
 if (process.env.NODE_ENV === "production") {
   if (process.env.DISABLE_PG_SSL) {
     log.debug("Creating Sequelize instance with DISABLE_PG_SSL");
-    sequelize = new Sequelize(process.env.DATABASE_URL, {
+    sequelize = new Sequelize(process.env.DATABASE_URL!, {
       dialect: "postgres",
       minifyAliases: true,
       pool: poolConfig,
@@ -123,14 +32,14 @@ if (process.env.NODE_ENV === "production") {
     });
   } else {
     log.debug("Creating Sequelize instance with ENABLE_PG_SSL");
-    sequelize = new Sequelize(process.env.DATABASE_URL, {
+    sequelize = new Sequelize(process.env.DATABASE_URL!, {
       dialect: "postgres",
       dialectOptions: {
         keepAlive: true,
         keepAliveInitialDelayMillis: 10000,
         ssl: {
-          rejectUnauthorized: false
-        }
+          rejectUnauthorized: false,
+        },
       },
       minifyAliases: true,
       pool: poolConfig,
@@ -150,21 +59,20 @@ if (process.env.NODE_ENV === "production") {
 } else {
   try {
     log.debug("Creating Sequelize instance with YP_DEV_DATABASE_NAME");
-    sequelize = new Sequelize(
-      process.env.YP_DEV_DATABASE_NAME,
-      process.env.YP_DEV_DATABASE_USERNAME,
-      process.env.YP_DEV_DATABASE_PASSWORD,
-      {
-        dialect: "postgres",
-        protocol: "postgres",
-        host: process.env.YP_DEV_DATABASE_HOST,
-        port: process.env.YP_DEV_DATABASE_PORT,
-        minifyAliases: true,
-        dialectOptions: { ssl: false, rejectUnauthorized: false },
-        pool: poolConfig,
-        logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
-      }
-    );
+    sequelize = new Sequelize({
+      database: process.env.YP_DEV_DATABASE_NAME,
+      username: process.env.YP_DEV_DATABASE_USERNAME,
+      password: process.env.YP_DEV_DATABASE_PASSWORD,
+      dialect: "postgres",
+      host: process.env.YP_DEV_DATABASE_HOST,
+      port: process.env.YP_DEV_DATABASE_PORT
+        ? Number(process.env.YP_DEV_DATABASE_PORT)
+        : undefined,
+      minifyAliases: true,
+      dialectOptions: { ssl: false, rejectUnauthorized: false },
+      pool: poolConfig,
+      logging: process.env.YP_LOG_SQL === "true" ? console.log : false,
+    });
   } catch (error) {
     log.error("Error configuring Sequelize:", error);
     process.exit(1);
@@ -172,25 +80,25 @@ if (process.env.NODE_ENV === "production") {
 }
 
 log.info(
-  `DB Pool configured: max=${poolConfig.max}, min=${poolConfig.min}, acquire=${poolConfig.acquire}ms, idle=${poolConfig.idle}ms`
+  `DB Pool configured: max=${poolConfig.max}, min=${poolConfig.min}, acquire=${poolConfig.acquire}ms, idle=${poolConfig.idle}ms`,
 );
 
 // -----------------------------------------------------------------------------
 // Model loading
 // -----------------------------------------------------------------------------
-const db = {} as DeclaredYpModels;
 
 async function createCompoundIndexes(indexCommands: string[]) {
   for (const command of indexCommands) {
     try {
       await sequelize.query(command);
       log.info(`Successfully created index with command: ${command}`);
-    } catch (error: any) {
-      if (error.message.includes("already exists")) {
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("already exists")) {
         /* ignore duplicate index */
       } else {
         log.error(`Error creating index with command: ${command}`);
-        log.error(error.message);
+        log.error(message);
       }
     }
   }
@@ -279,57 +187,22 @@ const compoundIndexCommands = [
   `CREATE INDEX posts_idx2_counter_sum_group_id_category_id_deleted ON posts ((counter_endorsements_up-counter_endorsements_down),group_id,category_id,deleted)`,
 ];
 
-// Load local models (.cjs only)
-fs.readdirSync(__dirname)
-  .filter(
-    (file: string) =>
-      file.indexOf(".") !== 0 &&
-      file.endsWith(".cjs") &&
-      !file.endsWith(".d.cjs") &&
-      !file.endsWith(".d.cts") &&
-      file !== "index.cjs"
-  )
-  .forEach((file: string) => {
-    const model = require(path.join(__dirname, file))(sequelize, DataTypes);
-    db[model.name as keyof DeclaredYpModels] = model;
-  });
+const db: Database = { ...registerModels(sequelize), sequelize, Sequelize };
 
-// Load from ActiveCitizen services/models (.cjs only)
-const acDirname = path.join(__dirname, "..", "services", "models");
-fs.readdirSync(acDirname)
-  .filter(
-    (file: string) =>
-      file.indexOf(".") !== 0 &&
-      file.endsWith(".cjs") &&
-      !file.endsWith(".d.cjs") &&
-      !file.endsWith(".d.cts")
-  )
-  .forEach((file: string) => {
-    const model = require(path.join(acDirname, file))(sequelize, DataTypes);
-    db[model.name as keyof DeclaredYpModels] = model;
-  });
-
-// Wire up associations
-Object.keys(db).forEach((modelName: string) => {
-  if ("associate" in db[modelName as keyof DeclaredYpModels]) {
-    (db[modelName as keyof DeclaredYpModels] as any).associate(
-      db as unknown as DeclaredYpModels
-    );
-  }
+sequelize.beforeBulkSync(async ({ force }) => {
+  if (force) return;
+  await migrateColumns(sequelize, "beforeSync");
+  await ensureBulkDispatchTable(sequelize);
 });
 
 // Sync & index creation
 if (process.env.FORCE_DB_SYNC || process.env.NODE_ENV === "development") {
-  sequelize.sync().then(async () => {
+  db.initialization = sequelize.sync().then(async () => {
     await createCompoundIndexes(compoundIndexCommands);
-    (db.Post as any).addFullTextIndex();
+    await db.Post.addFullTextIndex();
   });
 } else if (process.env.FORCE_DB_INDEX_SYNC) {
-  createCompoundIndexes(compoundIndexCommands);
+  db.initialization = createCompoundIndexes(compoundIndexCommands);
 }
-
-// Expose
-db.sequelize = sequelize;
-db.Sequelize = Sequelize;
 
 export = db;

@@ -1,0 +1,15 @@
+send-one-email 20
+process-notification-delivery 25
+process-activity 10
+delayed-job 15
+process-notification-news-feed 10
+process-bulk-status-update 1
+process-deletion 5
+process-anonymization 5
+process-voice-to-text 1
+process-moderation 1
+process-similarities 1
+process-fraud-action 2
+process-reports 1
+process-marketing 20
+process-generative-ai 1

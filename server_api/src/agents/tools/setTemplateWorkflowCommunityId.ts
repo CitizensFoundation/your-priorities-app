@@ -1,5 +1,5 @@
 import { sequelize } from "@policysynth/agents/dbModels/index.js";
-import { YpAgentProduct } from "../models/agentProduct.js";
+import { YpAgentProduct } from "../models/registry.js";
 import log from "../../utils/loggerTs.js";
 
 /**
@@ -10,10 +10,9 @@ import log from "../../utils/loggerTs.js";
  */
 async function setTemplateWorkflowCommunityId(
   agentProductId: number,
-  templateWorkflowCommunityId: number
+  templateWorkflowCommunityId: number,
 ) {
   try {
-
     // Find the Agent Product by ID
     const agentProduct = await YpAgentProduct.findByPk(agentProductId);
     if (!agentProduct) {
@@ -27,16 +26,16 @@ async function setTemplateWorkflowCommunityId(
 
     // Update the record
     agentProduct.configuration = currentConfig;
-    agentProduct.changed('configuration', true);
+    agentProduct.changed("configuration", true);
     await agentProduct.save();
 
     log.info(
-      `Successfully updated Agent Product ${agentProductId} with templateWorkflowCommunityId = ${templateWorkflowCommunityId}`
+      `Successfully updated Agent Product ${agentProductId} with templateWorkflowCommunityId = ${templateWorkflowCommunityId}`,
     );
   } catch (error) {
     log.error(
       `Error updating templateWorkflowCommunityId for Agent Product ${agentProductId}:`,
-      error
+      error,
     );
   } finally {
     // Close the database connection
@@ -48,13 +47,13 @@ async function setTemplateWorkflowCommunityId(
 const args = process.argv.slice(2);
 if (args.length !== 2) {
   log.error(
-    "Usage: npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>"
+    "Usage: npx tsx setTemplateWorkflowCommunityId.ts <agentProductId> <templateWorkflowCommunityId>",
   );
   process.exit(1);
 }
 
 const [agentProductId, templateWorkflowCommunityId] = args.map((arg) =>
-  Number(arg)
+  Number(arg),
 );
 
 if (isNaN(agentProductId) || isNaN(templateWorkflowCommunityId)) {

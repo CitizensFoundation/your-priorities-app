@@ -1,32 +1,22 @@
 import models from "../models/index.cjs";
 import { ForbiddenError, NotFoundError } from "./services/errors.js";
-import { Op, type Model } from "sequelize";
+import { Op } from "sequelize";
 
-type GroupMembership = {
-  hasGroupUser(user: number): Promise<boolean>;
-  hasGroupAdmin(user: number): Promise<boolean>;
-};
-type CommunityMembership = {
-  hasCommunityAdmin(user: number): Promise<boolean>;
-};
 export async function groupAccess(groupId: number, userId: number) {
   if (!Number.isSafeInteger(userId) || userId < 1)
     throw new ForbiddenError("Sign in to Your Priorities first");
   const group = await models.Group.findByPk(groupId);
-  if (!group || group.get("deleted")) throw new NotFoundError("Group", groupId);
-  const membership = group as unknown as GroupMembership;
-  const community = await models.Community.findByPk(group.get("community_id"));
+  if (!group || group.deleted) throw new NotFoundError("Group", groupId);
+  const community = await models.Community.findByPk(group.community_id);
   const admin =
-    group.get("user_id") === userId ||
-    (await membership.hasGroupAdmin(userId)) ||
+    group.user_id === userId ||
+    (await group.hasGroupAdmin(userId)) ||
     Boolean(
       community &&
-      (community.get("user_id") === userId ||
-        (await (community as unknown as CommunityMembership).hasCommunityAdmin(
-          userId,
-        ))),
+      (community.user_id === userId ||
+        (await community.hasCommunityAdmin(userId))),
     );
-  const member = admin || (await membership.hasGroupUser(userId));
+  const member = admin || (await group.hasGroupUser(userId));
   if (!member)
     throw new ForbiddenError(
       "Live workflow data is restricted to group members",
@@ -36,13 +26,9 @@ export async function groupAccess(groupId: number, userId: number) {
 
 /** Match the same owner/member/community-admin access rules as groupAccess. */
 export async function groupChoices(userId: number, search: string) {
-  const user = (await models.User.findByPk(userId)) as unknown as {
-    getGroupUsers(options: object): Promise<Model[]>;
-    getGroupAdmins(options: object): Promise<Model[]>;
-    getCommunityAdmins(options: object): Promise<Model[]>;
-  } | null;
+  const user = await models.User.findByPk(userId, { attributes: ["id"] });
   if (!user) throw new ForbiddenError();
-  const options = { attributes: ["id"], joinTableAttributes: [] };
+  const options = { attributes: ["id"] as const, joinTableAttributes: [] };
   const [members, admins, communityAdmins, ownedCommunities] =
     await Promise.all([
       user.getGroupUsers(options),
@@ -53,7 +39,7 @@ export async function groupChoices(userId: number, search: string) {
         attributes: ["id"],
       }),
     ]);
-  const ids = (rows: Model[]) => rows.map((row) => Number(row.get("id")));
+  const ids = (rows: { id: number }[]) => rows.map((row) => row.id);
   const groups = await models.Group.findAll({
     where: {
       [Op.or]: [
@@ -72,7 +58,7 @@ export async function groupChoices(userId: number, search: string) {
     limit: 50,
   });
   return groups.map((group) => ({
-    id: Number(group.get("id")),
-    name: String(group.get("name")),
+    id: Number(group.id),
+    name: String(group.name),
   }));
 }

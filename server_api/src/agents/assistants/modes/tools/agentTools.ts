@@ -1,4 +1,3 @@
-import e from "express";
 import { YpAgentAssistant } from "../../agentAssistant.js";
 import { BaseAssistantTools } from "./baseTools.js";
 import { AgentModels } from "./models/agents.js";
@@ -184,16 +183,21 @@ export class AgentTools extends BaseAssistantTools {
       };
     }
 
+    if (!this.assistant.memory.currentUser) {
+      return { success: false, error: "Please sign in to start an agent run" };
+    }
+
     try {
       const { agentRun, subscription } =
         await this.assistant.subscriptionManager.startAgentRun(
           this.assistant.memory.currentAgentStatus.subscriptionId,
           this.assistant.wsClients,
           this.assistant.wsClientId,
-          //TODO: Fix this type casting
-          this.assistant.memory.currentUser as unknown as UserClass
+          this.assistant.memory.currentUser
         );
 
+      if (!subscription.AgentProduct)
+        throw new Error("Missing subscription product");
       await this.updateAgentProductRun(agentRun);
 
       const html = await this.renderAgentRunWidget(
@@ -577,8 +581,8 @@ export class AgentTools extends BaseAssistantTools {
   }
 
   private async renderAgentRunWidget(
-    agent: YpAgentProductAttributes,
-    run: YpAgentProductRunAttributes
+    agent: Pick<YpAgentProductAttributes, "id" | "name" | "configuration">,
+    run: Pick<YpAgentProductRunAttributes, "id" | "workflow" | "status">
   ) {
     const subscription = await this.assistant.getCurrentSubscription();
     const workflowCopy = this.getSimpleWorkflow(

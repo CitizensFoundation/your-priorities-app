@@ -2,7 +2,6 @@
 
 import { BaseAssistantMode } from "./baseAssistantMode.js";
 import { YpAgentAssistant } from "../agentAssistant.js";
-import { YpAgentProduct } from "../../models/agentProduct.js";
 import { SubscriptionTools } from "./tools/subscriptionTools.js";
 import { NavigationTools } from "./tools/navigationTools.js";
 import { LoginAssistantTools } from "./tools/loginTools.js";
@@ -39,7 +38,6 @@ export class DirectConversationMode extends BaseAssistantMode {
         tools.push(this.agentTools.showAgentWorkflowOverviewWidget);
 
         if (this.assistant.isSubscribedToCurrentAgentProduct) {
-
           if (this.assistant.hasConfiguredcurrentAgentProduct) {
             // User has configured the current agent
             log.info(
@@ -83,7 +81,6 @@ export class DirectConversationMode extends BaseAssistantMode {
           log.error(
             "Mode: agent_direct_connection_mode, User is not subscribed to the current agent should not happen"
           );
-
         }
       }
 

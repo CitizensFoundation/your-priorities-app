@@ -1,13 +1,14 @@
+import { AgentOutputConnectors } from "@policysynth/agents/dbModels/agentOutputConnector.js";
+import { AgentInputConnectors } from "@policysynth/agents/dbModels/agentInputConnector.js";
 import { NotificationAgentQueueManager } from "../managers/notificationAgentQueueManager.js";
 import { AgentManager } from "@policysynth/agents/operations/agentManager.js";
 import WebSocket from "ws";
 import models from "../../models/index.cjs";
-import { copyCommunity } from "../../utils/copy_utils.cjs";
+import { copyCommunityOnlyGroups } from "../../utils/copy_utils.js";
 import {
   PsAgent,
   PsAgentConnector,
   PsAiModel,
-  User as UserClass,
 } from "@policysynth/agents/dbModels/index.js";
 
 export class TaskManager {
@@ -22,31 +23,8 @@ export class TaskManager {
   private async cloneCommunityTemplate(
     communityTemplateId: number,
     toDomainId: number
-  ): Promise<any> {
-    return new Promise((resolve, reject) => {
-      copyCommunity(
-        communityTemplateId,
-        toDomainId,
-        {
-          copyGroups: true,
-          copyPosts: false,
-          copyPoints: false,
-          skipUsers: true,
-          recountGroupPosts: true,
-          skipEndorsementQualitiesAndRatings: true,
-          resetEndorsementCounters: true,
-          skipActivities: true,
-        },
-        null,
-        (error: any, newCommunity: any) => {
-          if (error) {
-            reject(error);
-          } else {
-            resolve(newCommunity);
-          }
-        }
-      );
-    });
+  ) {
+    return copyCommunityOnlyGroups(communityTemplateId, toDomainId);
   }
 
   private async cloneAgentAssets(
@@ -70,7 +48,7 @@ export class TaskManager {
           class_id: connector.class_id,
           configuration: connectorConfig,
         });
-        await (models as any).AgentInputConnectors.create({
+        await AgentInputConnectors.create({
           agent_id: clonedAgent.id,
           connector_id: clonedConnector.id,
         });
@@ -87,7 +65,7 @@ export class TaskManager {
           class_id: connector.class_id,
           configuration: connectorConfig,
         });
-        await (models as any).AgentOutputConnectors.create({
+        await AgentOutputConnectors.create({
           agent_id: clonedAgent.id,
           connector_id: clonedConnector.id,
         });
@@ -98,14 +76,14 @@ export class TaskManager {
   async startTask(
     communityIdToCloneFrom: number,
     domainId: number,
-    currentUser: UserClass
+    currentUser: Pick<YpUserData, "id">
   ): Promise<number> {
     const newCommunity = await this.cloneCommunityTemplate(
       communityIdToCloneFrom,
       domainId
     );
 
-    const groups = await (models.Group as any).findAll({
+    const groups = await models.Group.findAll({
       where: { community_id: newCommunity.id },
       include: [
         {
@@ -117,8 +95,8 @@ export class TaskManager {
       ],
     });
 
-    const workflowGroup = groups.find((g: any) => g.configuration?.agents?.topLevelAgentId);
-    if (!workflowGroup) {
+    const workflowGroup = groups.find((g) => g.configuration?.agents?.topLevelAgentId);
+    if (!workflowGroup?.configuration?.agents) {
       throw new Error("Workflow group not found");
     }
 
@@ -165,14 +143,14 @@ export class TaskManager {
     }
 
     workflowGroup.configuration.agents.topLevelAgentId = clonedTopLevelAgent.id;
-    (workflowGroup as any).changed("configuration", true);
+    workflowGroup.changed("configuration", true);
     await workflowGroup.save();
 
     const userInstance = await models.User.findByPk(currentUser.id);
     if (userInstance) {
-      await newCommunity.addCommunityUsers(userInstance);
-      await workflowGroup.addGroupAdmins(userInstance);
-      await workflowGroup.addGroupUsers(userInstance);
+      await newCommunity.addCommunityUser(userInstance);
+      await workflowGroup.addGroupAdmin(userInstance);
+      await workflowGroup.addGroupUser(userInstance);
     }
 
     if (clonedSubAgents.length === 0) {

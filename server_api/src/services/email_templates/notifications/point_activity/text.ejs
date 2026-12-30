@@ -46,10 +46,10 @@
 <% if (!post && !point.Post && point.Group) { %>
 <%- linkTo("https://"+community.hostname+"."+domain.domain_name+"/group/"+point.Group.id+"/news/"+activity.id) %>
 <% } %>
-<% if (!post && !point.Post && !point.Group && point.community) { %>
+<% if (!post && !point.Post && !point.Group && point.Community) { %>
 <%- linkTo("https://"+community.hostname+"."+domain.domain_name+"/community/"+point.Community.id+"/news/"+activity.id) %>
 <% } %>
-<% if (!post && !point.Post && !point.Group && !point.community) { %>
+<% if (!post && !point.Post && !point.Group && !point.Community) { %>
 <%- linkTo("https://"+community.hostname+"."+domain.domain_name+"/domain/"+point.Domain.id+"/news/"+activity.id) %>
 <% } %>
 

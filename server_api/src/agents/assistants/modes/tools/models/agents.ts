@@ -1,10 +1,10 @@
 import { NotificationAgentQueueManager } from "../../../../managers/notificationAgentQueueManager.js";
-import { YpAgentProductRun } from "../../../../models/agentProductRun.js";
+import {
+  YpAgentProductRun,
+  YpAgentProduct,
+} from "../../../../models/registry.js";
 import { SubscriptionModels } from "./subscriptions.js";
 import { YpAgentAssistant } from "../../../agentAssistant.js";
-import { YpAgentProduct } from "../../../../models/agentProduct.js";
-import WebSocket from "ws";
-import { YpSubscription } from "../../../../models/subscription.js";
 
 import log from "../../../../../utils/loggerTs.js";
 
@@ -22,25 +22,14 @@ export class AgentModels {
   }
 
   public async getCurrentAgentAndWorkflow(): Promise<{
-    agent: YpAgentProductAttributes;
-    run: YpAgentProductRunAttributes | undefined;
+    agent: YpAgentProduct;
+    run: YpAgentProductRun | undefined;
   }> {
     const agent = await this.assistant.getCurrentAgentProduct();
     const currentRun = await this.assistant.getCurrentAgentRun();
 
-    if (!currentRun && !agent) {
-      throw new Error("No agent or run found");
-    } else if (!currentRun) {
-      return {
-        agent: agent!,
-        run: undefined,
-      };
-    } else {
-      return {
-        agent: agent!,
-        run: currentRun,
-      };
-    }
+    if (!agent) throw new Error("No agent found");
+    return { agent, run: currentRun };
   }
 
   public convertToUnderscoresWithMaxLength(str: string): string {
@@ -59,7 +48,7 @@ export class AgentModels {
     agentRunId: number,
     structuredAnswersOverrides?: YpStructuredAnswer[]
   ): Promise<{
-    agentRun: YpAgentProductRunAttributes;
+    agentRun: YpAgentProductRun;
     previousStep: YpAgentRunWorkflowStep;
     currentStep: YpAgentRunWorkflowStep;
     message: string;
@@ -147,7 +136,9 @@ export class AgentModels {
     ];
   }
 
-  public async getNextWorkflowStep(): Promise<YpAgentRunWorkflowStep | undefined> {
+  public async getNextWorkflowStep(): Promise<
+    YpAgentRunWorkflowStep | undefined
+  > {
     const agentRun = await this.getCurrentAgentAndWorkflow();
     if (!agentRun.run) {
       return undefined;
@@ -169,16 +160,16 @@ export class AgentModels {
   }
 
   public async stopCurrentWorkflowStep(): Promise<{
-    agent: YpAgentProductAttributes;
-    run: YpAgentProductRunAttributes;
+    agent: YpAgentProduct;
+    run: YpAgentProductRun;
     message: string;
   }> {
     log.info("---------------------> stopCurrentWorkflowStep");
     const agent = await this.assistant.getCurrentAgentProduct();
 
-    const currentRun = (await YpAgentProductRun.findByPk(
+    const currentRun = await YpAgentProductRun.findByPk(
       this.assistant.memory.currentAgentStatus?.activeAgentRunId
-    ))!;
+    );
 
     if (!currentRun) {
       throw new Error("No active workflow found to stop");

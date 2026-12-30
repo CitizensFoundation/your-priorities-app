@@ -1,8 +1,4 @@
-import { YpSubscription } from "../../../../models/subscription.js";
-import { YpSubscriptionPlan } from "../../../../models/subscriptionPlan.js";
-import { YpAgentProduct } from "../../../../models/agentProduct.js";
-import { YpAgentProductBundle } from "../../../../models/agentProductBundle.js";
-import { YpAgentProductRun } from "../../../../models/agentProductRun.js";
+import { YpSubscription, YpSubscriptionPlan, YpAgentProduct, YpAgentProductBundle, YpAgentProductRun } from "../../../../models/registry.js";
 import { YpAgentAssistant } from "../../../agentAssistant.js";
 import { Op } from "sequelize";
 
@@ -101,11 +97,8 @@ export class SubscriptionModels {
 
   public async loadAgentProductPlanAndSubscription(
     subscriptionPlanId: number
-  ): Promise<{
-    plan: YpSubscriptionPlanAttributes | null;
-    subscription: YpSubscriptionAttributes | null;
-  }> {
-    const plan = (await YpSubscriptionPlan.findOne({
+  ) {
+    const plan = await YpSubscriptionPlan.findOne({
       where: {
         id: subscriptionPlanId,
       },
@@ -115,14 +108,14 @@ export class SubscriptionModels {
           as: "AgentProduct",
         },
       ],
-    })) as YpSubscriptionPlanAttributes;
+    });
     if (!plan) {
       throw new Error(`Agent product with id ${subscriptionPlanId} not found`);
     }
 
-    let subscription: YpSubscriptionAttributes | null = null;
+    let subscription = null;
     if (this.assistant.memory.currentUser) {
-      subscription = (await YpSubscription.findOne({
+      subscription = await YpSubscription.findOne({
         where: {
         subscription_plan_id: subscriptionPlanId,
         status: "active",
@@ -135,7 +128,7 @@ export class SubscriptionModels {
           attributes: ['id', 'configuration'],
         },
         ],
-      })) as YpSubscriptionAttributes | null;
+      });
     }
 
     return { subscription, plan };
@@ -335,8 +328,8 @@ export class SubscriptionModels {
       if (returnCurrentSubscription && existingSubscription) {
         return {
           success: true,
-          plan: plan as YpSubscriptionPlanAttributes,
-          subscription: existingSubscription as YpSubscriptionAttributes,
+          plan,
+          subscription: existingSubscription,
         };
       } else if (existingSubscription) {
         return {
@@ -360,8 +353,8 @@ export class SubscriptionModels {
 
       return {
         success: true,
-        plan: plan as YpSubscriptionPlanAttributes,
-        subscription: subscription as YpSubscriptionAttributes,
+        plan,
+        subscription,
       };
     } catch (error) {
       const errorMessage =

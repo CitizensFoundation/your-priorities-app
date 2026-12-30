@@ -1,108 +1,114 @@
-import _ from "lodash";
-import moment from "moment";
-import fetch from "node-fetch";
-import fs from "fs";
-import stream from "stream";
-import { promisify } from "util";
-import models from "../../../models/index.cjs";
-import ExcelJS from "exceljs";
-import log from "../../../utils/loggerTs.js";
 import { Upload } from "@aws-sdk/lib-storage";
-import s3Utils from "../../../utils/awsS3Client.cjs";
+import { Op } from "sequelize";
+import models from "../../../models/index.cjs";
+import type { ReportJob } from "../../workers/jobTypes.js";
+import {
+  createS3ClientForBucket,
+  getPresignedGetObjectUrl,
+} from "../../../utils/awsS3Client.js";
+import log from "../../../utils/loggerTs.js";
 
-const { createS3ClientForBucket, getPresignedGetObjectUrl } = s3Utils;
+export interface ReportFile {
+  filename: string;
+  folder: string;
+  data: Buffer;
+}
+export type ReportBuilder = (job: ReportJob) => Promise<ReportFile>;
 
-const dbModels: Models = models;
-const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
-
-export const updateUploadJobStatus = async (
-  jobId: number,
-  uploadProgress: number,
-  data: object | undefined = undefined
-): Promise<void> => {
-  try {
-    const progress = uploadProgress==100 ? 100 : Math.min(Math.round(50 + uploadProgress / 2), 95);
-    if (data) {
-      await AcBackgroundJob.update({ progress, data }, { where: { id: jobId } });
-    } else {
-      await AcBackgroundJob.update({ progress }, { where: { id: jobId } });
-    }
-  } catch (error) {
-    log.error("updateUploadJobStatus", { error: error });
-  }
+const errorTokens: Record<ReportJob["type"], string> = {
+  "start-aoi-xls-report-generation": "Error exporting choice votes",
+  "start-fraud-audit-report-generation": "errorFraudAuditReportGeneration",
+  "start-docx-report-generation": "errorDocxReportGeneration",
+  "start-xls-report-generation": "errorXlsReportGeneration",
+  "start-xls-users-community-report-generation":
+    "errorXlsCommunityUsersReportGeneration",
 };
 
-export const setJobError = async (
-  jobId: number,
-  errorToUser: string,
-  errorDetail: Error | undefined = undefined
-): Promise<void> => {
-  log.error("Error in background job", { error: errorDetail });
+export async function progress(jobId: number, percent: number) {
+  const value = Math.max(5, Math.min(99, Math.round(percent)));
+  await models.AcBackgroundJob.update(
+    { progress: value },
+    {
+      where: { id: jobId, progress: { [Op.lt]: value }, error: null },
+    },
+  );
+}
+
+async function upload(job: ReportJob, file: ReportFile) {
+  const Bucket = process.env.S3_REPORTS_BUCKET;
+  if (!Bucket) throw new Error("Missing reports bucket");
+  if (!/^[a-zA-Z0-9_-]+$/.test(file.folder) || /[\\/]/.test(file.filename))
+    throw new Error("Invalid report path");
+  const Key = `/${file.folder}/${job.userId}/${file.filename}`;
+  const client = await createS3ClientForBucket(Bucket, {
+    region: process.env.S3_REGION,
+  });
   try {
-    await AcBackgroundJob.update(
-      { error: errorToUser, progress: 0 },
-      { where: { id: jobId } }
-    );
+    const task = new Upload({
+      client,
+      params: {
+        Bucket,
+        Key,
+        Body: file.data,
+        ContentType: file.filename.endsWith(".docx")
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      },
+    });
+    let last = 80;
+    task.on("httpUploadProgress", ({ loaded, total }) => {
+      if (!total || !loaded) return;
+      const percent = Math.round(80 + (18 * loaded) / total);
+      if (percent > last) {
+        last = percent;
+        void progress(job.jobId, percent).catch(() =>
+          log.warn("Could not update report progress", { jobId: job.jobId }),
+        );
+      }
+    });
+    await task.done();
+    return await getPresignedGetObjectUrl(client, {
+      Bucket,
+      Key,
+      Expires: 3600,
+    });
+  } finally {
+    client.destroy();
+  }
+}
+
+export async function createReport(job: ReportJob, build: ReportBuilder) {
+  const record = await models.AcBackgroundJob.findByPk(job.jobId, {
+    attributes: ["id", "internal_data", "progress"],
+    rejectOnEmpty: true,
+  });
+  const meta = record.internal_data;
+  if (
+    !meta ||
+    !("userId" in meta) ||
+    Number(meta.userId) !== Number(job.userId) ||
+    !("reportType" in meta) ||
+    meta.reportType !== job.type ||
+    (job.groupId != null &&
+      (!("groupId" in meta) || Number(meta.groupId) !== Number(job.groupId))) ||
+    (job.communityId != null &&
+      (!("communityId" in meta) ||
+        Number(meta.communityId) !== Number(job.communityId))) ||
+    (job.questionId != null &&
+      (!("questionId" in meta) ||
+        Number(meta.questionId) !== Number(job.questionId)))
+  )
+    throw new Error("Incorrect report owner or scope");
+  if (record.progress === 100) return;
+  try {
+    await record.update({ progress: 5, error: null });
+    const file = await build(job);
+    await progress(job.jobId, 80);
+    const reportUrl = await upload(job, file);
+    // Pollers must never see 100% without a usable signed URL.
+    await record.update({ progress: 100, data: { reportUrl }, error: null });
   } catch (error) {
+    await record.update({ progress: 0, error: errorTokens[job.type] });
     throw error;
   }
-};
-
-const pipeline = promisify(stream.pipeline);
-
-export const downloadImage = async (
-  uri: string,
-  filename: string
-): Promise<void> => {
-  const response = await fetch(uri);
-  if (!response.ok)
-    throw new Error(`Failed to fetch ${uri}: ${response.statusText}`);
-  await pipeline(response.body!, fs.createWriteStream(filename));
-};
-
-export const uploadToS3 = (
-  jobId: number,
-  userId: string,
-  filename: string,
-  exportType: string,
-  data: ExcelJS.Buffer,
-  done: (error: Error | null, url?: string) => void
-): void => {
-  const keyName = `/${exportType}/${userId}/${filename}`;
-
-  createS3ClientForBucket(process.env.S3_REPORTS_BUCKET, {
-    endpoint: process.env.S3_ENDPOINT || "s3.amazonaws.com",
-    region: process.env.S3_REGION,
-  })
-    .then((s3: any) => {
-      const upload = new Upload({
-        client: s3,
-        params: {
-          Bucket: process.env.S3_REPORTS_BUCKET!,
-          Key: keyName,
-          Body: data as any,
-        },
-      });
-
-      upload.on("httpUploadProgress", (progress) => {
-        if (progress.loaded !== undefined && progress.total) {
-          const uploadProgress = Math.round((progress.loaded / progress.total) * 100);
-          updateUploadJobStatus(jobId, uploadProgress);
-        }
-      });
-
-      return upload.done().then(() =>
-        getPresignedGetObjectUrl(s3, {
-          Bucket: process.env.S3_REPORTS_BUCKET!,
-          Key: keyName,
-          Expires: 60 * 60,
-        })
-      );
-    })
-    .then((url: string) => {
-      done(null, url);
-    })
-    .catch((error: Error) => {
-      done(error);
-    });
-};
+}

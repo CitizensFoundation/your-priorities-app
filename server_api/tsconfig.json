@@ -9,7 +9,8 @@
     "skipLibCheck": true,
     "outDir": "./ts-out",
     "rootDir": "./src",
-    "allowJs": true,
+    "allowJs": false,
+    "noEmitOnError": true,
     "declaration": true,
     "types": [
       "./src/server.d.ts",
@@ -22,14 +23,13 @@
   },
   "include": [
     "src/**/*.ts",
-    "src/**/*.js",
-    "src/**/*.cjs",
+    "src/**/*.cts",
     "src/**/*.json",
     //Do not include all @policysynth/agents files as they include yourPriorities.d.ts that might conflict
     "./node_modules/@policysynth/agents/agents.d.ts",
     "./node_modules/@policysynth/agents/connectors.d.ts",
     "./node_modules/@policysynth/agents/rag.d.ts",
-    "./node_modules/@policysynth/agents/streamingLLms.d.ts",
+    "./node_modules/@policysynth/agents/streamingLlms.d.ts",
     "./node_modules/@policysynth/agents/validation.d.ts"],
-  "exclude": ["webAppsDist", "ts-out", "dist"]
+  "exclude": ["webAppsDist", "ts-out", "dist", "src/**/old/**", "src/**/tests/**"]
 }

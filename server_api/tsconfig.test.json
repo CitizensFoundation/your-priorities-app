@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true
+  },
+  "exclude": ["webAppsDist", "ts-out", "dist", "src/**/old/**"],
+  "files": [
+    "scripts/copyDeclarations.ts",
+    "test/backendBuild.test.ts",
+    "test/backendCommands.test.ts",
+    "test/backend.test.ts",
+    "test/modelTypes.ts",
+    "test/backend.integration.ts",
+    "test/isolated.ts",
+    "test/aoi-analysis.test.ts",
+    "test/backendAgents.test.ts",
+    "test/backendMail.test.ts",
+    "test/backendTemplates.test.ts",
+    "test/http/startupProcess.ts"
+  ]
+}

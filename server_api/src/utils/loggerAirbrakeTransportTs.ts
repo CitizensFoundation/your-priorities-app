@@ -50,7 +50,7 @@ export class AirbrakeTransport extends Transport {
           context: { severity: this.toSeverity(level) },
           params: meta,
         })
-        .catch((err: any) => console.error("Airbrake notify failed:", err));
+        .catch((err: unknown) => console.error("Airbrake notify failed:", err));
     }
 
     callback();

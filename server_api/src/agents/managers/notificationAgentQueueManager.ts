@@ -1,23 +1,16 @@
 import { Queue, QueueEvents } from "bullmq";
-import { RedisOptions } from "ioredis";
 import { AgentQueueManager } from "@policysynth/agents/operations/agentQueueManager.js";
 import { PsAgent } from "@policysynth/agents/dbModels/agent.js";
 import { PsAgentClass } from "@policysynth/agents/dbModels/agentClass.js";
 import WebSocket from "ws";
-import { YpAgentProductRun } from "../models/agentProductRun.js";
+import { YpAgentProductRun, YpSubscriptionPlan, YpAgentProduct, YpSubscription, YpAgentProductBundle } from "../models/registry.js";
 import models from "../../models/index.cjs";
-import { YpSubscriptionPlan } from "../models/subscriptionPlan.js";
-import { YpAgentProduct } from "../models/agentProduct.js";
-import { YpSubscription } from "../models/subscription.js";
-import { YpAgentProductBundle } from "../models/agentProductBundle.js";
 import queue from "../../services/workers/queue.cjs";
 import { EmailTemplateRenderer } from "./emailTemplateRenderer.js";
 import log from "../../utils/loggerTs.js";
-const dbModels: Models = models;
-const Group = dbModels.Group as GroupClass;
-const User = dbModels.User as UserClass;
-const Community = dbModels.Community as CommunityClass;
-const Domain = dbModels.Domain as DomainClass;
+const { Group, Community, Domain, User } = models;
+
+type NotificationRun = NonNullable<Awaited<ReturnType<typeof NotificationAgentQueueManager.getAgentRun>>>;
 
 export class NotificationAgentQueueManager extends AgentQueueManager {
   queues: Map<string, Queue>;
@@ -33,11 +26,11 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
 
   async sendNotification(
     agent: PsAgent,
-    agentRun: YpAgentProductRun,
+    agentRun: NotificationRun,
     action: string,
     wsClientId: string,
     status: string,
-    result: any,
+    result: unknown,
     agentRunId?: number,
     updatedWorkflow?: YpAgentRunWorkflowConfiguration
   ) {
@@ -79,7 +72,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
 
   async sendNotificationEmail(
     agent: PsAgent,
-    agentRun: YpAgentProductRun,
+    agentRun: NotificationRun,
     updatedWorkflow: YpAgentRunWorkflowConfiguration
   ) {
     // Send email notification
@@ -90,15 +83,10 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
     const bundleId =
       agentRun.Subscription?.Plan?.AgentProduct?.AgentBundles?.[0]?.id || 1;
 
-    const currentWorkflowStep =
-      updatedWorkflow?.steps[updatedWorkflow?.currentStepIndex];
-
-    const userId = agentRun.Subscription?.user_id;
-
-    const group = (await Group.findOne({
+    const group = await Group.findOne({
       where: { id: agent.group_id },
       include: [
-        { model: User, as: "GroupAdmins" },
+        { model: User, as: "GroupAdmins", attributes: ["id", "email", "name"], through: { attributes: [] } },
         {
           model: Community,
           attributes: ["id", "name"],
@@ -107,7 +95,8 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
           ],
         },
       ],
-    })) as YpGroupData;
+    });
+    if (!group?.Community?.Domain) throw new Error("Missing notification group or domain");
 
     const link = `https://app.${group.Community?.Domain?.domain_name}/agent_bundle/${bundleId}?needsLogin=true`;
 
@@ -175,7 +164,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
       return;
     }
 
-    const workflowConfig = agentRun.workflow as YpAgentRunWorkflowConfiguration;
+    const workflowConfig = agentRun.workflow;
     if (
       currentWorkflowStepIndex !== undefined &&
       currentWorkflowStepIndex !== workflowConfig.currentStepIndex
@@ -238,11 +227,11 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
         return;
       }
 
-      const workflowConfig = agentRun.workflow as YpAgentRunWorkflowConfiguration;
+      const workflowConfig = agentRun.workflow;
 
       if (status === "failed") {
         // Mark the workflow as failed
-        await agentRun.update({ status: "failed", completedAt: new Date() });
+        await agentRun.update({ status: "failed", end_time: new Date() });
         return;
       }
 
@@ -284,11 +273,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
         );
       } else {
         // This was the last step, mark the workflow as completed
-        agentRun.status = "completed";
-        agentRun.changed("status", true);
-        await agentRun.save();
-
-        await agentRun.update({ status: "completed", completedAt: new Date() });
+        await agentRun.update({ status: "completed", end_time: new Date() });
         log.info(
           "NotificationAgentQueueManager: Updated workflow for agent run",
           agentRunId,
@@ -307,8 +292,8 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
 
   static async getAgentRun(
     agentRunId: number
-  ): Promise<YpAgentProductRun | null> {
-    return await YpAgentProductRun.findOne({
+  ) {
+    return YpAgentProductRun.findOne({
       where: { id: agentRunId },
       attributes: ["id", "status", "workflow"],
       include: [
@@ -505,7 +490,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
           // Retrieve the job instance
           const job = await newQueue.getJob(jobId);
           if (job) {
-            const { agentId, type, wsClientId, agentRunId } = job.data;
+            const { agentId, agentRunId } = job.data;
             log.info(
               "NotificationAgentQueueManager: FAILED Job data",
               job.data
@@ -654,7 +639,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
       return undefined;
     }
 
-    const currentWorkflow = agentRun.workflow as YpAgentRunWorkflowConfiguration;
+    const currentWorkflow = agentRun.workflow;
 
     const queueName = agent.Class.configuration.queueName;
     const queue = this.getQueue(queueName);
@@ -707,7 +692,7 @@ export class NotificationAgentQueueManager extends AgentQueueManager {
       return false;
     }
 
-    const currentWorkflow = agentRun.workflow as YpAgentRunWorkflowConfiguration;
+    const currentWorkflow = agentRun.workflow;
 
     const queueName = agent.Class.configuration.queueName;
     const queue = this.getQueue(queueName);

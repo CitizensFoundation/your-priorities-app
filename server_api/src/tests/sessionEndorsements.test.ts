@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { DataTypes, Sequelize, Transaction } from "sequelize";
-import { countGroupVotes, getSessionEndorsements } from "../utils/sessionEndorsements.cjs";
+import { countGroupVotes, getSessionEndorsements } from "../utils/sessionEndorsements.js";
 
 test("a private session counts its author's moderated ideas without exposing other hidden posts", async t => {
   // Exercise Sequelize's actual scope handling and join on a local database.

@@ -1,0 +1,60 @@
+assistantsController
+  PUT /:domainId/chat view domain sendChatMessage
+  POST /:domainId/voice view domain startVoiceSession
+  GET /:domainId/memory view domain getMemory
+  DELETE /:domainId/chatlog view domain clearChatLog
+  PUT /:domainId/updateAssistantMemoryLoginStatus view domain login-including-anonymous updateAssistantMemoryLoginStatus
+  PUT /:domainId/:subscriptionId/submitAgentConfiguration view domain login-including-anonymous submitAgentConfiguration
+  GET /:domainId/:subscriptionId/getConfigurationAnswers view domain login-including-anonymous getAgentConfigurationAnswers
+  GET /:groupId/:runId/updatedWorkflow view group login-including-anonymous getUpdatedWorkflow
+  PUT /:groupId/:agentId/:runId/advanceOrStopWorkflow view group login-including-anonymous advanceOrStopCurrentWorkflowStep
+  GET /:domainId/:agentId/:runId/getDocxReport view domain login-including-anonymous getDocxReport
+  GET /:domainId/workflowConversations/running view domain login-including-anonymous getRunningWorkflowConversations
+  GET /:domainId/workflowConversations/all view domain login-including-anonymous getAllWorkflowConversations
+  PUT /:domainId/workflowConversations/connect view domain login-including-anonymous connectToWorkflowConversation
+policySynthAgents
+  GET /:groupId view group getAgent
+  PUT /:groupId/:agentId/:nodeType/:nodeId/configuration edit group updateNodeConfiguration
+  POST /:groupId/:id/control edit group controlAgent
+  GET /:groupId/:id/status view group getAgentStatus
+  GET /:groupId/:id/costs view group getAgentCosts
+  GET /:groupId/:id/costs/detail view group getAgentCostsDetail
+  GET /:groupId/registry/agentClasses view group getActiveAgentClasses
+  GET /:groupId/registry/connectorClasses view group getActiveConnectorClasses
+  GET /:groupId/registry/aiModels view group getActiveAiModels
+  POST /:groupId edit group createAgent
+  POST /:groupId/:agentId/outputConnectors edit group createOutputConnector
+  POST /:groupId/:agentId/inputConnectors edit group createInputConnector
+  PUT /:groupId/:nodeId/:nodeType/configuration edit group updateNodeConfiguration
+  GET /:groupId/:id/ai-models view group getAgentAiModels
+  DELETE /:groupId/:agentId/ai-models/:modelId edit group removeAgentAiModel
+  POST /:groupId/:agentId/ai-models edit group addAgentAiModel
+  PUT /:groupId/:agentId/memory edit group replaceAgentMemory
+  GET /:groupId/:agentId/memory edit group getAgentMemory
+  POST /:groupId/:agentId/inputConnectors/existing edit group addExistingConnector
+  POST /:groupId/:agentId/outputConnectors/existing edit group addExistingConnector
+  DELETE /:groupId/:agentId edit group deleteAgent
+agentSubscriptionController
+  GET /plans getPlans
+  POST / createSubscriptions
+  POST /:subscriptionId/start startAgentRun
+  POST /:subscriptionId/stop stopAgentRun
+  GET / view subscriptions getSubscriptions
+  DELETE /:subscriptionId cancelSubscription
+  PUT /:subscriptionId updateSubscription
+  PUT /:subscriptionId/updateAgentConfiguration updateAgentConfiguration
+  GET /:subscriptionId/getConfigurationAnswers getAgentConfigurationAnswers
+  POST /stripe-create-payment-intent createPaymentIntent
+  POST /stripe-webhook rawParser handleWebhook
+agentSubscriptionController secure
+  GET /plans view subscriptions getPlans
+  POST / create subscriptions createSubscriptions
+  PUT /:subscriptionId/updateAgentConfiguration edit subscriptions updateAgentConfiguration
+  GET /:subscriptionId/getConfigurationAnswers view subscriptions getAgentConfigurationAnswers
+  POST /:subscriptionId/start edit subscriptions startAgentRun
+  POST /:subscriptionId/stop edit subscriptions stopAgentRun
+  GET / view subscriptions getSubscriptions
+  DELETE /:subscriptionId edit subscriptions cancelSubscription
+  PUT /:subscriptionId edit subscriptions updateSubscription
+  POST /stripe-create-payment-intent create subscriptions createPaymentIntent
+  POST /stripe-webhook rawParser handleWebhook

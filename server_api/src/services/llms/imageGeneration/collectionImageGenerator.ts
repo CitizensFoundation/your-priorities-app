@@ -5,7 +5,6 @@ import axios from "axios";
 import {
   IImageGenerator,
   YpAiGenerateImageTypes,
-  YpImageGenerationOptions,
 } from "./iImageGenerator.js";
 import { FluxImageGenerator } from "./fluxImageGenerator.js";
 import { DalleImageGenerator } from "./dalleImageGenerator.js";
@@ -13,22 +12,16 @@ import { ImageProcessorService } from "./imageProcessorService.js";
 import { S3Service } from "./s3Service.js";
 import log from "../../../utils/loggerTs.js";
 
-// Suppose these come from your codebase
 import models from "../../../models/index.cjs";
 import { ImagenImageGenerator } from "./imagenImageGenerator.js";
 import { ChatGptImageGenerator } from "./chatGptImageGenerator.js";
-import imageModelConfig from "./imageModelConfig.cjs";
-// For reference, in your code:
-const dbModels: any = models;
-const Image = dbModels.Image as ImageClass;
-const AcBackgroundJob = dbModels.AcBackgroundJob as AcBackgroundJobClass;
-
-const disableFlux = false;
-const {
+import {
   isOpenAiDalleImageModel,
   isOpenAiGptImageModel,
   normalizeImageGenerationOptions,
-} = imageModelConfig;
+} from "./imageModelConfig.js";
+
+const disableFlux = false;
 
 export class CollectionImageGenerator {
   protected s3Service: S3Service;
@@ -89,20 +82,16 @@ export class CollectionImageGenerator {
 
       try {
         let imageGenerator: IImageGenerator;
-        const rawImageOptions = normalizeImageGenerationOptions(
+        const imageOptions = normalizeImageGenerationOptions(
           workPackage.imageProvider,
           workPackage.imageModel,
           workPackage.imageSize,
           workPackage.imageQuality
         );
 
-        if (rawImageOptions.error) {
-          return reject(rawImageOptions.error);
+        if (imageOptions.error !== undefined) {
+          return reject(imageOptions.error);
         }
-        const imageOptions = rawImageOptions as YpImageGenerationOptions & {
-          imageProvider: "openai" | "azureOpenai" | "flux" | "imagen";
-          imageModel: string;
-        };
 
         if (imageOptions.imageProvider === "imagen") {
           if (!this.imagenImageGenerator) {
@@ -191,7 +180,7 @@ export class CollectionImageGenerator {
 
         // 5) Save record in DB
         const formats = JSON.stringify([newImageUrl]);
-        const imageRecord = await Image.build({
+        const imageRecord = models.Image.build({
           user_id: workPackage.userId,
           s3_bucket_name: process.env.S3_BUCKET,
           original_filename: "n/a",

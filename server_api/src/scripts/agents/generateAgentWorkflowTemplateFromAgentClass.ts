@@ -53,8 +53,6 @@ import log from "../../utils/loggerTs.js";
       name: "Agent Workflow",
       access: 0,
       user_id: 1,
-      ip_address: "127.0.0.1",
-      user_agent: "generateAgentWorkflowTemplateFromAgentClass.ts",
       configuration: { groupType: 3, agents: {} },
     });
 
@@ -80,6 +78,7 @@ import log from "../../utils/loggerTs.js";
     });
 
     // Update group configuration with top level agent id
+    group.configuration ??= {};
     group.configuration.agents = { topLevelAgentId: topLevelAgent.id };
     group.changed("configuration", true);
     await group.save();

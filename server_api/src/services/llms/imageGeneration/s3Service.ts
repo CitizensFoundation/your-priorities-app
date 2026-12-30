@@ -2,9 +2,8 @@ import fs from "fs";
 import axios from "axios";
 import log from "../../../utils/loggerTs.js";
 import { DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
-import s3Utils from "../../../utils/awsS3Client.cjs";
+import { createS3ClientForBucket } from "../../../utils/awsS3Client.js";
 
-const { createS3ClientForBucket } = s3Utils;
 
 const normalizeEndpointHost = (endpoint?: string) => {
   if (!endpoint) {

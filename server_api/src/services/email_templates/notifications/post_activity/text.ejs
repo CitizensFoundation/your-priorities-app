@@ -1,13 +1,13 @@
 <%- include('../header.text.ejs') %>
 
 <% if (activity.type == 'activity.post.new') { %>
-  <%= post.id == user.id ? t('notification.email.postNewsSelf') : t('notification.email.postNew') %>
+  <%= post.user_id == user.id ? t('notification.email.postNewsSelf') : t('notification.email.postNew') %>
     <%= post.name %>
     <%= post.description %>
 <% } if (activity.type == 'activity.post.endorsement.new') { %>
-  <%= post.id == user.id ? t('notification.email.postEndorsementSelf') : t('notification.email.postEndorsement') %>
+  <%= post.user_id == user.id ? t('notification.email.postEndorsementSelf') : t('notification.email.postEndorsement') %>
 <% } if (activity.type == 'activity.post.opposition.new') { %>
-   <%= post.id == user.id ? t('notification.email.postOppositionSelf') : t('notification.email.postOpposition') %>
+   <%= post.user_id == user.id ? t('notification.email.postOppositionSelf') : t('notification.email.postOpposition') %>
 <% } if (activity.type == 'activity.report.content') { %>
     <%= t('notification.email.postReport') %>
     <%= post.name %>

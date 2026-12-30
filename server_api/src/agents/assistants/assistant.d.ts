@@ -1,4 +1,3 @@
-
 interface UnsubscribeResult {
   success: boolean;
   error?: string;
@@ -8,8 +7,8 @@ interface UnsubscribeResult {
 interface SubscribeResult {
   success: boolean;
   error?: string;
-  plan?: YpSubscriptionPlanAttributes;
-  subscription?: YpSubscriptionAttributes;
+  plan?: import("../models/subscriptionPlan.js").YpSubscriptionPlan;
+  subscription?: import("../models/subscription.js").YpSubscription;
 }
 
 interface AssistantAgent {
@@ -27,12 +26,15 @@ interface AssistantAgentRun {
   agentRunId: number;
   status: string;
   agentName: string;
-  workflow: any;
+  workflow: YpAgentRunWorkflowConfiguration;
   subscriptionId: number;
 }
 
 interface AssistantAgentSubscriptionStatus {
-  availableSubscriptions: Array<YpSubscriptionAttributes>;
+  availableSubscriptions: Pick<
+    import("../models/subscription.js").YpSubscription,
+    "id" | "Plan"
+  >[];
   runningAgents: Array<AssistantAgentRun>;
   systemStatus: {
     healthy: boolean;
@@ -153,4 +155,3 @@ interface YpBaseAssistantMemoryData extends YpBaseChatBotMemoryData {
     reason?: string;
   }>;
 }
-

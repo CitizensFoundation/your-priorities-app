@@ -1,53 +1,63 @@
-import { DataTypes, Model, Optional } from "sequelize";
-import { sequelize } from "@policysynth/agents/dbModels/sequelize.js";
-import { YpSubscriptionUser } from "./subscriptionUser.js";
-import { Group } from "@policysynth/agents/dbModels/ypGroup.js";
-import { YpAgentProductBoosterPurchase } from "./agentProductBoosterPurchase.js";
-import { YpSubscription } from "./subscription.js";
-import { YpAgentProductRun } from "./agentProductRun.js";
-import { YpSubscriptionPlan } from "./subscriptionPlan.js";
-import { YpAgentProductBundle } from "./agentProductBundle.js";
-import log from "../../utils/loggerTs.js";
+import type {
+  BelongsTo,
+  HasMany,
+  BelongsToMany,
+} from "../../models/associations.js";
+import {
+  DataTypes,
+  agentKeys,
+  defineAgent,
+  type ProductRecord,
+} from "./definition.js";
+import type { Group } from "@policysynth/agents/dbModels/ypGroup.js";
+import type { YpAgentProductBoosterPurchase } from "./agentProductBoosterPurchase.js";
+import type { YpAgentProductBundle } from "./agentProductBundle.js";
+import type { YpSubscription } from "./subscription.js";
+import type { YpSubscriptionPlan } from "./subscriptionPlan.js";
+import type { YpSubscriptionUser } from "./subscriptionUser.js";
 
-export class YpAgentProduct extends Model {
-  declare id: number;
-  declare uuid: string;
-  declare name: string;
-  declare description: string;
-  declare user_id: number;
-  declare group_id: number;
-  declare domain_id: number;
-  declare parent_agent_product_id: number;
-  declare configuration: YpAgentProductConfiguration;
-  declare status?: YpAgentProductStatus;
-  declare created_at: Date;
-  declare updated_at: Date;
-
-  // Associations
-  declare User?: YpSubscriptionUser;
-  declare Group?: YpGroupData;
-  declare BoosterPurchases?: YpAgentProductBoosterPurchase[];
-  declare Subscriptions?: YpSubscription[];
-  declare SubscriptionPlans?: YpSubscriptionPlan[];
-  declare Runs?: YpAgentProductRun[];
-  declare AgentBundles?: YpAgentProductBundle[];
-  declare AgentBundle?: YpAgentProductBundle;
-  declare ParentAgentProduct?: YpAgentProduct;
-  declare ChildAgentProducts?: YpAgentProduct[];
+export interface AgentProductFields {
+  name: string;
+  description: string | null;
+  user_id: number;
+  group_id: number | null;
+  domain_id: number;
+  parent_agent_product_id: number | null;
+  configuration: YpAgentProductConfiguration;
+  status: YpAgentProductStatus | null;
 }
+export interface YpAgentProduct
+  extends
+    ProductRecord<AgentProductFields>,
+    BelongsTo<"User", YpSubscriptionUser, "named">,
+    BelongsTo<"Group", Group, "named">,
+    HasMany<
+      "BoosterPurchases",
+      "BoosterPurchase",
+      YpAgentProductBoosterPurchase,
+      "named"
+    >,
+    HasMany<"Subscriptions", "Subscription", YpSubscription, "named">,
+    HasMany<
+      "SubscriptionPlans",
+      "SubscriptionPlan",
+      YpSubscriptionPlan,
+      "named"
+    >,
+    BelongsToMany<"AgentBundles", "AgentBundle", YpAgentProductBundle>,
+    BelongsTo<"ParentAgentProduct", YpAgentProduct, "named">,
+    HasMany<
+      "ChildAgentProducts",
+      "ChildAgentProduct",
+      YpAgentProduct,
+      "named"
+    > {}
 
-YpAgentProduct.init(
+export const YpAgentProduct = defineAgent<YpAgentProduct>(
+  "YpAgentProduct",
+  "agent_products",
   {
-    id: {
-      type: DataTypes.INTEGER,
-      autoIncrement: true,
-      primaryKey: true,
-    },
-    uuid: {
-      type: DataTypes.UUID,
-      defaultValue: DataTypes.UUIDV4,
-      allowNull: false,
-    },
+    ...agentKeys,
     name: {
       type: DataTypes.STRING,
       allowNull: false,
@@ -81,84 +91,12 @@ YpAgentProduct.init(
       allowNull: true,
       defaultValue: {},
     },
-    created_at: {
-      type: DataTypes.DATE,
-      allowNull: false,
-      defaultValue: DataTypes.NOW,
-    },
-    updated_at: {
-      type: DataTypes.DATE,
-      allowNull: false,
-      defaultValue: DataTypes.NOW,
-    },
   },
-  {
-    sequelize,
-    tableName: "agent_products",
-    indexes: [
-      { fields: ["uuid"], unique: true },
-      { fields: ["user_id"] },
-      { fields: ["group_id"] },
-      { fields: ["domain_id"] },
-      { fields: ["parent_agent_product_id"] },
-    ],
-    timestamps: true,
-    underscored: true,
-  }
+  [
+    { fields: ["uuid"], unique: true },
+    { fields: ["user_id"] },
+    { fields: ["group_id"] },
+    { fields: ["domain_id"] },
+    { fields: ["parent_agent_product_id"] },
+  ],
 );
-
-(YpAgentProduct as any).associate = (models: any) => {
-  log.info(`YpAgentProduct.associate`);
-
-  YpAgentProduct.belongsTo(models.YpSubscriptionUser, {
-    foreignKey: "user_id",
-    as: "User",
-  });
-
-  YpAgentProduct.belongsTo(models.Group, {
-    foreignKey: "group_id",
-    as: "Group",
-  });
-
-  YpAgentProduct.hasOne(models.YpAgentProductBundle, {
-    foreignKey: "agent_bundle_id",
-    as: "AgentBundle",
-  });
-
-  YpAgentProduct.hasMany(models.YpAgentProductBoosterPurchase, {
-    foreignKey: "agent_product_id",
-    as: "BoosterPurchases",
-  });
-
-  YpAgentProduct.hasMany(models.YpSubscription, {
-    foreignKey: "agent_product_id",
-    as: "Subscriptions",
-  });
-
-  YpAgentProduct.hasMany(models.YpSubscriptionPlan, {
-    foreignKey: "agent_product_id",
-    as: "SubscriptionPlans",
-  });
-
-  YpAgentProduct.hasMany(models.YpAgentProductRun, {
-    foreignKey: "agent_product_id",
-    as: "Runs",
-  });
-
-  YpAgentProduct.belongsToMany(models.YpAgentProductBundle, {
-    through: "agent_product_bundles_products",
-    foreignKey: "agent_product_id",
-    otherKey: "agent_product_bundle_id",
-    as: "AgentBundles",
-  });
-
-  YpAgentProduct.belongsTo(YpAgentProduct, {
-    as: "ParentAgentProduct",
-    foreignKey: "parent_agent_product_id",
-  });
-
-  YpAgentProduct.hasMany(YpAgentProduct, {
-    as: "ChildAgentProducts",
-    foreignKey: "parent_agent_product_id",
-  });
-};

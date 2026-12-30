@@ -1,3 +1,3 @@
-import { buildLogger } from "./loggerCoreTs.js";
-export const logger = buildLogger();
+import logger from "./logger.cjs";
+export { logger };
 export default logger;

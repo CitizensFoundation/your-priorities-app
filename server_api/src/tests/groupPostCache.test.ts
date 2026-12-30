@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { countNewPoint, countPublishedPoints, invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.cjs";
+import { commitGroupWrite, countPublishedPoints, invalidateGroupPosts, readGroupPostsPage } from "../utils/groupPostCache.js";
 
 test("the live debate count includes exactly the two published sides of this post", async () => {
   const db = { Point: { async count(options: unknown) {
@@ -55,7 +55,11 @@ test("a new argument finishes the post count before invalidating cached rankings
       events.push("counted");
     },
   };
-  await countNewPoint(post, cache, error => { throw error; });
+  const commit = async () => {
+    await post.increment("counter_points");
+    return post;
+  };
+  assert.equal(await commitGroupWrite(cache, post.group_id, commit, error => { throw error; }), post);
   assert.deepEqual(events, ["counted", "invalidated"]);
   await slow.save!(before);
   for (const variant of [newest, top, [...top, "20"]]) {
@@ -64,27 +68,22 @@ test("a new argument finishes the post count before invalidating cached rankings
   assert.deepEqual((await readGroupPostsPage(cache, 4, newest)).page, original);
   const warnings: number[] = [];
   cache.del = async () => { throw new Error("Redis disconnected"); };
-  await countNewPoint(post, cache, (_, group) => warnings.push(group));
+  assert.equal(await commitGroupWrite(cache, post.group_id, commit, (_, group) => warnings.push(group)), post);
   assert.deepEqual(warnings, [3]);
   assert.equal(count, 6);
 });
 
-test("a failed count after saving a point still invalidates all pages and reports the count error separately", async () => {
+test("a failed counter rolls back the write and leaves the committed cache version intact", async () => {
   const cache = pageCache();
   await (await readGroupPostsPage(cache, 3, newest)).save!(original);
   const failure = new Error("Counter unavailable");
-  const errors: unknown[] = [];
   let attempts = 0;
-  await countNewPoint({
-    group_id: 3,
-    async increment() {
-      attempts++;
-      throw failure;
-    },
-  }, cache, (error, id, step) => errors.push([error, id, step]));
+  await assert.rejects(commitGroupWrite(cache, 3, async () => {
+    attempts++;
+    throw failure;
+  }), failure);
   assert.equal(attempts, 1);
-  assert.deepEqual(errors, [[failure, 3, "count"]]);
-  assert.equal((await readGroupPostsPage(cache, 3, newest)).page, undefined);
+  assert.deepEqual((await readGroupPostsPage(cache, 3, newest)).page, original);
 });
 
 test("creating an idea invalidates all group pages and counts but leaves other groups cached", async () => {

@@ -5,9 +5,7 @@ import {
   YpImageGenerationOptions,
 } from "./iImageGenerator.js";
 import log from "../../../utils/loggerTs.js";
-import imageModelConfig from "./imageModelConfig.cjs";
-
-const { getAspectRatioForImageSize } = imageModelConfig;
+import { getAspectRatioForImageSize } from "./imageModelConfig.js";
 
 interface PsFluxProSchema {
   prompt: string;

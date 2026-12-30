@@ -28,7 +28,7 @@ import log from "../../utils/loggerTs.js";
       ssn: ssn || undefined,
       encrypted_password: hashed,
     });
-    await domain.addDomainUsers!(user);
+    await domain.addDomainUser(user);
     log.info(`User ${email} created and added to domain ${domain.name}`);
     process.exit(0);
   } catch (err) {

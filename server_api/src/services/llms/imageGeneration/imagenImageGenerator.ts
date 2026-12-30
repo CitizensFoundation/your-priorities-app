@@ -10,10 +10,7 @@ import {
 } from "./iImageGenerator.js";
 import { S3Service } from "./s3Service.js";
 import log from "../../../utils/loggerTs.js";
-import imageModelConfig from "./imageModelConfig.cjs";
-
-const { defaultImagenImageModel, getAspectRatioForImageSize } =
-  imageModelConfig;
+import { defaultImagenImageModel, getAspectRatioForImageSize } from "./imageModelConfig.js";
 
 export class ImagenImageGenerator implements IImageGenerator {
   private maxRetryCount = 3;

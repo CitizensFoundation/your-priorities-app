@@ -5,9 +5,6 @@ import axios from "axios";
 import models from "../../../models/index.cjs";
 import { CollectionImageGenerator } from "../../llms/imageGeneration/collectionImageGenerator.js";
 
-const dbModels: any = models;
-const Image = dbModels.Image as ImageClass;
-
 export class AoiIconGenerator extends CollectionImageGenerator {
   async createCollectionImage(
     workPackage: YpGenerativeAiWorkPackageData
@@ -48,7 +45,7 @@ export class AoiIconGenerator extends CollectionImageGenerator {
         : `https://${process.env.S3_BUCKET!}.s3.amazonaws.com/${iconS3ImagePath}`;
 
     // Optionally, update the DB record with the new icon URL.
-    const imageRecord = await Image.findOne({ where: { id: imageId } });
+    const imageRecord = await models.Image.findByPk(imageId);
     if (imageRecord) {
       imageRecord.formats = JSON.stringify([newIconUrl]);
       await imageRecord.save();
