@@ -1085,6 +1085,31 @@ describe("offline review", () => {
     expect(offline.pending()).to.eql(originals);
   });
 
+  it("does not reuse an older preview containing answers with a shared private ID", async () => {
+    const group = idea().Group;
+    group.configuration.structuredQuestionsJson = [
+      { uniqueId: "area", text: "Area", type: "textField" },
+      { uniqueId: "contact", text: "Name", type: "textField" },
+      { uniqueId: "contact", text: "Phone", type: "textField", hiddenToUser: true },
+    ];
+    window.appGlobals.currentGroup = group;
+    const body = new URLSearchParams({ name: "Proposal", pointFor: "For better access",
+      structuredAnswersJson: JSON.stringify([
+        { uniqueId: "area", value: "Harbour" }, { uniqueId: "contact", value: "Private phone" },
+      ]) }).toString();
+    for (const targetId of [8, 9]) {
+      offline.save({ kind: "post", targetId, method: "POST", body,
+        summary: "Proposal · Area: Harbour · Name: Private phone" }, account);
+    }
+    const ui = await fixture<YpBaseElement>(html`<yp-pending-submissions></yp-pending-submissions>`);
+    ui.$$("button.review")!.click();
+    await ui.updateComplete;
+    const rows = [...ui.shadowRoot!.querySelectorAll("dialog[open] li")].map(row => row.textContent!);
+    expect(rows).to.have.length(2);
+    expect(rows.every(text => text.includes("For better access") && !text.includes("Private phone"))).to.be.true;
+    expect(rows.filter(text => text.includes("Harbour"))).to.have.length(1);
+  });
+
   it("shows the argument but never raw answers for older drafts without a usable schema", async () => {
     for (const data of ['[{"uniqueId":"old","value":"private"}]', "private malformed JSON"]) {
       const body = new URLSearchParams({ name: "Proposal", pointFor: "Quieter traffic", structuredAnswersJson: data });

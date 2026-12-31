@@ -1,6 +1,6 @@
 import { property } from "lit/decorators.js";
 import type { YpBaseElement } from "../common/yp-base-element.js";
-import { structuredAnswerPreview } from "./idea-preview.js";
+import { structuredAnswerPreview, visibleIdeaQuestions } from "./idea-preview.js";
 import { YpSurveyHelpers } from "../yp-survey/YpSurveyHelpers.js";
 
 type Constructor<T> = new (...args: any[]) => T;
@@ -137,16 +137,13 @@ export const YpPostBaseWithAnswers = <T extends Constructor<YpBaseElement>>(supe
       const answers = this.translatedAnswers ?? this.post?.public_data?.structuredAnswersJson;
       if (!questions?.length || !answers?.length) return "";
 
-      const byId = new Map<string, YpStructuredQuestionData>();
+      const byId = visibleIdeaQuestions(questions);
       const before = new Map<string, string>();
       const after = new Map<string, string>();
       for (const question of questions) {
-        if (!question || question.hiddenToUser) continue;
-        if (question.uniqueId) byId.set(question.uniqueId, question);
-        else {
-          if (question.showBeforeAnswerId) before.set(question.showBeforeAnswerId, question.text);
-          if (question.showAfterAnswerId) after.set(question.showAfterAnswerId, question.text);
-        }
+        if (!question || question.hiddenToUser || question.uniqueId) continue;
+        if (question.showBeforeAnswerId) before.set(question.showBeforeAnswerId, question.text);
+        if (question.showAfterAnswerId) after.set(question.showAfterAnswerId, question.text);
       }
 
       let output = "";

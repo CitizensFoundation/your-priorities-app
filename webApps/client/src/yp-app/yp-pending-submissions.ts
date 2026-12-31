@@ -107,7 +107,7 @@ export class YpPendingSubmissions extends YpBaseElement {
       const { currentGroup, cache } = window.appGlobals;
       const group = currentGroup?.id === item.targetId ? currentGroup : cache?.groupItemsCache[item.targetId];
       summary = pendingIdeaSummary(item.body, group?.configuration?.structuredQuestionsJson,
-        key => this.t(key), item.summary);
+        key => this.t(key), item.summaryExcludesHiddenAnswers === true ? item.summary : undefined);
     } else {
       // The queue validates the target and JSON before returning a point or vote.
       const { value, postId, audioId, videoId } = JSON.parse(item.body);

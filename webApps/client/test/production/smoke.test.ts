@@ -1839,11 +1839,12 @@ test("offline ideas with a fixed title show visible answers after reload", async
       { uniqueId: "private", type: "textField", text: "Private question", hiddenToUser: true },
       { uniqueId: "agree", type: "checkbox", text: "Supports trial" },
       { uniqueId: "count", type: "numberField", text: "Cars" },
+      { uniqueId: "private", type: "textField", text: "Public duplicate" },
     ],
   });
   await go("/group/1/new_post", "#structuredQuestion_0");
   await signedIn(page);
-  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 4);
+  await page.waitForFunction(() => window.findYP<YpPostEdit>("yp-post-edit")[0].liveQuestionIds.length === 5);
   await page.evaluate(async () => { await document.fonts.load("600 16px Poppins"); });
   await page.setOfflineMode(true);
   try {
@@ -1852,7 +1853,7 @@ test("offline ideas with a fixed title show visible answers after reload", async
       const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
       for (const [selector, value] of [
         ["#structuredQuestion_0", "School <b>road</b>"], ["#structuredQuestion_1", "Hidden answer"],
-        ["#structuredQuestion_3", "0"],
+        ["#structuredQuestion_3", "0"], ["#structuredQuestion_4", "Uncertain origin"],
       ]) {
         const input = window.findYP<HTMLInputElement>(selector, editor.shadowRoot!)[0];
         input.value = value;
@@ -1873,7 +1874,7 @@ test("offline ideas with a fixed title show visible answers after reload", async
   assert.match(preview, /Street & area: School <b>road<\/b>/);
   assert.match(preview, /Supports trial: No/);
   assert.match(preview, /Cars: 0/);
-  assert.doesNotMatch(preview, /Private question|Hidden answer|postBaseId|structuredAnswersJson|uniqueId/);
+  assert.doesNotMatch(preview, /Private question|Hidden answer|Public duplicate|Uncertain origin|postBaseId|structuredAnswersJson|uniqueId/);
   assert.equal(await page.evaluate(() => window.findYP("dialog[open] li p b").length), 0);
   const fields = new URLSearchParams(await page.evaluate(() => window.appGlobals.offline.pending()[0].body));
   assert.match(fields.get("structuredAnswersJson")!, /Hidden answer/);

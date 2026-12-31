@@ -1737,6 +1737,7 @@ export class YpPostEdit extends YpEditBase {
       kind: "post", targetId: group.id, method: "POST", body,
       groupName: group.name,
       summary: pendingIdeaSummary(body, this.structuredQuestions, key => this.t(key)),
+      summaryExcludesHiddenAnswers: true,
     }, ownerId);
     if (!saved) {
       this._showErrorDialog(this.t("pendingSaveFailed"));

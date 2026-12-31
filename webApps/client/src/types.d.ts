@@ -1448,6 +1448,8 @@ interface YpBulkStatusUpdateTemplatesData {
 }
 
 interface YpPendingAction {
+  /** Earlier idea previews could include answers sharing a hidden question's ID. */
+  summaryExcludesHiddenAnswers?: boolean;
   /** Display label captured offline. The IDs determine the destination. */
   groupName?: string;
   /** Votes target a post. Keep its group for the local vote count. */

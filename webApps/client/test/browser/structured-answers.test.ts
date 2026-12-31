@@ -10,6 +10,7 @@ import type { YpPostCard } from "../../src/yp-post/yp-post-card.js";
 import type { YpPostHeader } from "../../src/yp-post/yp-post-header.js";
 import type { YpRegistrationQuestions } from "../../src/yp-user/yp-registration-questions.js";
 import { YpSurveyHelpers } from "../../src/yp-survey/YpSurveyHelpers.js";
+import { pendingIdeaSummary } from "../../src/yp-post/idea-preview.js";
 import "../../src/yp-post/yp-post-list-item.js";
 import "../../src/yp-post/yp-post-card.js";
 import "../../src/yp-post/yp-post-header.js";
@@ -133,6 +134,29 @@ describe("Structured idea responses", () => {
       expect(text).not.to.include("Private");
     }
   });
+
+  for (const hiddenFirst of [false, true]) {
+    it(`omits an ID shared with a hidden question appearing ${hiddenFirst ? "first" : "last"}`, async () => {
+      const post = idea(68);
+      const questions = post.Group.configuration.structuredQuestionsJson!;
+      const shared = { uniqueId: "hidden", type: "textField", text: "Visible label" } as const;
+      questions.splice(hiddenFirst ? 1 : 0, 0, shared);
+      const answers = post.public_data!.structuredAnswersJson!;
+      answers.splice(hiddenFirst ? 1 : 0, 0, { uniqueId: "hidden", value: "Ambiguous" });
+      const view = await fixture<YpPostHeader>(html`<yp-post-header .post=${post}></yp-post-header>`);
+      const body = new URLSearchParams({ name: "Proposal", structuredAnswersJson: JSON.stringify(answers) });
+      for (const text of [view.structuredAnswerSummary, view.structuredAnswersFormatted,
+        pendingIdeaSummary(body.toString(), questions, key => key)]) {
+        expect(text).not.to.match(/Confidential|Ambiguous|Visible label|Private/);
+        expect(text).to.include("Reykjavík");
+      }
+      view.translatedQuestions = questions.map(question => ({ ...question, text: "Translated label" }));
+      view.translatedAnswers = answers.map(answer => ({ ...answer, value: "Translated " + answer.value }));
+      expect(view.structuredAnswersFormatted).to.include("Translated Reykjavík");
+      expect(view.structuredAnswersFormatted).not.to.match(/Confidential|Ambiguous/);
+      expect(view.structuredAnswerSummary).not.to.match(/Confidential|Ambiguous/);
+    });
+  }
 
   it("extracts readable rich previews before truncation and keeps ordinary answers literal", async () => {
     const post = idea(67);
