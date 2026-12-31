@@ -109,6 +109,123 @@ describe('AcActivities', () => {
     expect(element.activities).to.have.length(3);
   });
 
+  const at = (id: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, id)).toISOString();
+  const page = (newest: number, count = 20) => ({
+    activities: Array.from({ length: count }, (_, i) =>
+      ({ ...element.activities![0], id: newest - i, created_at: at(newest - i) })),
+    oldestProcessedActivityAt: at(newest - count + 1),
+  });
+
+  it('makes the remaining stories reachable when the first refresh fills an empty feed', async () => {
+    const original = window.serverApi.getAcActivities;
+    const pages = [page(25), page(5, 5)];
+    const urls: string[] = [];
+    try {
+      element.activities = [];
+      element.latestProcessedActivityAt = undefined;
+      window.serverApi.getAcActivities = async url => {
+        urls.push(url);
+        return pages.shift();
+      };
+      await element.loadNewData();
+      expect(element.oldestProcessedActivityAt).to.equal(at(6));
+      await element._loadMoreData();
+      expect(urls).to.eql(['/api/activities/groups/1', '/api/activities/groups/1?beforeDate=' + encodeURIComponent(at(6))]);
+      expect(element.activities.map(item => item.id)).to.eql(Array.from({ length: 25 }, (_, i) => 25 - i));
+    } finally {
+      window.serverApi.getAcActivities = original;
+    }
+  });
+
+  it('fills the refresh gap newest first while preserving the historical page cursor', async () => {
+    const original = window.serverApi.getAcActivities;
+    const urls: string[] = [];
+    const base = '/api/activities/groups/1?';
+    try {
+      element.activities = page(40).activities;
+      element.latestProcessedActivityAt = at(40);
+      element.oldestProcessedActivityAt = at(21);
+      element._moreToLoad = true;
+      const pages = [page(85), page(65), page(45), page(87, 2), page(20)];
+      window.serverApi.getAcActivities = async url => {
+        urls.push(url);
+        return pages.shift();
+      };
+      await element.loadNewData();
+      expect(element.activities.map(item => item.id)).to.eql(Array.from({ length: 65 }, (_, i) => 85 - i));
+      expect(element.latestProcessedActivityAt).to.equal(at(85));
+      expect(element.oldestProcessedActivityAt).to.equal(at(21));
+      expect(element._moreToLoad).to.be.true;
+      await element.loadNewData();
+      await element._loadMoreData();
+      expect(urls).to.eql([
+        base + 'afterDate=' + encodeURIComponent(at(40)),
+        base + 'beforeDate=' + encodeURIComponent(at(66)),
+        base + 'beforeDate=' + encodeURIComponent(at(46)),
+        base + 'afterDate=' + encodeURIComponent(at(85)),
+        base + 'beforeDate=' + encodeURIComponent(at(21)),
+      ]);
+      expect(element.activities.map(item => item.id)).to.eql(Array.from({ length: 87 }, (_, i) => 87 - i));
+    } finally {
+      window.serverApi.getAcActivities = original;
+    }
+  });
+
+  for (const failure of ['network error', 'repeated cursor']) {
+    it(`retries the entire refresh after a ${failure} midway through the gap`, async () => {
+      const original = window.serverApi.getAcActivities;
+      const urls: string[] = [];
+      try {
+        element.activities = page(40, 3).activities;
+        element.latestProcessedActivityAt = at(40);
+        const pages = [page(65), failure === 'network error' ? null : page(65), page(66), page(46)];
+        window.serverApi.getAcActivities = async url => {
+          urls.push(url);
+          return pages.shift();
+        };
+        await element.loadNewData();
+        await element.updateComplete;
+        expect(element.latestProcessedActivityAt).to.equal(at(40));
+        expect(element.activities.map(item => item.id)).to.eql([40, 39, 38]);
+        expect(urls).to.have.length(2);
+        element.$$('[role=alert] md-outlined-button')!.click();
+        await waitUntil(() => element.latestProcessedActivityAt === at(66));
+        expect(element.activities.map(item => item.id)).to.eql(Array.from({ length: 29 }, (_, i) => 66 - i));
+        expect(urls[2]).to.equal(urls[0]);
+        expect(element.$$('[role=alert]')).not.to.exist;
+      } finally {
+        window.serverApi.getAcActivities = original;
+      }
+    });
+  }
+
+  it('ignores the continuation of a refresh superseded by a newer one', async () => {
+    const original = window.serverApi.getAcActivities;
+    let resolve!: (response: unknown) => void;
+    const delayed = new Promise(done => { resolve = done; });
+    let requests = 0;
+    try {
+      element.activities = page(40, 3).activities;
+      element.latestProcessedActivityAt = at(40);
+      window.serverApi.getAcActivities = async url => {
+        requests++;
+        if (url.includes('beforeDate=')) return delayed;
+        return requests === 1 ? page(65) : page(42, 2);
+      };
+      const first = element.loadNewData();
+      await waitUntil(() => requests === 2);
+      await element.loadNewData();
+      resolve(page(45));
+      await first;
+      expect(requests).to.equal(3);
+      expect(element.activities.map(item => item.id)).to.eql([42, 41, 40, 39, 38]);
+      expect(element.latestProcessedActivityAt).to.equal(at(42));
+    } finally {
+      resolve(null);
+      window.serverApi.getAcActivities = original;
+    }
+  });
+
   it('keeps the initial page while cached and fills a short feed on return', async () => {
     const original = window.serverApi.getAcActivities;
     const parent = element.parentNode!;

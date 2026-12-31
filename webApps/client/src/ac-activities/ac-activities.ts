@@ -16,6 +16,9 @@ import { flow } from "@lit-labs/virtualizer/layouts/flow.js";
 import { ShadowStyles } from "../common/ShadowStyles.js";
 import { YpConfirmationDialog } from "../yp-dialog-container/yp-confirmation-dialog.js";
 
+// activitiesPage returns the newest 20 rows and a cursor even for a short page.
+const activityPageSize = 20;
+
 @customElement("ac-activities")
 export class AcActivities extends YpBaseElementWithLogin {
   @property({ type: Boolean })
@@ -555,16 +558,42 @@ export class AcActivities extends YpBaseElementWithLogin {
     const generation = this.feedGeneration;
     const previous = newData ? this.latestProcessedActivityAt : this.oldestProcessedActivityAt;
     const query = newData ? "afterDate" : "beforeDate";
-    const url = previous ? `${this.url}?${query}=${encodeURIComponent(previous)}` : this.url!;
+    const base = this.url!;
+    let url = previous ? `${base}?${query}=${encodeURIComponent(previous)}` : base;
     const request = newData ? ++this.latestRequest : undefined;
     // A cached page still owns this cursor and its retry state while detached.
     const isCurrent = () => generation === this.feedGeneration &&
       (!newData || request === this.latestRequest);
     try {
-      const result = await window.serverApi.getAcActivities(url) as AcActivitiesResponse | null;
-      if (!isCurrent()) return;
-      if (!Array.isArray(result?.activities)) throw new Error("Missing activities");
-      this._processResponse(result, newData);
+      // Keep the refresh separate from ordinary scroll pagination. Once a
+      // beforeDate is supplied the API no longer filters by afterDate.
+      const additions: AcActivityData[] = [];
+      let before: string | undefined;
+      while (true) {
+        const page = await window.serverApi.getAcActivities(url) as AcActivitiesResponse | null;
+        if (!isCurrent()) return;
+        if (!Array.isArray(page?.activities)) throw new Error("Missing activities");
+        if (!newData || !previous) {
+          // A previously empty feed needs a historical cursor for its first page.
+          this._processResponse(page, newData && !!this.activities?.length);
+          break;
+        }
+        const newer = page.activities.filter(activity => activity.created_at > previous);
+        additions.push(...newer);
+        if (newer.length < activityPageSize) {
+          // Advance the boundary only after the whole gap is loaded. On
+          // failure a retry can still start at the original afterDate.
+          this._processResponse({ ...page, activities: additions }, true);
+          break;
+        }
+        const cursor = page.oldestProcessedActivityAt;
+        if (!cursor || cursor <= previous || (before && cursor >= before)) {
+          throw new Error("Activity refresh cursor did not advance");
+        }
+        before = cursor;
+        url = `${base}?beforeDate=${encodeURIComponent(cursor)}`;
+      }
+      if (this.loadFailed === (newData ? "newer" : "older")) this.loadFailed = undefined;
     } catch {
       if (isCurrent()) this.loadFailed = newData ? "newer" : "older";
     }
@@ -670,7 +699,7 @@ export class AcActivities extends YpBaseElementWithLogin {
       }
     }
     this.gotInitialData = true;
-    this.activities = newData ? [...activities.reverse(), ...existing] : [...existing, ...activities];
+    this.activities = newData ? [...activities, ...existing] : [...existing, ...activities];
     const first = this.activities[0];
     this.closeNewsfeedSubmissions = !!(first?.Group?.configuration?.closeNewsfeedSubmissions ||
       first?.Community?.configuration?.closeNewsfeedSubmissions);
