@@ -676,6 +676,34 @@ describe("confirmed votes", () => {
     expect(window.appUser.endorsementPostsIndex).to.eql({});
   });
 
+  for (const value of [-3, 3]) {
+    it(`restores a legacy point vote of ${value} and removes it on a second click`, async () => {
+      const point = { id: 9, counter_quality_up: 4, counter_quality_down: 2 };
+      const vote = { id: 4, point_id: point.id, value };
+      const app = window.appUser;
+      app.user!.PointQualities = [vote];
+      app._updatePointQualitiesIndex(app.user!);
+      const el = await fixture<YpPointActions>(html`<yp-point-actions .point=${point}></yp-point-actions>`);
+      const direction = value > 0 ? "up" : "down";
+      const button = el.shadowRoot!.querySelector<HTMLElement>(`.point-${direction}-vote-icon`)!;
+      expect(button.hasAttribute("selected")).to.be.true;
+      expect(button.hasAttribute(`${direction}-voted`)).to.be.true;
+      expect(el.pointQualityValue).to.equal(Math.sign(value));
+
+      const methods: string[] = [];
+      window.fetch = async (_, init) => {
+        methods.push(init!.method!);
+        return Response.json({ pointQuality: { ...vote, value: 0 }, oldPointQualityValue: Math.sign(value) });
+      };
+      button.click();
+      await waitUntil(() => !app.pointQualitiesIndex[point.id]);
+      expect(methods).to.eql(["DELETE"]);
+      expect(el.isUpVoted || el.isDownVoted).to.be.false;
+      expect(point.counter_quality_up).to.equal(value > 0 ? 3 : 4);
+      expect(point.counter_quality_down).to.equal(value < 0 ? 1 : 2);
+    });
+  }
+
   it("recovers from a failed point vote without changing its totals or selection", async () => {
     const point = { id: 9, counter_quality_up: 1, counter_quality_down: 0 };
     const el = await fixture<YpPointActions>(html`<yp-point-actions .point=${point}></yp-point-actions>`);

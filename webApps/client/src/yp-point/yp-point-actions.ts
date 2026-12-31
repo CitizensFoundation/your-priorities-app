@@ -177,7 +177,7 @@ export class YpPointActions extends YpBaseElement {
   private syncQuality = () => {
     const user = window.appUser;
     const vote = this.point && user?.loggedIn() && user.pointQualitiesIndex[this.point.id];
-    this.pointQualityValue = vote ? vote.value : undefined;
+    this.pointQualityValue = vote ? Math.sign(vote.value) : undefined;
     this.isUpVoted = this.pointQualityValue === 1;
     this.isDownVoted = this.pointQualityValue === -1;
   };
