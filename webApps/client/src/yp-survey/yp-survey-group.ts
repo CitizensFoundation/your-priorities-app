@@ -185,8 +185,15 @@ export class YpSurveyGroup extends YpBaseElement {
       if (editor.hidden || editor.questionType !== "radios") return;
       const target = editor.selectedSkipTarget?.replace(/]/g, "");
       if (!target) return;
-      const to = editors.findIndex(({ question }, i) => i > index &&
-        (question.uniqueId === target || question.uniqueId === target + "a"));
+      let to = editors.findIndex(({ question }, i) => i > index && question.uniqueId === target);
+      if (to < 0) {
+        to = editors.findIndex(({ question }, i) => i > index && question.uniqueId === target + "a");
+        // A multipart section can start with unnumbered instructions before 4a.
+        if (to > index + 1) {
+          const previous = editors[to - 1].question;
+          if (!previous.uniqueId && !YpSurveyHelpers.isAnswerQuestion(previous)) to--;
+        }
+      }
       if (to > index) until = to;
     });
   }

@@ -256,6 +256,41 @@ describe("Standalone surveys", () => {
     });
   }
 
+  for (const type of ["textHeader", "textDescription", "textField"] as const) {
+    it(`resolves a multipart skip after a ${type} without changing the questions`, async () => {
+      const get = window.serverApi.getSurveyGroup;
+      const group = surveyGroup(721);
+      const questions: YpStructuredQuestionData[] = [
+        { type: "radios", uniqueId: "1", text: "Which section?", radioButtons: [
+          { text: "Skip", skipTo: "4]" }, { text: "Continue" },
+        ] },
+        { type: "textField", uniqueId: "2", text: "Skipped field", required: true },
+        { type, text: "Section four", ...(type === "textField" ? { uniqueId: "3", required: true } : {}) },
+        { type: "textField", uniqueId: "4a", text: "First part" },
+        { type: "textField", uniqueId: "4b", text: "Second part" },
+      ];
+      group.configuration.structuredQuestionsJson = questions;
+      const original = structuredClone(questions);
+      window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+      try {
+        sessionStorage.setItem(key, JSON.stringify([{ uniqueId: "1", value: "Skip" }]));
+        const form = await loadSurvey();
+        const hidden = () => questions.map((_, i) => field(form, i).hidden);
+        const skipped = [false, true, type === "textField", false, false];
+        expect(hidden()).to.eql(skipped);
+        for (const index of [1, 0]) {
+          const radio = field(form, 0).$$("#structuredQuestionRadioGroup_0_" + index) as HTMLInputElement;
+          radio.checked = true;
+          radio.dispatchEvent(new Event("change"));
+          expect(hidden()).to.eql(index ? questions.map(() => false) : skipped);
+        }
+        expect(questions).to.eql(original);
+      } finally {
+        window.serverApi.getSurveyGroup = get;
+      }
+    });
+  }
+
   it("uses mixed-case radio branches for restored and changed answers", async () => {
     const get = window.serverApi.getSurveyGroup;
     const group = surveyGroup(721);
