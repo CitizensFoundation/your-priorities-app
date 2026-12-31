@@ -683,14 +683,7 @@ export class YpServerApi extends YpServerApiBase {
   }
 
   public postComment(type: string, id: number, body: Record<string, unknown>) {
-    return this.fetchWrapper(
-      this.baseUrlPath + `/${type}/${id}/comment`,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-      false
-    );
+    return this.writeWithAcknowledgement(`/${type}/${id}/comment`, "POST", body);
   }
 
   public setPointQuality(pointId: number, method: string, body: Record<string, unknown>) {
@@ -705,13 +698,15 @@ export class YpServerApi extends YpServerApiBase {
   }
 
   public postNewsStory(url: string, body: Record<string, unknown>) {
+    // Group news returns the point ID. Post, community and domain news
+    // return sendStatus(200), just like point and image comments.
+    if (body.group_id == null) {
+      return this.writeWithAcknowledgement(url.slice(this.baseUrlPath.length), "POST", body);
+    }
     return this.fetchWrapper(
       url,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
-      false
+      { method: "POST", body: JSON.stringify(body), redirect: "error" },
+      false, undefined, true
     );
   }
 

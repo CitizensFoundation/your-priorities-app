@@ -1,15 +1,15 @@
 import { html, css, nothing } from "lit";
-import { property, customElement } from "lit/decorators.js";
+import { property, customElement, query } from "lit/decorators.js";
 
 import "@material/web/textfield/outlined-text-field.js";
 import "@material/web/button/filled-button.js";
+import type { MdFilledButton } from "@material/web/button/filled-button.js";
 
 import "../common/yp-image.js";
 import "../yp-user/yp-user-info.js";
 
 import { YpBaseElementWithLogin } from "../common/yp-base-element-with-login.js";
-import { Button } from "@material/web/button/internal/button.js";
-import { TextField } from "@material/web/textfield/internal/text-field.js";
+import type { TextField } from "@material/web/textfield/internal/text-field.js";
 
 @customElement("yp-point-comment-edit")
 export class YpPointCommentEdit extends YpBaseElementWithLogin {
@@ -21,6 +21,9 @@ export class YpPointCommentEdit extends YpBaseElementWithLogin {
 
   @property({ type: Object })
   image: YpImageData | undefined;
+
+  @query("#submitButton") private submitButton?: MdFilledButton;
+  private draftKey?: string;
 
   static override get styles() {
     return [
@@ -88,12 +91,9 @@ export class YpPointCommentEdit extends YpBaseElementWithLogin {
                 minlength="15"
                 name="pointComment"
                 .value="${this.comment.content}"
-                always-float-label="${this.comment.content}"
                 .label="${this.t("point.addComment")}"
-                charCounter
                 rows="4"
-                maxrows="7"
-                @keydown="${this._keyDown}"
+                @input=${this._input}
                 maxlength="500"
                 aria-label="${this.t("point.addComment")}"
               >
@@ -127,62 +127,61 @@ export class YpPointCommentEdit extends YpBaseElementWithLogin {
     return (this.$$("#pointComment") as TextField).value;
   }
 
-  override connectedCallback() {
-    super.connectedCallback();
-    this._reset();
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    const key = [this.loggedInUser?.id, this.point?.id, this.image?.id].join("/");
+    if (this.draftKey !== key) {
+      this.draftKey = key;
+      this._reset();
+    }
   }
 
-  _responseError() {
-    (this.$$("#submitButton") as Button).disabled = false;
+  private _input() {
+    if (this.comment) this.comment.content = this.newPointComment;
   }
 
   _reset() {
+    if (this.submitButton) this.submitButton.disabled = false;
     this.comment = { content: "" } as YpPointData;
-    if (this.$$("#submitButton"))
-      (this.$$("#submitButton") as Button).disabled = false;
-    if (this.$$("#pointComment"))
-      (this.$$("#pointComment") as TextField).value = "";
+    const field = this.$$("#pointComment") as TextField | null;
+    if (field) field.value = "";
   }
 
   async _sendComment() {
-    this.comment!.content = this.newPointComment;
-    if (
-      this.comment &&
-      this.comment.content &&
-      this.comment.content.length > 0
-    ) {
-      if (this.point) {
-        const fingerprintData =
-          await window.appUser.getBrowserFingerprintData("point");
-        await window.serverApi.postComment("points", this.point.id, {
-          point_id: this.point.id,
-          comment: this.comment,
-          ...fingerprintData,
-        });
-        (this.$$("#submitButton") as Button).disabled = false;
-      } else if (this.image) {
-        const fingerprintData =
-          await window.appUser.getBrowserFingerprintData("point");
-        await window.serverApi.postComment("images", this.image.id, {
-          image_id: this.image.id,
-          comment: this.comment,
-          ...fingerprintData,
-        });
-        (this.$$("#submitButton") as Button).disabled = false;
-      } else {
-        console.error("Can't find send ids");
-      }
-    } else {
-      //TODO: Make sure this works
+    const button = this.submitButton;
+    if (!button || button.disabled || !this.comment) return;
+    const content = this.newPointComment;
+    if (!content.trim()) {
       this.fire("yp-error", this.t("point.commentToShort"));
+      return;
     }
-    this.fire("refresh");
-    this._reset();
-  }
-
-  _keyDown(event: KeyboardEvent) {
-    if (event.code == "enter") {
-      this._sendComment();
+    const id = (this.point ?? this.image)?.id;
+    if (!id || !navigator.onLine) {
+      this.reportWriteFailure();
+      return;
+    }
+    const type = this.point ? "points" : "images";
+    const draft = this.comment;
+    button.disabled = true;
+    try {
+      const fingerprint = await window.appUser.getBrowserFingerprintData("point");
+      if (this.comment !== draft) return;
+      const confirmed = await window.serverApi.postComment(type, id, {
+        ...fingerprint,
+        ...(type === "points" ? { point_id: id } : { image_id: id }),
+        comment: { content },
+      });
+      if (this.comment !== draft) return;
+      if (confirmed !== true) {
+        this.reportWriteFailure();
+        return;
+      }
+      if (this.newPointComment === content) this._reset();
+      this.fire("refresh");
+    } catch {
+      if (this.comment === draft) this.reportWriteFailure();
+    } finally {
+      if (this.comment === draft) button.disabled = false;
     }
   }
 }

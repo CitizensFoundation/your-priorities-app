@@ -3,8 +3,6 @@ import "@material/web/iconbutton/icon-button.js";
 import { html, css, nothing } from "lit";
 import { property, customElement } from "lit/decorators.js";
 
-import { YpBaseElement } from "../common/yp-base-element.js";
-
 import "@material/web/textfield/outlined-text-field.js";
 
 import "@material/web/button/text-button.js";
@@ -14,8 +12,7 @@ import "../yp-user/yp-user-image.js";
 import "./yp-point-news-story-embed.js";
 
 import { YpBaseElementWithLogin } from "../common/yp-base-element-with-login.js";
-import { TextField } from "@material/web/textfield/internal/text-field.js";
-import { Button } from "@material/web/button/internal/button.js";
+import type { TextField } from "@material/web/textfield/internal/text-field.js";
 
 @customElement("yp-point-news-story-edit")
 export class YpPointNewsStoryEdit extends YpBaseElementWithLogin {
@@ -23,7 +20,9 @@ export class YpPointNewsStoryEdit extends YpBaseElementWithLogin {
   loadingUrlPreview = true;
 
   @property({ type: Boolean })
-  loadingPostStory = true;
+  loadingPostStory = false;
+
+  private draftKey?: string;
 
   @property({ type: String })
   label: string | undefined;
@@ -149,17 +148,15 @@ export class YpPointNewsStoryEdit extends YpBaseElementWithLogin {
                   name="pointNewsStory"
                   .value="${this.point.content}"
                   .label="${this.label || this.t("point.addNewsStory")}"
-                  charCounter
                   rows="4"
-                  maxrows="7"
-                  @keydown="${this._keyDown}"
+                  @input=${this._input}
                   maxlength="500"
                 >
                 </md-outlined-text-field>
                 <div class="layout horizontal center-center">
                   <md-filled-button
                     id="storySubmitButton"
-                    ?disabled="${this.point.content.length<3}"
+                    ?disabled=${this.loadingPostStory || this.point.content.trim().length < 3}
                     @click="${this._sendStory}"
                     >${this.addLabel ||
                     this.t("point.postNewsStory")}</md-filled-button
@@ -188,90 +185,81 @@ export class YpPointNewsStoryEdit extends YpBaseElementWithLogin {
       : nothing;
   }
 
-  _clearButtonStat() {
-    (this.$$("#storySubmitButton") as Button).disabled = false;
-  }
-
-  override connectedCallback() {
-    super.connectedCallback();
-    this._reset();
-  }
-
-  override firstUpdated(props: Map<string | number | symbol, unknown>) {
-    super.firstUpdated(props);
-    (this.$$("#pointNewsStory") as TextField).addEventListener(
-      "paste",
-      this._checkForUrl.bind(this)
-    );
+  protected override willUpdate(changes: Map<PropertyKey, unknown>) {
+    super.willUpdate(changes);
+    const key = [this.loggedInUser?.id, this.postId, this.postGroupId,
+      this.groupId, this.communityId, this.domainId].join("/");
+    if (this.draftKey !== key) {
+      this.draftKey = key;
+      this._reset();
+    }
   }
 
   get newPointContent() {
     return (this.$$("#pointNewsStory") as TextField).value;
   }
 
-  override disconnectedCallback() {
-    super.disconnectedCallback();
-    (this.$$("#pointNewsStory") as TextField).removeEventListener(
-      "paste",
-      this._checkForUrl.bind(this)
-    );
+  _reset() {
+    this.loadingPostStory = false;
+    this.point = { content: "" } as YpPointData;
+    const field = this.$$("#pointNewsStory") as TextField | null;
+    if (field) field.value = "";
   }
 
-  _reset() {
-    this.point = { content: "" } as YpPointData;
-    this.point.embed_data = undefined;
-    if (this.$$("#pointNewsStory"))
-      (this.$$("#pointNewsStory") as TextField).value = "";
-    this._clearButtonState();
+  private get destination() {
+    if (this.postId && this.postGroupId) {
+      return { url: `/api/groups/${this.postGroupId}/post/news_story`, post_id: this.postId };
+    }
+    if (this.groupId) return { url: `/api/groups/${this.groupId}/news_story`, group_id: this.groupId };
+    if (this.communityId) return { url: `/api/communities/${this.communityId}/news_story`, community_id: this.communityId };
+    if (this.domainId) return { url: `/api/domains/${this.domainId}/news_story`, domain_id: this.domainId };
+    return undefined;
   }
 
   async _sendStory() {
-    (this.$$("#storySubmitButton") as Button).disabled = true;
-    this.point!.content = this.newPointContent;
-    const fingerprintData =
-      await window.appUser.getBrowserFingerprintData("point");
-    let body = { point: this.point, ...fingerprintData };
-    let url;
-    if (this.point && this.point.content && this.point.content.length > 2) {
-      if (this.postId && this.postGroupId) {
-        body = { ...body, ...{ post_id: this.postId } };
-        url = "/api/groups/" + this.postGroupId + "/post/news_story";
-      } else if (this.groupId) {
-        body = { ...body, ...{ group_id: this.groupId } };
-        url = "/api/groups/" + this.groupId + "/news_story";
-      } else if (this.communityId) {
-        body = { ...body, ...{ community_id: this.communityId } };
-        url = "/api/communities/" + this.communityId + "/news_story";
-      } else if (this.domainId) {
-        url = "/api/domains/" + this.domainId + "/news_story";
-        body = { ...body, ...{ domain_id: this.domainId } };
-      } else {
-        console.error("Can't find send ids");
-      }
-      if (url) {
-        await window.serverApi.postNewsStory(url, body);
-        this.fire("refresh");
-        this._reset();
-      }
-    } else {
-      this._clearButtonState();
+    if (this.loadingPostStory || !this.point) return;
+    const content = this.newPointContent;
+    if (content.trim().length < 3) {
       this.fire("yp-error", this.t("point.commentToShort"));
+      return;
+    }
+    const destination = this.destination;
+    if (!destination || !navigator.onLine) {
+      this.reportWriteFailure();
+      return;
+    }
+    const { url, ...ids } = destination;
+    const draft = this.point;
+    const point = { content, embed_data: draft.embed_data };
+    this.loadingPostStory = true;
+    try {
+      const fingerprint = await window.appUser.getBrowserFingerprintData("point");
+      if (this.point !== draft) return;
+      const result = await window.serverApi.postNewsStory(url, { ...fingerprint, ...ids, point });
+      if (this.point !== draft) return;
+      const confirmed = ids.group_id != null
+        ? Number.isSafeInteger(result?.point_id) && result.point_id > 0 && !result.error && !result.isError
+        : result === true;
+      if (!confirmed) {
+        this.reportWriteFailure();
+        return;
+      }
+      if (this.newPointContent === content) this._reset();
+      this.fire("refresh");
+    } catch {
+      if (this.point === draft) this.reportWriteFailure();
+    } finally {
+      if (this.point === draft) this.loadingPostStory = false;
     }
   }
 
-  _clearButtonState() {
-    if (this.$$("#storySubmitButton"))
-      (this.$$("#storySubmitButton") as Button).disabled = false;
-  }
-
-  _keyDown(event: KeyboardEvent) {
-    if (event.code == "Space" || event.code == "enter") {
-      this._checkForUrl();
+  private _input(event: InputEvent) {
+    if (!this.point) return;
+    this.point.content = this.newPointContent;
+    this.requestUpdate();
+    if (event.inputType === "insertFromPaste" || event.data === " " || event.inputType === "insertLineBreak") {
+      void this._checkForUrl();
     }
-    setTimeout(() => {
-      this.point!.content = this.newPointContent;
-      this.requestUpdate();
-    });
   }
 
   _clearEmbed() {
@@ -280,18 +268,16 @@ export class YpPointNewsStoryEdit extends YpBaseElementWithLogin {
   }
 
   async _checkForUrl() {
-    if (this.point && !this.point.embed_data) {
-      const urlRegex =
-        /(\b(https?|ftp|file):\/\/[-A-Z0-9+&@#\/%?=~_|!:,.;]*[-A-Z0-9+&@#\/%=~_|])/gi;
+    if (this.point && !this.point.embed_data && navigator.onLine) {
+      const draft = this.point;
       const urlRegex2 =
         /((?:(http|https|Http|Https|rtsp|Rtsp):\/\/(?:(?:[a-zA-Z0-9\$\-\_\.\+\!\*\'\(\)\,\;\?\&\=]|(?:\%[a-fA-F0-9]{2})){1,64}(?:\:(?:[a-zA-Z0-9\$\-\_\.\+\!\*\'\(\)\,\;\?\&\=]|(?:\%[a-fA-F0-9]{2})){1,25})?\@)?)?((?:(?:[a-zA-Z0-9][a-zA-Z0-9\-]{0,64}\.)+(?:(?:aero|arpa|asia|a[cdefgilmnoqrstuwxz])|(?:biz|b[abdefghijmnorstvwyz])|(?:cat|com|coop|c[acdfghiklmnoruvxyz])|d[ejkmoz]|(?:edu|e[cegrstu])|f[ijkmor]|(?:gov|g[abdefghilmnpqrstuwy])|h[kmnrtu]|(?:info|int|i[delmnoqrst])|(?:jobs|j[emop])|k[eghimnrwyz]|l[abcikrstuvy]|(?:mil|mobi|museum|m[acdghklmnopqrstuvwxyz])|(?:name|net|n[acefgilopruz])|(?:org|om)|(?:pro|p[aefghklmnrstwy])|qa|r[eouw]|s[abcdeghijklmnortuvyz]|(?:tel|travel|t[cdfghjklmnoprtvwz])|u[agkmsyz]|v[aceginu]|w[fs]|y[etu]|z[amw]))|(?:(?:25[0-5]|2[0-4][0-9]|[0-1][0-9]{2}|[1-9][0-9]|[1-9])\.(?:25[0-5]|2[0-4][0-9]|[0-1][0-9]{2}|[1-9][0-9]|[1-9]|0)\.(?:25[0-5]|2[0-4][0-9]|[0-1][0-9]{2}|[1-9][0-9]|[1-9]|0)\.(?:25[0-5]|2[0-4][0-9]|[0-1][0-9]{2}|[1-9][0-9]|[0-9])))(?:\:\d{1,5})?)(\/(?:(?:[a-zA-Z0-9\;\/\?\:\@\&\=\#\~\-\.\+\!\*\'\(\)\,\_])|(?:\%[a-fA-F0-9]{2}))*)?(?:\b|$)/gi;
-      //      const urls1 = urlRegex.exec(this.point.content);
       const urls2 = urlRegex2.exec(this.newPointContent);
       if (urls2 && urls2.length > 0) {
-        //TODO: Error should do this._clearButtonState
         const previewResponse = (await window.serverApi.pointUrlPreview(
           `url=${urls2[0]}`
         )) as Array<YpEmbedData>;
+        if (this.point !== draft || this.loadingPostStory || !draft.content.includes(urls2[0])) return;
         if (previewResponse && previewResponse.length > 0 && previewResponse[0].url && previewResponse[0].title) {
           this.point.embed_data = previewResponse[0];
           this.requestUpdate();
