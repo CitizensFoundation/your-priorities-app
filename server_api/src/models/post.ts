@@ -383,19 +383,20 @@ export default function definePost(
       done(error);
     }
   };
-  Post.prototype.setupHeaderImage = function (body, done) {
+  Post.prototype.setupHeaderImage = function (body, done, transaction) {
     attachImage(
       sequelize.models.Image,
       body.uploadedHeaderImageId,
-      (image) => this.addPostHeaderImage(image),
+      (image) => this.addPostHeaderImage(image, { transaction }),
       done,
+      transaction,
     );
   };
   Post.prototype.getImageFormatUrl = function (formatId) {
     return lastImageUrl(this.PostHeaderImages, formatId);
   };
-  Post.prototype.setupImages = function (body, done) {
-    this.setupHeaderImage(body, done);
+  Post.prototype.setupImages = function (body, done, transaction) {
+    this.setupHeaderImage(body, done, transaction);
   };
 
   Post.prototype.setupAfterSave = async function (

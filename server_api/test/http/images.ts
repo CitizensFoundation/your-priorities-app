@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { StorageEngine } from "multer";
+import type { Transaction } from "sequelize";
 import type { HttpFixture } from "../backendHttp.js";
 
 export async function checkImages({
@@ -9,8 +10,96 @@ export async function checkImages({
   group,
   request,
   jobs,
+  community,
+  domain,
+  redisClient,
 }: HttpFixture) {
   const client = { user_agent: "test", ip_address: "127.0.0.1" };
+  await ctx.test(
+    "a failed header association rolls back the whole idea and preserves the cached page and vote allowance",
+    async () => {
+      const target = await db.Group.create({
+        name: "Ideas with covers",
+        community_id: community.id,
+        access: db.Group.ACCESS_PUBLIC,
+        configuration: { maxNumberOfGroupVotes: 1 },
+      });
+      const image = await db.Image.create({ ...client, user_id: user.id });
+      const create = () =>
+        request("/posts/" + target.id, "POST", {
+          name: "One idea",
+          pointFor: "First argument",
+          coverMediaType: "image",
+          uploadedHeaderImageId: image.id,
+        });
+      const key = "cache:posts:{" + target.id + "}";
+      await redisClient.setEx(key, 60, "original");
+      const snapshot = async () => ({
+        posts: await db.Post.unscoped().count({
+          where: { group_id: target.id },
+        }),
+        points: await db.Point.unscoped().count({
+          where: { group_id: target.id },
+        }),
+        revisions: await db.PostRevision.count(),
+        pointRevisions: await db.PointRevision.count(),
+        votes: await db.Endorsement.count({ where: { user_id: user.id } }),
+        counters: (
+          await Promise.all([
+            target.reload(),
+            community.reload(),
+            domain.reload(),
+          ])
+        ).map((row) => [row.counter_posts, row.counter_points]),
+        member: await target.hasGroupUser(user),
+        jobs: jobs.length,
+        cache: await redisClient.get(key),
+      });
+      const before = await snapshot();
+      const headers = db.sequelize.model("PostHeaderImage");
+      const hook = "fail-header-write";
+      let lookup: Transaction | null | undefined;
+      let association: Transaction | null | undefined;
+      db.Image.addHook("beforeFind", hook, (options) => {
+        lookup = options.transaction;
+      });
+      headers.addHook("afterBulkCreate", hook, (_, options) => {
+        association = options.transaction;
+        throw new Error("Image association failed");
+      });
+      try {
+        assert.equal((await create()).status, 500);
+      } finally {
+        db.Image.removeHook("beforeFind", hook);
+        headers.removeHook("afterBulkCreate", hook);
+      }
+      assert.ok(association);
+      assert.equal(lookup, association);
+      assert.deepEqual(await snapshot(), before);
+      assert.equal(await image.countPostHeaderImages(), 0);
+
+      const retry = await create();
+      assert.equal(retry.status, 200);
+      const { id } = (await retry.json()) as { id: number };
+      assert.equal(await image.hasPostHeaderImage(id), true);
+      assert.equal(await redisClient.get(key), null);
+      const result = await request(
+        "/groups/" + target.id + "/posts/top/null/open",
+      );
+      assert.equal(result.status, 200);
+      const { posts } = (await result.json()) as {
+        posts: { id: number; PostHeaderImages: { id: number }[] }[];
+      };
+      assert.deepEqual(
+        posts.map((post) => [
+          post.id,
+          post.PostHeaderImages.map((header) => header.id),
+        ]),
+        [[id, [image.id]]],
+      );
+    },
+  );
+
   const post = await db.Post.create({
     ...client,
     name: "Photo contest",

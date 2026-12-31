@@ -1,3 +1,4 @@
+import type { Transaction } from "sequelize";
 import type { Alias } from "./joins.js";
 import type { Image } from "./instances.js";
 import type { DbId, Done } from "./methods.js";
@@ -8,10 +9,11 @@ export function attachImage(
   id: DbId | undefined,
   attach: (image: Image) => Promise<unknown>,
   done: Done,
+  transaction?: Transaction,
 ) {
   if (!id) return done();
   images
-    .findByPk(id)
+    .findByPk(id, { transaction })
     .then((image) => (image ? attach(image) : undefined))
     .then(
       () => done(),
@@ -32,7 +34,7 @@ export function lastImageUrl(
 export async function hasRemainingCollectionAssociations(
   Image: Table<"Image">,
   imageId: number,
-  transaction?: import("sequelize").Transaction,
+  transaction?: Transaction,
 ) {
   const associations = Object.entries(Image.associations || {}).filter(
     ([, association]) => association.associationType === "BelongsToMany",

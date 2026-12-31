@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import type { Transaction } from "sequelize";
 import {
   accessColumns,
-  canContributeUnderLock,
+  authorizedContributionCommunity,
   type Contribution,
 } from "../authorization/access.js";
 import type db from "../models/index.cjs";
@@ -57,7 +57,7 @@ async function withReviewedPost<T>(
 
 // Read participation rules after the destination (and any allowance) is
 // locked. A settings update must wait until the write has committed.
-async function lockedGroup(
+export async function lockContributionGroup(
   models: Pick<typeof db, "Group">,
   req: Request,
   transaction: Transaction,
@@ -75,13 +75,20 @@ async function lockedGroup(
         ? transaction.LOCK.SHARE
         : transaction.LOCK.NO_KEY_UPDATE,
   });
-  if (
-    !group ||
-    !(await canContributeUnderLock(req, group, transaction, action))
-  )
-    return;
+  if (!group) return;
+  const community = await authorizedContributionCommunity(
+    req,
+    group,
+    transaction,
+    action,
+  );
+  if (!community) return;
   // Legacy groups can have a null configuration. A missing row is different.
-  return { group, settings: group.configuration ?? {} };
+  return {
+    group,
+    domainId: community.domain_id,
+    settings: group.configuration ?? {},
+  };
 }
 
 export async function savePostContribution<T extends object>(
@@ -103,7 +110,7 @@ export async function savePostContribution<T extends object>(
     reviewed ?? target,
     async (discussion) => {
       const { transaction } = discussion;
-      const locked = await lockedGroup(
+      const locked = await lockContributionGroup(
         models,
         res.req,
         transaction,
@@ -184,7 +191,7 @@ async function checkGroupVote(
       },
     );
   }
-  const locked = await lockedGroup(
+  const locked = await lockContributionGroup(
     models,
     req,
     transaction,

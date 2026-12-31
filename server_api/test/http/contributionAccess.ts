@@ -250,6 +250,142 @@ export async function checkContributionAccess(
     },
   );
 
+  for (const action of ["add", "replace", "remove"]) {
+    await ctx.test(
+      "a waiting request cannot " + action + " a rating after the post moves",
+      async () => {
+        const { group, post, author } = await deletionFixture(
+          fixture,
+          "moved-rating-" + action,
+        );
+        const destination = await db.Group.create({
+          name: "Other rating scale",
+          community_id: group.community_id,
+          user_id: author.id,
+          // Even an accessible destination may define a different rating scale.
+          access:
+            action === "add" ? db.Group.ACCESS_SECRET : db.Group.ACCESS_PUBLIC,
+        });
+        const path = "/ratings/" + post.id + "/1";
+        const where = { post_id: post.id, user_id: user.id, type_index: 1 };
+        const previous = action === "add" ? undefined : 3;
+        if (previous != null)
+          assert.equal(
+            (await request(path, "POST", { value: previous })).status,
+            200,
+          );
+        const method = action === "remove" ? "DELETE" : "POST";
+        const before = jobs.length;
+        const totals = (await post.reload()).public_data?.ratings;
+        await overlap(
+          db,
+          (transaction) =>
+            post.update({ group_id: destination.id }, { transaction }),
+          async () => {
+            const res = await request(path, method, { value: 5 });
+            assert.equal(res.status, 404);
+          },
+        );
+        assert.equal((await db.Rating.findOne({ where }))?.value, previous);
+        assert.deepEqual((await post.reload()).public_data?.ratings, totals);
+        assert.equal(await destination.hasGroupUser(user), false);
+        assert.equal(jobs.length, before);
+      },
+    );
+  }
+
+  await ctx.test(
+    "rating writes recheck visibility when the authorized group becomes private",
+    async () => {
+      const { group, post } = await deletionFixture(fixture, "private-rating");
+      const before = jobs.length;
+      await overlap(
+        db,
+        (transaction) =>
+          group.update({ access: db.Group.ACCESS_SECRET }, { transaction }),
+        async () => {
+          const res = await request("/ratings/" + post.id + "/1", "POST", {
+            value: 4,
+          });
+          assert.equal(res.status, 404);
+        },
+      );
+      assert.equal(await db.Rating.count({ where: { post_id: post.id } }), 0);
+      assert.equal(await group.hasGroupUser(user), false);
+      assert.equal(jobs.length, before);
+    },
+  );
+
+  for (const kind of ["rating", "point vote"] as const) {
+    await ctx.test(
+      "a membership rollback still confirms the saved " + kind,
+      async (t) => {
+        const { group, post, point, quality } = await deletionFixture(
+          fixture,
+          kind === "rating" ? "rating-join" : "quality-join",
+        );
+        const members = db.sequelize.model("GroupUser");
+        let attempts = 0;
+        const hook = "fail-membership";
+        members.addHook("afterCreate", hook, () => {
+          attempts++;
+          throw new Error("Membership write failed");
+        });
+        t.after(() => {
+          members.removeHook("afterCreate", hook);
+        });
+        const before = jobs.length;
+        if (kind === "rating") {
+          const res = await request("/ratings/" + post.id + "/1", "POST", {
+            value: 4,
+          });
+          assert.equal(res.status, 200);
+          const { rating, post: responsePost } = (await res.json()) as {
+            rating: { id: number; value: number };
+            post: { id: number; group_id: number };
+          };
+          assert.equal(rating.value, 4);
+          assert.equal((await db.Rating.findByPk(rating.id))?.value, 4);
+          assert.deepEqual((await post.reload()).public_data?.ratings?.[1], {
+            count: 1,
+            sum: 4,
+            averageRating: 4,
+          });
+          assert.deepEqual(responsePost, {
+            id: post.id,
+            group_id: group.id,
+            public_data: post.public_data,
+            updated_at: post.updated_at.toISOString(),
+          });
+        } else {
+          await quality.update({ user_id: user.id });
+          const res = await request(
+            "/points/" + point.id + "/pointQuality",
+            "POST",
+            { value: 1 },
+          );
+          assert.equal(res.status, 200);
+          const body = (await res.json()) as {
+            oldPointQualityValue: number;
+            pointQuality: { id: number; value: number };
+          };
+          assert.equal(body.oldPointQualityValue, -1);
+          assert.equal(body.pointQuality.id, quality.id);
+          assert.equal(body.pointQuality.value, 1);
+          assert.equal((await quality.reload()).value, 1);
+          await point.reload();
+          assert.deepEqual(
+            [point.counter_quality_up, point.counter_quality_down],
+            [1, 0],
+          );
+        }
+        assert.equal(attempts, 1);
+        assert.equal(await group.hasGroupUser(user), false);
+        assert.equal(jobs.length, before + 1);
+      },
+    );
+  }
+
   await ctx.test(
     "membership errors leave committed ideas and arguments confirmed and queued",
     async (t) => {

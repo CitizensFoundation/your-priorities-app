@@ -111,8 +111,16 @@ export interface InstanceMethods {
       done: Done,
       transaction?: Transaction,
     ): void;
-    setupHeaderImage(body: ImageSelection, done: Done): void;
-    setupImages(body: ImageSelection, done: Done): void;
+    setupHeaderImage(
+      body: ImageSelection,
+      done: Done,
+      transaction?: Transaction,
+    ): void;
+    setupImages(
+      body: ImageSelection,
+      done: Done,
+      transaction?: Transaction,
+    ): void;
     getImageFormatUrl(formatId: number): string | undefined;
     setupAfterSave(
       req: YpRequest,

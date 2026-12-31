@@ -196,32 +196,33 @@ export type Contribution =
 
 // The caller already holds the group lock. Look up the current parent in
 // a separate statement so a concurrent transfer cannot leave a stale join.
-export async function canContributeUnderLock(
+export async function authorizedContributionCommunity(
   req: Request,
   group: ContributionGroup,
   transaction: Transaction,
   action: Contribution,
 ) {
   const Community = await group.getCommunity({
-    attributes: accessColumns,
+    attributes: [...accessColumns, "domain_id"],
     transaction,
     lock:
       action.type === "vote"
         ? transaction.LOCK.SHARE
         : transaction.LOCK.NO_KEY_UPDATE,
   });
-  if (!Community) return false;
+  if (!Community) return null;
   // A reviewed point requires both permission to create in the group
   // and visibility of the original post.
   let owner = group.user_id;
   if (action.type === "vote") owner = action.author;
   if (action.type === "reviewedPoint" && action.author !== owner) owner = null;
-  return canContribute(
+  const allowed = await canContribute(
     req,
     Object.assign(group, { Community }),
     owner,
     transaction,
   );
+  return allowed ? Community : null;
 }
 
 export const groupForCreate: Rule = async ({ id }, req) => {

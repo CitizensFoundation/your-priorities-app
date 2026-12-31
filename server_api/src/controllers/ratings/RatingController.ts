@@ -2,8 +2,10 @@ import { clientFields, type YpRequest } from "../../httpTypes.js";
 import { refreshRating } from "../../utils/contentCounters.js";
 import models from "../../models/index.cjs";
 import { action } from "../shared/action.js";
+import { updateContributorMembership } from "../shared/contributionMembership.js";
 import { completed, resultOf } from "../../utils/callback.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
+import { lockContributionGroup } from "../../utils/savePostContribution.js";
 
 async function changeRating(
   req: YpRequest,
@@ -11,14 +13,29 @@ async function changeRating(
   index: number,
   value: number | null,
 ) {
+  const groupId = req.authorizedVoteGroupId;
+  if (!groupId) return null;
   return models.sequelize.transaction(async (transaction) => {
-    // The aggregate lives on the post. Hold that row even on the first rating.
-    const post = await models.Post.findByPk(req.params.post_id, {
-      attributes: ["id", "group_id", "public_data"],
+    // The rating index belongs to the group that authorized this request.
+    // A move while waiting for the aggregate lock invalidates that selection.
+    const post = await models.Post.findOne({
+      where: { id: req.params.post_id, group_id: groupId },
+      attributes: ["id", "group_id", "user_id", "public_data"],
       transaction,
       lock: transaction.LOCK.UPDATE,
     });
     if (!post) return null;
+    const destination = await lockContributionGroup(
+      models,
+      req,
+      transaction,
+      groupId,
+      {
+        type: "vote",
+        author: post.user_id,
+      },
+    );
+    if (!destination) return null;
     const where = { post_id: post.id, type_index: index };
     const previous = await models.Rating.findOne({
       where: { ...where, user_id: userId },
@@ -44,7 +61,8 @@ async function changeRating(
     }
     await rating.save({ transaction });
     await refreshRating(post, index, transaction);
-    return { rating, post };
+    const { user_id, ...summary } = post.toJSON();
+    return { rating, post: summary, groupId, domainId: destination.domainId };
   });
 }
 
@@ -64,23 +82,13 @@ export class RatingController {
       return res.sendStatus(400);
     const result = await changeRating(req, userId, index, Number(raw));
     if (!result) return res.sendStatus(404);
-    const { rating, post } = result;
-    const groupId = post.group_id;
-    const group =
-      groupId &&
-      (await models.Group.findByPk(groupId, {
-        attributes: ["id", "community_id"],
-        include: [{ model: models.Community, attributes: ["id", "domain_id"] }],
-      }));
+    const { rating, post, groupId, domainId } = result;
     await completed((done) =>
       models.AcActivity.createActivity(
         {
           type: "activity.post.rating.new",
           userId,
-          domainId:
-            group && group.Community
-              ? group.Community.domain_id
-              : req.ypDomain.id,
+          domainId: domainId ?? req.ypDomain.id,
           groupId,
           ratingId: rating.id,
           postId: post.id,
@@ -89,11 +97,8 @@ export class RatingController {
         done,
       ),
     );
-    if (groupId)
-      await completed((done) =>
-        models.Group.addUserToGroupIfNeeded(groupId, req, done),
-      );
-    res.send(result);
+    await updateContributorMembership(req, groupId, post.id);
+    res.send({ rating, post });
   });
 
   static readonly remove = action("Rating", "delete", async (req, res) => {

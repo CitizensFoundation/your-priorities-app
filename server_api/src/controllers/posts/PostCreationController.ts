@@ -55,6 +55,9 @@ export class PostCreationController {
                 post.setupAfterSave(req, res, done, transaction),
               );
               await completed((done) =>
+                post.setupImages(req.body, done, transaction),
+              );
+              await completed((done) =>
                 post.updateAllExternalCounters(
                   req,
                   "up",
@@ -73,7 +76,6 @@ export class PostCreationController {
         "low",
       );
       await updateContributorMembership(req, group.id, post.id);
-      await completed((done) => post.setupImages(req.body, done));
       await completed((done) =>
         models.AcActivity.createActivity(
           {

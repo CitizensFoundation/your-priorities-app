@@ -1,4 +1,4 @@
-import { canContributeUnderLock } from "../../authorization/access.js";
+import { authorizedContributionCommunity } from "../../authorization/access.js";
 import type { YpRequest } from "../../httpTypes.js";
 import models from "../../models/index.cjs";
 import { completed } from "../../utils/callback.js";
@@ -9,7 +9,7 @@ import log from "../../utils/loggerTs.js";
 export async function updateContributorMembership(
   req: YpRequest,
   groupId: number,
-  postId: number,
+  postId: number | null,
 ) {
   try {
     await completed((done) =>
@@ -18,8 +18,10 @@ export async function updateContributorMembership(
         req,
         done,
         undefined,
-        (group, transaction) =>
-          canContributeUnderLock(req, group, transaction, { type: "create" }),
+        async (group, transaction) =>
+          !!(await authorizedContributionCommunity(req, group, transaction, {
+            type: "create",
+          })),
       ),
     );
   } catch (error) {

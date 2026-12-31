@@ -3,6 +3,7 @@ import models from "../../models/index.cjs";
 import log from "../../utils/loggerTs.js";
 import { getFingerprintDataFromBody } from "../../utils/fingerprint_data.js";
 import { completed } from "../../utils/callback.js";
+import { updateContributorMembership } from "../shared/contributionMembership.js";
 import { voteDelta, voteDirection, voteValue } from "../shared/votes.js";
 
 export class PointQualityController {
@@ -97,9 +98,7 @@ export class PointQualityController {
             ),
           );
           if (groupId)
-            await completed((done) =>
-              models.Group.addUserToGroupIfNeeded(groupId, req, done),
-            );
+            await updateContributorMembership(req, groupId, point.post_id);
         }
         res.send({
           pointQuality: {
