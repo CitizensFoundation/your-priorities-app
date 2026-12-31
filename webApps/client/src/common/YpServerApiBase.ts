@@ -85,6 +85,13 @@ export class YpServerApiBase extends YpCodeBase {
     errorId: string | undefined = undefined,
     throwError = false
   ) {
+    if (response.status === 401) {
+      // Let the current login dialog report rejected credentials. Opening a
+      // replacement would cancel the action waiting for sign-in.
+      if (errorId === "login") return null;
+      this.accessError();
+      return;
+    }
     if (response.ok) {
       let responseJson = null;
       try {
@@ -92,11 +99,9 @@ export class YpServerApiBase extends YpCodeBase {
       } catch (error) {
         if (
           response.status === 200 || response.status === 204 ||
-          (response.statusText === "OK" && response.status != 401)
+          response.statusText === "OK"
         ) {
           // Do nothing
-        } else if (response.status === 401) {
-          this.accessError();
         } else {
           this.fireGlobal("yp-network-error", {
             response: response,
@@ -116,9 +121,7 @@ export class YpServerApiBase extends YpCodeBase {
         return true;
       }
     } else {
-      if (response.status == 401) {
-        this.accessError();
-      } else if (response.status == 429 && errorId !== "formError" && !throwError) {
+      if (response.status == 429 && errorId !== "formError" && !throwError) {
         let responseJson = null;
         try {
           responseJson = await response.json();

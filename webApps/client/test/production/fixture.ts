@@ -94,7 +94,13 @@ export async function startFixture() {
         }
       }
       if (path === "/api/domains") return json(res, { domain });
-      if (path.endsWith("/isloggedin")) return json(res, state.userId ? {
+      const login = path === "/api/users/login" && req.method === "POST";
+      if (login && !state.userId) {
+        res.writeHead(401, { "Content-Type": "text/plain" });
+        res.end("Unauthorized");
+        return;
+      }
+      if (login || path.endsWith("/isloggedin")) return json(res, state.userId ? {
         id: state.userId, name: "Alex", profile_data: {}, Endorsements: [...state.votes.values()].filter(v => v.user_id === state.userId), PointQualities: [], Ratings: [],
         ...state.loginDetails,
       } : { notLoggedIn: true });

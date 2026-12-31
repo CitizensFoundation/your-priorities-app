@@ -93,6 +93,25 @@ describe("external login verification", () => {
     expect(app.closed).to.equal(0);
   });
 
+  it("keeps the current action on bad credentials and starts a new login for a protected write's 401", async () => {
+    window.fetch = async () => new Response("Unauthorized", { status: 401 });
+    let opened = 0;
+    app.openUserlogin = () => { opened++; };
+    app.loginForNewPost(1, undefined);
+    await window.serverApi.loginUser({ password: "wrong" });
+    expect(app.loginForNewPostGroupId).to.equal(1);
+
+    app.loginForAcceptInvite(document.createElement("div"), "invite", "alex@example.test", undefined);
+    await window.serverApi.loginUser({ password: "wrong" });
+    expect(app.loginForNewPostGroupId).to.be.null;
+    expect(app.loginForAcceptInviteParams?.token).to.equal("invite");
+    expect(opened).to.equal(2);
+
+    await window.serverApi.setPointQuality(9, "POST", { value: 1 });
+    expect(opened).to.equal(3);
+    expect(app.loginForAcceptInviteParams).to.be.null;
+  });
+
   it("dismisses only the vote associated with the failed login request", () => {
     const dialogs = window.appDialogs;
     const dismiss: (() => void)[] = [];

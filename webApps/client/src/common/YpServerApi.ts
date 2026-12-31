@@ -557,7 +557,8 @@ export class YpServerApi extends YpServerApiBase {
         method: 'POST',
         body: JSON.stringify(body),
       },
-      false
+      false,
+      "login"
     );
   }
 
