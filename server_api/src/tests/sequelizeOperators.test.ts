@@ -101,10 +101,10 @@ test("notification pagination preserves date operator symbols", async () => {
     },
     User: {},
     Image: {},
-    Post: {},
+    Post: { unscoped: () => ({}) },
     Community: {},
     Group: {},
-    Point: {},
+    Point: { unscoped: () => ({}) },
   };
   const runRequest = (query: Parameters<typeof notificationPage>[2]) =>
     notificationPage(models as unknown as ModelRegistry, 42, query);

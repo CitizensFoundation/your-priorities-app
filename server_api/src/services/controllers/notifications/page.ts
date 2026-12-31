@@ -70,9 +70,12 @@ export async function notificationPage(
       {
         ...visibleActivities(models),
         attributes: ["id", "type"],
+        // The activity predicate enforces publication for ordinary notices
+        // and allows current reviewers to see the reported content.
         include: [
           {
-            model: models.Post,
+            model: models.Post.unscoped(),
+            where: { deleted: false },
             required: false,
             attributes: ["id", "name", "user_id"],
           },
@@ -98,7 +101,8 @@ export async function notificationPage(
           },
           { model: models.Group, required: false, attributes: ["id", "name"] },
           {
-            model: models.Point,
+            model: models.Point.unscoped(),
+            where: { deleted: false },
             required: false,
             attributes: ["id", "value", "content"],
           },

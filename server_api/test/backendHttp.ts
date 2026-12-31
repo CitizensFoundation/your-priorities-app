@@ -31,6 +31,7 @@ import { mountPages, checkPages } from "./http/pages.js";
 import { checkImages } from "./http/images.js";
 import { checkFeedRanges } from "./http/feedRanges.js";
 import { checkFeeds } from "./http/feeds.js";
+import { checkReportNotifications } from "./http/reportNotifications.js";
 import { checkGroups } from "./http/groups.js";
 import { checkContributions } from "./http/contributions.js";
 import { checkPendingSubmissions } from "./http/pendingSubmissions.js";
@@ -280,6 +281,7 @@ export async function checkHttp(
     await checkManagement(fixture);
     await checkImages(fixture);
     await checkFeeds(fixture);
+    await checkReportNotifications(fixture);
     await checkFeedRanges(fixture);
     await checkPages(fixture);
     await checkPairwise(fixture);
