@@ -190,6 +190,16 @@ export async function checkReports(
           { type: "textDescription", text: "Help" },
           { type: "textField", text: "Home town" },
           { type: "checkbox", text: "Confirmed" },
+          { type: "textField", text: "Home town" },
+          { type: "textField", text: "Login code", subType: "PaSsWoRd" },
+          { type: "textField", text: "Login code" },
+          {
+            type: "radios",
+            text: "Access",
+            radioButtons: [
+              { text: "PIN", isSpecify: true, subType: "password" },
+            ],
+          },
         ];
         await community.update({
           name: "Long [] /: ? * name, cut at 31 characters",
@@ -204,6 +214,9 @@ export async function checkReports(
               { id: "preserved" },
               { "Home town": "Here" },
               { Confirmed: false },
+              { "Home town": "There" },
+              { "Login code": "registration-secret" },
+              { Access: "PIN:registration-secret" },
             ],
           },
           ssn: "0000",
@@ -222,12 +235,20 @@ export async function checkReports(
         const [all, members] = book.worksheets;
         assert.equal(all.rowCount, 3);
         assert.equal(members.rowCount, 2);
-        assert.equal(all.columnCount, 8);
+        assert.equal(all.columnCount, 10);
+        assert.equal(members.columnCount, 9);
+        for (const sheet of book.worksheets)
+          assert.doesNotMatch(
+            JSON.stringify(sheet.getSheetValues()),
+            /Access|registration-secret/,
+          );
         assert.equal(all.getCell("A3").value, author.id);
         assert.equal(all.getCell("D3").value, "0000");
         assert.equal(all.getCell("F3").value, "preserved");
         assert.equal(members.getCell("F2").value, "Here");
         assert.equal(members.getCell("G2").value, false);
+        assert.equal(members.getCell("H2").value, "There");
+        assert.equal(members.getCell("I2").value ?? "", "");
         assert.ok(all.name.length <= 31);
       },
     );

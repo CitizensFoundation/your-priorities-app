@@ -1,4 +1,5 @@
 import type { Group, Post } from "../../../models/instances.js";
+import { answerAt, reportQuestions, type AnswerPosition } from "./questions.js";
 
 type Option = { text: string };
 function choiceCode(value: string, options?: Option[]) {
@@ -42,6 +43,7 @@ export interface AnswerColumn {
   header: string;
   label: string;
   question?: YpStructuredQuestionData;
+  position?: AnswerPosition;
 }
 
 export function answerColumns(
@@ -51,14 +53,15 @@ export function answerColumns(
   const { structuredQuestions, structuredQuestionsJson } =
     group.configuration ?? {};
   if (Array.isArray(structuredQuestionsJson)) {
-    const columns = structuredQuestionsJson
-      .filter((q) => q?.uniqueId && q.type !== "password")
-      .map((question, index) => ({
+    const columns = reportQuestions(structuredQuestionsJson, "uniqueId").map(
+      ({ question, position }, index) => ({
         key: "answer_" + index,
-        header: question.uniqueId + "-" + question.text,
+        header: position.key + "-" + question.text,
         label: question.text,
         question,
-      }));
+        position,
+      }),
+    );
     return [description, ...columns];
   }
   if (typeof structuredQuestions === "string" && structuredQuestions) {
@@ -77,18 +80,20 @@ export function answers(
   useCodes = false,
 ) {
   const data = post.public_data;
-  const values = new Map<string, unknown>();
-  if (Array.isArray(data?.structuredAnswersJson))
-    for (const answer of data.structuredAnswersJson)
-      if (answer?.uniqueId) values.set(answer.uniqueId, answer.value);
+  const values = Map.groupBy(
+    Array.isArray(data?.structuredAnswersJson)
+      ? data.structuredAnswersJson
+      : [],
+    (answer) => answer?.uniqueId,
+  );
   const legacy =
     typeof data?.structuredAnswers === "string" && data.structuredAnswers
       ? data.structuredAnswers.split("%!#x")
       : [];
-  return columns.map(({ question, key }, index) => {
+  return columns.map(({ question, position, key }, index) => {
     if (key === "description") return description;
-    if (question?.uniqueId)
-      return format(values.get(question.uniqueId), question, useCodes);
+    if (question && position)
+      return format(answerAt(values, position)?.value, question, useCodes);
     return legacy[index]?.trim() ?? (index === 0 ? description : "");
   });
 }

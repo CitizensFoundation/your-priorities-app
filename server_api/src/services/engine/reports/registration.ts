@@ -1,4 +1,5 @@
 import type { User } from "../../../models/instances.js";
+import { answerAt, reportQuestions } from "./questions.js";
 
 function answerValue(value: unknown): string | boolean | number {
   if (
@@ -15,21 +16,14 @@ export function registrationColumns(
   questions?: YpStructuredQuestionData[] | null,
 ) {
   if (!Array.isArray(questions)) return [];
-  return questions
-    .filter(
-      (q) =>
-        q?.text &&
-        !["segment", "textdescription", "password"].includes(
-          q.type?.toLowerCase(),
-        ),
-    )
-    .map((q, index) => ({
-      // Display labels are user-defined and may collide with built-in columns.
-      key: "registration_" + index,
-      header: q.text,
-      width: 30,
-      style: { numFmt: "@", alignment: { wrapText: true } },
-    }));
+  return reportQuestions(questions, "text").map(({ position }, index) => ({
+    // Display labels are user-defined and may collide with built-in columns.
+    key: "registration_" + index,
+    header: position.key,
+    position,
+    width: 30,
+    style: { numFmt: "@", alignment: { wrapText: true } },
+  }));
 }
 
 export function registrationAnswers(
@@ -37,14 +31,17 @@ export function registrationAnswers(
   user?: Partial<Pick<User, "id" | "private_profile_data">> | null,
 ) {
   const values = user?.private_profile_data?.registration_answers;
-  if (!Array.isArray(values)) return {};
+  if (!columns.length || !Array.isArray(values)) return {};
+  const byLabel = Map.groupBy(
+    values.flatMap((entry) =>
+      entry && typeof entry === "object" ? Object.entries(entry) : [],
+    ),
+    ([label]) => label,
+  );
   return Object.fromEntries(
-    columns.map(({ header, key }) => {
-      const match = values.find(
-        (value) =>
-          value && typeof value === "object" && Object.hasOwn(value, header),
-      );
-      return [key, answerValue(match?.[header])];
-    }),
+    columns.map(({ position, key }) => [
+      key,
+      answerValue(answerAt(byLabel, position)?.[1]),
+    ]),
   );
 }

@@ -31,6 +31,26 @@ export async function checkGroupReports(
     "group-report",
   );
   const radioButtons = [{ text: "Region A", subCode: "A" }];
+  const passwordFields: YpStructuredQuestionData[] = [
+    {
+      uniqueId: "shared",
+      type: "textField",
+      text: "Login code",
+      subType: "password",
+    },
+    {
+      uniqueId: "other",
+      type: "checkboxes",
+      text: "Access codes",
+      checkboxes: [{ text: "Code", isSpecify: true, subType: "password" }],
+    },
+    {
+      uniqueId: "pin",
+      type: "radios",
+      text: "Private PIN",
+      radioButtons: [{ text: "PIN", isSpecify: true, subType: "password" }],
+    },
+  ];
   await group.update({
     configuration: {
       structuredQuestionsJson: [
@@ -49,7 +69,10 @@ export async function checkGroupReports(
           count: 0,
         },
       ],
-      registrationQuestionsJson: [{ type: "textField", text: "Region" }],
+      registrationQuestionsJson: [
+        { type: "textField", text: "Region" },
+        ...passwordFields,
+      ],
       moreContactInformation: true,
       attachmentsEnabled: true,
       customAdminCommentsTitle: "Moderator",
@@ -61,7 +84,14 @@ export async function checkGroupReports(
     description: "test",
   });
   await author.update({
-    private_profile_data: { registration_answers: [{ Region: "South" }] },
+    private_profile_data: {
+      registration_answers: [
+        { Region: "South" },
+        { "Login code": "registration-secret" },
+        { "Access codes": "Code:registration-secret" },
+        { "Private PIN": "PIN:registration-secret" },
+      ],
+    },
   });
   await post.update({
     name: 'Post "1", Here',
@@ -144,7 +174,7 @@ export async function checkGroupReports(
         type: "password",
         text: "Password",
       };
-      for (const structuredQuestionsJson of [[], [password]]) {
+      for (const structuredQuestionsJson of [[], [password], passwordFields]) {
         const columns = answerColumns({
           configuration: {
             structuredQuestionsJson,
@@ -188,6 +218,106 @@ export async function checkGroupReports(
     },
   );
   await ctx.test(
+    "repeated survey IDs consume each answer once and leave missing occurrences blank",
+    () => {
+      const columns = answerColumns({
+        configuration: {
+          structuredQuestionsJson: [
+            { uniqueId: "repeat", text: "Start", type: "numberField" },
+            { uniqueId: "middle", text: "Middle", type: "textField" },
+            { uniqueId: "repeat", text: "Instructions", type: "textHeader" },
+            { uniqueId: "repeat", text: "Finish", type: "checkbox" },
+            { uniqueId: "repeat", text: "Extra", type: "textField" },
+          ],
+        },
+      });
+      const row = {
+        public_data: {
+          structuredAnswersJson: [
+            { uniqueId: "repeat", value: 0 },
+            { uniqueId: "repeat", value: false },
+            { uniqueId: "middle", value: "Separate" },
+          ],
+        },
+      };
+      assert.deepEqual(answers(columns, row, "Summary"), [
+        "Summary",
+        0,
+        "Separate",
+        false,
+        "",
+      ]);
+    },
+  );
+
+  // The survey submits both occurrences in form order, even when only one
+  // is a password. Exercise both possible orders around the visible field.
+  await group.update({
+    configuration: {
+      ...group.configuration,
+      structuredQuestionsJson: [
+        ...(group.configuration?.structuredQuestionsJson ?? []),
+        passwordFields[0],
+        { uniqueId: "shared", type: "textField", text: "Town" },
+        { uniqueId: "other", type: "textField", text: "Street" },
+        passwordFields[1],
+        passwordFields[2],
+        { uniqueId: "trip", type: "textField", text: "From" },
+        { uniqueId: "trip", type: "textField", text: "To" },
+      ],
+    },
+  });
+  await post.update({
+    public_data: {
+      ...post.public_data,
+      structuredAnswersJson: [
+        ...(post.public_data?.structuredAnswersJson ?? []),
+        { uniqueId: "shared", value: "text-secret" },
+        { uniqueId: "shared", value: "Reykjavik" },
+        { uniqueId: "other", value: "Main street" },
+        { uniqueId: "other", value: "Code:checkbox-secret" },
+        { uniqueId: "pin", value: "PIN:radio-secret" },
+        { uniqueId: "trip", value: "North stop" },
+        { uniqueId: "trip", value: "South stop" },
+      ],
+    },
+  });
+  const sensitive = /Login code|Access codes|Private PIN|[a-z]+-secret/;
+  await ctx.test(
+    "the group CSV keeps visible answers on either side of password fields",
+    async () => {
+      const { reportGroup } =
+        await import("../../src/services/engine/reports/reportRows.js");
+      const { getExportFileDataForGroup } =
+        await import("../../src/utils/export_utils.js");
+      const csv = await getExportFileDataForGroup(
+        await reportGroup(group.id),
+        "example.invalid",
+      );
+      assert.doesNotMatch(csv, sensitive);
+      assert.match(csv, /shared-Town.*other-Street/);
+      assert.match(csv, /Reykjavik.*Main street/);
+      assert.match(csv, /North stop.*South stop/);
+    },
+  );
+  await ctx.test(
+    "incomplete answers sharing a password ID cannot fill a visible column",
+    () => {
+      const columns = answerColumns(group);
+      for (const length of [1, 3]) {
+        const structuredAnswersJson = Array.from({ length }, () => [
+          { uniqueId: "shared", value: "text-secret" },
+          { uniqueId: "other", value: "Code:checkbox-secret" },
+        ]).flat();
+        const row = { public_data: { structuredAnswersJson } };
+        assert.deepEqual(
+          answers(columns, row, ""),
+          columns.map(() => ""),
+        );
+      }
+    },
+  );
+  await ctx.test(
     "group workbook separates points, sorts categories and includes the latest revisions with admin comments",
     async () => {
       const book = await spreadsheet(
@@ -213,6 +343,11 @@ export async function checkGroupReports(
       assert.equal(read("Description", 3), "Fallback");
       assert.equal(read("Category"), "Transport");
       assert.equal(read("Region"), "South");
+      assert.doesNotMatch(JSON.stringify(posts.getSheetValues()), sensitive);
+      assert.equal(read("shared-Town"), "Reykjavik");
+      assert.equal(read("other-Street"), "Main street");
+      assert.equal(read("trip-From"), "North stop");
+      assert.equal(read("trip-To"), "South stop");
       assert.equal(read("radio-Which?"), "A");
       assert.equal(read("zero-Estimate"), 0);
       assert.equal(read("check-Confirmed"), false);
@@ -334,6 +469,9 @@ export async function checkGroupReports(
         assert.ok(text.includes(expected), "Missing " + expected);
       }
       assert.doesNotMatch(text, /Secret title|First point draft/);
+      assert.doesNotMatch(text, sensitive);
+      assert.match(text, /Town.*Reykjavik.*Street.*Main street/s);
+      assert.match(text, /From.*North stop.*To.*South stop/s);
       assert.equal(text.match(/Which\?/g)?.length, 1);
       assert.equal(file.file(/^word\/media\/.*\.png$/).length, 1);
     },
