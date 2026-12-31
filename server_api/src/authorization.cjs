@@ -3,6 +3,7 @@ const { Op } = require("sequelize");
 var models = require("./models/index.cjs");
 var log = require("./utils/logger.cjs");
 var toJson = require("./utils/to_json.cjs");
+const { hasValidAgentsFabricApiKey } = require("./utils/api_key.cjs");
 
 var isAuthenticatedAndCorrectLoginProvider = function (req, group, done) {
   var isCorrectLoginProviderAndAgency = true;
@@ -117,7 +118,7 @@ auth.isAuthenticated = function (req, group) {
   } else if (
     false &&
     process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-    req.headers["x-api-key"] === process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+    hasValidAgentsFabricApiKey(req)
   ) {
     log.info("isAuthenticated: Is API key user");
     return true;
@@ -148,7 +149,7 @@ auth.isAuthenticatedNoAnonymousCheck = function (req) {
 auth.authNeedsGroupForCreate = function (group, req, done) {
   if (
     process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-    req.headers["x-api-key"] === process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+    hasValidAgentsFabricApiKey(req)
   ) {
     done(null, true);
   } else {
@@ -357,8 +358,7 @@ auth.isGroupMemberOrOpenToCommunityMember = function (group, req, done) {
       process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
     ) {
       if (
-        req.headers["x-api-key"] ===
-        process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+        hasValidAgentsFabricApiKey(req)
       ) {
         done(null, true);
       } else {
@@ -1067,8 +1067,7 @@ auth.role("post.vote", function (post, req, done) {
       if (post) {
         if (
           process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY &&
-          req.headers["x-api-key"] ===
-            process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+          hasValidAgentsFabricApiKey(req)
         ) {
           done(null, true);
         } else {
@@ -1632,8 +1631,7 @@ auth.role("createCommunityGroup.createGroup", function (community, req, done) {
       ) {
         log.info(`XXXY: ${req.headers["x-api-key"]}`);
         if (
-          req.headers["x-api-key"] ===
-          process.env.PS_TEMP_AGENTS_FABRIC_GROUP_API_KEY
+          hasValidAgentsFabricApiKey(req)
         ) {
           done(null, true);
         } else {
