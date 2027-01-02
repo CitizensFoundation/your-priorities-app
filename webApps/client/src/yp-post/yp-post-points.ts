@@ -1234,12 +1234,16 @@ export class YpPostPoints extends YpBaseElementWithLogin {
 
   async _getMorePoints() {
     this.loadMoreInProgress = false;
+    const post = this.post;
+    const serial = this.pointRequestSerial;
     const pointsData = (await window.serverApi.getMorePoints(
-      this.post.id,
+      post.id,
       this.storedUpPointsCount ? this.storedUpPointsCount : 0,
       this.storedDownPointsCount ? this.storedDownPointsCount : 0
     )) as YpGetPointsResponse;
+    if (this.post !== post || serial !== this.pointRequestSerial || !Array.isArray(pointsData?.points)) return;
 
+    this.advancePointCursor(pointsData.points);
     let points = this._preProcessPoints(pointsData.points);
     if (points.length === 0) {
       this.noMorePoints = true;
@@ -1285,6 +1289,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const points = await window.serverApi.getNewPoints(post.id, this.latestPointCreatedAt);
     if (!this.isConnected || this.post !== post || serial !== this.pointRequestSerial ||
         !Array.isArray(points)) return;
+    this.advancePointCursor(points);
     for (const point of points) {
       // The incremental endpoint also returns neutral entries.
       if (point.value === 1 || point.value === -1) void this._insertNewPoint(point, false);
@@ -1436,6 +1441,7 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     const missing = additions.filter(point => !pointsWithCount.points.some(p => p.id === point.id));
     this.loadedPointIds = {};
     this.latestPointCreatedAt = undefined;
+    this.advancePointCursor(pointsWithCount.points);
     // A transcript completed after this request began is newer than its snapshot.
     this.storedPoints = this._preProcessPoints([...missing, ...pointsWithCount.points])
       .map(point => replacements.get(point.id) ?? point);
@@ -1700,11 +1706,18 @@ export class YpPostPoints extends YpBaseElementWithLogin {
     }
   }
 
-  _preProcessPoints(points: YpPointData[]) {
+  // A confirmation can arrive before a notification for an earlier argument.
+  // Advance only from server reads, including IDs already inserted locally.
+  private advancePointCursor(points: YpPointData[]) {
     for (const point of points) {
       if (!this.latestPointCreatedAt || point.created_at > this.latestPointCreatedAt) {
         this.latestPointCreatedAt = point.created_at;
       }
+    }
+  }
+
+  _preProcessPoints(points: YpPointData[]) {
+    for (const point of points) {
       const revisions = point.PointRevisions;
       point.latestContent = revisions?.[revisions.length - 1]?.content ?? point.latestContent ?? point.content;
     }

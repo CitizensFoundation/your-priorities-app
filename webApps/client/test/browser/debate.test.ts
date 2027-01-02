@@ -951,6 +951,55 @@ describe("reviewing a queued argument on the open post", () => {
     expect(el.post.counter_points).to.equal(102);
   });
 
+  for (const refreshing of [false, true]) {
+    it(`finds an earlier argument after a local confirmation${refreshing ? " during a ranked read" : ""}`, async () => {
+      const [initial, other, own] = await Response.json([1, 2, 3].map(second => ({
+        ...newPoint(900 + second, second === 2 ? 1 : -1),
+        created_at: new Date(2026, 0, 1, 12, 0, second),
+      }))).json() as YpPointData[];
+      const snapshot = { points: [initial], count: 1 };
+      window.serverApi.getPoints = async () => snapshot;
+      const el = await debate();
+      const pending = await queuePoint(el, own);
+      let finish!: () => void;
+      const held = new Promise<void>(resolve => { finish = resolve; });
+      window.serverApi.getPoints = async () => { await held; return snapshot; };
+      const read = refreshing ? el._getPoints() : undefined;
+      expect(await offline.send(pending)).to.equal("sent");
+      finish();
+      await read;
+      expect(el.storedPoints?.map(p => p.id)).to.eql([own.id, initial.id]);
+
+      const cursors: Date[] = [];
+      window.serverApi.getNewPoints = async (_, cursor) => {
+        cursors.push(cursor);
+        return [other, own].filter(point => point.created_at > cursor);
+      };
+      await el._getNewPoints();
+      await el._getNewPoints();
+      expect(cursors).to.eql([initial.created_at, own.created_at]);
+      expect(el.upPoints?.map(p => p.id)).to.eql([other.id]);
+      expect(el.downPoints?.map(p => p.id)).to.eql([own.id, initial.id]);
+      expect(el.post.counter_points).to.equal(3);
+    });
+  }
+
+  it("ignores a late pagination response after replacing the ranked snapshot", async () => {
+    const initial = newPoint(904);
+    const later = { ...newPoint(905), created_at: new Date(initial.created_at.getTime() + 1000) };
+    window.serverApi.getPoints = async () => ({ points: [initial], count: 2 });
+    const el = await debate();
+    let finish!: (result: YpGetPointsResponse) => void;
+    window.serverApi.getMorePoints = () => new Promise(resolve => { finish = resolve; });
+    const page = el._getMorePoints();
+    window.serverApi.getPoints = async () => ({ points: [initial], count: 1 });
+    await el._getPoints();
+    finish({ points: [later], count: 2 });
+    await page;
+    expect(el.latestPointCreatedAt).to.equal(initial.created_at);
+    expect(el.storedPoints?.map(p => p.id)).to.eql([initial.id]);
+  });
+
   it("only counts new debate arguments from an incremental notification", async () => {
     window.serverApi.getPoints = async () => ({ points: [newPoint()], count: 1 });
     const el = await debate();
