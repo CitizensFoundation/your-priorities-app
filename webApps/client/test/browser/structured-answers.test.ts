@@ -50,6 +50,28 @@ describe("Structured idea responses", () => {
     await YpTestHelpers.setupApp();
   });
 
+  it("keeps the original position when only the second optional idea question is answered", async () => {
+    const post = idea(31);
+    const group = post.Group;
+    group.configuration.structuredQuestionsJson = [
+      { type: "radios", uniqueId: "place", text: "First", radioButtons: [{ text: "Same" }] },
+      { type: "textHeader", text: "Section" },
+      { type: "radios", uniqueId: "place", text: "Second", radioButtons: [{ text: "Same" }] },
+      { type: "checkbox", uniqueId: "other", text: "Other" },
+    ];
+    const form = await fixture<YpPostEdit>(html`
+      <yp-post-edit .group=${group} .post=${post} .new=${true} .newPost=${true}
+        .postDescriptionLimit=${9999}></yp-post-edit>`);
+    form._setupGroup(group);
+    await waitUntil(() => form.liveQuestionIds.length === 3);
+    const field = form.$$("#structuredQuestionContainer_2") as YpStructuredQuestionEdit;
+    field.setAnswer("Same");
+    expect(await form._collectStructuredAnswers()).to.eql([
+      { uniqueId: "place", questionIndex: 2, value: "Same" },
+      { uniqueId: "other", value: false },
+    ]);
+  });
+
   for (const creating of [true, false]) {
     it(`serializes live legacy text fields when ${creating ? "creating" : "editing"} an idea`, async () => {
       const post = idea(31);

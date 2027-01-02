@@ -81,6 +81,63 @@ export async function checkExports({
   );
 
   await ctx.test(
+    "survey downloads preserve a skipped question and use the answered occurrence's choice code",
+    async () => {
+      const choice = (text: string, subCode: string) => ({
+        type: "radios" as const,
+        uniqueId: "place",
+        text,
+        radioButtons: [{ text: "Same", subCode }],
+      });
+      const survey = await db.Group.create({
+        name: "Branching survey",
+        community_id: community.id,
+        user_id: user.id,
+        access: db.Group.ACCESS_PUBLIC,
+        configuration: {
+          exportSubCodesForRadiosAndCheckboxes: true,
+          structuredQuestionsJson: [
+            {
+              uniqueId: "route",
+              type: "radios",
+              text: "Route",
+              radioButtons: [{ text: "Skip", skipTo: "section]" }],
+            },
+            choice("Skipped place", "A"),
+            { uniqueId: "section", type: "textHeader", text: "Section" },
+            choice("Selected place", "B"),
+          ],
+        },
+      });
+      const path = "/groups/" + survey.id;
+      const structuredAnswers = [
+        { uniqueId: "route", value: "Skip" },
+        { uniqueId: "place", questionIndex: 3, value: "Same" },
+      ];
+      assert.equal(
+        (await request(path + "/survey", "POST", { structuredAnswers })).status,
+        200,
+      );
+      const post = await db.Post.unscoped().findOne({
+        where: { group_id: survey.id, content_type: db.Post.CONTENT_SURVEY },
+        rejectOnEmpty: true,
+      });
+      assert.deepEqual(
+        post.public_data?.structuredAnswersJson,
+        structuredAnswers,
+      );
+      const [headers, row] = await csv(path + "/export_group");
+      assert.equal(row[headers.indexOf("place-Skipped place")], "");
+      assert.equal(row[headers.indexOf("place-Selected place")], "B");
+      const response = await request(path + "/export_group_docx");
+      assert.equal(response.status, 200);
+      const file = await JSZip.loadAsync(await response.arrayBuffer());
+      const text = await file.file("word/document.xml")!.async("string");
+      assert.doesNotMatch(text, /Skipped place/);
+      assert.match(text, /Selected place.*Same/s);
+    },
+  );
+  await ctx.test(
     "direct CSV and DOCX group downloads agree on legacy answers and exclude deleted content",
     async (t) => {
       const original = (await group.reload()).configuration;

@@ -214,14 +214,22 @@ export class YpSurveyGroup extends YpBaseElement {
     return this.liveQuestionIds.map(i => editors[i]).filter(editor => editor && !editor.hidden);
   }
 
-  _serializeAnswers() {
-    this.structuredAnswers = this.visibleFields.flatMap(editor => {
-      if (YpSurveyHelpers.hasPasswordField(editor.question)) return [];
-      const answer = editor.getDraftAnswer();
+  private collectAnswers<T extends StructuredDraftAnswer>(
+    fields: YpStructuredQuestionEdit[],
+    read: (editor: YpStructuredQuestionEdit) => T | undefined
+  ): T[] {
+    return fields.flatMap(editor => {
+      const answer = read(editor);
       if (!answer) return [];
+      // Branches and optional fields can omit earlier occurrences of this ID.
       return this.uniqueIdsToElementIndexes[answer.uniqueId] === null
         ? { ...answer, questionIndex: editor.index } : answer;
     });
+  }
+
+  _serializeAnswers() {
+    this.structuredAnswers = this.collectAnswers(this.visibleFields, editor =>
+      YpSurveyHelpers.hasPasswordField(editor.question) ? undefined : editor.getDraftAnswer());
   }
 
   private get current() {
@@ -279,7 +287,7 @@ export class YpSurveyGroup extends YpBaseElement {
       confirmed = await window.serverApi.postSurvey(id, {
         // Only the API uses comma-delimited checkboxes. Keep the saved draft
         // lossless if submission fails or the response is lost.
-        structuredAnswers: fields.flatMap(editor => editor.getAnswer(true) ?? []),
+        structuredAnswers: this.collectAnswers(fields, editor => editor.getAnswer(true)),
       }, this.owner ?? "anonymous");
     } catch {
       // A failed submission remains available for an explicit retry.

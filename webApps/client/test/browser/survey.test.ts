@@ -256,6 +256,45 @@ describe("Standalone surveys", () => {
     });
   }
 
+  it("submits the original question index when an earlier occurrence is skipped or unanswered", async () => {
+    const get = window.serverApi.getSurveyGroup;
+    const group = surveyGroup(721);
+    group.configuration.structuredQuestionsJson = [
+      { type: "radios", uniqueId: "route", text: "Route", radioButtons: [
+        { text: "Skip", skipTo: "section]" }, { text: "Continue" },
+      ] },
+      { type: "radios", uniqueId: "place", text: "First", radioButtons: [{ text: "Same" }] },
+      { type: "textHeader", uniqueId: "section", text: "Section" },
+      { type: "radios", uniqueId: "place", text: "Second", radioButtons: [{ text: "Same" }] },
+    ];
+    window.serverApi.getSurveyGroup = async () => ({ surveyGroup: group });
+    const submissions: unknown[] = [];
+    window.fetch = async (url, init) => {
+      if (url !== "/api/pending/groups/721/survey" || init?.method !== "POST") return original(url, init);
+      submissions.push(JSON.parse(String(init.body)));
+      return new Response("Retry", { status: 503 });
+    };
+    try {
+      const form = await loadSurvey();
+      field(form, 3).setAnswer("Same");
+      for (const [i, value] of ["Skip", "Continue"].entries()) {
+        const radio = field(form, 0).$$("#structuredQuestionRadioGroup_0_" + i) as HTMLInputElement;
+        radio.checked = true;
+        radio.dispatchEvent(new Event("change"));
+        expect(field(form, 1).hidden).to.equal(i === 0);
+        await form._submit();
+        const expected = [
+          { uniqueId: "route", value },
+          { uniqueId: "place", questionIndex: 3, value: "Same" },
+        ];
+        expect(submissions[i]).to.eql({ structuredAnswers: expected });
+        expect(JSON.parse(sessionStorage.getItem(key)!)).to.eql(expected);
+      }
+    } finally {
+      window.serverApi.getSurveyGroup = get;
+    }
+  });
+
   for (const type of ["textHeader", "textDescription", "textField"] as const) {
     it(`resolves a multipart skip after a ${type} without changing the questions`, async () => {
       const get = window.serverApi.getSurveyGroup;
@@ -454,8 +493,10 @@ describe("Standalone surveys", () => {
         field(form, 3).setAnswer(["Code:detail-secret"]);
         await form._submit();
         expect(submitted).to.eql([[
-          { uniqueId: "shared", value: "new-secret" }, { uniqueId: "shared", value: "Reykjavik" },
-          { uniqueId: "other", value: "Main street" }, { uniqueId: "other", value: "Code:detail-secret" }, safe,
+          { uniqueId: "shared", questionIndex: 0, value: "new-secret" },
+          { uniqueId: "shared", questionIndex: 1, value: "Reykjavik" },
+          { uniqueId: "other", questionIndex: 2, value: "Main street" },
+          { uniqueId: "other", questionIndex: 3, value: "Code:detail-secret" }, safe,
         ]]);
         const raw = storage.getItem(draftKey)!;
         expect(raw).not.to.contain("secret");

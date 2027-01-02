@@ -29,12 +29,13 @@ function hasPasswordField(question: YpStructuredQuestionData) {
 
 export interface AnswerPosition {
   key: string;
-  index: number;
+  questionIndex: number;
+  occurrence: number;
   expectedCount?: number;
 }
 
-// Survey submissions use IDs and registration answers use labels. Both
-// preserve form order within a key, including the fields we cannot export.
+// Keep the zero-based form index before filtering headings or passwords.
+// Older surveys and label-based registration answers only have form order.
 export function reportQuestions(
   questions: YpStructuredQuestionData[],
   by: "uniqueId" | "text",
@@ -45,7 +46,7 @@ export function reportQuestions(
     question: YpStructuredQuestionData;
     position: AnswerPosition;
   }[] = [];
-  for (const question of questions) {
+  for (const [questionIndex, question] of questions.entries()) {
     const key = question?.[by];
     if (
       !key ||
@@ -53,10 +54,11 @@ export function reportQuestions(
         displayOnly.has(question.type.toLowerCase()))
     )
       continue;
-    const index = counts.get(key) ?? 0;
-    counts.set(key, index + 1);
+    const occurrence = counts.get(key) ?? 0;
+    counts.set(key, occurrence + 1);
     if (hasPasswordField(question)) sensitive.add(key);
-    else fields.push({ question, position: { key, index } });
+    else
+      fields.push({ question, position: { key, questionIndex, occurrence } });
   }
   // Optional or skipped fields may be absent from stored answers. If the
   // count differs, no occurrence sharing a password key is safe to infer.
@@ -68,9 +70,32 @@ export function reportQuestions(
 
 export function answerAt<T>(
   values: ReadonlyMap<string, T[]>,
-  { key, index, expectedCount }: AnswerPosition,
+  { key, occurrence, expectedCount }: AnswerPosition,
 ) {
   const matches = values.get(key);
   if (expectedCount !== undefined && matches?.length !== expectedCount) return;
-  return matches?.[index];
+  return matches?.[occurrence];
+}
+
+export function surveyAnswerLookup(answers: YpStructuredAnswer[]) {
+  const byId = Map.groupBy(answers, (answer) => answer?.uniqueId);
+  const indexed = new Map<
+    string,
+    Map<number | undefined, YpStructuredAnswer[]>
+  >();
+  for (const [id, entries] of byId) {
+    if (entries.some((answer) => answer?.questionIndex !== undefined))
+      indexed.set(
+        id,
+        Map.groupBy(entries, (answer) => answer?.questionIndex),
+      );
+  }
+  return (position: AnswerPosition) => {
+    const positions = indexed.get(position.key);
+    if (!positions) return answerAt(byId, position);
+    // Once an ID carries indexes, never fill a gap by guessing. Duplicate
+    // positions, mismatched IDs and unindexed values cannot identify a field.
+    const matches = positions.get(position.questionIndex);
+    return matches?.length === 1 ? matches[0] : undefined;
+  };
 }

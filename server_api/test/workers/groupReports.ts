@@ -218,7 +218,7 @@ export async function checkGroupReports(
     },
   );
   await ctx.test(
-    "repeated survey IDs consume each answer once and leave missing occurrences blank",
+    "unindexed survey answers still match repeated IDs in submission order",
     () => {
       const columns = answerColumns({
         configuration: {
@@ -250,6 +250,60 @@ export async function checkGroupReports(
     },
   );
 
+  await ctx.test(
+    "indexed survey answers require a unique match on both ID and full form position",
+    () => {
+      const columns = answerColumns({
+        configuration: {
+          structuredQuestionsJson: [
+            { uniqueId: "shared", type: "checkbox", text: "Start" },
+            { type: "textHeader", text: "Instructions" },
+            passwordFields[0],
+            { uniqueId: "shared", type: "numberField", text: "Finish" },
+            { uniqueId: "single", type: "textField", text: "Unrelated" },
+          ],
+        },
+      });
+      const read = (...entries: YpStructuredAnswer[]) =>
+        answers(
+          columns,
+          {
+            public_data: {
+              structuredAnswersJson: [
+                ...entries,
+                { uniqueId: "single", value: "Kept" },
+              ],
+            },
+          },
+          "",
+        );
+      const start = { uniqueId: "shared", questionIndex: 0, value: false };
+      const finish = { uniqueId: "shared", questionIndex: 3, value: 0 };
+      const secret = {
+        uniqueId: "shared",
+        questionIndex: 2,
+        value: "text-secret",
+      };
+      assert.deepEqual(read(finish), ["", "", 0, "Kept"]);
+      assert.deepEqual(read(finish, secret, start), ["", false, 0, "Kept"]);
+      assert.deepEqual(
+        read(
+          secret,
+          { ...secret, questionIndex: 1 },
+          { ...secret, questionIndex: 4 },
+        ),
+        ["", "", "", "Kept"],
+      );
+      assert.deepEqual(read(start, start, finish), ["", "", 0, "Kept"]);
+      assert.deepEqual(read(finish, { uniqueId: "shared", value: "unknown" }), [
+        "",
+        "",
+        0,
+        "Kept",
+      ]);
+    },
+  );
+
   // The survey submits both occurrences in form order, even when only one
   // is a password. Exercise both possible orders around the visible field.
   await group.update({
@@ -263,6 +317,7 @@ export async function checkGroupReports(
         passwordFields[1],
         passwordFields[2],
         { uniqueId: "trip", type: "textField", text: "From" },
+        { uniqueId: "trip", type: "textField", text: "Skipped stop" },
         { uniqueId: "trip", type: "textField", text: "To" },
       ],
     },
@@ -277,8 +332,8 @@ export async function checkGroupReports(
         { uniqueId: "other", value: "Main street" },
         { uniqueId: "other", value: "Code:checkbox-secret" },
         { uniqueId: "pin", value: "PIN:radio-secret" },
-        { uniqueId: "trip", value: "North stop" },
-        { uniqueId: "trip", value: "South stop" },
+        { uniqueId: "trip", questionIndex: 8, value: "North stop" },
+        { uniqueId: "trip", questionIndex: 10, value: "South stop" },
       ],
     },
   });
@@ -347,6 +402,7 @@ export async function checkGroupReports(
       assert.equal(read("shared-Town"), "Reykjavik");
       assert.equal(read("other-Street"), "Main street");
       assert.equal(read("trip-From"), "North stop");
+      assert.equal(read("trip-Skipped stop") ?? "", "");
       assert.equal(read("trip-To"), "South stop");
       assert.equal(read("radio-Which?"), "A");
       assert.equal(read("zero-Estimate"), 0);
@@ -472,6 +528,7 @@ export async function checkGroupReports(
       assert.doesNotMatch(text, sensitive);
       assert.match(text, /Town.*Reykjavik.*Street.*Main street/s);
       assert.match(text, /From.*North stop.*To.*South stop/s);
+      assert.doesNotMatch(text, /Skipped stop/);
       assert.equal(text.match(/Which\?/g)?.length, 1);
       assert.equal(file.file(/^word\/media\/.*\.png$/).length, 1);
     },

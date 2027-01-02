@@ -224,6 +224,8 @@ export class YpPostEdit extends YpEditBase {
 
   liveUniqueIds: Array<string> = [];
 
+  private readonly repeatedQuestionIds = new Set<string>();
+
   override updated(
     changedProperties: Map<string | number | symbol, unknown>
   ): void {
@@ -1940,7 +1942,11 @@ export class YpPostEdit extends YpEditBase {
         await questionElement.updateComplete;
         const answer = questionElement.getAnswer(suppressNotFoundError);
         if (answer) {
-          answers.push(answer);
+          answers.push(
+            this.repeatedQuestionIds.has(answer.uniqueId)
+              ? { ...answer, questionIndex: liveIndex }
+              : answer
+          );
         }
       } else if (!suppressNotFoundError) {
         console.error("Can't find answer to question index", liveIndex);
@@ -2610,15 +2616,21 @@ export class YpPostEdit extends YpEditBase {
         if (group.configuration.structuredQuestionsJson) {
           setTimeout(() => {
             this.liveQuestionIds = [];
-            this.uniqueIdsToElementIndexes = {};
+            this.uniqueIdsToElementIndexes = Object.create(null);
             this.liveUniqueIds = [];
+            this.repeatedQuestionIds.clear();
 
             group.configuration.structuredQuestionsJson!.forEach(
               (question, index) => {
                 if (YpSurveyHelpers.isAnswerQuestion(question)) {
                   this.liveQuestionIds.push(index);
-                  this.uniqueIdsToElementIndexes[question.uniqueId!] = index;
-                  this.liveUniqueIds.push(question.uniqueId!);
+                  const id = question.uniqueId;
+                  if (!id) return;
+                  if (id in this.uniqueIdsToElementIndexes) {
+                    this.repeatedQuestionIds.add(id);
+                  }
+                  this.uniqueIdsToElementIndexes[id] = index;
+                  this.liveUniqueIds.push(id);
                 }
               }
             );

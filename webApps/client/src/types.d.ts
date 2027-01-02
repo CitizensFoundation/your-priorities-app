@@ -213,6 +213,8 @@ interface YpErrorData {
 
 interface YpStructuredAnswer {
   uniqueId: string;
+  // Zero-based position in the full form, including headings, for repeated IDs.
+  questionIndex?: number;
   value: string | boolean | number;
 }
 

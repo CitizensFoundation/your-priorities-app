@@ -1,5 +1,9 @@
 import type { Group, Post } from "../../../models/instances.js";
-import { answerAt, reportQuestions, type AnswerPosition } from "./questions.js";
+import {
+  reportQuestions,
+  surveyAnswerLookup,
+  type AnswerPosition,
+} from "./questions.js";
 
 type Option = { text: string };
 function choiceCode(value: string, options?: Option[]) {
@@ -80,11 +84,10 @@ export function answers(
   useCodes = false,
 ) {
   const data = post.public_data;
-  const values = Map.groupBy(
+  const lookup = surveyAnswerLookup(
     Array.isArray(data?.structuredAnswersJson)
       ? data.structuredAnswersJson
       : [],
-    (answer) => answer?.uniqueId,
   );
   const legacy =
     typeof data?.structuredAnswers === "string" && data.structuredAnswers
@@ -93,7 +96,7 @@ export function answers(
   return columns.map(({ question, position, key }, index) => {
     if (key === "description") return description;
     if (question && position)
-      return format(answerAt(values, position)?.value, question, useCodes);
+      return format(lookup(position)?.value, question, useCodes);
     return legacy[index]?.trim() ?? (index === 0 ? description : "");
   });
 }

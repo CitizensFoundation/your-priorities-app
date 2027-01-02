@@ -29,11 +29,8 @@ import { Radio } from "@material/web/radio/internal/radio.js";
 type Choice = Pick<YpRadioButtonData, "text" | "originalText" | "isSpecify">;
 
 // Drafts can retain choice boundaries that the submission format cannot express.
-export interface StructuredDraftAnswer {
-  uniqueId: string;
+export interface StructuredDraftAnswer extends Omit<YpStructuredAnswer, "value"> {
   value: YpStructuredAnswer["value"] | string[];
-  // Only needed when a survey reuses an ID for more than one question.
-  questionIndex?: number;
 }
 
 @customElement("yp-structured-question-edit")
