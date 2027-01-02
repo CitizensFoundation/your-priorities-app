@@ -1234,9 +1234,12 @@ for (const kind of ["video", "audio"] as const) {
     test(`a submitted idea attaches its original ${kind} once when the editor ${leaving ? "leaves" : "stays"}`, async t => {
       const { page, state, writes } = await ideaDrafts(t);
       const path = "/api/pending/posts/1";
+      const attachmentPath = `/api/${kind}s/44/completeAndAddToPost`;
       const hold = Promise.withResolvers<void>();
       state.holdResponses.set(path, hold.promise);
       const issued = page.waitForRequest(req => new URL(req.url()).pathname === path);
+      // A detached editor finishes submitting before the attachment request settles.
+      const attached = page.waitForResponse(res => new URL(res.url()).pathname === attachmentPath);
       const submission = page.evaluate(async kind => {
         const editor = window.findYP<YpPostEdit>("yp-post-edit")[0];
         if (kind === "video") editor.uploadedVideoId = 91;
@@ -1263,12 +1266,13 @@ for (const kind of ["video", "audio"] as const) {
       } finally {
         hold.resolve();
       }
-      const appLanguage = await submission;
+      const [appLanguage, response] = await Promise.all([submission, attached]);
+      assert.equal(response.status(), 200);
       await settle(page);
       assert.deepEqual(writes(), [path]);
       const attachments = state.requests.filter(row => row.url.endsWith("/completeAndAddToPost"));
       assert.deepEqual(attachments.map(row => [row.method, row.url, JSON.parse(row.body)]),
-        [["PUT", `/api/${kind}s/44/completeAndAddToPost`, { [kind + "Id"]: 91, appLanguage }]]);
+        [["PUT", attachmentPath, { [kind + "Id"]: 91, appLanguage }]]);
       if (!leaving) await page.waitForFunction(() => location.pathname === "/post/44");
       assert.deepEqual(await page.evaluate(() => [
         location.pathname, window.appUser.groupCurrentVoteCountIndex[1],

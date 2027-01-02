@@ -1238,7 +1238,7 @@ export class YpPostEdit extends YpEditBase {
     return html`
       <div class="layout vertical mediaAndLocation">
         <div>${this.renderLocationTab()}</div>
-        <div ?hidden="${this._mediaPageHidden}">${this.renderMediaTab()}</div>
+        <div ?hidden="${this._mediaPageHidden}">${keyed(this.draftVersion, this.renderMediaTab())}</div>
       </div>
     `;
   }

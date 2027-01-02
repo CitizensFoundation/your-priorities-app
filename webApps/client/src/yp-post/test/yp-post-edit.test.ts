@@ -76,6 +76,44 @@ describe('YpPostEdit', () => {
     });
   }
 
+  it('starts a new moderated draft without completed recordings or retryable files', async () => {
+    const group = YpTestHelpers.getGroup();
+    Object.assign(group.configuration, {
+      allPostsBlockedByDefault: true, allowPostVideoUploads: true, allowPostAudioUploads: true,
+    });
+    element.group = group;
+    element.new = element.newPost = true;
+    await element.updateComplete;
+    const uploader = (kind: string) => element.$$('#' + kind + 'FileUpload') as YpFileUpload;
+    const audio = uploader('audio');
+    const video = uploader('video');
+    const file = (kind: string) => new File(['recording'], kind + '.mp4', { type: kind + '/mp4' }) as YpUploadFileData;
+    audio.currentFile = file('audio');
+    audio.currentFile.complete = audio.transcodingComplete = true;
+    audio.currentAudioId = 51;
+    audio.files = [audio.currentFile];
+    audio.fire('success', { audioId: 51 });
+    video.currentFile = file('video');
+    video.currentFile.error = true;
+    video.files = [video.currentFile];
+    await Promise.all([element.updateComplete, video.updateComplete]);
+    expect(element.uploadedAudioId).to.equal(51);
+    expect(video.shadowRoot!.querySelector('.commands')).to.exist;
+
+    element.clear();
+    await element.updateComplete;
+    expect(element.uploadedAudioId).to.be.undefined;
+    expect(uploader('audio').currentAudioId).to.be.undefined;
+    expect(uploader('audio').transcodingComplete).to.equal(false);
+    for (const kind of ['video', 'audio']) {
+      const control = uploader(kind);
+      await control.updateComplete;
+      expect(control.files).to.be.empty;
+      expect(control.currentFile).to.be.undefined;
+      expect(control.shadowRoot!.querySelector('.commands')).not.to.exist;
+    }
+  });
+
   it('counts overlapping files until each completes, fails or is cancelled', async () => {
     const group = YpTestHelpers.getGroup();
     group.configuration.attachmentsEnabled = true;
