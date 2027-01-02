@@ -86,8 +86,8 @@ export class YpServerApiBase extends YpCodeBase {
     throwError = false
   ) {
     if (response.status === 401) {
-      // Let the current login dialog report rejected credentials. Opening a
-      // replacement would cancel the action waiting for sign-in.
+      // The current dialog reports both bad credentials and an existing email
+      // during registration. A new login would cancel the deferred action.
       if (errorId === "login") return null;
       this.accessError();
       return;

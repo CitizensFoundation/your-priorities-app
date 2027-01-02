@@ -327,40 +327,57 @@ test("a notification still downloading at sign-out never shows the previous acco
   assert.equal(await page.evaluate(() => window.findYP("ac-notification-toast").length), 0);
 });
 
-test("a rejected password keeps the original vote for exactly one successful retry", async t => {
-  const { state, page, go } = await fixture(t);
-  await go("/group/1", ".up-vote-icon");
-  await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
-  await click(page, ".up-vote-icon");
-  await waitFor(page, "#loginDialog[open]");
-  await page.evaluate(() => {
-    Object.defineProperty(window, "PasswordCredential", { value: undefined });
-    window.findYP<HTMLInputElement>("#loginDialog #email")[0].value = "alex@example.test";
-    window.findYP<HTMLInputElement>("#loginDialog #password")[0].value = "wrong";
-  });
-  await click(page, ".loginButton", "yp-login");
-  await waitFor(page, "#dialog[open] .errorText");
-  assert.deepEqual(await page.evaluate(() => [
-    window.appUser.loggedIn(), window.appUser.loginForEndorseParams?.postId,
-    window.findYP("#loginDialog[open]").length,
-    window.findYP("#dialog[open] .errorText")[0].textContent.trim() ===
-      window.findYP<YpLogin>("yp-login")[0].t("user.loginNotAuthorized"),
-  ]), [false, 41, 1, true]);
-  assert.equal(state.requests.some(row => row.url.endsWith("/endorse")), false);
+for (const rejection of ["password", "registration"] as const) {
+  test(`a rejected ${rejection} keeps the original vote for exactly one successful retry`, async t => {
+    const { state, page, go } = await fixture(t);
+    const registering = rejection === "registration";
+    await go("/group/1", ".up-vote-icon");
+    await page.waitForFunction(() => window.appUser.hasCompletedInitialLoginCheck);
+    await click(page, ".up-vote-icon");
+    await waitFor(page, "#loginDialog[open]");
+    if (registering) {
+      await click(page, ".createUserButton", "yp-login");
+      await waitFor(page, "#createUserDialog[open]");
+    }
+    const fields = registering
+      ? [["#fullname", "Alex"], ["#regEmail", "alex@example.test"], ["#regPassword", "wrong"]]
+      : [["#email", "alex@example.test"], ["#password", "wrong"]];
+    await page.evaluate(fields => {
+      Object.defineProperty(window, "PasswordCredential", { value: undefined });
+      const login = window.findYP<YpLogin>("yp-login")[0];
+      for (const [selector, value] of fields) (login.$$(selector) as HTMLInputElement).value = value;
+    }, fields);
+    const submit = registering ? "#createUserDialog [slot=actions] md-text-button:last-child" : ".loginButton";
+    await click(page, submit, "yp-login");
+    await waitFor(page, "#dialog[open] .errorText");
+    assert.deepEqual(await page.evaluate(registering => [
+      window.appUser.loggedIn(), window.appUser.loginForEndorseParams?.postId,
+      window.findYP(registering ? "#createUserDialog[open]" : "#loginDialog[open]").length,
+      window.findYP("#dialog[open] .errorText")[0].textContent.trim() ===
+        window.findYP<YpLogin>("yp-login")[0].t(registering ? "user.alreadyRegisterred" : "user.loginNotAuthorized"),
+    ], registering), [false, 41, 1, true]);
+    assert.equal(state.requests.some(row => row.url.endsWith("/endorse")), false);
 
-  await click(page, "#errorCloseButton");
-  state.userId = 7;
-  await page.evaluate(() => {
-    window.findYP<HTMLInputElement>("#loginDialog #password")[0].value = "corrected";
+    await click(page, "#errorCloseButton");
+    if (registering) {
+      await click(page, "#createUserDialog [dialogaction=cancel]", "yp-login");
+      await waitFor(page, "#loginDialog[open]");
+    }
+    state.userId = 7;
+    await page.evaluate(() => {
+      window.findYP<HTMLInputElement>("#loginDialog #email")[0].value = "alex@example.test";
+      window.findYP<HTMLInputElement>("#loginDialog #password")[0].value = "corrected";
+    });
+    await click(page, ".loginButton", "yp-login");
+    await signedIn(page);
+    await page.waitForFunction(() => window.appUser.endorsementPostsIndex[41]?.value === 1);
+    await settle(page);
+    assert.deepEqual(state.requests.filter(row => /^\/api\/users\/(login|register)$/.test(row.url)).map(row => row.url),
+      [registering ? "/api/users/register" : "/api/users/login", "/api/users/login"]);
+    assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, 1);
+    assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams), null);
   });
-  await click(page, ".loginButton", "yp-login");
-  await signedIn(page);
-  await page.waitForFunction(() => window.appUser.endorsementPostsIndex[41]?.value === 1);
-  await settle(page);
-  assert.equal(state.requests.filter(row => row.url === "/api/users/login").length, 2);
-  assert.equal(state.requests.filter(row => row.url.endsWith("/endorse")).length, 1);
-  assert.equal(await page.evaluate(() => window.appUser.loginForEndorseParams), null);
-});
+}
 
 test("a failed SAML check leaves the login dialog open and defers the action until retry", async t => {
   const { state, page, go } = await fixture(t);

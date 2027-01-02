@@ -94,6 +94,10 @@ export async function startFixture() {
         }
       }
       if (path === "/api/domains") return json(res, { domain });
+      if (path === "/api/users/register" && req.method === "POST" &&
+          JSON.parse(body.toString()).email === "alex@example.test") {
+        return json(res, { status: 401, message: "SequelizeUniqueConstraintError", type: "internal" }, 401);
+      }
       const login = path === "/api/users/login" && req.method === "POST";
       if (login && !state.userId) {
         res.writeHead(401, { "Content-Type": "text/plain" });
