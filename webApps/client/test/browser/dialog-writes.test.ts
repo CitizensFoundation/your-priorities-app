@@ -1,4 +1,4 @@
-import { expect, fixture, fixtureCleanup } from "@open-wc/testing/pure";
+import { expect, fixture, fixtureCleanup, oneEvent } from "@open-wc/testing/pure";
 import { YpServerApi } from "../../src/common/YpServerApi.js";
 import { YpApiActionDialog } from "../../src/yp-api-action-dialog/yp-api-action-dialog.js";
 import { YpLogin } from "../../src/yp-user/yp-login.js";
@@ -27,6 +27,24 @@ describe("failed writes in dialogs", () => {
   afterEach(() => {
     window.fetch = originalFetch;
     fixtureCleanup();
+  });
+
+  it("can return to sign-in as soon as registration opens", async () => {
+    const login = new YpLogin();
+    login.dialogMode = true;
+    await fixture(login);
+    const [signIn, registration] = login.renderRoot.querySelectorAll("md-dialog");
+    await signIn.show();
+    const registering = oneEvent(registration, "open");
+    void login.openCreateUser();
+    await registering;
+    expect(signIn.open).to.equal(false);
+
+    const returning = oneEvent(signIn, "open");
+    void login.cancelRegistration();
+    await returning;
+    expect(registration.open).to.equal(false);
+    expect(signIn.open).to.equal(true);
   });
 
   it("releases the login and registration controls after a lost connection", async () => {

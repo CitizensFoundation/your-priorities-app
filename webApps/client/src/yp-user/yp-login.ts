@@ -1138,19 +1138,21 @@ export class YpLogin extends YpBaseElement {
     `;
   }
 
-  openCreateUser() {
+  async openCreateUser() {
+    // Material ignores show() while the same dialog is still closing. Finish
+    // the transition before offering a way to switch back.
+    const signal = this.connectionSignal;
+    await (this.$$("#loginDialog") as Dialog | null)?.close();
+    if (signal.aborted) return;
     (this.$$("#createUserDialog") as Dialog).show();
-    if (this.$$("#loginDialog")) {
-      (this.$$("#loginDialog") as Dialog).close();
-    }
     this.fireGlobal("yp-dialog-opened");
   }
 
-  cancelRegistration() {
-    (this.$$("#createUserDialog") as Dialog).close();
-    if (this.$$("#loginDialog")) {
-      (this.$$("#loginDialog") as Dialog).show();
-    }
+  async cancelRegistration() {
+    const signal = this.connectionSignal;
+    await (this.$$("#createUserDialog") as Dialog).close();
+    if (signal.aborted) return;
+    (this.$$("#loginDialog") as Dialog | null)?.show();
   }
 
   _setupJsonCredentials(registerMode: boolean) {
