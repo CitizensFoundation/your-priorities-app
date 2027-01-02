@@ -93,8 +93,6 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
     editor.saving = true;
     editor.saveFailed = false;
     try {
-      // Persist the selected channels in the first write. If the link update
-      // fails, links can be rebuilt from the saved campaign ID on next load.
       const created = await this.campaignApi.createCampaign(collectionType, collectionId, {
         configuration: {
           utm_campaign: data.name, utm_source: this.collection.name, audience: data.targetAudience,
@@ -108,11 +106,9 @@ export class YpCampaignManager extends YpBaseElementWithLogin {
         return;
       }
       editor.discard();
-      const { configuration } = this.withTrackingUrls(created);
-      const result = await this.campaignApi.updateCampaign(collectionType, collectionId, created.id, { configuration });
-      if (!current()) return;
+      // Derive links from the saved ID on read. Writing the creation snapshot
+      // back here could undo a channel activation from another tab.
       await this.getCampaigns();
-      if (current() && result?.id !== created.id) this.error = true;
     } catch {
       if (current()) editor.saveFailed = this.error = true;
     } finally {

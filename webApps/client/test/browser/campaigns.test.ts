@@ -50,10 +50,6 @@ it("registers campaign controls directly, saves pasted text and retains a failed
       campaigns.push(created);
       return Response.json(created);
     }
-    if (String(url).endsWith("/17/update_campaign")) {
-      Object.assign(campaigns[0], JSON.parse(String(options?.body)));
-      return Response.json(campaigns[0]);
-    }
     return new Response(null, { status: 404 });
   };
   const { el, editor, dialog, root, field } = await manager();
@@ -81,7 +77,8 @@ it("registers campaign controls directly, saves pasted text and retains a failed
   save.click();
   await waitUntil(() => !editor.saving && !!el.campaigns?.length);
   expect(creates).to.equal(2);
-  const channel = campaigns[0].configuration.mediums[0];
+  expect(campaigns[0].configuration.mediums).to.eql([{ utm_medium: "facebook", active: false }]);
+  const channel = el.campaigns![0].configuration.mediums[0];
   const url = new URL(channel.finaUrl!);
   expect(url.pathname).to.equal("/group/5");
   expect(Object.fromEntries(url.searchParams)).to.eql({
@@ -229,6 +226,33 @@ function activateEmail(card: YpCampaign) {
   card.confirmedActive = card.haveCopied = true;
   card.reallyActivate();
 }
+
+it("derives links without overwriting a channel activated in another tab during creation", async () => {
+  const rows: YpCampaignData[] = [];
+  const writes: string[] = [];
+  window.fetch = async (url, init) => {
+    if (String(url).endsWith("/get_campaigns")) return Response.json(rows);
+    writes.push(init!.method!);
+    const campaign: YpCampaignData = { id: 17, ...JSON.parse(String(init?.body)) };
+    rows[0] = campaign;
+    const response = Response.json(campaign);
+    // The other tab sees the saved row before this tab receives its POST response.
+    if (init?.method === "POST") campaign.configuration.mediums[0].active = true;
+    return response;
+  };
+  const { el } = await manager();
+  await el.createCampaign(new CustomEvent("save", { detail: {
+    name: "Crossing", promotionText: "Vote", mediums: ["email", "print"],
+  } }));
+  expect(writes).to.eql(["POST"]);
+  expect(rows[0].configuration.mediums.map(m => m.active)).to.eql([true, false]);
+  expect(el.campaigns![0].configuration.mediums.map(m => m.active)).to.eql([true, false]);
+  for (const medium of el.campaigns![0].configuration.mediums) {
+    const link = new URL(medium.finaUrl!);
+    expect(link.searchParams.get("utm_content")).to.equal("17");
+    expect(link.searchParams.get("utm_medium")).to.equal(medium.utm_medium);
+  }
+});
 
 it("keeps an activation pending through a deletion refresh and carries it into the next change", async () => {
   const other = { ...activationCampaign(), id: 18 };
